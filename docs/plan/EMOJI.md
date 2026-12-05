@@ -4,7 +4,7 @@ Requested 2026-12-05. Before this, emoji existed only as the 12 comment reaction
 
 This plan makes emoji a first-class part of writing: type `:name` to pick one, or open the picker, in the note editor and in comment boxes, on one shared emoji set.
 
-Ids used by this lane: decisions **D1400–D1429**, tests **T707–T737**. No migration (170–171 stay unused, see D1404).
+Ids used by this lane: decisions **D1400–D1429**, tests **T707–T736**. No migration (170–171 stay unused, see D1404).
 
 ## 1. What ships
 
@@ -53,6 +53,108 @@ Emoji are stored as plain Unicode text (D1400). Nothing on the server changes.
 - **D1414 Accessibility.** The list is a `listbox` of `option`s named "name, :shortcode:" (the glyph is `aria-hidden`), with `aria-selected` on the active row; the textarea points at it with `aria-controls` / `aria-activedescendant` as the mention picker does. Picker cells keep their names. The skin tone control is a labelled radio group.
 - **D1415 Rendering.** Emoji are text in the surrounding font stack; no wrapper spans. Line boxes in notes, lists, and comments must not grow (they use a numeric or fixed `line-height`; QA measures a line with and without emoji). No font is bundled.
 - **D1416 MCP.** No new tools. Emoji are text in fields the existing tools already read and write.
+
+## 2a. Decision log
+
+Section 2 states each rule. This log records, for the decisions a maintainer would ask "why?" about, who decided, what else was considered, and whether it can be undone. All dated 2026-12-05. "Feature director" is the lane's director; "worker" is an implementer, reviewer, or QA worker whose choice the director signed off. Ids D1400–D1429 belong to this lane.
+
+### D1401 Emoji data: a maintained package, generated into a checked-in file
+
+- **Decided by:** feature director, on the operator's standing preference for a maintained package over a home-grown table (exact pin, licence checked, CSP-safe).
+- **Context:** the hand-written table (`emojiData.ts`, D91 family picker) had a few hundred emoji up to Unicode 13, no shortcodes, no skin tones. The feature needs all three.
+- **Alternatives:**
+  - *Keep and extend the table by hand.* No dependency; but about 1,500 missing emoji, shortcodes and skin variants to type and keep current. Rejected.
+  - *Import `emojibase-data` JSON at run time.* Simplest code; but the full file (the only one with per-emoji versions) is several times larger than what we show, and a runtime dependency.
+  - *An emoji picker component package (emoji-mart and similar).* Complete UI; but its own styles, sprites or remote data by default, and it would replace a picker that already has our history, sheet, and focus rules (D69, D91).
+  - *`gemoji`, `unicode-emoji-json`.* Smaller; but no skin variant data or no shortcodes.
+  - *Chosen: `emojibase-data` 18.0.0 (MIT) as a devDependency; `scripts/buildEmojiCatalog.ts` writes `src/ui/emojiCatalog.json`.* The package stays the source of truth, the shipped data is one compact row per emoji (143 kB raw, 41 kB gzip, its own lazy chunk), nothing is fetched at run time, and a test (T707) fails when the file and the pinned package disagree.
+- **History:** follows "prefer packages over reinventing" and the exact-pin rule; departs from the earlier "no npm dependency" comment in `emojiData.ts`, which was written for a table of a few hundred icons.
+- **Reversible:** yes. Emoji are stored as text, so the catalog can be regenerated from another source with no data change.
+
+### D1402 Cap at Emoji 15.0
+
+- **Decided by:** feature director.
+- **Context:** native glyphs only (no image fallback, CSP), so an emoji the system font lacks draws as an empty box.
+- **Alternatives:** *no cap* (newest emoji, but boxes on many current systems); *detect support per glyph with a canvas* (accurate, but slow for 1,900 glyphs and fingerprint-like); *cap at a version* (chosen: a constant in the generator; 15.0 is from 2022 and is drawn by current Android, iOS, macOS, and Windows).
+- **Reversible:** yes: change the constant, run the script.
+
+### D1403 Shortcode names: GitHub's first, then emojibase's
+
+- **Decided by:** feature director; wording corrected after review (R10: the docs must not promise Slack names).
+- **Alternatives:** *Slack/iamcal names* (familiar to chat users, but notes and comments here are Markdown, where GitHub's names are the convention); *all presets merged* (more aliases, but clashes where one name means two emoji). GitHub first, emojibase for the rest, one emoji per name.
+- **Reversible:** yes; adding aliases later breaks nothing because the stored text is the emoji, not the name. A messaging lane that wants Slack aliases can add a preset in the generator.
+
+### D1404 Skin tone and recently used live in the browser — pending operator
+
+- **Decided by:** feature director, as a reversible default. **Pending operator:** whether skin tone should follow the person across devices.
+- **Context:** the root director suggested the preferences mechanism (`server/preferences.ts`, D92, D1295) if these are stored per user.
+- **Alternatives:**
+  - *Both on the server.* Same on every device; but the preferences row is one compare-and-swap revision shared with the module list and the sidebar layout, and every write is audited: each emoji pick would add an audit row and could 409 a sidebar save.
+  - *Skin tone on the server, recents local.* Tone follows the person; needs a new column (migration 170) and API field for one small value.
+  - *Both in `localStorage`* (chosen): no migration, no API change, and "recently used" was already there (`mynotes.emoji.recent`).
+- **Reversible:** yes. Moving skin tone to the server later is additive (read the local value as the first default).
+
+### D1406, D1407 Trigger and conversion rules
+
+- **Decided by:** feature director (rules); workers found and fixed the edge cases below, signed off by the director.
+- **Context:** a `:` list that opens in the wrong place is worse than none; people type times, URLs, code, and YAML in notes.
+- **Choices and why:**
+  - *Two characters before the list opens* (one would open on every `:a`); one-character names still convert on the closing colon (`:x:`) because only an exact name converts (worker).
+  - *Allowed before the `:`: start, whitespace, `(`, an emoji.* Same positions as the @mention picker (D1321) plus "after an emoji" so `:tada::rocket:` works.
+  - *Never in code,* in both composers, including an unfinished backtick span in the rich editor (review R6) and fences that match their own marker (R9).
+  - *Typing only.* Pasted text, and text that arrives several characters at once (dictation, text expanders), is never converted (second QA: such an insert corrupted the paragraph through an inverted range; keeping it as typed matches paste and the textarea).
+  - *No emoticons* (`:)`): rejected, it changes punctuation people meant.
+  - *Ranking:* exact, prefix, name word, substring; among equals the person's recently used come first (QA: `:roc` listed rock above rocket). No usage statistics are collected.
+  - *One popover:* with an "@" query and a `:` query both possible, the nearer trigger wins and one Escape closes it, in both composers (review R4, R5).
+- **Reversible:** yes; these are client rules with tests T710–T713, T719, T720, T734, T735, T736b.
+
+### D1408, D1410 Which composers are covered
+
+- **Decided by:** feature director.
+- **Context:** the root director asked for shared code over per-screen copies, and for chat only "if it shares a composer cleanly".
+- **Result:** two implementations carry all prose writing with mentions: `NoteEditor` (notes, card descriptions) and `MentionTextarea` (card comments, item comments, goal check-ins, CRM notes, long answers). Both are covered through one extension and one hook. Chat has its own textarea and its screens are frozen (TODO "Watch"), so it is not covered. Titles and other plain inputs are not covered either: the hook can be bound to any textarea (see "Reusing emoji in a new composer"), which is how the MESSAGES lane is expected to adopt it.
+- **Alternatives:** *patch every `<textarea>` in the app* (about 35 files, many of them SQL, settings, or AI instruction boxes where a list is noise); *a global document-level listener* (one place, but it would act on inputs that never asked for it, including password and code fields). Rejected.
+- **Reversible:** yes; coverage grows one host at a time.
+
+### D1409 Where the buttons are
+
+- **Decided by:** feature director.
+- **Context:** the note editor has no formatting toolbar, only a selection bubble; the Notes header is the note's toolbar.
+- **Alternatives:** *a button in the selection bubble* (every `NoteEditor` host gets it, but it only shows with a selection and would replace it); *a new formatting bar* (a bigger design change than this feature); *the Notes header button plus `/emoji` everywhere* (chosen). Comment boxes get the button in the two comment composers only; other `MentionTextarea` hosts are forms where a button row does not exist.
+- **Reversible:** yes.
+
+### D1411 Keep and extend the existing picker; D1418 its size and side
+
+- **Decided by:** feature director (extend, not replace); workers for the layout fixes after browser QA.
+- **Context:** the picker (D91 family) already had search, a keyboard grid, the phone sheet, and Back handling (D69). The agent editor's trigger must not change (operator, 2026-10-22).
+- **Notes a maintainer will need:**
+  - Sections off screen use `content-visibility` with an estimated **block** size only. `contain-intrinsic-size` with one length also sets the width and made the popover 1,400 px wide (first QA).
+  - The popover has a fixed width (the grid's) and height (320 px, equal to the shared maximum), so it is placed correctly before the catalog arrives.
+  - **D1418:** `placePopover` / `DropdownSurface` take an optional `minRoom`; the picker passes 320 so it opens on the side where it fits. The default is unchanged for every other dropdown. A CSS-only fix was not possible because the side is chosen in placement code.
+  - The popover renders in the owner's subtree, not a portal (as `ReactionPicker` does), so a dialog's focus trap covers it; in exchange the picker guards its buttons against host `button` rules and the card composer is lifted while its popover is open.
+  - Phone sheet category buttons are 44 × 44 in a row that scrolls sideways (nine do not fit 390 px at that size; shrinking them broke the 44 px rule).
+- **Reversible:** yes.
+
+### D1417 Soft chunks: an optional feature's chunk never reloads the page
+
+- **Decided by:** worker proposal after review (R1), feature director sign-off.
+- **Context:** since v0.49.0 a failed lazy chunk reloads the page once (C14, `src/chunkReload.ts`). The emoji catalog loads on a keystroke, so a tab left open across a release would reload under someone typing a comment.
+- **Alternatives:** *leave it* (consistent, but can lose a draft for an optional list); *catch the error only in the emoji loader* (does not stop the reload: Vite fires `vite:preloadError` first); *`softImport(hint, load)` in `chunkReload.ts`* (chosen: a generic wrapper; the update notice is still told, the import rejects, the caller shows a notice and retries next time).
+- **History:** extends C14 and the update notice; other optional lazy features may use it.
+- **Reversible:** yes.
+
+### D1423 Reuse API for other composers
+
+- **Decided by:** feature director, after the reviewer showed the first hook needed six wiring points.
+- **Result:** `useEmojiTextarea(...).bind(handlers)` plus `.list` for a textarea; `useEditorEmojiPicker()` for a Tiptap host; `EmojiInsertButton` beside a textarea; caret helpers in `src/ui/caretPopover.ts`. Documented below with examples. The NCOMMENTS and MESSAGES lanes should use these and not copy code.
+- **Reversible:** yes (internal API).
+
+### D1424 Mail splits joined emoji — pending operator
+
+- **Decided by:** feature director: leave as is in this lane. **Pending operator / root director:** whether to relax the mail filter.
+- **Context:** `UNSAFE_CHARS` in `server/mail/html.ts` removes zero-width characters, U+200D included, as an anti-spoofing rule (T222). A joined emoji (👨‍👩‍👧, 🧑‍💻) therefore arrives in mail as its parts. Other emoji are unchanged (T731 pins this).
+- **Alternatives:** *keep a ZWJ only between two pictographs* (correct emoji in mail; a small change to a security filter, which is outside this lane and deserves its own review); *leave it* (chosen for now: cosmetic, in mail only).
+- **Reversible:** yes either way.
 
 ## 3. Files
 
@@ -133,9 +235,9 @@ Test files: `tests/emojiCatalog.test.ts` (T707–T709, T714, T716, T717), `tests
 | T734 | Textarea: the list closes when the host clears the text or disables the field; one Escape over an "@" query; no mention search after a conversion; `maxLength` (pick, conversion, button); focus back at once; the list above the caret held by its bottom; `aria-expanded`; recents first among equals; fences. |
 | T735 | Rich editor: one popover with `@ana :ta`; the open backtick rule; `/emoji` placed after the slash text is gone (through `useEditorEmojiPicker`); the real `NoteEditor` with a toolbar control (toggle, focus, pick at the selection, `/emoji`). |
 | T736 | Reuse: a plain textarea with `emoji.bind`; the caret helpers in one module. |
-| T737 | Second browser QA: placement with `minRoom` (a list stays below with 160 px, the picker flips); the rendered picker opens above a trigger near the bottom; the popover's width and height rules; text inserted several characters at once is kept as typed (no conversion at an inverted range); a closing colon typed over a selection converts; the list's layer is out of the flow before it is first measured. |
+| T736b | Second browser QA: placement with `minRoom` (a list stays below with 160 px, the picker flips); the rendered picker opens above a trigger near the bottom; the popover's width and height rules; text inserted several characters at once is kept as typed (no conversion at an inverted range); a closing colon typed over a selection converts; the list's layer is out of the flow before it is first measured. |
 
-Test files for T732–T737: `tests/emojiFixes.test.tsx` (T732–T734, T736, T737 placement and styles) and `tests/emojiEditor.test.tsx` (T735, T737 editor). T720 presses a real Backspace; T725 uses a query with several rows.
+Test files for T732–T736: `tests/emojiFixes.test.tsx` (T732–T734, T736, T736b placement and styles) and `tests/emojiEditor.test.tsx` (T735, T736b editor). T720 presses a real Backspace; T725 uses a query with several rows.
 
 ## Reusing emoji in a new composer
 

@@ -593,7 +593,7 @@ describe("T736 the pieces a new composer reuses", () => {
 
 const { placePopover, POPUP_MAX_HEIGHT, POPUP_GAP } = await import("../src/ui/popoverPosition");
 
-describe("T737 the second browser QA: the desktop picker's width and side", () => {
+describe("T736b the second browser QA: the desktop picker's width and side", () => {
   test("placement: a list stays below with 160 px of room; the picker (minRoom = the popup's full height) flips above", () => {
     const viewport = { width: 1280, height: 800 };
     // The agent editor's trigger at 1280 × 800: 193 px below it, 539 above.

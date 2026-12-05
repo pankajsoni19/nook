@@ -344,7 +344,7 @@ describe("T735 the rich editor's fixes", () => {
   });
 });
 
-describe("T737 text inserted several characters at once (EMOJI QA2)", () => {
+describe("T736b text inserted several characters at once (EMOJI QA2)", () => {
   /** One input carrying several characters, as dictation, a text expander, or a burst of keys the browser reports at once. */
   async function insertAtOnce(editor: Editor, chunk: string) {
     await act(async () => {
