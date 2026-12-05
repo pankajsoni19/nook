@@ -135,7 +135,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.50.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.51.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -147,11 +147,11 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.50.0):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.51.0):
 
-- **Comments on notes, in threads**: comment on a whole note or on selected text, reply, @mention, react, and resolve; a new **Can comment** sharing level lets readers comment without editing.
-- **Emoji while you write**: type `:` and a name (`:tada:`) in notes and comments, or open the picker, with about 1,870 emoji, search, and skin tones.
-- Migration 165 runs on the first boot; back up first. Existing shares keep their level. No new settings.
+- **Messages, first wave**: team chat in public and private channels, with threads, reactions, unread markers, and live updates (sidebar → Messages). DMs, @mentions and notifications, and message search come in later waves.
+- **Agents in channels**: Nook keys and integrations can read and post, including structured `nook.blocks/v1` cards, and follow a channel's events through new MCP and REST tools (`messages:read` / `messages:write`).
+- Migration 172 runs on the first boot; back up first. No new settings.
 
 ## Documentation
 
