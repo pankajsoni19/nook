@@ -58,16 +58,22 @@ export const messagesFilesPinsMigration: Migration = {
 
       CREATE INDEX IF NOT EXISTS messages_channel_seq ON messages(channel_id, seq);
       CREATE INDEX IF NOT EXISTS messages_author_seq ON messages(author_user_id, seq) WHERE author_user_id IS NOT NULL;
-
-      CREATE TRIGGER IF NOT EXISTS message_files_unlinked AFTER DELETE ON attachment_links
-        WHEN OLD.host_kind = 'message'
-        BEGIN DELETE FROM message_files WHERE message_id = OLD.host_id AND document_id = OLD.document_id; END;
-      CREATE TRIGGER IF NOT EXISTS messages_attachment_links_ad AFTER DELETE ON messages
-      BEGIN
-        DELETE FROM attachment_links WHERE host_kind = 'message' AND host_id = OLD.id;
-        DELETE FROM attachment_undo_records WHERE host_kind = 'message' AND host_id = lower(OLD.id);
-      END;
     `);
+    // The link triggers need 046's and 049's tables (always there in a real database; some migration
+    // tests run the list with those two skipped).
+    const has = (table: string) => db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== null;
+    if (has("attachment_links") && has("attachment_undo_records")) {
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS message_files_unlinked AFTER DELETE ON attachment_links
+          WHEN OLD.host_kind = 'message'
+          BEGIN DELETE FROM message_files WHERE message_id = OLD.host_id AND document_id = OLD.document_id; END;
+        CREATE TRIGGER IF NOT EXISTS messages_attachment_links_ad AFTER DELETE ON messages
+        BEGIN
+          DELETE FROM attachment_links WHERE host_kind = 'message' AND host_id = OLD.id;
+          DELETE FROM attachment_undo_records WHERE host_kind = 'message' AND host_id = lower(OLD.id);
+        END;
+      `);
+    }
     // has:link for the messages already written (once: a re-run finds the column and skips this).
     if (!hadLink) db.exec("UPDATE messages SET has_link = 1 WHERE deleted_at IS NULL AND (instr(lower(body_md), 'http://') > 0 OR instr(lower(body_md), 'https://') > 0 OR instr(lower(text_fallback), 'https://') > 0 OR instr(lower(text_fallback), 'http://') > 0)");
   }
