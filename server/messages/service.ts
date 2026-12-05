@@ -395,9 +395,40 @@ export function addMembers(ref: string, actorId: string, userIds: readonly strin
   return { added: added.flatMap((id) => memberView(channel.id, id) ?? []) };
 }
 
-const ownerCount = (channelId: string) => (db.query(`SELECT COUNT(*) AS count FROM channel_members m JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL
-  WHERE m.channel_id = ? AND m.role = 'owner'`).get(channelId) as { count: number }).count;
+/** Owners whose accounts are live (not blocked), other than `exceptUserId`. */
+const otherLiveOwners = (channelId: string, exceptUserId: string | null) => (db.query(`SELECT COUNT(*) AS count FROM channel_members m JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL
+  WHERE m.channel_id = ? AND m.role = 'owner' AND m.user_id IS NOT ?`).get(channelId, exceptUserId) as { count: number }).count;
 const lastOwner = () => new MessagesError(409, "LAST_OWNER", "Make someone else an owner first");
+/** Removing or demoting an owner (or an owner leaving) needs another live owner to remain; a blocked co-owner never counts as one. */
+const refuseLastOwner = (channelId: string, target: MemberRow) => {
+  if (target.role === "owner" && otherLiveOwners(channelId, target.user_id) === 0) throw lastOwner();
+};
+
+/**
+ * Who may take ownership of a channel that has no live owner (every owner blocked, or gone from the
+ * team): its longest-standing manager, else its longest-standing member, who is a live person with
+ * the team role admin or member (owners must be able to write content, D71). Ties by user id.
+ */
+function ownershipClaimant(channelId: string): string | null {
+  const row = db.query(`SELECT m.user_id FROM channel_members m JOIN users u ON u.id = m.user_id
+    WHERE m.channel_id = ? AND m.role IN ('manager', 'member') AND u.disabled_at IS NULL AND u.kind = 'person' AND u.role IN ('admin', 'member')
+    ORDER BY m.role = 'manager' DESC, m.joined_at, m.user_id LIMIT 1`).get(channelId) as { user_id: string } | null;
+  return row?.user_id ?? null;
+}
+
+/** The claim itself: `PATCH …/members/<me> {role: "owner"}` by the claimant, only while no live owner remains. */
+function claimOwnership(channel: ChannelRow, actorId: string): { member: ChannelMemberView } {
+  if (!canWriteContent(actorId)) throw readOnly();
+  write((events) => {
+    if (otherLiveOwners(channel.id, null) > 0 || ownershipClaimant(channel.id) !== actorId) {
+      throw new MessagesError(403, "NOT_OWNER", "Only the channel's owners can do this");
+    }
+    db.query("UPDATE channel_members SET role = 'owner' WHERE channel_id = ? AND user_id = ?").run(channel.id, actorId);
+    events.push({ channelId: channel.id, type: "member.changed", actorId, targetUserId: actorId });
+    audit(actorId, null, "messages.owner_claimed", { channelId: channel.id });
+  });
+  return { member: memberView(channel.id, actorId)! };
+}
 
 export function removeMember(ref: string, actorId: string, targetId: string): { removed: true } {
   if (targetId.toLowerCase() === actorId) return leaveChannel(ref, actorId);
@@ -407,7 +438,7 @@ export function removeMember(ref: string, actorId: string, targetId: string): { 
   if (!target) throw notFound();
   if (target.role === "owner" && level !== "owner") throw new MessagesError(403, "NOT_OWNER", "Only an owner can remove an owner");
   write((events) => {
-    if (target.role === "owner" && ownerCount(channel.id) <= 1) throw lastOwner();
+    refuseLastOwner(channel.id, target);
     db.query("DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?").run(channel.id, target.user_id);
     systemMessage(channel.id, { type: "removed", actorId, userIds: [target.user_id] }, events, actorId);
     events.push({ channelId: channel.id, type: "member.changed", actorId, targetUserId: target.user_id });
@@ -417,6 +448,11 @@ export function removeMember(ref: string, actorId: string, targetId: string): { 
 }
 
 export function setMemberRole(ref: string, actorId: string, targetId: string, role: MemberRole): { member: ChannelMemberView } {
+  if (role === "owner" && targetId.toLowerCase() === actorId) {
+    // A member taking ownership of a channel left without a live owner (members only: no admin bypass).
+    const { channel, level } = requireChannel(ref, actorId, "post");
+    if (level !== "owner") return claimOwnership(channel, actorId);
+  }
   const { channel } = requireChannel(ref, actorId, "owner");
   if (!canWriteContent(actorId)) throw readOnly();
   const target = isUuid(targetId) ? memberRow(channel.id, targetId.toLowerCase()) : null;
@@ -428,7 +464,7 @@ export function setMemberRole(ref: string, actorId: string, targetId: string, ro
   }
   if (target.role !== role) {
     write((events) => {
-      if (target.role === "owner" && ownerCount(channel.id) <= 1) throw lastOwner();
+      refuseLastOwner(channel.id, target);
       db.query("UPDATE channel_members SET role = ? WHERE channel_id = ? AND user_id = ?").run(role, channel.id, target.user_id);
       events.push({ channelId: channel.id, type: "member.changed", actorId, targetUserId: target.user_id });
       audit(actorId, null, "messages.member_role_changed", { channelId: channel.id, userId: target.user_id, role });
@@ -458,7 +494,7 @@ export function leaveChannel(ref: string, userId: string): { removed: true } {
   write((events) => {
     const member = memberRow(channel.id, userId);
     if (!member) return;
-    if (member.role === "owner" && ownerCount(channel.id) <= 1) throw lastOwner();
+    refuseLastOwner(channel.id, member);
     db.query("DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?").run(channel.id, userId);
     systemMessage(channel.id, { type: "left", actorId: userId, userIds: [userId] }, events, userId);
     events.push({ channelId: channel.id, type: "member.changed", actorId: userId, targetUserId: userId });
@@ -471,15 +507,23 @@ export function leaveChannel(ref: string, userId: string): { removed: true } {
 
 export type PostInput = { markdown: string; blocks?: unknown; clientId?: string | null; threadRootId?: string | null; broadcast?: boolean };
 
-/** Markdown as plain words (for `text_fallback`): marks, fences, and link targets dropped. */
+/**
+ * Markdown as plain words (for `text_fallback`): marks, fences, and link targets dropped. Every pattern
+ * here is linear on any input (bodies are 40,000 characters of anyone's text): no class can re-scan
+ * what an earlier attempt already crossed (a link's label stops at the next bracket, its target at the
+ * next parenthesis, both at a line end), and nothing backtracks over an unbounded run.
+ */
 export function markdownToText(markdown: string): string {
   return markdown
     .replace(/```[^\n]*\n?/g, "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
-    .replace(/(\*\*|__|~~|`)/g, "")
+    .replace(/!?\[([^[\]\n]*)\]\([^()\n]*\)/g, "$1")
+    .replace(/^[ \t]{0,3}(?:#{1,6}|>|[-*+]|\d{1,9}[.)])[ \t]+/gm, "")
+    .replace(/\*\*|__|~~|`/g, "")
     .trim();
 }
+
+/** A body without its trailing white space. Not `/\s+$/`: that is quadratic on a long run of spaces followed by a letter. */
+const trimBody = (markdown: string) => markdown.trimEnd();
 
 function fallbackText(markdown: string, blocks: readonly MessageBlock[] | null) {
   const parts = [markdownToText(markdown), blocks ? blocksToText(blocks) : ""].filter(Boolean);
@@ -491,7 +535,7 @@ const CLIENT_ID = /^[A-Za-z0-9_:.-]{1,64}$/;
 /** Posts a message or a thread reply (D1510, D1522). Returns the stored message and whether it was a retry. */
 export function postMessage(actor: Actor, ref: string, input: PostInput): { message: MessageView; duplicate: boolean } {
   const { channel } = requireChannel(ref, actor.userId, "post");
-  const markdown = input.markdown.replace(/\s+$/u, "");
+  const markdown = trimBody(input.markdown);
   if (!markdown.trim()) throw invalid("Write a message first", "EMPTY");
   if (markdown.length > MESSAGE_LIMITS.body) throw invalid(`Messages are at most ${MESSAGE_LIMITS.body} characters`, "TOO_LONG");
   let blocks: MessageBlock[] | null = null;
@@ -503,8 +547,10 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): { mess
   const clientId = input.clientId ?? null;
   if (clientId !== null && !CLIENT_ID.test(clientId)) throw invalid("clientId: 1 to 64 letters, numbers, and _ : . -", "INVALID");
   const existing = () => clientId === null ? null : db.query("SELECT * FROM messages WHERE author_user_id = ? AND client_id = ?").get(actor.userId, clientId) as MessageRow | null;
+  // The id is unique per person, but a retry is a retry only from the surface that sent it (the web app,
+  // or one key): another key or the web app naming the same id gets CLIENT_ID_REUSED, never that message.
   const repeat = (row: MessageRow) => {
-    if (row.channel_id !== channel.id) throw new MessagesError(409, "CLIENT_ID_REUSED", "This clientId was used for another message");
+    if (row.channel_id !== channel.id || row.via_key_id !== (actor.keyId ?? null)) throw new MessagesError(409, "CLIENT_ID_REUSED", "This clientId was used for another message");
     return { message: messageView(row, actor.userId), duplicate: true };
   };
   const before = existing();
@@ -557,7 +603,7 @@ export function editMessage(userId: string, messageId: string, input: { markdown
   const { message, level } = requireMessage(messageId, userId);
   if (!levelAtLeast(level, "post")) throw new MessagesError(403, "NOT_A_MEMBER", "Join the channel first");
   if (message.author_kind !== "user" || message.author_user_id !== userId || message.deleted_at !== null) throw new MessagesError(403, "NOT_AUTHOR", "You can edit only your own messages");
-  const markdown = input.markdown.replace(/\s+$/u, "");
+  const markdown = trimBody(input.markdown);
   if (!markdown.trim()) throw invalid("Write a message first, or delete it", "EMPTY");
   if (markdown.length > MESSAGE_LIMITS.body) throw invalid(`Messages are at most ${MESSAGE_LIMITS.body} characters`, "TOO_LONG");
   if (markdown !== message.body_md) {

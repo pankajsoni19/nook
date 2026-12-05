@@ -20,15 +20,15 @@
 import { SERVICE_EMAIL_DOMAIN } from "../config";
 import { audit, db, ensureDefaultFolder, now } from "../db";
 import { recordAccessEvent } from "../access/events";
-import { adminRevokeKey } from "../apiKeys";
+import { adminRevokeKey, chosenResources, KeyError, type AnyGrantInput } from "../apiKeys";
 import { listReadableFolders, readableNotePredicate } from "../access";
 import { editableBoardPredicate, readableBoardPredicate } from "../tasks/access";
 import { editableCollectionPredicate, readableCollectionPredicate } from "../collections/access";
 import { editableCalendarPredicate, readableCalendarPredicate } from "../calendar/access";
 import { readableDocumentPredicate } from "../documentAccess";
 import { whiteboardDisplayName } from "../../shared/whiteboardScene";
-import { memberChannelsForPicker } from "../messages/access";
-import type { GrantModule } from "../keyGrants";
+import { channelLevel, channelRow, memberChannelsForPicker } from "../messages/access";
+import type { Grant, GrantModule } from "../keyGrants";
 import { can, type Role } from "./roles";
 import { blockUser, setRole, TeamError, teamEvents, unblockUser, type TeamActor, type TeamEvent } from "./service";
 
@@ -312,6 +312,25 @@ export function deleteIntegration(actor: { id: string; role: Role }, id: string)
 
 // ------------------------------------------------------------------------------ key picker
 
+const adminReadsChannel = (adminId: string, channelId: string) => channelLevel(channelRow(channelId), adminId) !== "none";
+
+/**
+ * Refuses a grant on an integration's key that names a channel the acting admin cannot read
+ * themselves (T761: no admin bypass), exactly as an unknown id is refused. Takes validated grants or
+ * request inputs.
+ */
+export function refuseChannelsHiddenFromAdmin(adminId: string, grants: ReadonlyArray<Grant | AnyGrantInput> | undefined) {
+  for (const grant of grants ?? []) {
+    if (grant.module !== "messages") continue;
+    const items = "resourceKind" in grant
+      ? (grant.resourceKind && grant.resourceId ? [{ kind: grant.resourceKind, id: grant.resourceId }] : [])
+      : chosenResources(grant as Parameters<typeof chosenResources>[0]) ?? [];
+    for (const item of items) {
+      if (item.kind === "channel" && !adminReadsChannel(adminId, item.id)) throw new KeyError(404, "RESOURCE_NOT_FOUND", "One of the chosen items was not found");
+    }
+  }
+}
+
 export type IntegrationResource = { value: string; label: string; description?: string; writable: boolean; readOnly?: boolean };
 
 const LIST_MAX = 500;
@@ -322,8 +341,11 @@ const labelled = (kind: string, note: string | undefined) => note ? `${kind} · 
  * The items a chosen-items grant on an integration's key can name: what the integration itself can
  * open (shared with it by name), never what the admin can. Titles here are of items their owners
  * shared with the integration (T212). `writable`: whether a writing grant may name it.
+ *
+ * Channels are listed only when the acting admin can read them too (T761: no admin bypass), so an
+ * admin outside a private channel never learns its name from the integration's picker.
  */
-export function integrationResources(id: string, module: GrantModule): IntegrationResource[] {
+export function integrationResources(id: string, module: GrantModule, adminId: string): IntegrationResource[] {
   const params = { userId: id };
   type Owned = { id: string; name: string; owner_id: string; owner_name: string };
   switch (module) {
@@ -367,7 +389,7 @@ export function integrationResources(id: string, module: GrantModule): Integrati
     }
     // Messages (D1503): the channels a manager added the integration to.
     case "messages":
-      return memberChannelsForPicker(id, LIST_MAX).map((row) => ({ value: `channel:${row.id}`, label: `#${row.name}`, description: "Channel", writable: true }));
+      return memberChannelsForPicker(id, LIST_MAX).filter((row) => adminReadsChannel(adminId, row.id)).map((row) => ({ value: `channel:${row.id}`, label: `#${row.name}`, description: "Channel", writable: true }));
     default:
       return [];
   }

@@ -26,11 +26,23 @@ const DELIVERABLE = `FROM message_events e WHERE e.id > $after AND (
     OR (e.type = 'member.changed' AND e.target_user_id = $userId))`;
 
 export function deliverableEvents(userId: string, after: number, limit: number): EventRow[] {
+  queryProbe?.(userId, after);
   return db.query(`SELECT e.* ${DELIVERABLE} ORDER BY e.id LIMIT $limit`).all({ userId, after, limit }) as EventRow[];
 }
 
-const countDeliverable = (userId: string, after: number, cap: number) =>
-  (db.query(`SELECT COUNT(*) AS count FROM (SELECT 1 ${DELIVERABLE} LIMIT $cap)`).get({ userId, after, cap }) as { count: number }).count;
+/** Tests only: observe each stream query's cursor (null to stop). */
+let queryProbe: ((userId: string, after: number) => void) | null = null;
+export const setStreamQueryProbeForTests = (probe: typeof queryProbe) => { queryProbe = probe; };
+
+/**
+ * Whether more than `max` deliverable events follow `after`. A raw gap of `max` ids or fewer cannot
+ * hold more, so only a longer one is counted, and the count stops at `max + 1`.
+ */
+function tooFarBehind(userId: string, after: number, max: number) {
+  if (lastEventId() - after <= max) return false;
+  const cap = max + 1;
+  return (db.query(`SELECT COUNT(*) AS count FROM (SELECT 1 ${DELIVERABLE} LIMIT $cap)`).get({ userId, after, cap }) as { count: number }).count > max;
+}
 
 /** One event's payload for `userId`, built now (null: nothing to send). */
 export function eventData(event: EventRow, userId: string): MessageEventData | null {
@@ -99,7 +111,7 @@ export function eventStream(c: Context<AppEnv>) {
     let cursor = start ?? lastEventId();
     try {
       await stream.write(": open\n\n");
-      if (start !== null && (cursorState(start) === "reset" || countDeliverable(userId, start, MESSAGE_LIMITS.replayMax + 1) > MESSAGE_LIMITS.replayMax)) await reset();
+      if (start !== null && (cursorState(start) === "reset" || tooFarBehind(userId, start, MESSAGE_LIMITS.replayMax))) await reset();
       for (;;) {
         if (stream.aborted) break;
         if (Date.now() - lastCheck >= accessCheckMs) {
@@ -111,17 +123,23 @@ export function eventStream(c: Context<AppEnv>) {
         if (dirty) {
           dirty = false;
           for (;;) {
+            // The newest id before the query: a short page means nothing up to it is (or will be) for
+            // this person, so the cursor moves past it and an idle stream never rescans other channels' rows.
+            const head = lastEventId();
             const rows = deliverableEvents(userId, cursor, 200);
             for (const row of rows) {
               cursor = row.id;
               const data = eventData(row, userId);
               if (data) await stream.write(frame(row.id, row.type, data));
             }
-            if (rows.length < 200 || stream.aborted) break;
+            if (rows.length < 200) { cursor = Math.max(cursor, head); break; }
+            if (stream.aborted) break;
           }
           continue;
         }
         if (Date.now() - lastPing >= pingMs) { lastPing = Date.now(); await stream.write(": ping\n\n"); }
+        // A write that landed during the ping must not wait for the next wake.
+        if (dirty) continue;
         await new Promise<void>((resolve) => { wake = resolve; });
         wake = null;
       }

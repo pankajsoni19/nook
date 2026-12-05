@@ -66,23 +66,31 @@ const editSchema = z.object({ markdown: z.string().min(1).max(MESSAGE_LIMITS.bod
 const seqSchema = z.object({ seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict();
 const empty = z.object({}).strict();
 
-/** Posts a minute per person in the web app (T770); keys have their own per-key limits. */
+/**
+ * Posts, and separately edits, a minute per person in the web app (T770); keys have their own per-key
+ * limits. Edits are limited like posts: each one re-renders the message for every open stream.
+ */
 const postWindows = new Map<string, number[]>();
+const editWindows = new Map<string, number[]>();
 const WINDOW_MS = 60_000;
-function postRetryAfter(user: string, time = Date.now()) {
+function retryAfter(windows: Map<string, number[]>, user: string, time = Date.now()) {
   const since = time - WINDOW_MS;
-  if (postWindows.size > 2000) for (const [key, stamps] of postWindows) if ((stamps.at(-1) ?? 0) <= since) postWindows.delete(key);
-  const stamps = (postWindows.get(user) ?? []).filter((stamp) => stamp > since);
+  if (windows.size > 2000) for (const [key, stamps] of windows) if ((stamps.at(-1) ?? 0) <= since) windows.delete(key);
+  const stamps = (windows.get(user) ?? []).filter((stamp) => stamp > since);
   if (stamps.length >= MESSAGE_LIMITS.postsPerMinute) {
-    postWindows.set(user, stamps);
+    windows.set(user, stamps);
     return Math.max(1, Math.ceil((stamps[0]! + WINDOW_MS - time) / 1000));
   }
   stamps.push(time);
-  postWindows.set(user, stamps);
+  windows.set(user, stamps);
   return 0;
 }
-/** Tests only: forget the post windows. */
-export const resetMessagePostLimit = () => postWindows.clear();
+const rateLimited = (c: Context<AppEnv>, seconds: number) => {
+  c.header("Retry-After", String(seconds));
+  return c.json({ error: "Slow down a little.", code: "RATE_LIMITED", retryAfter: seconds }, 429);
+};
+/** Tests only: forget the post and edit windows. */
+export const resetMessagePostLimit = () => { postWindows.clear(); editWindows.clear(); };
 
 export const MESSAGES_READ_ONLY_WRITES = [
   { method: "POST" as const, path: "/api/messages/channels/:ref/messages", why: "post in a channel they are a member of (D1508)" },
@@ -140,11 +148,8 @@ export function registerMessagesRoutes(router: ModuleRouter) {
   })));
   router.post("/api/messages/channels/:ref/messages", handle(async (c) => {
     const body = await parseJson(c.req.raw, postSchema);
-    const retryAfter = postRetryAfter(userId(c));
-    if (retryAfter) {
-      c.header("Retry-After", String(retryAfter));
-      return c.json({ error: "Slow down a little.", code: "RATE_LIMITED", retryAfter }, 429);
-    }
+    const wait = retryAfter(postWindows, userId(c));
+    if (wait) return rateLimited(c, wait);
     const { message, duplicate } = postMessage({ userId: userId(c) }, ref(c), body);
     return c.json({ message, duplicate }, duplicate ? 200 : 201);
   }));
@@ -161,6 +166,8 @@ export function registerMessagesRoutes(router: ModuleRouter) {
   router.get("/api/messages/messages/:id/thread", handle((c) => thread(c.req.param("id") ?? "", userId(c), { after: seqParam(c.req.query("after")), limit: seqParam(c.req.query("limit")) })));
   router.patch("/api/messages/messages/:id", handle(async (c) => {
     const body = await parseJson(c.req.raw, editSchema);
+    const wait = retryAfter(editWindows, userId(c));
+    if (wait) return rateLimited(c, wait);
     return editMessage(userId(c), c.req.param("id") ?? "", body);
   }));
   router.delete("/api/messages/messages/:id", handle((c) => deleteMessage(userId(c), c.req.param("id") ?? "")));

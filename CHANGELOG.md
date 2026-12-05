@@ -7,6 +7,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - **Messages (server, wave MSG-A; the app screens come next).** Public and private channels with members and roles, one-level threads with "also send to channel", edit and delete (a delete wipes the text), curated reactions, your own unread position, and a live event stream at `GET /api/messages/events` that resumes after a dropped connection. Membership decides everything: admins do not see private channels they are not in, and guests and integrations see only channels they were added to.
 - Agents: Nook keys get **Messages: read / post** (optionally limited to chosen channels you are in). New MCP and REST v1 tools `list_channels`, `get_channel`, `read_messages`, `read_thread`, `get_message`, `post_message`, `reply_in_thread`, and `list_message_events`; posts take Markdown text plus optional `nook.blocks/v1` cards. A person's key shows "via <key name>", an integration posts as itself.
 - Migration 172 adds the channel, member, message, and event-log tables. No new settings.
+- Messages hardening: edits are rate limited like posts (30 a minute, then 429 with Retry-After). A channel whose owners are all blocked or gone can be taken over by its longest-standing manager (else member who can write). A blocked co-owner no longer stops an owner from removing or demoting them. A `clientId` repeated from a different key (or from the web app after a key) gets `CLIENT_ID_REUSED` instead of the other surface's message.
 
 ## v0.49.0 — 2026-11-18
 
