@@ -6,7 +6,7 @@
  * pieces a new composer reuses (T736). The rich editor's fixes are T735 in emojiEditor.test.tsx.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { useEffect, useRef, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -586,8 +586,12 @@ describe("T736 the pieces a new composer reuses", () => {
     expect(hook).not.toContain('from "./mentions/MentionTextarea"');
     expect(readFileSync(join(repo, "src/ui/EmojiTextareaList.tsx"), "utf8")).toContain('from "./caretPopover"');
     expect(mention).toContain('export { caretRect, popoverPlace } from "../caretPopover";');
-    const plan = readFileSync(join(repo, "docs/plan/EMOJI.md"), "utf8");
-    expect(plan).toContain("## Reusing emoji in a new composer");
+  });
+
+  // The Docker verify image has no docs/ folder; the plan check runs where the docs are.
+  const emojiPlan = join(repo, "docs/plan/EMOJI.md");
+  test.skipIf(!existsSync(emojiPlan))("the emoji plan documents how a new composer reuses emoji", () => {
+    expect(readFileSync(emojiPlan, "utf8")).toContain("## Reusing emoji in a new composer");
   });
 });
 
