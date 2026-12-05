@@ -4,7 +4,7 @@
  * picker beside it (T724), the list's accessibility (T725), the picker's skin tone (T726) and insert
  * mode (T727), and the comment box's emoji button (T729).
  */
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { useRef, useState } from "react";
 import { installDom, render } from "./support/dom";
 
@@ -24,7 +24,7 @@ const ana = { id: "0b7c1a52-3f5e-4d8e-9a51-0c6a7f2b9d11", displayName: "Ana Silv
 // People for the @mention picker: any /people/mentionable query answers Ana (after the DOM's own fetch is installed).
 let mentionCalls = 0;
 let realFetch: typeof fetch;
-beforeAll(() => {
+beforeEach(() => {
   realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -32,7 +32,8 @@ beforeAll(() => {
     return new Response("{}", { status: 404 });
   }) as typeof fetch;
 });
-afterAll(() => { globalThis.fetch = realFetch; });
+// Restored after each test, before the DOM itself goes away (a later file must get the real fetch back).
+afterEach(() => { globalThis.fetch = realFetch; });
 
 afterEach(() => { window.localStorage.clear(); });
 
