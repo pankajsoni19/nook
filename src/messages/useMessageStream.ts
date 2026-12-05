@@ -1,0 +1,84 @@
+import { useEffect, useState } from "react";
+import { MESSAGE_EVENT_TYPES, type MessageEventData } from "../../shared/messages";
+import { eventsUrl } from "./api";
+import type { MessagesStore } from "./store";
+
+/**
+ * The live stream (docs/plan/MESSAGES.md §5.4, D1507): one EventSource per tab, opened after the
+ * bootstrap at its `lastEventId`. The browser reconnects by itself and resumes with Last-Event-ID; a
+ * `reset` (a gap the log no longer covers) refetches the bootstrap and marks every cached channel
+ * stale. When the stream cannot open (429 TOO_MANY_STREAMS: too many tabs; a proxy that buffers) the
+ * tab polls `/bootstrap` every 15 s and tries the stream again with a growing pause.
+ *
+ * `state` drives the reconnecting bar: "live", "connecting" (first open), "reconnecting" (dropped,
+ * the browser is retrying), "polling" (no stream).
+ */
+
+export type StreamState = "connecting" | "live" | "reconnecting" | "polling" | "gone";
+
+export const STREAM_POLL_MS = 15_000;
+
+/** The pause before trying the stream again after it closed for good (1 s, 2 s, 4 s … 60 s). */
+export const streamRetryMs = (failures: number) => Math.min(60_000, 1000 * 2 ** Math.max(0, Math.min(failures, 6)));
+
+export function useMessageStream(store: MessagesStore, enabled: boolean, onReset: () => void): StreamState {
+  const [state, setState] = useState<StreamState>("connecting");
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let source: EventSource | null = null;
+    let closed = false;
+    let failures = 0;
+    let retry: number | null = null;
+    let poll: number | null = null;
+    const stopPolling = () => { if (poll !== null) { window.clearInterval(poll); poll = null; } };
+    const startPolling = () => {
+      if (poll !== null) return;
+      setState("polling");
+      poll = window.setInterval(() => { if (document.visibilityState !== "hidden") onReset(); }, STREAM_POLL_MS);
+    };
+    const open = () => {
+      if (closed) return;
+      if (typeof EventSource === "undefined") { startPolling(); return; }
+      source = new EventSource(eventsUrl(store.lastEventId), { withCredentials: true });
+      source.addEventListener("open", () => {
+        // A stream that had dropped may have missed what happened meanwhile only if it came back with a new
+        // EventSource (the browser's own reconnect resumes from Last-Event-ID): refetch then.
+        if (failures > 0) onReset();
+        failures = 0;
+        stopPolling();
+        setState("live");
+      });
+      for (const type of MESSAGE_EVENT_TYPES) {
+        source.addEventListener(type, (event) => {
+          const frame = event as MessageEvent<string>;
+          try {
+            store.applyEvent(JSON.parse(frame.data) as MessageEventData, Number(frame.lastEventId) || undefined);
+          } catch { /* a torn frame: the next refetch repairs it */ }
+        });
+      }
+      source.addEventListener("reset", (event) => {
+        const id = Number((event as MessageEvent<string>).lastEventId);
+        if (id) store.lastEventId = id;
+        onReset();
+      });
+      source.addEventListener("gone", () => { closed = true; source?.close(); setState("gone"); });
+      source.addEventListener("error", () => {
+        if (closed) return;
+        if (source && source.readyState === EventSource.CONNECTING) { setState("reconnecting"); return; }
+        // Closed for good (429, a non-stream answer): poll, and try again later with a new stream.
+        source?.close();
+        failures += 1;
+        startPolling();
+        retry = window.setTimeout(() => { retry = null; open(); }, streamRetryMs(failures) + Math.random() * 500);
+      });
+    };
+    open();
+    return () => {
+      closed = true;
+      source?.close();
+      stopPolling();
+      if (retry !== null) window.clearTimeout(retry);
+    };
+  }, [store, enabled, onReset]);
+  return state;
+}

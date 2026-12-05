@@ -1,0 +1,183 @@
+import type { MessageAuthor, MessageView, SystemMessage } from "../../shared/messages";
+
+/**
+ * The timeline's rows (docs/plan/MESSAGES.md §5.6): day dividers, the "New" line, messages grouped
+ * into compact rows, optimistic sends, and runs of system messages. Pure, so every rule is unit-tested
+ * without a browser.
+ *
+ * Grouping (Slack): a message is compact under the one before it when both are by the same author with
+ * the same identity (person or integration, the same "via" key), less than five minutes apart, and
+ * nothing sits between them: no day divider, no "New" line, no system row, no failed send, no
+ * tombstone, no reply that was also sent to the channel.
+ */
+
+/** Two messages this close (ms) by the same author group into compact rows. */
+export const GROUP_WINDOW_MS = 5 * 60 * 1000;
+
+/** An optimistic send: shown at once, swapped in place by its acknowledged message (D1522). */
+export type PendingMessage = {
+  clientId: string;
+  channelId: string;
+  threadRootId: string | null;
+  broadcast: boolean;
+  markdown: string;
+  status: "sending" | "failed";
+  /** Why it failed (shown under the row, an alert). */
+  error: string | null;
+  createdAt: string;
+  author: MessageAuthor;
+};
+
+export type TimelineItem =
+  | { type: "day"; key: string; label: string }
+  | { type: "new"; key: "new-line" }
+  | { type: "message"; key: string; message: MessageView; compact: boolean }
+  | { type: "pending"; key: string; pending: PendingMessage; compact: boolean }
+  | { type: "system"; key: string; messages: MessageView[] };
+
+/** The local calendar day of an ISO time, as YYYY-MM-DD. */
+export function dayKey(iso: string): string {
+  const date = new Date(iso);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+/** "Today", "Yesterday", "Monday, December 1" (and the year when it is not this year). */
+export function dayLabel(iso: string, now = new Date(), locale?: string): string {
+  const key = dayKey(iso);
+  if (key === dayKey(now.toISOString())) return "Today";
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (key === dayKey(yesterday.toISOString())) return "Yesterday";
+  const date = new Date(iso);
+  return date.toLocaleDateString(locale, { weekday: "long", month: "long", day: "numeric", ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+}
+
+/** "3:04 PM" in the reader's locale. */
+export const timeLabel = (iso: string, locale?: string) => new Date(iso).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+
+/** The full date and time, for a time's tooltip. */
+export const fullTimeLabel = (iso: string, locale?: string) => new Date(iso).toLocaleString(locale, { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/** Who wrote it, as an identity: the same person through a key is a different identity ("via"). */
+const identity = (author: MessageAuthor | null, via: string | null) => author ? `${author.kind}:${author.id}:${via ?? ""}` : "";
+
+type Groupable = { identity: string; at: number; breaks: boolean };
+
+const groupableOf = (message: MessageView): Groupable => ({
+  identity: identity(message.author, message.via),
+  at: Date.parse(message.createdAt),
+  breaks: message.deleted || (message.threadRootId !== null && message.broadcast)
+});
+
+/** Whether `current` shows as a compact row under `previous` (nothing between them). */
+export function groupsWith(previous: Groupable | null, current: Groupable): boolean {
+  if (!previous || previous.breaks || current.breaks || !current.identity || previous.identity !== current.identity) return false;
+  const gap = current.at - previous.at;
+  return gap >= 0 && gap < GROUP_WINDOW_MS;
+}
+
+/**
+ * The first unread message for the "New" line: the first message after the read position that someone
+ * else wrote (your own messages and system rows never count, as on the server, T768).
+ */
+export function firstUnreadSeq(messages: readonly MessageView[], lastReadSeq: number | null, me: string): number | null {
+  if (lastReadSeq === null) return null;
+  for (const message of messages) {
+    if (message.seq > lastReadSeq && message.kind === "user" && !message.deleted && message.author?.id !== me) return message.seq;
+  }
+  return null;
+}
+
+/**
+ * The rows to draw for a list of messages (oldest first) and the optimistic sends after them. A run of
+ * consecutive system messages is one row; `newLineSeq` puts the "New" line before the first message at
+ * or after it.
+ */
+export function timelineItems(messages: readonly MessageView[], pending: readonly PendingMessage[], options: { newLineSeq?: number | null; now?: Date; locale?: string } = {}): TimelineItem[] {
+  const items: TimelineItem[] = [];
+  const now = options.now ?? new Date();
+  let day = "";
+  let previous: Groupable | null = null;
+  let newLinePlaced = options.newLineSeq === null || options.newLineSeq === undefined;
+  let systemRun: MessageView[] | null = null;
+  const startDay = (iso: string) => {
+    const key = dayKey(iso);
+    if (key === day) return false;
+    day = key;
+    items.push({ type: "day", key: `day-${key}`, label: dayLabel(iso, now, options.locale) });
+    return true;
+  };
+  for (const message of messages) {
+    let broke = startDay(message.createdAt);
+    if (!newLinePlaced && message.seq >= options.newLineSeq!) {
+      newLinePlaced = true;
+      items.push({ type: "new", key: "new-line" });
+      broke = true;
+    }
+    if (broke) { previous = null; systemRun = null; }
+    if (message.kind === "system") {
+      if (systemRun) systemRun.push(message);
+      else {
+        systemRun = [message];
+        items.push({ type: "system", key: `system-${message.id}`, messages: systemRun });
+      }
+      previous = null;
+      continue;
+    }
+    systemRun = null;
+    const current = groupableOf(message);
+    items.push({ type: "message", key: message.clientId ?? message.id, message, compact: groupsWith(previous, current) });
+    previous = current;
+  }
+  for (const item of pending) {
+    if (startDay(item.createdAt)) previous = null;
+    const current: Groupable = { identity: identity(item.author, null), at: Date.parse(item.createdAt), breaks: item.status === "failed" || item.broadcast };
+    items.push({ type: "pending", key: item.clientId, pending: item, compact: groupsWith(previous, current) });
+    previous = current;
+  }
+  return items;
+}
+
+/**
+ * The rows split by day: each day is its own group, so its sticky pill stays inside it (a later day's
+ * pill never lands on top of an earlier, wider one).
+ */
+export function dayGroups(items: readonly TimelineItem[]): Array<{ key: string; label: string | null; items: TimelineItem[] }> {
+  const groups: Array<{ key: string; label: string | null; items: TimelineItem[] }> = [];
+  for (const item of items) {
+    if (item.type === "day") { groups.push({ key: item.key, label: item.label, items: [] }); continue; }
+    if (!groups.length) groups.push({ key: "rows", label: null, items: [] });
+    groups.at(-1)!.items.push(item);
+  }
+  return groups;
+}
+
+const names = (people: readonly MessageAuthor[]) => {
+  const list = people.map((person) => person.name);
+  if (list.length <= 1) return list[0] ?? "someone";
+  if (list.length === 2) return `${list[0]} and ${list[1]}`;
+  return `${list.slice(0, -1).join(", ")}, and ${list.at(-1)}`;
+};
+
+/** A system message as a sentence. */
+export function systemText(system: SystemMessage | null): string {
+  if (!system) return "";
+  const actor = system.actor?.name ?? "Someone";
+  switch (system.type) {
+    case "joined": return `${actor} joined.`;
+    case "left": return `${actor} left.`;
+    case "added": return `${actor} added ${names(system.users)}.`;
+    case "removed": return `${actor} removed ${names(system.users)}.`;
+    case "renamed": return system.from && system.to ? `${actor} renamed the channel from #${system.from} to #${system.to}.` : `${actor} renamed the channel.`;
+  }
+}
+
+/** A thread summary's second half: "Last reply today at 3:04 PM" / "Last reply Monday, December 1". */
+export function lastReplyLabel(iso: string | null, now = new Date(), locale?: string): string {
+  if (!iso) return "";
+  const day = dayLabel(iso, now, locale);
+  return day === "Today" || day === "Yesterday" ? `Last reply ${day.toLowerCase()} at ${timeLabel(iso, locale)}` : `Last reply ${day}`;
+}
+
+/** "1 reply" / "12 replies". */
+export const repliesLabel = (count: number) => `${count} ${count === 1 ? "reply" : "replies"}`;

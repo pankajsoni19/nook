@@ -1,0 +1,233 @@
+import { createContext, memo, useContext, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { CircleAlert, CircleDot, Copy, Link, MessageSquareText, MoreHorizontal, Pencil, RotateCcw, SmilePlus, Trash2, X } from "lucide-react";
+import { REACTIONS, type ReactionKey } from "../../shared/reactions";
+import type { MessageView } from "../../shared/messages";
+import { Avatar } from "../ui/Avatar";
+import { ReactionPicker } from "../ui/ReactionPicker";
+import { CommentReactions } from "../tasks/CommentReactions";
+import { notifier } from "../ui/notify";
+import { MoreMenu } from "../ui/MoreMenu";
+import { Markdown, type RenderContext } from "../chat/markdown/render";
+import { BlockCard } from "./Blocks";
+import { setMessageReaction } from "./api";
+import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
+import { fullTimeLabel, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
+
+/**
+ * One row of a timeline or a thread (docs/plan/MESSAGES.md §5.6 "Timeline", "Hover toolbar"): a full
+ * row (36 px avatar, name, time) or a compact one under the same author (the time shows in the gutter
+ * on hover), the Markdown body or an agent's card, "(edited)", reactions, and the thread summary.
+ * On a computer a toolbar appears on hover or focus: React, Reply in thread, Edit (own), and ⋯ (Copy
+ * link, Copy text, Mark unread, Delete). On a phone a long press or the row's ⋯ opens the action sheet.
+ * Rows are memoised: a new message, a reaction, or an ack re-renders only the rows it touches.
+ */
+
+export type RowActions = {
+  me: string;
+  context: RenderContext;
+  /** You may post here (a member): react, reply, edit and delete your own. */
+  canPost: boolean;
+  /** You may delete other people's messages (a manager). */
+  canManage: boolean;
+  /** The row is in a thread pane (no "Reply in thread", no thread summary). */
+  inThread: boolean;
+  onOpenThread: (message: MessageView) => void;
+  onStartEdit: (message: MessageView) => void;
+  onCancelEdit: () => void;
+  onSaveEdit: (message: MessageView, markdown: string) => void;
+  onDelete: (message: MessageView) => void;
+  onMarkUnread: (message: MessageView) => void;
+  onCopyLink: (message: MessageView) => void;
+  onCopyText: (message: MessageView) => void;
+  onReact: (message: MessageView, emoji: ReactionKey) => void;
+  onReactionsChange: (messageId: string, update: (current: MessageView["reactions"]) => MessageView["reactions"]) => void;
+  onActionSheet: (message: MessageView) => void;
+  onRetry: (clientId: string) => void;
+  onDiscard: (clientId: string) => void;
+  onPicking: (messageId: string | null) => void;
+};
+
+export const RowActionsContext = createContext<RowActions | null>(null);
+const useRowActions = () => useContext(RowActionsContext)!;
+
+const LONG_PRESS_MS = 480;
+
+/** Long press on touch opens the action sheet (a move cancels it). */
+function useLongPress(onLongPress: () => void, enabled: boolean) {
+  const timer = useRef<number | null>(null);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const clear = () => { if (timer.current !== null) window.clearTimeout(timer.current); timer.current = null; start.current = null; };
+  useEffect(() => clear, []);
+  if (!enabled) return {};
+  return {
+    onPointerDown: (event: ReactPointerEvent) => {
+      if (event.pointerType !== "touch") return;
+      start.current = { x: event.clientX, y: event.clientY };
+      timer.current = window.setTimeout(() => { timer.current = null; onLongPress(); }, LONG_PRESS_MS);
+    },
+    onPointerMove: (event: ReactPointerEvent) => {
+      if (start.current && Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) > 10) clear();
+    },
+    onPointerUp: clear,
+    onPointerCancel: clear
+  };
+}
+
+function Author({ message }: { message: MessageView }) {
+  const author = message.author;
+  return <>
+    <span className="msg-author">{author?.name ?? "Unknown"}</span>
+    {author?.kind === "integration" && <span className="msg-bot-badge" title="An integration posting through its API key">BOT</span>}
+    {message.via && <span className="msg-via" title={`Posted through the API key “${message.via}”`}>via {message.via}</span>}
+  </>;
+}
+
+function EditForm({ message }: { message: MessageView }) {
+  const actions = useRowActions();
+  const [value, setValue] = useState(message.markdown);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    element.focus();
+    element.setSelectionRange(element.value.length, element.value.length);
+    grow(element);
+  }, []);
+  const save = () => {
+    const text = sendableText(value);
+    if (text === null) return;
+    if (text === message.markdown) actions.onCancelEdit();
+    else actions.onSaveEdit(message, text);
+  };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    const action = editKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch: isTouchDevice() });
+    if (action === "cancel") { event.preventDefault(); event.stopPropagation(); actions.onCancelEdit(); }
+    if (action === "save") { event.preventDefault(); save(); }
+  };
+  return <form className="msg-edit" onSubmit={(event) => { event.preventDefault(); save(); }}>
+    <textarea ref={ref} className="msg-edit-input" value={value} rows={1} aria-label="Edit message" onChange={(event) => { setValue(event.target.value); grow(event.target); }} onKeyDown={onKeyDown} />
+    <div className="msg-edit-actions">
+      <span className="msg-edit-hint">Escape to cancel · Enter to save</span>
+      <button type="button" className="msg-button" onClick={actions.onCancelEdit}>Cancel</button>
+      <button type="submit" className="msg-button msg-button-primary" disabled={sendableText(value) === null}>Save</button>
+    </div>
+  </form>;
+}
+
+export function grow(element: HTMLTextAreaElement, max = 320) {
+  element.style.height = "auto";
+  element.style.height = `${Math.min(element.scrollHeight + 2, max)}px`;
+}
+
+function ThreadSummary({ message }: { message: MessageView }) {
+  const actions = useRowActions();
+  if (message.replyCount <= 0 || actions.inThread) return null;
+  return <button type="button" className="msg-thread-summary" onClick={() => actions.onOpenThread(message)} aria-label={`${repliesLabel(message.replyCount)}. Open thread`}>
+    <span className="msg-thread-avatars" aria-hidden="true">
+      {message.replyUsers.slice(0, 3).map((user) => <Avatar key={user.id} name={user.name} url={user.avatarUrl} integration={user.kind === "integration"} className="msg-avatar msg-avatar-xs" />)}
+    </span>
+    <span className="msg-thread-count">{repliesLabel(message.replyCount)}</span>
+    <span className="msg-thread-last">{lastReplyLabel(message.lastReplyAt)}</span>
+  </button>;
+}
+
+function Toolbar({ message, own, onReactOpen, reactRef }: { message: MessageView; own: boolean; onReactOpen: () => void; reactRef: React.RefObject<HTMLButtonElement | null> }) {
+  const actions = useRowActions();
+  const items = [
+    { id: "link", label: "Copy link", icon: Link, onSelect: () => actions.onCopyLink(message) },
+    { id: "text", label: "Copy text", icon: Copy, onSelect: () => actions.onCopyText(message) },
+    ...(actions.canPost && !actions.inThread && message.author?.id !== actions.me ? [{ id: "unread", label: "Mark unread", icon: CircleDot, onSelect: () => actions.onMarkUnread(message) }] : []),
+    ...((own && actions.canPost) || actions.canManage ? [{ id: "delete", label: "Delete message…", icon: Trash2, danger: true, onSelect: () => actions.onDelete(message) }] : [])
+  ];
+  return <div className="msg-toolbar" role="toolbar" aria-label="Message actions">
+    {actions.canPost && <button ref={reactRef} type="button" className="msg-tool" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog" onClick={onReactOpen}><SmilePlus /></button>}
+    {actions.canPost && !actions.inThread && <button type="button" className="msg-tool" aria-label="Reply in thread" title="Reply in thread" onClick={() => actions.onOpenThread(message)}><MessageSquareText /></button>}
+    {own && actions.canPost && !message.blocks && <button type="button" className="msg-tool" aria-label="Edit message" title="Edit" onClick={() => actions.onStartEdit(message)}><Pencil /></button>}
+    <MoreMenu label="More message actions" items={items} className="msg-tool-menu" />
+  </div>;
+}
+
+type MessageRowProps = { message: MessageView; compact: boolean; editing: boolean; picking: boolean; flash: boolean; focusable: boolean; rowKey: string };
+
+/** A message (or a tombstone). */
+export const MessageRow = memo(function MessageRow({ message, compact, editing, picking, flash, focusable, rowKey }: MessageRowProps) {
+  const actions = useRowActions();
+  const rowRef = useRef<HTMLLIElement>(null);
+  const reactRef = useRef<HTMLButtonElement>(null);
+  const own = message.author?.id === actions.me && message.kind === "user";
+  const longPress = useLongPress(() => actions.onActionSheet(message), !message.deleted && !editing);
+  const showCompact = compact && !editing;
+  const time = <time dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{timeLabel(message.createdAt)}</time>;
+  const integration = message.author?.kind === "integration";
+  const choices = REACTIONS.map((reaction) => ({ key: reaction.key, glyph: reaction.glyph, label: reaction.label, pressed: message.reactions.some((item) => item.emoji === reaction.key && item.reacted) }));
+  const body = message.deleted
+    ? <p className="msg-tombstone">This message was deleted.</p>
+    : editing ? <EditForm message={message} />
+      : <>
+        {message.blocks?.length ? <BlockCard blocks={message.blocks} context={actions.context} /> : <div className="msg-body"><Markdown text={message.markdown} context={actions.context} /></div>}
+        {message.editedAt && <span className="msg-edited" title={`Edited ${fullTimeLabel(message.editedAt)}`}>(edited)</span>}
+      </>;
+  return <li ref={rowRef} className={`msg-row${showCompact ? " msg-compact" : ""}${message.deleted ? " msg-deleted" : ""}${editing ? " msg-editing" : ""}${flash ? " msg-flash" : ""}${picking ? " msg-picking" : ""}`}
+    data-key={rowKey} data-anchor="1" data-message-id={message.id} tabIndex={focusable ? 0 : -1}
+    aria-label={message.deleted ? "Deleted message" : `${message.author?.name ?? "Unknown"}, ${timeLabel(message.createdAt)}`}
+    onContextMenu={(event) => { if (isTouchDevice() && !message.deleted) { event.preventDefault(); actions.onActionSheet(message); } }}
+    {...longPress}>
+    <div className="msg-gutter">
+      {showCompact ? <span className="msg-hover-time">{time}</span>
+        : <Avatar name={message.author?.name ?? "?"} url={message.author?.avatarUrl} integration={integration} className="msg-avatar" />}
+    </div>
+    <div className="msg-main">
+      {!showCompact && <div className="msg-meta">
+        <Author message={message} />
+        <span className="msg-time">{time}</span>
+        {!message.deleted && <button type="button" className="msg-row-more" aria-label="Message actions" onClick={() => actions.onActionSheet(message)}><MoreHorizontal /></button>}
+      </div>}
+      {message.threadRootId && message.broadcast && !actions.inThread && <p className="msg-broadcast-note">Replied to a thread</p>}
+      {body}
+      {!message.deleted && message.reactions.length > 0 && <div className="msg-reactions">
+        <CommentReactions commentId={message.id} reactions={message.reactions} readOnly={!actions.canPost} notify={notifier}
+          onUpdate={actions.onReactionsChange} send={(id, emoji, on) => setMessageReaction(id, emoji, on)} />
+      </div>}
+      <ThreadSummary message={message} />
+    </div>
+    {!message.deleted && !editing && <Toolbar message={message} own={own} reactRef={reactRef} onReactOpen={() => actions.onPicking(picking ? null : message.id)} />}
+    {picking && <ReactionPicker choices={choices} anchorRef={reactRef} containerRef={rowRef} onPick={(key) => actions.onReact(message, key as ReactionKey)} onClose={() => actions.onPicking(null)} />}
+  </li>;
+});
+
+/** An optimistic send: "Sending…" after a moment, or "Not sent" with Retry and Delete (an alert). */
+export const PendingRow = memo(function PendingRow({ pending, compact, rowKey }: { pending: PendingMessage; compact: boolean; rowKey: string }) {
+  const actions = useRowActions();
+  const failed = pending.status === "failed";
+  return <li className={`msg-row msg-pending${compact && !failed ? " msg-compact" : ""}${failed ? " msg-failed" : ""}`} data-key={rowKey} data-anchor="1" tabIndex={-1} aria-label={failed ? "Message not sent" : "Sending message"}>
+    <div className="msg-gutter">
+      {compact && !failed ? <span className="msg-hover-time"><time dateTime={pending.createdAt}>{timeLabel(pending.createdAt)}</time></span>
+        : <Avatar name={pending.author.name} url={pending.author.avatarUrl} className="msg-avatar" />}
+    </div>
+    <div className="msg-main">
+      {!(compact && !failed) && <div className="msg-meta"><span className="msg-author">{pending.author.name}</span><span className="msg-time"><time dateTime={pending.createdAt}>{timeLabel(pending.createdAt)}</time></span></div>}
+      <div className="msg-body"><Markdown text={pending.markdown} context={actions.context} /></div>
+      {failed ? <div className="msg-failed-bar" role="alert">
+        <CircleAlert aria-hidden="true" /><span>Not sent{pending.error && pending.error !== "Not sent" ? `: ${pending.error}` : "."}</span>
+        <button type="button" className="msg-button" onClick={() => actions.onRetry(pending.clientId)}><RotateCcw aria-hidden="true" />Retry</button>
+        <button type="button" className="msg-button" onClick={() => actions.onDiscard(pending.clientId)}><X aria-hidden="true" />Delete</button>
+      </div> : <span className="msg-sending" aria-hidden="true">Sending…</span>}
+    </div>
+  </li>;
+});
+
+/** A run of system messages (joined, left, added…) as one quiet row; long runs fold. */
+export const SystemRow = memo(function SystemRow({ messages, rowKey }: { messages: MessageView[]; rowKey: string }) {
+  const [open, setOpen] = useState(false);
+  const FOLD = 3;
+  const shown = open || messages.length <= FOLD + 1 ? messages : messages.slice(0, FOLD);
+  return <li className="msg-system" data-key={rowKey} data-anchor="1" tabIndex={-1}>
+    <ul>
+      {shown.map((message) => <li key={message.id} data-message-id={message.id}>
+        <span className="msg-system-text">{systemText(message.system)}</span>
+        <time className="msg-system-time" dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{timeLabel(message.createdAt)}</time>
+      </li>)}
+    </ul>
+    {shown.length < messages.length && <button type="button" className="msg-system-more" onClick={() => setOpen(true)}>Show {messages.length - shown.length} more</button>}
+  </li>;
+});

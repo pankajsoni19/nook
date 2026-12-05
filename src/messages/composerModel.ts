@@ -1,0 +1,96 @@
+import { MESSAGE_LIMITS } from "../../shared/messages";
+
+/**
+ * The composer's keys and drafts (docs/plan/MESSAGES.md §5.6 "Composer"). Pure.
+ *
+ * Enter sends, Shift+Enter is a new line, and nothing happens during IME composition (a Japanese or
+ * Chinese input method confirms its candidate with Enter). On a touch device Enter is a new line and
+ * the Send button sends (Slack mobile). Up in an empty composer edits your last message. Escape closes
+ * the topmost layer. Alt+↑/↓ moves to the previous or next channel, Alt+Shift+↑/↓ to the next unread.
+ */
+
+export type KeyInput = { key: string; shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean; keyCode?: number };
+
+export type ComposerAction = "send" | "edit-last" | "escape" | "channel-prev" | "channel-next" | "unread-prev" | "unread-next";
+
+/** Alt+↑/↓ and Alt+Shift+↑/↓ anywhere in Messages (not only in the composer). */
+export function navigationKeyAction(input: KeyInput): ComposerAction | null {
+  if (!input.altKey || input.ctrlKey || input.metaKey) return null;
+  if (input.key === "ArrowUp") return input.shiftKey ? "unread-prev" : "channel-prev";
+  if (input.key === "ArrowDown") return input.shiftKey ? "unread-next" : "channel-next";
+  return null;
+}
+
+/** What a key in the composer does; null leaves it to the textarea (typing, a new line). */
+export function composerKeyAction(input: KeyInput, context: { touch: boolean; empty: boolean }): ComposerAction | null {
+  // IME composition (keyCode 229 covers browsers that end composition before keydown).
+  if (input.isComposing || input.keyCode === 229) return null;
+  const navigation = navigationKeyAction(input);
+  if (navigation) return navigation;
+  if (input.key === "Enter") {
+    if (input.altKey) return null;
+    if (input.ctrlKey || input.metaKey) return "send";
+    if (input.shiftKey || context.touch) return null;
+    return "send";
+  }
+  if (input.key === "ArrowUp" && context.empty && !input.shiftKey && !input.ctrlKey && !input.metaKey) return "edit-last";
+  if (input.key === "Escape") return "escape";
+  return null;
+}
+
+/** What a key in an inline edit does: Enter saves (not on touch, not while composing), Escape cancels. */
+export function editKeyAction(input: KeyInput, context: { touch: boolean }): "save" | "cancel" | null {
+  if (input.isComposing || input.keyCode === 229) return null;
+  if (input.key === "Escape") return "cancel";
+  if (input.key === "Enter" && !input.shiftKey && !input.altKey && (input.ctrlKey || input.metaKey || !context.touch)) return "save";
+  return null;
+}
+
+/** The text a send would post: trailing whitespace dropped (the server does the same), or null when empty or too long. */
+export function sendableText(value: string): string | null {
+  const text = value.replace(/\s+$/u, "");
+  if (!text.trim() || text.length > MESSAGE_LIMITS.body) return null;
+  return text;
+}
+
+/** The hint line under the composer (fixed height; the same words on every channel). */
+export function composerHint(options: { touch: boolean; length: number }): string {
+  if (options.length > MESSAGE_LIMITS.body) return `${(options.length - MESSAGE_LIMITS.body).toLocaleString()} characters over the limit`;
+  if (options.touch) return "Markdown works: **bold**, _italic_, `code`";
+  return "Enter to send · Shift+Enter for a new line · Markdown works";
+}
+
+// ---------------------------------------------------------------- drafts (this device, D1517)
+
+export type DraftScope = { channelId: string; threadRootId?: string | null };
+export const DRAFT_PREFIX = "nook.messages.draft.";
+
+export const draftKey = (scope: DraftScope) => `${DRAFT_PREFIX}${scope.channelId}${scope.threadRootId ? `.t.${scope.threadRootId}` : ""}`;
+
+type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+const storage = (): DraftStorage | null => {
+  try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; }
+};
+
+export function readDraft(scope: DraftScope, store: DraftStorage | null = storage()): string {
+  try { return store?.getItem(draftKey(scope)) ?? ""; } catch { return ""; }
+}
+
+/** Saves a draft; an empty one is removed. Storage that refuses (full, private mode) is ignored. */
+export function writeDraft(scope: DraftScope, text: string, store: DraftStorage | null = storage()) {
+  try {
+    if (!text.trim()) store?.removeItem(draftKey(scope));
+    else store?.setItem(draftKey(scope), text.slice(0, MESSAGE_LIMITS.body + 1000));
+  } catch { /* storage refused */ }
+}
+
+/** Inserts text at the selection (an emoji from the picker), returning the new value and caret. */
+export function insertAt(value: string, start: number, end: number, text: string): { value: string; caret: number } {
+  const from = Math.max(0, Math.min(start, value.length));
+  const to = Math.max(from, Math.min(end, value.length));
+  return { value: value.slice(0, from) + text + value.slice(to), caret: from + text.length };
+}
+
+/** Whether the page is used by touch (Enter is a new line there). */
+export const isTouchDevice = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
