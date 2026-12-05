@@ -102,11 +102,11 @@ button.note-comment-quote:focus-visible { outline: 2px solid var(--yellow); outl
 
 /* A narrow panel (1280 px) must not break a name or a time over several lines, and the edit and delete
    tools stay on the name's row at every width (review M3a: wrapped, they took a row of their own and
-   floated away from the name). One line: the time gives way first (it ellipsizes), then the name. */
+   floated away from the name). One line: the time (and "edited") give way and ellipsize; the name keeps
+   its width up to just over half the row, so a typical name is never cut and a very long one still is. */
 .note-comment-thread .ui-comment header { min-width: 0; flex-wrap: nowrap; }
-.note-comment-thread .ui-comment header strong { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.note-comment-thread .ui-comment header time { flex: 0 1000 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.note-comment-thread .ui-comment-edited { flex: none; white-space: nowrap; }
+.note-comment-thread .ui-comment header strong { flex: 0 0 auto; max-width: 55%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-comment-thread .ui-comment header time, .note-comment-thread .ui-comment-edited { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .note-comment-thread .ui-comment header .ui-person-avatar, .note-comment-thread .ui-comment-tools { flex: none; }
 /* Review M3b: the hover Add reaction button of a comment without reactions waits at the end of the
    name's row, in the room the header keeps for it (workspace.css), never over the edit and delete tools.

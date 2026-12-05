@@ -454,8 +454,8 @@ describe("QA regressions in the styles", () => {
   });
   test("review M3a: names and times do not break over lines, and the tools never wrap off the name's row (the time ellipsizes first)", () => {
     expect(css).toMatch(/\.note-comment-thread \.ui-comment header \{ min-width: 0; flex-wrap: nowrap; \}/);
-    expect(css).toMatch(/\.note-comment-thread \.ui-comment header strong \{ flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
-    expect(css).toMatch(/\.note-comment-thread \.ui-comment header time \{ flex: 0 1000 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
+    expect(css).toMatch(/\.note-comment-thread \.ui-comment header strong \{ flex: 0 0 auto; max-width: 55%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
+    expect(css).toMatch(/\.note-comment-thread \.ui-comment header time, \.note-comment-thread \.ui-comment-edited \{ flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
     expect(css).toMatch(/\.note-comment-thread \.ui-comment header \.ui-person-avatar, \.note-comment-thread \.ui-comment-tools \{ flex: none; \}/);
     expect(css).not.toMatch(/\.note-comment-thread \.ui-comment header \{[^}]*flex-wrap: wrap/);
   });
