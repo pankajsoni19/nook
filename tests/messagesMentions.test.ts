@@ -81,7 +81,8 @@ describe("T773 mentions reach members only", () => {
     const posted = await posts(asha, channel.id, `Hey ${mention(bo, "Bo")} and ${mention(outsider, "Out")}`);
     expect(posted.notInChannel.map((p: Json) => p.id)).toEqual([outsider.userId]);
     expect(posted.warnings).toEqual([]);
-    expect(posted.message.mentions).toEqual({ users: { [bo.userId]: expect.stringContaining("Men Bo"), [outsider.userId]: expect.stringContaining("Men Outsider") }, channel: false, me: false });
+    // A non-member's name is not resolved (T776): readers see the label the author typed.
+    expect(posted.message.mentions).toEqual({ users: { [bo.userId]: expect.stringContaining("Men Bo") }, channel: false, me: false });
     expect(db.query("SELECT user_id, kind FROM message_mentions WHERE message_id = ?").all(posted.message.id)).toEqual([{ user_id: bo.userId, kind: "user" }]);
     // The mentioned member sees `me`; nobody else's state is in their copy.
     const asBo = (await api(bo, "GET", `/messages/messages/${posted.message.id}`)).body.message as Json;

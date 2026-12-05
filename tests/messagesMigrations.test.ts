@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { cpuMs, HEAVY_TEST_TIMEOUT_MS } from "./support/cpuTime";
 
 const { registeredMigrations, registeredMigrationIds } = await import("../server/migrations");
 const { messagesReachMigration } = await import("../server/migrations/173_messages_reach");
@@ -75,7 +76,7 @@ describe("migrations 173 and 174", () => {
     expect((db.query("PRAGMA table_info(channels)").all() as Array<{ name: string }>).some((column) => column.name === "dm_key")).toBe(true);
     expect((db.query("PRAGMA table_info(channel_members)").all() as Array<{ name: string; dflt_value: string }>).find((column) => column.name === "hidden")?.dflt_value).toBe("0");
     // The FTS backfill: live user messages, diacritics folded, prefixes.
-    expect(db.query("SELECT message_id FROM message_fts WHERE message_fts MATCH '\"cafe\"*' ORDER BY message_id").all()).toEqual([{ message_id: uuid(20) }]);
+    expect(db.query("SELECT rowid AS seq FROM message_fts WHERE message_fts MATCH '\"cafe\"*' ORDER BY rowid").all()).toEqual([{ seq: 1 }]);
     expect((db.query("SELECT COUNT(*) AS n FROM message_fts").get() as { n: number }).n).toBe(2);
     // New keys fit; bad ones do not.
     db.query("INSERT INTO reactions (target_kind, target_id, user_id, emoji, created_at) VALUES ('message', ?, ?, '+1', ?)").run(uuid(21), uuid(2), at);
@@ -86,7 +87,8 @@ describe("migrations 173 and 174", () => {
     // The cleanup triggers on other tables still remove reactions; the FTS trigger removes index rows.
     db.query("DELETE FROM messages WHERE id = ?").run(uuid(21));
     expect(db.query("SELECT COUNT(*) AS n FROM reactions WHERE target_id = ?").get(uuid(21))).toEqual({ n: 0 });
-    expect(db.query("SELECT COUNT(*) AS n FROM message_fts WHERE message_id = ?").get(uuid(21))).toEqual({ n: 0 });
+    expect(db.query("SELECT COUNT(*) AS n FROM message_fts WHERE rowid = 2").get()).toEqual({ n: 0 });
+    expect(db.query("SELECT COUNT(*) AS n FROM message_fts").get()).toEqual({ n: 1 });
     // The DM key is unique and shaped; mentions and follows go with their message.
     const key = [uuid(1), uuid(2)].join(",");
     db.query("INSERT INTO channels (id, kind, name, dm_key, created_at, updated_at) VALUES (?, 'dm', NULL, ?, ?, ?)").run(uuid(11), key, at, at);
@@ -104,6 +106,69 @@ describe("migrations 173 and 174", () => {
     expect(schema(db)).toEqual(settled);
     db.close();
   });
+
+  test("a database that ran the early 173 (message_id-keyed index, no unfollowed) is repaired by re-running it", () => {
+    const db = migrated(172);
+    seed(db);
+    // The early build's objects, as some development and QA databases have them.
+    db.exec(`CREATE TABLE thread_follows (
+        root_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        following INTEGER NOT NULL DEFAULT 1 CHECK (following IN (0,1)),
+        last_read_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_read_seq >= 0),
+        PRIMARY KEY (root_id, user_id)
+      ) STRICT, WITHOUT ROWID;
+      CREATE VIRTUAL TABLE message_fts USING fts5(message_id UNINDEXED, body, tokenize='unicode61 remove_diacritics 2', prefix='2 3');
+      CREATE TRIGGER message_fts_purge AFTER DELETE ON messages BEGIN DELETE FROM message_fts WHERE message_id = OLD.id; END;`);
+    db.query("INSERT INTO message_fts (message_id, body) VALUES (?, 'hello café world')").run(uuid(20));
+    db.query("INSERT INTO thread_follows (root_id, user_id, following) VALUES (?, ?, 0)").run(uuid(20), uuid(2));
+    db.transaction(() => messagesReachMigration.up(db))();
+    expect((db.query("SELECT name FROM pragma_table_info('message_fts')").all() as Array<{ name: string }>).map((column) => column.name)).toEqual(["body"]);
+    expect((db.query("SELECT sql FROM sqlite_master WHERE name = 'message_fts_purge'").get() as { sql: string }).sql).toContain("rowid = OLD.seq");
+    expect(db.query("SELECT rowid AS seq, body FROM message_fts ORDER BY rowid").all()).toEqual([{ seq: 1, body: "hello café world" }, { seq: 2, body: "second" }]);
+    expect(db.query("SELECT following, unfollowed FROM thread_follows").all()).toEqual([{ following: 0, unfollowed: 0 }]);
+    // Same objects as a fresh database, and a second run changes nothing.
+    const names = (database: Database) => schema(database).map((item) => `${item.type}:${item.name}`);
+    const fresh = migrated(173);
+    expect(names(db)).toEqual(names(fresh));
+    const settled = schema(db);
+    db.transaction(() => messagesReachMigration.up(db))();
+    expect(schema(db)).toEqual(settled);
+    expect((db.query("SELECT COUNT(*) AS n FROM message_fts").get() as { n: number }).n).toBe(2);
+    fresh.close();
+    db.close();
+  });
+
+  test("index writes are rowid lookups: a post, edit and delete, and a 1,000-message purge, stay cheap at 20,000 messages", () => {
+    const db = migrated(173);
+    seed(db);
+    const words = ["alpha", "beta", "gamma", "delta", "apple", "about", "able", "account", "action", "zeta"];
+    db.transaction(() => {
+      const insert = db.query("INSERT INTO messages (id, seq, channel_id, author_kind, author_user_id, body_md, text_fallback, created_at) VALUES (?, ?, ?, 'user', ?, ?, ?, ?)");
+      const index = db.query("INSERT INTO message_fts (rowid, body) VALUES (?, ?)");
+      db.query("INSERT INTO channels (id, kind, name, created_by, created_at, updated_at) VALUES (?, 'public', 'bulk', ?, ?, ?)").run(uuid(11), uuid(1), at, at);
+      for (let n = 0; n < 20_000; n += 1) {
+        const text = Array.from({ length: 12 }, (_, j) => words[(n * 7 + j * 3) % words.length]).join(" ");
+        const seq = 100 + n;
+        insert.run(uuid(1000 + n), seq, n < 1_000 ? uuid(11) : uuid(10), uuid(1), text, text, at);
+        index.run(seq, text);
+      }
+    })();
+    const write = () => db.transaction(() => {
+      // The service's statements (server/messages/search.ts): delete by rowid, insert by rowid.
+      db.query("DELETE FROM message_fts WHERE rowid = ?").run(5_000);
+      db.query("INSERT INTO message_fts (rowid, body) VALUES (?, ?)").run(5_000, "edited text");
+      db.query("DELETE FROM message_fts WHERE rowid = ?").run(6_000);
+    })();
+    const best = Math.min(...[0, 1, 2].map(() => cpuMs(write)));
+    // The old message_id shape scanned the index on each delete (~4 ms here per delete; 19 ms at 100k).
+    expect(best).toBeLessThan(2);
+    const purge = cpuMs(() => db.transaction(() => db.query("DELETE FROM messages WHERE channel_id = ?").run(uuid(11)))());
+    // The old shape: ~1,000 full scans (18.5 s at 100k messages). Now well under a second even on a busy host.
+    expect(purge).toBeLessThan(600);
+    expect((db.query("SELECT COUNT(*) AS n FROM message_fts").get() as { n: number }).n).toBe(20_000 - 1 - 1_000);
+    db.close();
+  }, HEAVY_TEST_TIMEOUT_MS);
 
   test("a fresh database gets the same shape", () => {
     const fresh = migrated(174);

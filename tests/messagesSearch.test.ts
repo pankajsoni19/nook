@@ -95,16 +95,17 @@ describe("T775 the predicate is inside the query", () => {
     expect((await search(owner, { q: fresh })).body.hits).toEqual([]);
     expect((await search(owner, { q: "after edit" })).body.hits.some((hit: Json) => hit.message.id === posted.message.id)).toBe(true);
     await api(owner, "DELETE", `/messages/messages/${posted.message.id}`);
-    expect(db.query("SELECT COUNT(*) AS n FROM message_fts WHERE message_id = ?").get(posted.message.id)).toEqual({ n: 0 });
+    expect(db.query("SELECT COUNT(*) AS n FROM message_fts WHERE rowid = ?").get(posted.message.seq)).toEqual({ n: 0 });
     const root = await post(owner, open.id, `tomb ${fresh}`);
     await post(owner, open.id, "reply", { threadRootId: root.message.id });
     await api(owner, "DELETE", `/messages/messages/${root.message.id}`);
     expect((await search(owner, { q: fresh })).body.hits).toEqual([]);
-    expect(db.query("SELECT COUNT(*) AS n FROM message_fts WHERE message_id = ?").get(root.message.id)).toEqual({ n: 0 });
+    expect(db.query("SELECT COUNT(*) AS n FROM message_fts WHERE rowid = ?").get(root.message.seq)).toEqual({ n: 0 });
   });
 
   test("user text never reaches MATCH as syntax", async () => {
-    expect(matchQuery('a" OR body:x NEAR(y) *')).toBe('"a"* "OR"* "body:x"* "NEAR(y)"* "*"*');
+    // The tokenizer's words only, quoted; one character ignored, two exact, three or more a prefix (T775).
+    expect(matchQuery('a" OR body:x NEAR(y) *')).toBe('"OR" "body"* "NEAR"*');
     for (const q of ['"', "NOT", "a AND", "(", "body:", "^x", "*", "-x", ""]) {
       const result = await search(owner, { q });
       expect({ q, status: result.status }).toEqual({ q, status: 200 });
