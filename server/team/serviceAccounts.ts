@@ -331,7 +331,20 @@ export function refuseChannelsHiddenFromAdmin(adminId: string, grants: ReadonlyA
   }
 }
 
-export type IntegrationResource = { value: string; label: string; description?: string; writable: boolean; readOnly?: boolean };
+/**
+ * An integration's key as an admin sees it (the detail page, create, rotate, narrow): a channel grant
+ * keeps its id and kind, but its name only when the acting admin can read that channel themselves
+ * (T761). The key's names are resolved as the integration, which may be in a private channel the admin
+ * is not in; without this the key detail named it.
+ */
+export function hideChannelNamesFromAdmin<K extends { grants: ReadonlyArray<{ resource: { kind: string; id: string | null; name: string | null } | null }> } | null>(adminId: string, key: K): K {
+  if (!key) return key;
+  const grants = key.grants.map((grant) => grant.resource?.kind === "channel" && grant.resource.name !== null && (!grant.resource.id || !adminReadsChannel(adminId, grant.resource.id))
+    ? { ...grant, resource: { ...grant.resource, name: null } } : grant);
+  return { ...key, grants };
+}
+
+export type IntegrationResource ={ value: string; label: string; description?: string; writable: boolean; readOnly?: boolean };
 
 const LIST_MAX = 500;
 const ownerNote = (row: { owner_id: string; owner_name: string }, id: string) => row.owner_id === id ? undefined : `Owned by ${row.owner_name}`;

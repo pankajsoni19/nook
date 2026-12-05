@@ -247,6 +247,29 @@ describe("integration key picker (T761)", () => {
     expect((await create(admin, open.id)).status).toBe(401);
     expect((await create(channelAdmin, hidden.id)).status).toBe(401);
   });
+
+  test("regression (MSG-A docs review): the integration's key detail names a private channel only to an admin who can read it", async () => {
+    resetTeamRateLimits();
+    const bot = createIntegration({ id: admin.userId, role: "admin" }, { name: `Detail bot ${uniqueName("b")}`, role: "member" });
+    const hidden = await newChannel(channelAdmin, { kind: "private", memberIds: [bot.id] });
+    const open = await newChannel(channelAdmin, { kind: "public", memberIds: [bot.id] });
+    const key = createApiKey(bot.id, { name: "Two channels", surfaces: "both", expiresInDays: 30, grants: [
+      { module: "messages", permission: "write", resourceKind: "channel", resourceId: hidden.id },
+      { module: "messages", permission: "write", resourceKind: "channel", resourceId: open.id }
+    ] });
+    const names = (body: Json) => Object.fromEntries((body.key.grants as Json[]).map((grant) => [grant.resource.id, grant.resource.name]));
+    // An admin outside the private channel: its id and kind stay (the grant is still visible), its name does not.
+    const outsider = await api(admin, "GET", `/team/integrations/${bot.id}/keys/${key.id}`);
+    expect(outsider.status).toBe(200);
+    expect(names(outsider.body)).toEqual({ [hidden.id]: null, [open.id]: `#${open.name}` });
+    expect(JSON.stringify(outsider.body)).not.toContain(hidden.name);
+    const detail = await api(admin, "GET", `/team/integrations/${bot.id}`);
+    expect(JSON.stringify(detail.body)).not.toContain(hidden.name);
+    expect(JSON.stringify(detail.body)).toContain(open.name);
+    // An admin in the channel sees both names.
+    const insider = await api(channelAdmin, "GET", `/team/integrations/${bot.id}/keys/${key.id}`);
+    expect(names(insider.body)).toEqual({ [hidden.id]: `#${hidden.name}`, [open.id]: `#${open.name}` });
+  });
 });
 
 /** Opens GET /api/messages/events and collects frames until closed. */
