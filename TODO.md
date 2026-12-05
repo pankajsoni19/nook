@@ -18,7 +18,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 
-- [ ] **Operator decision:** should the emoji skin tone follow a person across devices? It is per browser now (D1404); syncing needs a preferences column (migration 170 is reserved).
 - [ ] **Operator decision:** mail splits joined emoji (👨‍👩‍👧 arrives as 👨 👩 👧) because the mail filter removes U+200D with the other zero-width characters (D1424). Keeping a joiner between two pictographs would fix it; it is a change to a security filter.
 - [ ] The `:` list and the picker in the chat composer, titles, and other plain textareas (D1410); the hook binds to any textarea.
 - [ ] The rich editor's `:` list sets no `aria-activedescendant` / `aria-expanded` on the editor (the textarea does); the @mention list has the same gap.
