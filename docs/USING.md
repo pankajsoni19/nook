@@ -257,6 +257,20 @@ Goals, deals, contacts, bookings, form responses, standup answers, townhall ques
 - **Undo.** Deleting a comment shows **Undo** for a few seconds; it brings the comment back with its reactions and files.
 - **Sharing.** When someone shares a form, time project, goal, standup, contact book, booking type, or townhall with you by name, you get a notification and a "Shared with you" email, and it appears in your digest.
 
+## Emoji
+
+Emoji are ordinary text: they are saved, searched, exported, and sent in mail like any other character. Besides your keyboard's own emoji (on phones, the emoji key), Nook offers three ways to add one:
+
+- **Type `:` and a name.** After a space, at the start of a line, or after another emoji, type a colon and at least two letters (`:ta`) and a short list of matching emoji appears by the cursor. Use ↑ and ↓ to choose and Enter or Tab to add it, or click or tap one; Esc closes the list for that colon. Names are GitHub's, such as `:tada:`, `:+1:`, `:rocket:`, or `:smile:`, and emojibase's for emoji GitHub has no name for; words from the emoji's name work too (`:party` finds 🎉). Emoji you used recently come first among equally good matches. The list never opens inside code or in text like `10:30`, `https://…`, or `key:value`.
+- **Type the whole name with a closing colon**, such as `:tada:`, and it turns into 🎉 as you type the second colon. In a note, Backspace right after brings back the text. Pasted or dictated text is never changed.
+- **The picker.** In a note, type **`/emoji`** or use **Insert emoji** (the smiley in the note's toolbar, or **Insert emoji** in the ⋯ menu on a phone); the emoji goes in where your cursor was. In a comment box, the smiley button next to the paperclip does the same. The picker has search (by name, keyword, or `:name:`), the categories (including Flags), and **Recently used**. On a phone it opens as a sheet; Back closes it.
+
+**Skin tone.** Choose a skin tone at the top of the picker (the row of hands). Emoji that come in skin tones are then shown and added in that tone, in the picker, the `:` list, and when a `:name:` turns into an emoji. Emoji with two people come in the default tone only.
+
+**Recently used and skin tone are kept in this browser**, not in your account: another browser or device starts with its own.
+
+**Where it works.** The `:` list and the `:name:` conversion work in notes and card descriptions, card comments, comments on workspace items (goals, deals, contacts, bookings, form responses, standup answers, and the rest), goal check-in notes, notes on contacts, and long answers in (named) standups. Titles, search boxes, settings fields, the Chat composer, and AI instruction boxes take emoji only from your keyboard or by pasting. On a phone, keyboards that compose words as you type (many Android keyboards) may not show the `:` list or convert `:name:`, since Nook does nothing while the keyboard is composing; the keyboard's emoji key and the picker always work. If the list or the picker cannot load (offline, or a tab left open across an update), a short notice says so and the next try loads it. Some systems draw the newest emoji or country flags differently (Windows shows flags as two letters); Nook offers emoji up to Emoji 15.0, which current systems draw. In email, an emoji made of several joined ones (such as a family) shows as its parts.
+
 ## Collections
 
 Collections are typed tables for anything you track: a home inventory, subscriptions, expenses, recipes, contacts. Open them from the **Collections** link on Today, or at `/collections`. The Collections page lists your collections and those shared with you; on your own, the buttons next to the name **Rename**, **Share**, or **Move to Bin** it, as on the Tasks board list.

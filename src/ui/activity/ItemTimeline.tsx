@@ -10,6 +10,7 @@ import { ITEM_COMMENT_FILES_MAX, ITEM_COMMENT_MAX, type ItemActivityEntry, type 
 import type { ReactionAggregate } from "../../../shared/reactions";
 import { linkedItemNoun, WORK_KIND_LABELS, type WorkKind } from "../../../shared/workRefs";
 import { MentionTextarea } from "../mentions/MentionTextarea";
+import { EmojiInsertButton } from "../EmojiInsertButton";
 import { MentionText } from "../mentions/Mentions";
 import type { MentionTarget } from "../mentions/mentionsApi";
 import "../workspace.css";
@@ -80,6 +81,7 @@ export function CommentBox({ initial = "", label, submitLabel, onSubmit, onCance
   const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<PendingFile[]>([]);
   const input = useRef<HTMLInputElement>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
   const uploading = files.some((file) => file.documentId === null);
   const ready = files.flatMap((file) => file.documentId ? [file.documentId] : []);
   const canSend = (body.trim().length > 0 || ready.length > 0) && !uploading;
@@ -105,7 +107,7 @@ export function CommentBox({ initial = "", label, submitLabel, onSubmit, onCance
     }
   };
   return <div className="ui-comment-box">
-    <MentionTextarea target={target} noun={WORK_KIND_LABELS[target.kind].toLowerCase()} aria-label={label} value={body} maxLength={ITEM_COMMENT_MAX} rows={2} autoFocus={autoFocus} placeholder="Write a comment… @ to mention, ⌘ Enter to send" disabled={busy}
+    <MentionTextarea ref={textarea} target={target} noun={WORK_KIND_LABELS[target.kind].toLowerCase()} aria-label={label} value={body} maxLength={ITEM_COMMENT_MAX} rows={2} autoFocus={autoFocus} placeholder="Write a comment… @ to mention, ⌘ Enter to send" disabled={busy}
       onValueChange={setBody}
       onKeyDown={(event) => {
         if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }
@@ -120,6 +122,7 @@ export function CommentBox({ initial = "", label, submitLabel, onSubmit, onCance
     </ul>}
     {error && <p className="ui-field-error" role="alert">{error}</p>}
     <div className="ui-comment-actions">
+      <EmojiInsertButton textareaRef={textarea} value={body} onValueChange={setBody} disabled={busy} />
       {allowFiles && <>
         <input ref={input} type="file" multiple hidden onChange={(event) => { pick(event.currentTarget.files); event.currentTarget.value = ""; }} />
         <button type="button" className="icon-button ui-comment-attach" onClick={() => input.current?.click()} disabled={busy || files.length >= ITEM_COMMENT_FILES_MAX} aria-label="Attach files" title="Attach files"><Paperclip /></button>

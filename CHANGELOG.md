@@ -4,6 +4,14 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 ## Unreleased
 
+**Emoji**
+
+- **Emoji while you write.** Type `:` and two letters (`:ta`) in a note, a card description, or a comment box and a short list of matching emoji appears by the cursor; ↑ ↓ and Enter or Tab add one, Esc closes it. GitHub's names work (`:tada:`, `:+1:`, `:rocket:`), plus emojibase's names for emoji GitHub has none for, and typing the closing colon of a whole name (`:tada:`) turns it into the emoji. Nothing opens inside code or in text like `10:30` or `https://…`, and pasted text is never changed. On Android keyboards that suggest words as you type, the list and the conversion may not appear; the keyboard's own emoji and the picker always work. See [Emoji](docs/USING.md#emoji).
+- **An emoji picker in notes and comments.** `/emoji` and the new **Insert emoji** button in the note toolbar (⋯ on a phone) open the picker at the cursor; comment boxes on cards and workspace items have a smiley button next to the paperclip. The picker now has about 1,870 emoji (up to Emoji 15.0) including a **Flags** category, search by name, keyword, or `:name:`, and a **skin tone** choice. Near the bottom of the window it opens above the button or cursor. Skin tone and Recently used are kept in this browser.
+- The agent editor's emoji picker uses the same, larger set (only emoji that fit an agent icon).
+- If the emoji list or picker cannot load (a tab left open across an update, or offline), Nook shows a short notice instead of reloading the page; the next try loads it.
+- Emoji stay plain text: no migration, no new settings, no server change.
+
 **Comments on notes**
 
 - **Comment on a note in threads.** **Comments** in the note's toolbar opens a panel beside the note (full screen on a phone) with **Open** and **Resolved** threads and a count of open ones. Comment on the whole note, or select text and press **Comment** (or `Ctrl+Alt+M`, `⌘⌥M` on a Mac) to start a thread on that text, which is highlighted in the note. Clicking a highlight opens its thread.
