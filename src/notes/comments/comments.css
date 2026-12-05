@@ -80,7 +80,7 @@ button.note-comment-quote:focus-visible { outline: 2px solid var(--yellow); outl
   .editor-pane.has-comments-panel .document-shell { margin-right: 0; }
   .note-comments-panel { position: fixed; z-index: 40; inset: 0; width: 100%; border-left: 0; box-shadow: none; padding-bottom: env(safe-area-inset-bottom); }
   .note-comments-header { min-height: 58px; padding: 7px 6px 7px 14px; gap: 6px; }
-  .note-comments-filter button { min-height: 40px; padding: 0 9px; }
+  .note-comments-filter button { min-height: 44px; padding: 0 9px; }
   .note-comments-close { width: 44px; height: 44px; }
   .note-comments-body { padding: 10px 10px 14px; }
   .note-comment-thread .ui-comment-tools .icon-button, .note-comment-pending .icon-button { width: 44px; height: 44px; }

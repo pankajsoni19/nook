@@ -475,6 +475,8 @@ describe("QA regressions in the styles", () => {
     const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
     expect(phone).toContain(".note-comments-panel { position: fixed; z-index: 40; inset: 0; width: 100%;");
     expect(phone).toContain(".note-comments-close { width: 44px; height: 44px; }");
+    // Final QA (390 px): the Open and Resolved tabs measured 40 px tall.
+    expect(phone).toContain(".note-comments-filter button { min-height: 44px;");
     expect(phone).toContain(".toolbar-actions .note-comments-button.has-threads { display: grid; width: 44px; height: 44px; }");
   });
 });
