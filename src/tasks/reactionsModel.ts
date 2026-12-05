@@ -3,7 +3,7 @@ import { reactionGlyph, type ReactionAggregate, type ReactionKey } from "../../s
 // Pure reaction-chip logic (WAVES_18-20_SMALL.md §3.5), unit-tested in tests/reactionsUi.test.tsx.
 
 /** The optimistic state after the caller toggles `emoji`, and whether the toggle adds (PUT) or removes (DELETE). */
-export function toggleAggregate(list: readonly ReactionAggregate[], emoji: ReactionKey): { next: ReactionAggregate[]; on: boolean } {
+export function toggleAggregate<K extends string = ReactionKey>(list: readonly ReactionAggregate<K>[], emoji: K): { next: ReactionAggregate<K>[]; on: boolean } {
   const current = list.find((item) => item.emoji === emoji);
   if (!current) return { next: [...list, { emoji, count: 1, reacted: true, names: [], more: 0 }], on: true };
   if (current.reacted) {
