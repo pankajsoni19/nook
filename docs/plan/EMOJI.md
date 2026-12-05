@@ -1,0 +1,127 @@
+# Emoji as a writing feature (lane EMOJI)
+
+Requested 2026-12-05. Before this, emoji existed only as the 12 comment reactions (`shared/reactions.ts`) and as an agent's icon (`src/ui/EmojiPicker.tsx` over a hand-written table of a few hundred emoji, Unicode 13 and older, no shortcodes, no skin tones).
+
+This plan makes emoji a first-class part of writing: type `:name` to pick one, or open the picker, in the note editor and in comment boxes, on one shared emoji set.
+
+Ids used by this lane: decisions **D1400–D1429**, tests **T707–T736**. No migration (170–171 stay unused, see D1404).
+
+## 1. What ships
+
+1. **`:shortcode` autocomplete.** Typing `:` and two characters opens a short list by the caret. ↑/↓ move, Enter or Tab pick, Escape closes, mouse and touch work. Picking writes the Unicode emoji.
+2. **`:name:` conversion.** Typing the closing colon of a complete, known shortcode (`:tada:`) replaces it with the emoji.
+3. **Picker entry points.** In the note editor: the slash item **Emoji** (`/emoji`) and an **Insert emoji** button in the note toolbar. In comment boxes: a small smiley button. All open the existing `EmojiPicker` panel (search, categories, recently used), which gains a skin tone choice.
+4. **One emoji set** for the picker (including the agent icon picker), the list, and the conversion.
+
+Emoji are stored as plain Unicode text (D1400). Nothing on the server changes.
+
+## 2. Decisions
+
+- **D1400 Plain Unicode, no node.** An emoji is ordinary text in Markdown, a comment body, or a title. No Tiptap node, no mark, no server parsing. Markdown round trip, search, export, PDF, MCP, and mail are untouched.
+- **D1401 Data source: `emojibase-data`, generated at build time.** The hand-written table is old (Unicode 13), small, and has no shortcodes or skin tones; keeping it current by hand is the wrong job. `emojibase-data` (MIT, maintained, tracks each Unicode release) carries names, tags, groups, per-emoji version, skin variants, and shortcode presets. It is a **devDependency pinned to an exact version**. `scripts/buildEmojiCatalog.ts` reads it and writes `src/ui/emojiCatalog.json`, which is checked in. The app imports only that file, so:
+  - nothing is fetched at run time and no sprite or CDN is involved (CSP-safe; native glyphs only);
+  - the shipped data is as small as we choose (one row per emoji: glyph, name, shortcodes, tags, a skin tone flag);
+  - updating is "bump the pin, run the script, review the diff".
+  A test regenerates the catalog in memory and compares it with the checked-in file (skipped where the package is not installed, such as the Docker verify image if devDependencies are absent).
+  Rejected: importing the package's JSON at run time (the full data with versions is several times larger than needed; the compact file has no versions); `gemoji`/`unicode-emoji-json` (no skin variant data or no shortcodes); an emoji picker component package (brings its own UI, styles, and often sprites; we already have an accessible picker with history handling).
+- **D1402 Unicode cap.** The catalog includes emoji up to **Emoji 15.0** (constant in the script). Newer ones draw as empty boxes on many current systems, and there is no image fallback. Raise the cap in a later release. Country flags are included although Windows draws them as two letters (a platform limit).
+- **D1403 Shortcodes: GitHub's names first.** Each emoji lists the `github` preset's shortcodes, then the `emojibase` preset's for emoji GitHub has none for. A shortcode maps to exactly one emoji (GitHub wins a clash). `:+1:`, `:tada:`, `:smile:` work as people expect.
+- **D1404 Skin tone and recently used stay in the browser (`localStorage`), not on the server.** Keys `mynotes.emoji.skinTone` (0–5) and the existing `mynotes.emoji.recent`. The server's preferences row (`server/preferences.ts`) is a compare-and-swap on one revision shared with the module list and the sidebar layout, and every write is audited. A "recently used" list changes on every pick: storing it there would add an audit row per emoji and make emoji picks race with sidebar and module saves (409s). Skin tone alone could live there but would need a new column (a migration) for one small value. Result: no migration, no API change; the cost is that the choice is per browser. Syncing skin tone across devices is listed as a leftover for the operator to decide.
+- **D1405 Skin tone rule.** The generator marks an emoji as toned only when all five of emojibase's single-tone variants equal "insert the modifier after the first code point, dropping a U+FE0F there". The client applies that rule; multi-person emoji with two tones are offered in the default tone only. Recently used stores the base glyph and is drawn in the current tone.
+- **D1406 One trigger rule for both composers** (`src/ui/emojiTrigger.ts`, pure):
+  - The `:` must be at the start of the text or line, or directly after whitespace, `(`, or another emoji. So `10:30`, `https://…`, `std::vector`, `key:value` never open the list.
+  - The query is `[A-Za-z0-9_+-]`, 2 to 32 characters, starting with a letter, a digit, `+` or `-`. A space ends it. The list opens at two characters and only while something matches.
+  - Never inside code: a code block or inline code in the rich editor; in a textarea, inside a ``` fence or after an odd number of backticks on the line.
+  - Never during IME composition, never in a read-only editor.
+  - Escape dismisses that `:` until a new one is typed.
+  - Ranking: exact shortcode, shortcode prefix, name-word prefix, then substring of shortcode, name, or tags. At most 8 rows (5 at phone width).
+- **D1407 Closing-colon conversion is typing only.** It runs when the person types the final `:` of `:name:` (same position and code rules as D1406) and `name` is an exact shortcode. Pasted text is never converted. In the rich editor it is an input rule, so Backspace right after it restores the typed text.
+- **D1408 Shared pieces, not per-screen copies.** There are two composer implementations that people write prose in:
+  1. the rich editor `NoteEditor` (Tiptap): notes and task card descriptions (card composer and card dialog);
+  2. `MentionTextarea` (a `<textarea>`): task card comments (new and edit), workspace item comments (`ItemTimeline`'s comment box, used by every workspace item and by the notes Comments panel the NCOMMENTS lane is adding), goal check-in notes, CRM record notes, and long-text answers in question sets.
+  The rich editor gets one extension (`src/editor/emoji.tsx`). Textareas get one hook (`useEmojiTextarea` in `src/ui/emojiTextarea.tsx`), used by `MentionTextarea`, so all its hosts inherit the autocomplete and the conversion. Both render the same list component and use the same model and trigger functions.
+- **D1409 Picker buttons.** The comment-box button is one component (`EmojiInsertButton`) that inserts at the textarea's caret. It is placed in the two comment composers: `ItemTimeline`'s comment box (next to Attach files) and the task card's comment composer (next to Attach). Other `MentionTextarea` hosts have the autocomplete without a button.
+  The note toolbar button sits in the Notes editor header (`.toolbar-actions`, shown only when the note can be edited) and, at phone width, as a row in that header's "More actions" menu. Card descriptions have no toolbar; there the slash item is the entry point.
+- **D1410 Not covered, on purpose.**
+  - **Chat composer and the message editor** (`src/chat/ChatApp.tsx`): their own textarea, not a shared composer, and chat screens must stay exactly as they are (TODO "Watch").
+  - **Reports "Ask for a change"** and other AI instruction boxes, SQL, form builders, settings fields, titles (note titles, `CardTitleField`): plain inputs. Emoji typed from the OS keyboard or pasted work there as before; no list.
+  The hook is generic over a textarea, so any of these can adopt it later with one line.
+- **D1411 The picker is the existing one, extended.** `EmojiPickerPanel` keeps its layout, keyboard model, and history layer (`DropdownSurface`). Changes: it reads the generated catalog (loaded on demand), has a ninth category (Flags), a skin tone control in its head, and an insert mode (no current value, focus returns to the composer, anchor may be the caret). The **agent editor's trigger button is unchanged** in markup and style; its panel shows the larger set, limited to glyphs that fit the agent icon's 16-unit limit.
+- **D1412 Loading.** The catalog is a separate chunk loaded the first time a `:` could start a shortcode, or a picker opens. Until it arrives the list simply does not show; a conversion typed before it loads is skipped. The main chunk gains only the trigger code.
+- **D1413 Phones.** The OS keyboard already has emoji, so the list stays small (5 rows), sits by the caret, never takes focus, opens no sheet and no history entry, and never reacts during composition. The picker at ≤ 760 px is the existing bottom sheet (targets ≥ 44 px) and closes with browser Back.
+- **D1414 Accessibility.** The list is a `listbox` of `option`s named "name, :shortcode:" (the glyph is `aria-hidden`), with `aria-selected` on the active row; the textarea points at it with `aria-controls` / `aria-activedescendant` as the mention picker does. Picker cells keep their names. The skin tone control is a labelled radio group.
+- **D1415 Rendering.** Emoji are text in the surrounding font stack; no wrapper spans. Line boxes in notes, lists, and comments must not grow (they use a numeric or fixed `line-height`; QA measures a line with and without emoji). No font is bundled.
+- **D1416 MCP.** No new tools. Emoji are text in fields the existing tools already read and write.
+
+## 3. Files
+
+New (owned by this lane):
+
+| File | Purpose |
+| --- | --- |
+| `scripts/buildEmojiCatalog.ts` | Generator: emojibase-data → `src/ui/emojiCatalog.json`. Exports the pure build function for the freshness test. |
+| `src/ui/emojiCatalog.json` | Generated catalog (checked in). |
+| `src/ui/emojiTrigger.ts` | Pure trigger rules: find `:query` at a caret, detect a completed `:name:`, code detection, insert-at-caret. |
+| `src/ui/EmojiSuggestList.tsx` | The list (listbox), shared by both composers. |
+| `src/ui/emojiTextarea.tsx` | `useEmojiTextarea`: autocomplete and conversion for a `<textarea>`. |
+| `src/ui/EmojiInsertButton.tsx` | The comment-box picker button. |
+| `src/editor/emoji.tsx` | Tiptap extension: suggestion, input rule, `openEmojiPicker` command. |
+
+Changed:
+
+| File | Change |
+| --- | --- |
+| `src/ui/emojiData.ts` | Replaced: types, category metadata, lazy catalog loader and hook. The hand-written table is removed. |
+| `src/ui/emojiModel.ts` | Search, shortcode ranking, skin tone, recents, over a loaded catalog. |
+| `src/ui/EmojiPicker.tsx`, `emojiPicker.css` | D1411. |
+| `src/ui/mentions/MentionTextarea.tsx` | Uses `useEmojiTextarea`; the emoji list takes the keys while it is open. |
+| `src/ui/activity/ItemTimeline.tsx`, `src/tasks/CardDialog.tsx` | The emoji button in the comment composer. |
+| `src/editor/NoteEditor.tsx` | Registers the extension, renders the picker for `/emoji` and the toolbar control. |
+| `src/editor/slash.ts` | One item: Emoji. |
+| `src/notes/NotesApp.tsx` | Toolbar button and the phone menu row. |
+| `package.json`, `bun.lock` | `emojibase-data` devDependency, exact pin. |
+
+`src/editor/extensions.ts` is **not** changed (the extension is UI-only, not part of the note schema). The NCOMMENTS lane also edits `slash.ts` and may edit `ItemTimeline.tsx`; this lane's edits there are single additive lines or blocks.
+
+## 4. Tests
+
+| Id | What |
+| --- | --- |
+| T707 | Generator: the checked-in catalog equals a fresh build from the pinned package (skipped without the package). |
+| T708 | Catalog shape: every glyph unique; every shortcode unique and `[a-z0-9_+-]+`; no emoji newer than the cap; nine categories, none empty; `:smile:`, `:+1:`, `:tada:`, `:rocket:` resolve. |
+| T709 | Skin tone: applying each tone to toned emoji (including a ZWJ sequence and one with U+FE0F) gives the expected sequence; untoned emoji are unchanged; stripping a tone finds the base. |
+| T710 | Trigger opens: start of text, after space, newline, `(`, another emoji; two-character minimum. |
+| T711 | Trigger stays closed: `10:30`, `https://x`, `a::b`, `key:value`, `: smile`, after a space in the query, query over 32 characters. |
+| T712 | Trigger stays closed in textarea code: inside a ``` fence, after an odd backtick. |
+| T713 | Completed shortcode: `:tada:` found at the caret, unknown names and bad positions are not. |
+| T714 | Ranking: exact, prefix, name word, substring order; the limit. |
+| T715 | Insert at caret: replaces the range, caret after the emoji, surrounding text kept. |
+| T716 | Recents: base glyph stored, old stored values still read, junk ignored, cap kept. |
+| T717 | Skin tone preference: read, write, junk, storage unavailable. |
+| T718 | Rich editor: typing `:ta` shows the list; Enter inserts the emoji; the Markdown is the plain character. |
+| T719 | Rich editor: no list in a code block or inline code; `10:30` does not open it. |
+| T720 | Rich editor: typing `:tada:` converts; in a code block it does not. |
+| T721 | Rich editor: the Emoji slash item is offered only when the editor has `openEmojiPicker`. |
+| T722 | Textarea: list opens, arrows and Enter pick, the value and caret are right, Escape closes only the list and the key does not reach the host. |
+| T723 | Textarea: `:tada:` converts on the typed colon; a paste with `:tada:` does not. |
+| T724 | Textarea: the mention picker still works; with both possible the nearer trigger wins. |
+| T725 | List accessibility: listbox and option roles, names, `aria-selected`, `aria-activedescendant`. |
+| T726 | Picker: search finds by name, tag, and shortcode; Flags category; skin tone changes the cells and persists. |
+| T727 | Picker insert mode: no Remove footer, pick calls back once and closes. |
+| T728 | Agent icon picker: every offered glyph fits 16 UTF-16 units; trigger markup unchanged. |
+| T729 | Insert button: inserts at the textarea's caret and restores focus and caret. |
+| T730 | Server pass-through: a comment and a note with emoji (a ZWJ sequence and a toned one) are stored and returned unchanged, and note search still finds the words around them. |
+| T731 | Mail: a notification whose text carries emoji renders them unchanged (existing goldens unchanged). |
+
+T732–T736 are spare for review fixes.
+
+## 5. QA
+
+On `http://emoji.localhost:22320`, at 1585, 1280, and 390 px: the list in a note; the picker from `/emoji` and from the toolbar; a comment box with the button and the list; the agent editor's trigger compared with before; line height with and without emoji; Back closing the picker sheet at 390.
+
+## 6. Leftovers to consider after this lane
+
+- Skin tone synced across devices (needs a preferences column: a migration).
+- The autocomplete in titles, the chat composer, and other plain textareas (D1410).
+- Emoticon conversion (`:)` → 🙂): not planned; it surprises people who type code and punctuation.
+- Raising the Unicode cap (D1402).
