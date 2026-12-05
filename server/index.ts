@@ -18,6 +18,8 @@ import { googleResetNotice } from "./google/linkAdmin";
 import { createSession, logoutCurrentSession, requireAuth, requireMutationSafety, type AppEnv } from "./auth";
 import { registerDeviceRoutes } from "./signInDevices";
 import { editableNote, listReadableFolders, noteLevel, ownedNote, readableNote, readableNotePredicate, visibleNoteFolderIdExpression } from "./access";
+import { atLeast } from "./access/levels";
+import { canWriteContent } from "./team/userRole";
 import { checksum, storage, withNoteLock } from "./storage";
 import { fileSweepsAllowed, startSweeper } from "./sweeper";
 import { startServerHeartbeat } from "./serverHeartbeat";
@@ -749,6 +751,8 @@ app.get("/api/notes/:id", async (c) => {
   // Editors (Wave 32, D274) open the shared draft, as the owner does, and write and publish it.
   const level = noteLevel(note, userId);
   const canEdit = isOwner || editableNote(id, userId) !== null;
+  // Lane NCOMMENTS (D1435): `comment` and up start threads and reply, with a Team role that writes content.
+  const canComment = atLeast(level, "comment") && canWriteContent(userId);
   let markdown: string;
   let expectedChecksum: string | null;
   if (canEdit && note.draft_revision !== null) {
@@ -775,6 +779,7 @@ app.get("/api/notes/:id", async (c) => {
       isOwner,
       level,
       canEdit,
+      canComment,
       hasDraft: note.draft_revision !== null,
       hasDelta: canEdit && note.draft_revision !== null && expectedChecksum !== null
         ? hasDraftDelta(note, expectedChecksum)

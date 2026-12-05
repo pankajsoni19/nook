@@ -1,6 +1,6 @@
 # Threaded comments on notes: plan (lane NCOMMENTS)
 
-Status: **planned**. Decisions **D1430–D1459** (§10). Threat rows **T737–T766** (§11). Migration **165** (166–169 reserved for this lane, unused unless a fix needs one).
+Status: **server slice built** (§2–§6, migration 165, `tests/noteComments.test.ts`, `tests/noteAnchors.test.ts`); the MCP tools (§7) and the UI (§8) are next. Decisions **D1430–D1459** (§10). Threat rows **T737–T766** (§11). Migration **165** (166–169 reserved for this lane, unused unless a fix needs one).
 
 ## 1. What exists and what is reused
 
@@ -79,7 +79,8 @@ All under the session cookie with the usual CSRF and JSON rules. `:id` is the no
 - `POST /api/notes/:id/comment-threads` `{ body?, attachmentIds?, confirmed?, anchor?: { quote, prefix?, suffix? } }` → 201 `{ thread }`.
 - `POST /api/notes/:id/comment-threads/:threadId/replies` `{ body?, attachmentIds?, confirmed? }` → 201 `{ thread }` (reopened when it was resolved).
 - `PATCH /api/notes/:id/comment-threads/:threadId` `{ resolved: boolean }` → `{ thread }`; 403 `NOT_ALLOWED` unless §4 allows.
-- `POST /api/notes/:id/comment-threads/read` → `{ lastReadAt }` (upsert of `note_comment_reads`).
+- `POST /api/notes/:id/comment-threads/read` → `{ lastReadAt }` (upsert of `note_comment_reads`). Built: allowlisted in the role write gate (`server/team/writeGate.ts`), so viewers and guests keep their own read marker (D1451).
+- `GET /api/notes/:id/comment-threads/:threadId` → `{ thread }` (added while building, D1451: the deep link and the MCP `get_note_comment_thread` read one thread; same 404 rules).
 - `GET /api/notes/:id/comment-threads/summary` → `{ open, unread }` for the badge without loading every comment: open threads, and comments by other people newer than the caller's `read_at` (all of them when there is no row).
 - Editing, deleting (Undo), reactions and files use the existing generic routes: `PATCH/DELETE /api/items/note/:id/comments/:cid`, `PUT /api/reactions…`, attachments with `?attachTo=item_comment`. Deleting a root comment that has live replies keeps the thread ("Comment deleted"); deleting one without replies deletes the thread (its side row cascades, and Undo restores both: the undo capture includes the `note_comment_threads` row).
 
@@ -99,11 +100,13 @@ type NoteCommentThread = {
 
 The service lives in `server/notes/comments.ts` (new folder) and calls `addComment` / `listComments` from `server/activity/comments.ts`; route registration in `server/notes/commentRoutes.ts`, wired with one line next to `registerItemActivityRoutes`.
 
+**D1452 (built).** Two rules live in `addComment` for `item_kind = 'note'`, so they hold on the generic route and `comment_on_item` too: a reply reopens its thread (D1437), and the thread link (below) is derived from the comment's root. A reply to a thread whose root was deleted (it lives on for its replies) is attached under its latest live reply, which `addComment` joins to the root; that reply's author hears "replied to your comment".
+
 ## 6. Notifications (D1440–D1442)
 
 - **D1440. Who hears.** A new thread: the note's owner. A reply: the owner and everyone who wrote in that thread. An @mention: the mentioned person, as a mention (existing `core.mention`), once, and not again as a follower. Never the writer; only people who can read the note at that moment (`mentionReaders`). Resolving and reopening notify no one.
 - **D1441. How.** `commentNotify.ts` learns the note kind: `KIND_FOLLOWERS.note` is the owner, and `addComment` takes an optional `alsoNotify` list (the thread's participants) that the note service passes; other kinds pass nothing and behave exactly as before. Bell rows are the existing `core.comment` topic in the `notes` module ("Ana commented on a note" / "Ana replied to your comment on a note"), one unread row per person and note. Email is the existing `core.comment` template in the `comments` category, grouped for 10 minutes, re-read as the recipient when sent (a note they lost, a binned note, or a deleted comment is left out). Titles and mail hold the writer's name and the kind word only, never comment text or the quote.
-- **D1442. Links.** Notification and mail links open the note with the panel on the thread: `<note path>?thread=<rootId>`. `commentsPath` leaves an href with a query alone, so the note service passes that href. The same URL is what **Copy link** copies. The client reads `thread` once, opens the panel, focuses the thread, and removes the parameter with `replaceState` (so Back does not reopen it).
+- **D1442. Links.** Notification and mail links open the note with the panel on the thread: `<note path>?thread=<rootId>`. Built (D1452) without an href override: `notifyComment` and `notifyMentions` take an optional `thread` (the root id, which `addComment` and `editComment` derive for note comments) and the `core.comment` / `core.mention` mail refs carry it, so the bell and the mail (resolved again at send time) both build `<note path>?thread=<rootId>` on the server (`threadHref` in `shared/noteComments.ts`, a UUID only). The same URL is what **Copy link** copies. The client reads `thread` once, opens the panel, focuses the thread, and removes the parameter with `replaceState` (so Back does not reopen it).
 
 ## 7. MCP (D1443)
 
@@ -133,7 +136,68 @@ No delete and no edit over MCP. REST v1 gets the same tools by the registry, as 
 
 ## 10. Decisions
 
-D1430 reuse `item_comments` · D1431 quote anchors, no marks · D1432 pure matcher · D1433 decorations · D1434 orphans stay · D1435 `comment` level for notes and folders, audience level · D1436 editors resolve · D1437 reply reopens · D1438 one 404 · D1439 Bin and purge · D1440 who is notified · D1441 through the existing topic and mail · D1442 `?thread=` links · D1443 MCP tools · D1444 button and badge · D1445 panel · D1446 selection comment · D1447 focus · D1448 history · D1449 refresh · D1450 no dependency. D1451–D1459 are free for decisions made while building.
+D1430 reuse `item_comments` · D1431 quote anchors, no marks · D1432 pure matcher · D1433 decorations · D1434 orphans stay · D1435 `comment` level for notes and folders, audience level · D1436 editors resolve · D1437 reply reopens · D1438 one 404 · D1439 Bin and purge · D1440 who is notified · D1441 through the existing topic and mail · D1442 `?thread=` links · D1443 MCP tools · D1444 button and badge · D1445 panel · D1446 selection comment · D1447 focus · D1448 history · D1449 refresh · D1450 no dependency. D1451 one-thread read route, read marker allowed for read-only roles · D1452 reopen and thread links in `addComment` for notes, `thread` on notify and mail refs. D1453–D1459 are free for decisions made while building. (Lane EMOJI has D1400–D1429, lane MESSAGES D1500+.)
+
+### Decision log
+
+Each entry: what, when, who decided, context, alternatives (with pros and cons), reasoning, how it fits the repo's history, and whether it can be reversed. Details a maintainer would not ask "why?" about are only in the index above and in their sections. "Pending operator" marks a reversible default the operator may want to change.
+
+**D1430. Note comments are `item_comments` rows; thread state is a side table.** 2026-12-05, feature director.
+- Context: the root director asked for note comments that behave like the app's other comments. `item_comments` (migration 086, D805) already serves the `note` work kind through its adapter, with replies, reactions (D1362), files (D1363), mentions (D1325), Undo (D813) and the grouped mail (D1360).
+- Alternatives: (a) a new `note_comments` table and service. Pro: free to shape rows for anchors and resolve. Con: a second copy of reactions, files, mentions, Undo and mail wiring, and two places to fix every comment bug. (b) New columns on `item_comments`. Pro: one row per thread. Con: 086 is released, and anchor and resolve columns mean nothing to goals, deals or bookings. (c) Chosen: reuse the rows, add `note_comment_threads` keyed by the root comment id.
+- Reasoning: least new code, same behaviour as other comments by construction, and the EMOJI lane's composer work arrives for free. A root with no side row is simply an open, unanchored thread, so `comment_on_item` and the generic route keep working on notes.
+- History: follows D805 ("one comments system for workspace items") and D740's "ids and snapshots, table-driven" style; departs from Tasks, whose `card_comments` predate D805.
+- Reversible: yes before release. After release the tables hold user data; another shape would need a data migration, but nothing external depends on the shape.
+
+**D1431. Anchors are stored quotes with context, matched on render; a comment never edits the note.** 2026-12-05, feature director (the brief named both options and asked for the simplest robust one).
+- Context: notes are Markdown files with a draft the owner and editors see and a published version everyone else sees; MCP keys, REST and version restore rewrite them as plain text; people who cannot edit must be able to anchor a comment.
+- Alternatives: (a) a Tiptap mark carrying the thread id, round-tripped through Markdown. Pro: follows the text exactly through edits, including rewording inside the range. Con: needs a custom Markdown syntax in every stored version and export; any writer that does not know it (MCP, REST, paste) drops it; a commenter without edit rights would need the server to rewrite both `draft.md` and `current.md` (draft revision conflicts for the editor, a new version per comment); one mark cannot be right in both the draft and the published text. (b) Stored document positions, re-mapped on each edit. Pro: exact. Con: every edit must pass through a mapping step; plain-text writers break it. (c) Chosen: quote + 64 characters of prefix and suffix (the W3C TextQuoteSelector shape), matched by a pure function over the text the reader is shown.
+- Reasoning: no write to the note, so no new access path for commenters; works for viewers, in the draft and in the published text independently; survives every edit that leaves the quoted words alone; fails visibly and harmlessly ("Original text removed") when they change, and re-attaches if they come back.
+- Cost accepted: rewording inside the quoted text orphans the anchor (Google Docs keeps it). The thread and its quote stay, which is what a reviewer needs.
+- History: the same "keep ids and a snapshot, never rewrite the source" approach as mentions (D1320: the name is a snapshot) and activity payloads (D740).
+- Reversible: yes. The quote is data; a later mark-based anchor could be added beside it and seeded from it.
+
+**D1435. "Can comment" for notes and folders, for people, groups, and the everyone audience.** 2026-12-05, feature director. **Pending operator** for the everyone-audience and folder parts (reversible default: built).
+- Context: the brief asked for Can comment in note sharing. Notes follow their folder's sharing unless overridden (D271), and a team note is often shared with everyone signed in, whose level was fixed at `view`.
+- Alternatives: (a) only `note_shares` gets `comment`. Pro: smallest. Con: a note in a shared folder, or shared with everyone, could not take comments without re-sharing by name, which is the common team case. (b) Chosen: `comment` in `note_shares` and `folder_shares`, plus `share_role` (`view` | `comment`) on notes and folders for the everyone audience, as `boards.share_role` works. (c) Let every reader comment. Pro: easiest. Con: removes the owner's choice and silently changes what existing shares allow.
+- Reasoning: the operator's standing preference for the easier flow, without changing any existing share (everything defaults to `view`). The Access sheet already draws an audience level for boards, so the UI is the existing control.
+- Guard: a `comment` level grants reading and commenting only (T745). Viewer and guest roles stay capped at `view` (O-A3).
+- History: extends D266's ladder (`view < comment < edit < manage`), where `comment` existed for boards only; D275 (files view-only) is unchanged.
+- Reversible: the levels can be withdrawn from `KIND_LEVELS` / `AUDIENCE_LEVELS` at any time; after release, rows holding `comment` would need mapping back to `view`. The widened CHECK is harmless to keep.
+
+**D1436. Editors resolve any thread; a thread's author their own; only the owner deletes others' comments.** 2026-12-05, feature director; departs from the brief ("owner/managers resolve any thread").
+- Context: notes have no `manage` level, so the brief's rule would leave resolving to the owner alone.
+- Alternatives: (a) owner only. Pro: strict. Con: co-editors acting on feedback cannot close it. (b) Anyone who can comment (Google Docs). Pro: easiest. Con: a commenter can hide someone else's open question. (c) Chosen: `edit` and up, plus the thread's author.
+- Reasoning: resolving is reversible and audited, so it leans permissive; deleting is destructive, so it stays with the author and the owner (as D813's "author or manager").
+- Reversible: yes, one predicate in `server/notes/comments.ts`.
+
+**D1437 / D1452. A reply reopens a resolved thread, enforced in `addComment`.** 2026-12-05, feature director (rule); server worker with director sign-off (placing it in `addComment`).
+- Alternatives: keep it resolved (the reply is easy to miss), or refuse replies to resolved threads (a restrictive flow). Placing the rule in the note service only would let the generic route and `comment_on_item` bypass it.
+- Reversible: yes.
+
+**D1440. Who is notified: the owner for a new thread; the owner and the thread's participants for a reply; mentions once.** 2026-12-05, root director's brief, refined by the feature director.
+- Alternatives: (a) every editor of the note. Pro: nobody misses feedback. Con: noisy on widely shared notes; no per-note opt-out yet. (b) A per-note Follow switch. Pro: precise. Con: a new table and UI; left for later (§12). (c) Chosen.
+- Reasoning: matches D1360 ("the people the item is about or belongs to"), and an @mention pulls anyone else in.
+- History: same topic, dedupe keys and mail template as D1360–D1362; text never leaves the app (T505).
+- Reversible: yes.
+
+**D1442 / D1452. Links are `<note path>?thread=<root id>`, built on the server from ids.** 2026-12-05, feature director (URL shape); server worker with sign-off (carrying `thread` on the notify and mail refs instead of an href override, so the mail's re-resolve at send time builds it too).
+- Alternatives: a path segment (`/notes/…/comments/<id>`) would need the friendly-URL parser (D771, D776) to learn a new shape; a query the client consumes and removes is the smallest change and is what `commentsPath` (D1367) already leaves alone.
+- Reversible: old links in sent mail would stop focusing the thread but still open the note.
+
+**D1443. MCP tools under `notes:read` / `notes:write-draft`; no delete or edit.** 2026-12-05, feature director.
+- Context: the standing MCP rule (2026-09-25): tools per module under its scope pair, writes are create/update only.
+- Alternative: a new `notes:comment` scope. Pro: a key could comment without being able to write drafts. Con: a new scope is a new security boundary to explain and show in the key UI; `comment_on_item` already lets a `notes:write-draft` key comment on a note today. **Pending operator** only if a comment-only key is wanted; the default follows the existing pair.
+- Reversible: a narrower scope can be added later.
+
+**D1448. The panel is a guarded history layer, not a route.** 2026-12-05, feature director.
+- Alternatives: a `/comments` route segment (Back works natively, but every Notes route helper and the friendly-URL parser must learn it), or plain state (Back would leave the note, breaking the 2026-09-25 mobile rule). The Access sheet on the same screen already uses the guard (`guardHistory`, D18, D478), so the comments panel behaves the same way.
+- Reversible: yes.
+
+**D1451. A one-thread read route, and the read marker is allowed for read-only roles.** 2026-12-05, server worker, signed off by the feature director.
+- Context: viewers and guests are stopped by the role write gate before any handler; marking comments read writes only their own marker.
+- Reasoning: the same exception as "mark own notifications read" in `ROLE_READ_ONLY_ALLOWED_WRITES`; the handler still 404s non-readers (T751).
+- Reversible: yes.
 
 ## 11. Threat rows and tests
 

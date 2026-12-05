@@ -71,13 +71,14 @@ const CONFIG: Record<AccessKind, KindConfig> = {
     inherit: true,
     mail: "note",
     state: (id) => {
-      const row = db.query("SELECT n.title, n.owner_id, u.display_name AS owner_name, n.visibility, n.sharing_override FROM notes n JOIN users u ON u.id = n.owner_id WHERE n.id = ? AND n.deleted_at IS NULL")
-        .get(id) as { title: string; owner_id: string; owner_name: string; visibility: Audience; sharing_override: number } | null;
-      return row && { ownerId: row.owner_id, ownerName: row.owner_name, title: row.title, audience: row.sharing_override ? row.visibility : "inherit", audienceLevel: null };
+      const row = db.query("SELECT n.title, n.owner_id, u.display_name AS owner_name, n.visibility, n.sharing_override, n.share_role FROM notes n JOIN users u ON u.id = n.owner_id WHERE n.id = ? AND n.deleted_at IS NULL")
+        .get(id) as { title: string; owner_id: string; owner_name: string; visibility: Audience; sharing_override: number; share_role: Level } | null;
+      // The "everyone signed in" level (`share_role`, D1435): view or comment.
+      return row && { ownerId: row.owner_id, ownerName: row.owner_name, title: row.title, audience: row.sharing_override ? row.visibility : "inherit", audienceLevel: row.share_role };
     },
-    writeAudience: (id, audience) => {
-      db.query("UPDATE notes SET visibility = ?, sharing_override = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL")
-        .run(audience === "inherit" ? "private" : audience, audience === "inherit" ? 0 : 1, stamp(), id);
+    writeAudience: (id, audience, audienceLevel) => {
+      db.query("UPDATE notes SET visibility = ?, sharing_override = ?, share_role = COALESCE(?, share_role), updated_at = ? WHERE id = ? AND deleted_at IS NULL")
+        .run(audience === "inherit" ? "private" : audience, audience === "inherit" ? 0 : 1, audienceLevel, stamp(), id);
     },
     lock: <T>(id: string, operation: () => Promise<T>) => withNoteLock(id, operation)
   },
@@ -85,12 +86,12 @@ const CONFIG: Record<AccessKind, KindConfig> = {
     inherit: false,
     mail: "folder",
     state: (id) => {
-      const row = db.query("SELECT f.name, f.owner_id, u.display_name AS owner_name, f.visibility FROM folders f JOIN users u ON u.id = f.owner_id WHERE f.id = ?")
-        .get(id) as { name: string; owner_id: string; owner_name: string; visibility: Audience } | null;
-      return row && { ownerId: row.owner_id, ownerName: row.owner_name, title: row.name, audience: row.visibility, audienceLevel: null };
+      const row = db.query("SELECT f.name, f.owner_id, u.display_name AS owner_name, f.visibility, f.share_role FROM folders f JOIN users u ON u.id = f.owner_id WHERE f.id = ?")
+        .get(id) as { name: string; owner_id: string; owner_name: string; visibility: Audience; share_role: Level } | null;
+      return row && { ownerId: row.owner_id, ownerName: row.owner_name, title: row.name, audience: row.visibility, audienceLevel: row.share_role };
     },
-    writeAudience: (id, audience) => {
-      db.query("UPDATE folders SET visibility = ?, updated_at = ? WHERE id = ?").run(audience, stamp(), id);
+    writeAudience: (id, audience, audienceLevel) => {
+      db.query("UPDATE folders SET visibility = ?, share_role = COALESCE(?, share_role), updated_at = ? WHERE id = ?").run(audience, audienceLevel, stamp(), id);
     },
     lock: resourceLock("access:folder:{id}")
   },

@@ -63,8 +63,8 @@ describe("GET/PUT …/access", () => {
     const calendar = (await send(owner, "POST", "/calendars", { name: "Access calendar", color: "blue" })).body.calendar.id as string;
 
     const cases: Array<{ path: string; read: string; level: string; groupLevel: string; offered: string[] }> = [
-      { path: `/notes/${note}/access`, read: `/notes/${note}`, level: "edit", groupLevel: "view", offered: ["view", "edit"] },
-      { path: `/folders/${folder}/access`, read: "/folders", level: "view", groupLevel: "edit", offered: ["view", "edit"] },
+      { path: `/notes/${note}/access`, read: `/notes/${note}`, level: "edit", groupLevel: "view", offered: ["view", "comment", "edit"] },
+      { path: `/folders/${folder}/access`, read: "/folders", level: "view", groupLevel: "edit", offered: ["view", "comment", "edit"] },
       { path: `/files/${document}/access`, read: `/files/${document}`, level: "view", groupLevel: "view", offered: ["view"] },
       { path: `/tasks/boards/${board}/access`, read: `/tasks/boards/${board}`, level: "manage", groupLevel: "comment", offered: ["view", "comment", "edit", "manage"] },
       { path: `/tasks/views/${view}/access`, read: `/tasks/views/${view}`, level: "view", groupLevel: "view", offered: ["view"] },
@@ -142,7 +142,9 @@ describe("GET/PUT …/access", () => {
       [`/files/${document}/access`, { audience: "selected", people: [{ id: person.userId, level: "edit" }] }, 400, "LEVEL_NOT_OFFERED"],
       [`/tasks/boards/${board}/access`, { audience: "all_users", audienceLevel: "manage" }, 400, "LEVEL_NOT_OFFERED"],
       [`/tasks/boards/${board}/access`, { audience: "inherit" }, 400, "INVALID"],
-      [`/notes/${note}/access`, { audience: "private", audienceLevel: "view" }, 400, "INVALID"],
+      // Files have no level for everyone signed in; notes have view and comment (NOTE_COMMENTS D1435), never edit.
+      [`/files/${document}/access`, { audience: "private", audienceLevel: "view" }, 400, "INVALID"],
+      [`/notes/${note}/access`, { audience: "all_users", audienceLevel: "edit" }, 400, "LEVEL_NOT_OFFERED"],
       [`/tasks/boards/${board}/access`, { audience: "selected", people: [] }, 400, "INVALID"],
       [`/tasks/boards/${board}/access`, { audience: "private", people: [{ id: person.userId, level: "edit" }] }, 400, "INVALID"],
       [`/tasks/boards/${board}/access`, { audience: "selected", people: [{ id: owner.userId, level: "edit" }] }, 400, "INVALID"],

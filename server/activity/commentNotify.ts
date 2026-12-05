@@ -12,6 +12,7 @@ import { appLink } from "../mail/links";
 import { mentionNotifyModule, mentionReaders } from "./mentions";
 import { WORK_KIND_LABELS, isWorkKind, type WorkKind } from "../../shared/workRefs";
 import { commentsPath } from "../../shared/itemActivity";
+import { threadHref } from "../../shared/noteComments";
 
 /**
  * Item comment notifications (docs/plan/WORKSPACE_MODULES.md §B.5, D1360–D1362, T691): a new comment
@@ -60,8 +61,16 @@ const KIND_FOLLOWERS: Partial<Record<WorkKind, (id: string) => string[]>> = {
   // A round's id is the round or one answer (a response); an answer's author follows it.
   checkin_round: (id) => ids("SELECT respondent_user_id AS id FROM responses WHERE id = ?", id),
   townhall_question: (id) => ids("SELECT author_id AS id FROM townhall_questions WHERE id = ?", id),
-  time_entry: (id) => ids("SELECT user_id AS id FROM time_entries WHERE id = ?", id)
+  time_entry: (id) => ids("SELECT user_id AS id FROM time_entries WHERE id = ?", id),
+  // A note's owner hears about every new thread and reply (docs/plan/NOTE_COMMENTS.md D1440).
+  note: (id) => ids("SELECT owner_id AS id FROM notes WHERE id = ?", id)
 };
+
+/**
+ * Where a comment notification or mail opens: the item's comments, and for a note the comments panel on
+ * the comment's thread (`<note path>?thread=<root id>`, D1442). `thread` is a server-made id, checked.
+ */
+export const commentHref = (kind: WorkKind, href: string, thread?: string | null) => threadHref(kind, commentsPath(kind, href), thread);
 
 /** The item's followers (unfiltered: callers keep readers only), in a stable order. */
 export function commentFollowers(kind: WorkKind, id: string): string[] {
@@ -76,19 +85,24 @@ export function commentFollowers(kind: WorkKind, id: string): string[] {
   return [...people].slice(0, MAX_FOLLOWERS);
 }
 
-type CommentRef = { kind: WorkKind; id: string; commentId: string; actorId: string; reply: boolean };
+/** `thread`: a note comment's thread (its root comment id), so the mail opens the panel on it (D1442). */
+type CommentRef = { kind: WorkKind; id: string; commentId: string; actorId: string; reply: boolean; thread?: string };
 
 /**
  * Tells the followers (and, on a reply, the parent comment's author) about a new comment. Call inside
  * the comment's transaction, after notifyMentions; `mentioned` are the people it notified.
+ * `alsoNotify` are more followers for this comment only (a note thread's participants, D1441), told
+ * as followers are; `thread` is a note comment's root id (its links open that thread). Other kinds
+ * pass neither and behave as before.
  */
-export function notifyComment(input: { kind: WorkKind; itemId: string; commentId: string; authorId: string; parentAuthorId?: string | null; mentioned: readonly string[] }): string[] {
+export function notifyComment(input: { kind: WorkKind; itemId: string; commentId: string; authorId: string; parentAuthorId?: string | null; mentioned: readonly string[]; alsoNotify?: readonly string[]; thread?: string | null }): string[] {
   const module = mentionNotifyModule(input.kind);
   const adapter = workKindAdapter(input.kind);
   if (!module || !adapter) return [];
   const skip = new Set([input.authorId, ...input.mentioned]);
   const parent = input.parentAuthorId && !skip.has(input.parentAuthorId) ? mentionReaders(input.kind, input.itemId, [input.parentAuthorId]) : [];
-  const followers = mentionReaders(input.kind, input.itemId, commentFollowers(input.kind, input.itemId).filter((userId) => !skip.has(userId) && !parent.includes(userId)));
+  const following = [...new Set([...commentFollowers(input.kind, input.itemId), ...(input.alsoNotify ?? [])])];
+  const followers = mentionReaders(input.kind, input.itemId, following.filter((userId) => !skip.has(userId) && !parent.includes(userId)));
   if (!parent.length && !followers.length) return [];
   const author = (db.query("SELECT display_name FROM users WHERE id = ?").get(input.authorId) as { display_name: string } | null)?.display_name ?? "Someone";
   const noun = WORK_KIND_LABELS[input.kind].toLowerCase();
@@ -100,9 +114,9 @@ export function notifyComment(input: { kind: WorkKind; itemId: string; commentId
     const summary = adapter.resolve([input.itemId], { userId: userIds[0]! }).get(input.itemId);
     const result = notify({
       userIds, module, topic: COMMENT_TOPIC, actor: input.authorId, title,
-      href: summary ? commentsPath(input.kind, summary.href) : "/notifications", item: { kind: input.kind, id: input.itemId }, dedupeKey: `${reply ? "comment-reply" : "comment"}:${input.kind}:${input.itemId}`
+      href: summary ? commentHref(input.kind, summary.href, input.thread) : "/notifications", item: { kind: input.kind, id: input.itemId }, dedupeKey: `${reply ? "comment-reply" : "comment"}:${input.kind}:${input.itemId}`
     });
-    mailComments(result.notified, { kind: input.kind, id: input.itemId, commentId: input.commentId, actorId: input.authorId, reply });
+    mailComments(result.notified, { kind: input.kind, id: input.itemId, commentId: input.commentId, actorId: input.authorId, reply, ...(input.thread ? { thread: input.thread } : {}) });
     notified.push(...result.notified);
   };
   send(parent, `${author} replied to your comment on ${article} ${noun}`, true);
@@ -123,7 +137,7 @@ export function mergeCommentPayload(queued: Record<string, unknown>, incoming: R
   const seen = new Map<string, CommentRef>();
   for (const ref of [...refsOf(queued.comments), ...refsOf(incoming.comments)]) {
     seen.delete(ref.commentId);
-    seen.set(ref.commentId, { kind: ref.kind, id: ref.id, commentId: ref.commentId, actorId: ref.actorId, reply: ref.reply === true });
+    seen.set(ref.commentId, { kind: ref.kind, id: ref.id, commentId: ref.commentId, actorId: ref.actorId, reply: ref.reply === true, ...(typeof ref.thread === "string" ? { thread: ref.thread } : {}) });
   }
   return { comments: [...seen.values()].slice(-MAX_ITEMS) };
 }
@@ -172,7 +186,7 @@ registerMailTemplate(COMMENT_MAIL_TEMPLATE, {
       const summary = adapter.resolve([ref.id], { userId: recipient.id }).get(ref.id);
       if (!summary) continue;
       const actor = (db.query("SELECT display_name FROM users WHERE id = ?").get(ref.actorId) as { display_name: string } | null)?.display_name ?? "Someone";
-      comments.push({ actor, title: summary.title, kindLabel: WORK_KIND_LABELS[ref.kind], href: appLink(commentsPath(ref.kind, summary.href)), reply: ref.reply === true });
+      comments.push({ actor, title: summary.title, kindLabel: WORK_KIND_LABELS[ref.kind], href: appLink(commentHref(ref.kind, summary.href, ref.thread)), reply: ref.reply === true });
     }
     return comments.length ? { data: { comments: comments.reverse(), total: comments.length } } : { skip: "access_lost" };
   }

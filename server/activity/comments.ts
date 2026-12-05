@@ -96,9 +96,11 @@ function checkBody(body: unknown, filesOnly = false): string {
  * Posts a comment. `attachmentIds` are the author's own files (uploaded with `?attachTo=item_comment`,
  * or from Files with `confirmed`), linked through the comment in the same transaction (D1363); with
  * files the text may be empty. Then @mentions are told, and the item's followers (commentNotify.ts),
- * each person once.
+ * each person once. `alsoNotify` are more followers for this comment (a note thread's participants,
+ * docs/plan/NOTE_COMMENTS.md D1441); other callers pass none. A note comment's notifications and mail
+ * open its thread (`?thread=<root id>`, D1442).
  */
-export function addComment(input: { kind: string; itemId: string; authorId: string; body?: string | null; parentId?: string | null; attachmentIds?: readonly string[]; confirmed?: boolean }): ItemComment {
+export function addComment(input: { kind: string; itemId: string; authorId: string; body?: string | null; parentId?: string | null; attachmentIds?: readonly string[]; confirmed?: boolean; alsoNotify?: readonly string[] }): ItemComment {
   const { level, kind } = levelOn(input.kind, input.itemId, input.authorId);
   if (LEVEL_RANK[level] < LEVEL_RANK.comment || !canWriteContent(input.authorId)) throw new CommentError(403, "READ_ONLY", "You can read this but not comment on it");
   const files = [...new Set((input.attachmentIds ?? []).map((id) => id.toLowerCase()))];
@@ -117,6 +119,8 @@ export function addComment(input: { kind: string; itemId: string; authorId: stri
     const timestamp = now();
     db.query("INSERT INTO item_comments (id, item_kind, item_id, parent_id, author_id, body_md, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
       .run(id, kind, input.itemId, input.parentId ?? null, input.authorId, body, timestamp, timestamp);
+    // A reply reopens a resolved note thread, whichever route wrote it (docs/plan/NOTE_COMMENTS.md D1437).
+    if (kind === "note" && input.parentId) db.query("UPDATE note_comment_threads SET resolved_at = NULL, resolved_by = NULL WHERE comment_id = ? AND resolved_at IS NOT NULL").run(input.parentId);
     for (const documentId of files) {
       try {
         linkAttachment(input.authorId, "item_comment", id, { documentId, confirmed: input.confirmed });
@@ -127,8 +131,9 @@ export function addComment(input: { kind: string; itemId: string; authorId: stri
     }
     recordItemActivity({ itemKind: kind, itemId: input.itemId, actorId: input.authorId, kind: "commented", payload: { item: { id, label: "Comment" } } });
     audit(input.authorId, null, "item.comment_added", { kind, itemId: input.itemId, commentId: id, ...(files.length ? { files: files.length } : {}) });
-    const mentioned = body ? notifyMentions({ kind, itemId: input.itemId, authorId: input.authorId, text: body }) : [];
-    notifyComment({ kind, itemId: input.itemId, commentId: id, authorId: input.authorId, parentAuthorId, mentioned });
+    const thread = kind === "note" ? input.parentId ?? id : null;
+    const mentioned = body ? notifyMentions({ kind, itemId: input.itemId, authorId: input.authorId, text: body, thread }) : [];
+    notifyComment({ kind, itemId: input.itemId, commentId: id, authorId: input.authorId, parentAuthorId, mentioned, alsoNotify: input.alsoNotify, thread });
     return commentView(id, input.authorId, level);
   })();
 }
@@ -142,7 +147,7 @@ export function editComment(input: { kind: string; itemId: string; commentId: st
     if (row.author_id !== input.userId || !canWriteContent(input.userId)) throw new CommentError(403, "NOT_AUTHOR", "Only the author can edit a comment");
     db.query("UPDATE item_comments SET body_md = ?, updated_at = ? WHERE id = ?").run(body, now(), row.id);
     audit(input.userId, null, "item.comment_edited", { kind, itemId: input.itemId, commentId: row.id });
-    notifyMentions({ kind, itemId: input.itemId, authorId: input.userId, text: body, before: row.body_md });
+    notifyMentions({ kind, itemId: input.itemId, authorId: input.userId, text: body, before: row.body_md, thread: kind === "note" ? row.parent_id ?? row.id : null });
     return commentView(row.id, input.userId, level);
   })();
 }
@@ -156,8 +161,11 @@ export function deleteComment(input: { kind: string; itemId: string; commentId: 
     if ((row.author_id !== input.userId && LEVEL_RANK[level] < LEVEL_RANK.manage) || !canWriteContent(input.userId)) throw new CommentError(403, "NOT_AUTHOR", "Only the author or a manager can delete a comment");
     const replies = (db.query("SELECT COUNT(*) AS count FROM item_comments WHERE parent_id = ? AND deleted_at IS NULL").get(row.id) as { count: number }).count;
     // Its reactions and file links go with it and come back with Undo (parents first: the comment, then them).
+    // A note thread's root deleted outright takes its thread row (anchor, resolved state) by the cascade,
+    // so Undo brings that back too (docs/plan/NOTE_COMMENTS.md §5, T747).
     const undoTicket = captureUndo({ actorId: input.userId, kind: "item_comment", label: "Comment", rows: [
       { table: "item_comments", where: { id: row.id }, restore: replies ? "update" : "insert" },
+      ...(kind === "note" && !replies ? [{ table: "note_comment_threads", where: { comment_id: row.id } }] : []),
       { table: "reactions", where: { target_kind: "item_comment", target_id: row.id } },
       { table: "attachment_links", where: { host_kind: "item_comment", host_id: row.id } }
     ] });

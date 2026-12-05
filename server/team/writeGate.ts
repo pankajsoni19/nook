@@ -36,6 +36,8 @@ export const ROLE_READ_ONLY_ALLOWED_WRITES: readonly AllowedWrite[] = [
   { method: "DELETE", path: "/api/auth/devices", why: "forget all own recognised devices (migration 044)" },
   { method: "PUT", path: "/api/me/avatar", why: "own profile picture: upload, Google, or none (uploads everywhere U7)" },
   { method: "POST", path: "/api/notifications/read", why: "mark own notifications read" },
+  // Note comments (lane NCOMMENTS, D1438): readers mark a note's comments read; the handler 404s non-readers.
+  { method: "POST", path: "/api/notes/:id/comment-threads/read", why: "own read marker on a readable note's comments" },
   { method: "POST", path: "/api/push/subscriptions", why: "own push devices" },
   { method: "DELETE", path: "/api/push/subscriptions", why: "own push devices" },
   { method: "POST", path: "/api/push/test", why: "own push devices" },
