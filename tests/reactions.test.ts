@@ -35,9 +35,10 @@ describe("reactions: the curated set and the registry", () => {
     expect(new Set(REACTIONS.map((reaction) => reaction.glyph)).size).toBe(12);
     expect(isReactionKey("thumbs_up")).toBe(true);
     for (const value of ["👍", "Thumbs_up", "toString", "__proto__", "", null, 1]) expect(isReactionKey(value)).toBe(false);
-    // checkin_answer: Standups answers (D941); item_comment: comments on workspace items (D1362).
-    expect([...reactionTargetKinds()].sort()).toEqual(["card_comment", "checkin_answer", "item_comment"]);
-    expect(reactionTarget("message")).toBeNull();
+    // checkin_answer: Standups answers (D941); item_comment: comments on workspace items (D1362); message: Messages (D1513).
+    expect([...reactionTargetKinds()].sort()).toEqual(["card_comment", "checkin_answer", "item_comment", "message"]);
+    expect(reactionTarget("no_such_kind")).toBeNull();
+    expect(() => registerReactionTarget({ kind: "message", readable: () => null, writable: () => false })).toThrow();
     expect(() => registerReactionTarget({ kind: "card_comment", readable: () => null, writable: () => false })).toThrow();
     expect(() => registerReactionTarget({ kind: "Bad-Kind", readable: () => null, writable: () => false })).toThrow();
   });

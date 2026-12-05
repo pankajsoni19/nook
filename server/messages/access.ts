@@ -68,7 +68,7 @@ export const levelAtLeast = (level: ChannelLevel, needed: ChannelLevel) => CHANN
 
 /**
  * The same rule in SQL, for lists (alias `c` by default; binds `$userId`): channels the person can read.
- * Kept beside `channelLevel` so both change together (tests/messagesAccess.test.ts compares them).
+ * Kept beside `channelLevel` so both change together (tests/messages.test.ts compares them).
  */
 export function readableChannelSql(alias = "c") {
   return `(${alias}.deleted_at IS NULL AND EXISTS (SELECT 1 FROM users ru WHERE ru.id = $userId AND ru.disabled_at IS NULL AND (
