@@ -1,4 +1,4 @@
-import { Suspense, useRef, useState, type RefObject } from "react";
+import { Suspense, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { Smile } from "lucide-react";
 import { LazyEmojiPickerPanel, preloadEmojiPicker } from "./emojiPickerLazy";
 import { insertAtCaret } from "./emojiTrigger";
@@ -49,7 +49,12 @@ export function EmojiInsertButton({ textareaRef, value, onValueChange, disabled 
     restore(next.caret);
   };
 
-  return <span ref={containerRef} className="emoji-insert">
+  // Desktop: Tab out of the popover closes it (it is not a focus trap), as in EmojiPicker.
+  const onBlur = (event: FocusEvent<HTMLSpanElement>) => {
+    const next = event.relatedTarget as Node | null;
+    if (open && !sheet && next && !containerRef.current?.contains(next)) setOpen(false);
+  };
+  return <span ref={containerRef} className="emoji-insert" onBlur={onBlur}>
     <button ref={buttonRef} type="button" className={`${className} emoji-insert-button`} disabled={disabled}
       aria-haspopup="dialog" aria-expanded={open} aria-label="Insert emoji" title="Insert emoji" onClick={toggle}>
       <Smile aria-hidden="true" />
