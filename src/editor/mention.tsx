@@ -10,6 +10,7 @@ import { closesOnSpace, firstSelectable, mentionKeyAction, moveSelection } from 
 import { mentionablePeople, type MentionTarget } from "../ui/mentions/mentionsApi";
 import { useMentionAvatar } from "../ui/mentions/mentionAvatars";
 import { mentionMarkdown, type MentionCandidate } from "../../shared/itemActivity";
+import { emojiRuntimeIfLoaded } from "../ui/emojiData";
 
 /**
  * @mentions in the rich editor (docs/plan/MENTIONS.md §2, §3, D1320–D1322): the `mention` node, an
@@ -199,8 +200,10 @@ export const MentionSuggestion = Extension.create<{ target: MentionTarget | null
         char: "@",
         allowSpaces: true,
         allowedPrefixes: [" ", "("],
-        // A read-only view (or a note locked for editing) offers no picker.
-        allow: ({ editor }) => editor.isEditable,
+        // A read-only view (or a note locked for editing) offers no picker. Nor while the emoji list
+        // shows at the caret (`@ana :ta`: the nearer trigger wins), nor once an emoji went into the
+        // query (`@ana 🎉` is no name to search for): EMOJI review R4, R5.
+        allow: ({ editor, state, range }) => editor.isEditable && !emojiRuntimeIfLoaded()?.blocksMention(state, range),
         debounce: 120,
         items: async ({ query }) => {
           try { return await mentionablePeople(target, query.trim()); } catch { return []; }

@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState, type Dispatch, type KeyboardEvent, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from "react";
-import { Archive, ArrowUpDown, Bot, Check, ChevronLeft, FileDown, FilePlus2, FileText, Folder as FolderIcon, FolderInput, FolderPlus, History, Menu, MoreHorizontal, Pencil, PenTool, Search, Share2, Sparkles, Trash2, Users, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from "react";
+import { Archive, ArrowUpDown, Bot, Check, ChevronLeft, FileDown, FilePlus2, FileText, Folder as FolderIcon, FolderInput, FolderPlus, History, Menu, MoreHorizontal, Pencil, PenTool, Search, Share2, Smile, Sparkles, Trash2, Users, X } from "lucide-react";
 import { api } from "../api";
 import { AccessSheet } from "../access/AccessSheet";
 import { lineDiff } from "../diff/lineDiff";
 import { BinnedFilesConfirm } from "../editor/BinnedFilesConfirm";
-import { NoteEditor, type NoteUploadControl } from "../editor/NoteEditor";
+import { NoteEditor, type NoteEmojiControl, type NoteUploadControl } from "../editor/NoteEditor";
 import { ConfirmDialog } from "../files/Dialog";
 import { MoveSheet } from "../files/MoveSheet";
 import { NameDialog } from "../files/RenameDialog";
@@ -259,6 +259,10 @@ function NotesSidebarTree({ notes, folders, selectedFolder, selectFolder, canWri
 export function NotesApp(props: NotesAppProps) {
   const { activeSearchHit, activeSearchIndex, askDeleteNote, binnedFiles, boardFacetAvailable, boardSearch, boardsFacet, canWrite, clearSearch, closeMoveNote, closeNewFolder, confirmedFilesRef, createFolder, createNote, deleteNote, deletingNote, discard, downloadPdf, draftBadge, draggingNoteId, dropFolderId, editorLocked, fileFacetAvailable, fileSearch, filesFacet, focusAfterDeleteConfirm, folders, hasPublishableDelta, loadNavigation, loadNote, markdown, mobileActions, mobileBack, mobilePanel, moveNote, movingNote, newFolderOpen, note, noteSort, noteUploadControl, notes, onSearchKeyDown, openContentPath, openFileHit, openMoveNote, openNewFolder, openSearchHit, panel, publish, query, renameFolder, saveState, search, searchAll, searchEnabled, searchInputRef, selectFolder, selectNote, selectedFolder, selectedNoteId, sessionEditedRef, setActiveSearchIndex, setBinnedFiles, setDeletingNote, setDraggingNoteId, setDropFolderId, setMarkdown, setMobileActions, setNoteSort, setNoteUploads, setPanel, setQuery, setSearchAll, setSearchKind, setSharingFolder, setSortOpen, sharingFolder, showMobilePanel, showingBoards, showingFacet, showingFiles, showingSearchResults, sortOpen, toastStatus, visibleNotes } = props;
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  // The toolbar's Insert emoji opens the editor's picker (docs/plan/EMOJI.md D1409).
+  const emojiControl = useRef<NoteEmojiControl | null>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const noteEditable = note !== null && (note.isOwner || note.canEdit === true) && canWrite && !editorLocked;
   return (
     <main className="workspace" data-mobile-panel={mobilePanel}>
       {/* Phase 3 (D1288): on a computer the folders live in the global sidebar; the pane below is the phone's Folders panel. */}
@@ -402,6 +406,7 @@ export function NotesApp(props: NotesAppProps) {
             <div className={`save-indicator ${saveState}`}><span />{saveState === "saving" ? "Saving…" : saveState === "conflict" ? "Save conflict" : saveState === "error" ? "Not saved" : note.hasDraft ? "Draft saved" : `Version ${note.current_version}`}</div>
             {draftBadge && <span className="mcp-draft-badge" title="Written through an MCP API key. It stays a draft until you publish it."><Bot aria-hidden="true" />{draftBadge}</span>}
             <div className="toolbar-actions">
+              {noteEditable && <button className="icon-button" onMouseDown={(event) => event.preventDefault()} onClick={(event) => emojiControl.current?.toggle(event.currentTarget)} aria-label="Insert emoji" title="Insert emoji" aria-haspopup="dialog" aria-expanded={emojiOpen}><Smile /></button>}
               <button className="icon-button" onClick={() => setPanel("history")} aria-label="Version history"><History /></button>
               <button className="icon-button" onClick={downloadPdf} aria-label="Download as PDF" title="Download as PDF"><FileDown /></button>
               {note.isOwner && canWrite && <button className="icon-button" disabled={editorLocked} onClick={(event) => openMoveNote(event.currentTarget)} aria-label="Move to folder…" title="Move to folder"><FolderInput /></button>}
@@ -411,6 +416,7 @@ export function NotesApp(props: NotesAppProps) {
               <button className="icon-button mobile-more" disabled={editorLocked} onClick={() => setMobileActions((open) => !open)} aria-label="More actions"><MoreHorizontal /></button>
             </div>
             {mobileActions && <div className="mobile-actions-menu">
+              {noteEditable && <button onClick={() => { setMobileActions(false); emojiControl.current?.open(document.querySelector<HTMLElement>(".toolbar-actions .mobile-more")); }}><Smile />Insert emoji</button>}
               <button onClick={() => { setPanel("history"); setMobileActions(false); }}><History />Version history</button>
               <button onClick={() => { setMobileActions(false); downloadPdf(); }}><FileDown />Download as PDF</button>
               {note.isOwner && canWrite && <button disabled={editorLocked} onClick={() => openMoveNote(document.querySelector<HTMLElement>(".toolbar-actions .mobile-more"))}><FolderInput />Move to folder…</button>}
@@ -423,7 +429,7 @@ export function NotesApp(props: NotesAppProps) {
             <div className="document-meta"><span>{note.isOwner ? "Private workspace" : note.canEdit ? `Shared by ${note.owner_name} · you can edit` : `Shared by ${note.owner_name}`}</span><i /> <span>{markdown.trim().split(/\s+/).filter(Boolean).length} words</span></div>
             <NoteEditor key={note.id} markdown={markdown} editable={(note.isOwner || note.canEdit === true) && canWrite && !editorLocked} onChange={(value) => { sessionEditedRef.current = note.id; setMarkdown(value); }} folderId={note.folder_id} attachHost="note" onNotice={notify}
               onFileConfirmed={(documentId) => { const files = confirmedFilesRef.current.get(note.id) ?? new Set<string>(); files.add(documentId); confirmedFilesRef.current.set(note.id, files); }}
-              onUploadsChange={setNoteUploads} uploadControl={noteUploadControl} mentionTarget={{ kind: "note", id: note.id }} mentionNoun="note" />
+              onUploadsChange={setNoteUploads} uploadControl={noteUploadControl} mentionTarget={{ kind: "note", id: note.id }} mentionNoun="note" emojiControl={emojiControl} onEmojiPickerChange={setEmojiOpen} />
           </article>
         </>}
       </section>

@@ -12,11 +12,15 @@ export const POPUP_MAX_HEIGHT = 320;
 /** Below this many pixels of room the popup flips if the other side has more. */
 export const POPUP_MIN_ROOM = 160;
 
-export function placePopover(anchor: Box, popup: { width: number; height: number }, viewport: { width: number; height: number }): Placement {
+/**
+ * `minRoom`: below this much room the popup flips when the other side has more. A list is usable in
+ * POPUP_MIN_ROOM; a popup with a tall fixed head (the emoji picker) passes POPUP_MAX_HEIGHT.
+ */
+export function placePopover(anchor: Box, popup: { width: number; height: number }, viewport: { width: number; height: number }, minRoom = POPUP_MIN_ROOM): Placement {
   const below = viewport.height - (anchor.top + anchor.height) - POPUP_GAP - VIEWPORT_GUTTER;
   const above = anchor.top - POPUP_GAP - VIEWPORT_GUTTER;
   const wanted = Math.min(popup.height, POPUP_MAX_HEIGHT);
-  const side = below >= wanted || below >= POPUP_MIN_ROOM || below >= above ? "below" : "above";
+  const side = below >= wanted || below >= minRoom || below >= above ? "below" : "above";
   const room = Math.max(0, side === "below" ? below : above);
   const maxHeight = Math.min(POPUP_MAX_HEIGHT, room);
   const height = Math.min(wanted, maxHeight);

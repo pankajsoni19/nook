@@ -16,6 +16,11 @@
  * the page's confirms, Notes saving the open note, the before-reload hooks). When a confirm is
  * declined, nothing reloads and the notice stays up. Without the frame (sign-in, public pages) the
  * reload stays silent, after the before-reload hooks, as before.
+ *
+ * Soft chunks (`softImport`): an optional feature's chunk (the emoji list and picker) whose failure must
+ * never reload the page under someone typing. While such an import is in flight, a failure that names
+ * it (or names no file at all, as Safari's message does) is still reported to the listeners, but the
+ * page does not reload and the import rejects, so the caller can show a notice instead.
  */
 
 export const RELOAD_GUARD_KEY = "mynotes:chunk-reload-at";
@@ -91,12 +96,46 @@ export function setGuardedReload(handler: GuardedReload) {
   return () => { if (guardedReload === handler) guardedReload = null; };
 }
 
+/** Soft imports in flight: a name hint each (lower case), matched against the failure's message. */
+const softLoads = new Map<number, string>();
+let softSequence = 0;
+
+/**
+ * `load()` (a dynamic import) whose failure does not reload the page: it rejects instead, and a fresh
+ * call tries again. `hint` is a word in the chunk's file names ("emoji" for emojiRuntime-*.js and
+ * EmojiPicker-*.js/css). A load that settles without a module (an earlier listener took the failure)
+ * rejects too.
+ */
+export function softImport<T>(hint: string, load: () => Promise<T>): Promise<T> {
+  const id = (softSequence += 1);
+  softLoads.set(id, hint.toLowerCase());
+  return load().then((module) => {
+    softLoads.delete(id);
+    if (module === undefined || module === null) throw new Error(`The ${hint} chunk did not load`);
+    return module;
+  }, (reason: unknown) => {
+    softLoads.delete(id);
+    throw reason;
+  });
+}
+
+/** Whether a `vite:preloadError` payload is a soft import's failure (see `softImport`). */
+export function isSoftFailure(payload: unknown) {
+  if (softLoads.size === 0) return false;
+  const message = String(payload instanceof Error ? payload.message : payload ?? "").toLowerCase();
+  // Safari's "Importing a module script failed." names no file: while a soft load is in flight, it is that one.
+  if (!/\.(m?js|css)\b/.test(message)) return true;
+  return [...softLoads.values()].some((hint) => message.includes(hint));
+}
+
 /** Installs the listener (main.tsx). `event.preventDefault()` keeps Vite from rethrowing while the page reloads. */
 export function installChunkReload(target: Target = window as unknown as Target) {
   target.addEventListener("vite:preloadError", (event) => {
     for (const listener of [...failureListeners]) {
       try { listener(); } catch { /* a listener's failure is its own */ }
     }
+    // A soft chunk: no reload, and no preventDefault, so its import rejects and the caller shows a notice.
+    if (isSoftFailure((event as Event & { payload?: unknown }).payload)) return;
     // One reload per page, whatever storage says (several chunks can fail at once).
     if (reloading) { event.preventDefault(); return; }
     let storage: Storage | null = null;
@@ -121,6 +160,7 @@ export function resetChunkReloadForTests() {
   beforeReload.clear();
   failureListeners.clear();
   guardedReload = null;
+  softLoads.clear();
 }
 
 /** After the app mounted: drop the marker from the address bar without a new history entry. */

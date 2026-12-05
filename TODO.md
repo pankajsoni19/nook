@@ -13,9 +13,21 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 ## In flight (requested 2026-12-05)
 
 - [ ] **Threaded comments on notes** (lane NCOMMENTS; plan in docs/plan/NOTE_COMMENTS.md; migrations 165–169): the team wants to comment on a note in threads: start a thread on the note or on selected text, reply, resolve and reopen, @mention, react, attach files, get notified; "Can comment" as a note sharing level; MCP tools; phone layout with Back/Forward.
-- [ ] **Emoji support** (lane EMOJI; plan in docs/plan/EMOJI.md; migrations 170–171 if any): type `:name` to pick an emoji and open the emoji picker in the note editor and in comment boxes across the app, on one shared emoji set with search, skin tone and recently used.
+
+## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
+
+- [ ] **Operator decision:** should the emoji skin tone follow a person across devices? It is per browser now (D1404); syncing needs a preferences column (migration 170 is reserved).
+- [ ] **Operator decision:** mail splits joined emoji (👨‍👩‍👧 arrives as 👨 👩 👧) because the mail filter removes U+200D with the other zero-width characters (D1424). Keeping a joiner between two pictographs would fix it; it is a change to a security filter.
+- [ ] The `:` list and the picker in the chat composer, titles, and other plain textareas (D1410); the hook binds to any textarea.
+- [ ] The rich editor's `:` list sets no `aria-activedescendant` / `aria-expanded` on the editor (the textarea does); the @mention list has the same gap.
+- [ ] On a fresh page the `:` list can appear one key late while the emoji chunk loads; a textarea has no native undo after a `:name:` conversion; Android keyboards that compose words may never show the list (not tested on a device).
+- [ ] Raise the Unicode cap above Emoji 15.0 when systems draw the newer ones (D1402); Slack-style aliases if Messages wants them (D1403).
+- [ ] Not from this lane: in the card dialog, comment avatars (`z-index: 3`) paint over the sticky comment composer when a comment scrolls under it.
+- [ ] `scripts/buttonMetrics.ts` was not run for this lane (no shared button style changed; before/after screenshots of Home and Tasks were compared). Run it in the release QA.
 
 - [ ] **Messages module** (lane MESSAGES; research in docs/plan/research/2026-09-30-messages-module.md, reopened 2026-12-05 after the 2026-10-12 "not planned"; plan in docs/plan/MESSAGES.md, decision log in docs/plan/MESSAGES_DECISIONS.md; migrations 172–189; D1500–D1699, T760–T859): Slack-style messaging with channels, DMs, threads, @mentions and a clean UI, and authenticated agents that send structured data in and get structured data out. Built wave by wave (MSG-A…), each a runnable slice released on its own.
+
+- [ ] **README and docs refresh** (root director, after lanes NCOMMENTS, EMOJI and MESSAGES have merged): bring README.md, docs/USING.md, docs/ARCHITECTURE.md, docs/OPERATIONS.md and the docs site in line with the product as it then stands (note comments, emoji, Messages and its agent and structured-data interfaces), checked against the running app rather than the lanes' own notes.
 
 ## Leftovers (update notice, v0.49.0)
 
