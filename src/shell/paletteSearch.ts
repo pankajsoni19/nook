@@ -23,6 +23,8 @@ export type ResultRenderer = {
   scope: string; app: string; label?: string; row: (result: Record<string, unknown>) => ResultRow | null;
   /** A last row opening the module's own results page for the query (absent: none; only Messages has one). */
   seeAll?: { label: string; href: (query: string) => string };
+  /** The rows' icon when it is not the app's (a module with several scopes, each its own icon). */
+  icon?: LucideIcon;
 };
 
 const text = (value: unknown) => typeof value === "string" ? value : "";
@@ -60,7 +62,7 @@ export const CORE_RESULT_RENDERERS: readonly ResultRenderer[] = [
 ];
 
 /** A workspace module's renderer as a palette renderer (its app is the module's own sidebar id). */
-export const moduleResultRenderer = (app: string, def: SearchRendererDef): ResultRenderer => ({
+export const moduleResultRenderer = (app: string, def: SearchRendererDef, ownIcon = false): ResultRenderer => ({
   scope: def.scope,
   app,
   label: def.label,
@@ -68,7 +70,8 @@ export const moduleResultRenderer = (app: string, def: SearchRendererDef): Resul
     const drawn = def.row(result);
     return drawn.href.startsWith("/") && !drawn.href.startsWith("//") ? drawn : null;
   },
-  ...(def.seeAll ? { seeAll: def.seeAll } : {})
+  ...(def.seeAll ? { seeAll: def.seeAll } : {}),
+  ...(ownIcon ? { icon: def.icon } : {})
 });
 
 /** A module's renderers: its `searchRenderers` (several scopes, in order), else its one `searchRenderer`. */
@@ -78,7 +81,8 @@ export const moduleRenderers = (module: { searchRenderer?: SearchRendererDef; se
 /** The built-in renderers and every registered workspace module's. */
 export const paletteResultRenderers = (): ResultRenderer[] => [
   ...CORE_RESULT_RENDERERS,
-  ...workspaceModules().flatMap((module) => moduleRenderers(module).map((def) => moduleResultRenderer(module.id, def)))
+  // A module with several scopes draws each with its own icon (Messages: # for channels, a bubble for messages).
+  ...workspaceModules().flatMap((module) => moduleRenderers(module).map((def) => moduleResultRenderer(module.id, def, Boolean(module.searchRenderers))))
 ];
 
 /** Every app the person's sidebar shows, by id, with its label and icon. */
@@ -108,12 +112,12 @@ export function resultGroups(sections: readonly SearchSection[], renderers: read
       if (!drawn || seen.has(drawn.key)) return [];
       seen.add(drawn.key);
       const named = itemOf(result as Record<string, unknown>);
-      return [{ id: `result:${section.scope}:${drawn.key}`, group: "results", label: drawn.title || "Untitled", context: app.label, icon: app.icon, hint: drawn.meta, browse: false, ...(named ? { item: named } : {}), action: { kind: "path", href: drawn.href } } satisfies PaletteEntry];
+      return [{ id: `result:${section.scope}:${drawn.key}`, group: "results", label: drawn.title || "Untitled", context: app.label, icon: renderer.icon ?? app.icon, hint: drawn.meta, browse: false, ...(named ? { item: named } : {}), action: { kind: "path", href: drawn.href } } satisfies PaletteEntry];
     }).slice(0, PALETTE_RESULTS_PER_APP);
     // A renderer with its own results page ends its group with "See all…" for the query (when it found something).
     const seeAll = renderer.seeAll && query.trim() && entries.length ? renderer.seeAll.href(query.trim()) : null;
     if (renderer.seeAll && seeAll && seeAll.startsWith("/") && !seeAll.startsWith("//")) {
-      entries.push({ id: `result:${section.scope}:see-all`, group: "results", label: renderer.seeAll.label, context: app.label, icon: app.icon, hint: "Results page", browse: false, action: { kind: "path", href: seeAll } });
+      entries.push({ id: `result:${section.scope}:see-all`, group: "results", label: renderer.seeAll.label, context: app.label, icon: renderer.icon ?? app.icon, hint: "Results page", browse: false, action: { kind: "path", href: seeAll } });
     }
     return entries.length ? [{ id: "results", key: `results:${section.scope}`, label: renderer.label ?? app.label, entries }] : [];
   });

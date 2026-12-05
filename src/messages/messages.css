@@ -635,7 +635,8 @@
 .msg-dm-chip button { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border: 0; border-radius: 6px; padding: 0; background: transparent; color: #c9b27a; cursor: pointer; }
 .msg-dm-chip button:hover { background: #3a3426; color: #fff; }
 .msg-dm-chip button svg { width: 13px; height: 13px; }
-.msg-dm-hint { min-height: 1.45em; margin: 8px 20px 0; color: #85858c; font-size: .8rem; line-height: 1.45; }
+.msg-dm-hint-row { min-height: 32px; display: flex; align-items: center; gap: 12px; margin: 4px 20px 0; }
+.msg-dm-hint { min-width: 0; flex: 1 1 auto; margin: 0; color: #85858c; font-size: .8rem; line-height: 1.45; }
 .msg-dm-hint-full { color: #e8be5c; }
 /* A fixed height on a computer: the dialog never jumps as results come and go while typing. */
 .msg-sheet-body.msg-dm-results { height: min(300px, 44vh); overflow-y: auto; padding-top: 6px; }
@@ -644,7 +645,7 @@
 .msg-dm-option.is-active { background: #2d2920; }
 .msg-dm-option.is-disabled { cursor: default; opacity: .5; }
 .msg-dm-option-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.msg-dm-self { justify-self: start; border: 0; padding: 6px 2px; background: transparent; color: #a1a1a8; font-size: .8rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.msg-dm-self { flex: none; min-height: 32px; border: 0; padding: 0 2px; background: transparent; color: #a1a1a8; font-size: .8rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .msg-dm-self:hover { color: #fff; }
 
 @media (max-width: 760px) {
@@ -666,7 +667,7 @@
   .msg-dm-to input { height: 36px; }
   .msg-dm-chip { height: 36px; }
   .msg-dm-chip button { width: 32px; height: 32px; }
-  .msg-dm-hint { margin: 8px 14px 0; }
+  .msg-dm-hint-row { margin: 4px 14px 0; min-height: 44px; }
   .msg-dm-self { min-height: 44px; }
   .msg-sheet-body.msg-dm-results { height: auto; flex: 1 1 auto; }
   .file-dialog.msg-dm-picker { width: auto; }

@@ -510,7 +510,7 @@ describe("search (D1541)", () => {
   test("⌘K: Channels then Messages groups; message rows show @Name; See all message results opens the search page", async () => {
     const { module } = await import("../src/messages/module");
     const { moduleRenderers, moduleResultRenderer, resultGroups } = await import("../src/shell/paletteSearch");
-    const renderers = moduleRenderers(module).map((def) => moduleResultRenderer("messages", def));
+    const renderers = moduleRenderers(module).map((def) => moduleResultRenderer("messages", def, true));
     expect(renderers.map((renderer) => renderer.label)).toEqual(["Channels", "Messages"]);
     const apps = new Map([["messages", { label: "Messages", icon: module.icon }]]);
     const groups = resultGroups([
@@ -526,6 +526,10 @@ describe("search (D1541)", () => {
     // Other modules keep their one renderer.
     const { module: checkins } = await import("../src/checkins/module");
     expect(moduleRenderers(checkins)).toEqual([checkins.searchRenderer!]);
+    // ...and their rows keep the app's icon (only a module with several scopes draws each scope's own).
+    expect(moduleResultRenderer("checkins", checkins.searchRenderer!).icon).toBeUndefined();
+    expect(groups[1]!.entries[0]!.icon).toBe(module.searchRenderers![1]!.icon);
+    expect(groups[0]!.entries[0]!.icon).toBe(module.icon);
   });
 });
 

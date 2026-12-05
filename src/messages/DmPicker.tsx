@@ -76,7 +76,10 @@ export function DmPicker({ me, onClose, onOpen }: { me: string; onClose: () => v
         placeholder={chosen.length ? (full ? "" : "Add someone else") : "Type a name"} disabled={busy}
         onChange={(event) => setQuery(event.target.value)} onKeyDown={onKeyDown} />
     </div>
-    <p className={`msg-dm-hint${full ? " msg-dm-hint-full" : ""}`} role={full ? "status" : undefined}>{pickerHint(chosen)}</p>
+    <div className="msg-dm-hint-row">
+      <p className={`msg-dm-hint${full ? " msg-dm-hint-full" : ""}`} role={full ? "status" : undefined}>{pickerHint(chosen)}</p>
+      {!chosen.length && <button type="button" className="msg-dm-self" onClick={() => { void open([]); }} disabled={busy}>Note to self</button>}
+    </div>
     <div className="file-dialog-body msg-sheet-body msg-dm-results">
       {error && <p className="file-dialog-error" role="alert">{error}</p>}
       {!people ? <p className="msg-muted" role="status">Loading…</p>
@@ -89,7 +92,6 @@ export function DmPicker({ me, onClose, onOpen }: { me: string; onClose: () => v
               <span className="msg-dm-option-name">{person.name}</span>
             </li>)}
           </ul>}
-      {!chosen.length && <button type="button" className="msg-dm-self" onClick={() => { void open([]); }} disabled={busy}>Or write a note to yourself</button>}
     </div>
     <footer className="file-dialog-actions">
       <button type="button" className="secondary-button" onClick={onClose} disabled={busy}>Cancel</button>
