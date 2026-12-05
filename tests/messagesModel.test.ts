@@ -9,10 +9,10 @@ import {
   insertMessage, lastOwnEditable, mergeMessages, newClientId, nextUnreadChannel, receiveMessage, removePending, renamePending, retryPending, trimCache, upsertSummary, type MessagesState
 } from "../src/messages/storeModel";
 import {
-  bottomVisible, captureAnchor, farFromBottom, isPinned, jumpPill, openTarget, readTarget, restoreScrollTop, rowOpenScrollTop, shouldLoadNewer, shouldLoadOlder, UNREAD_TOP_MARGIN_PX
+  bottomVisible, captureAnchor, isPinned, jumpPill, openTarget, readTarget, restoreScrollTop, rowOpenScrollTop, shouldLoadNewer, shouldLoadOlder, UNREAD_TOP_MARGIN_PX
 } from "../src/messages/scrollModel";
 import { composerHint, composerKeyAction, draftKey, editKeyAction, navigationKeyAction, pickerAnchorBox, readDraft, sendableText, writeDraft } from "../src/messages/composerModel";
-import { failureText, retryAfterSeconds } from "../src/messages/api";
+import { failureText, retryAfterSeconds, unreachableText } from "../src/messages/api";
 import { MESSAGE_LIMITS } from "../shared/messages";
 import { BASE_TIME, BOT, CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 
@@ -301,7 +301,6 @@ describe("scrolling (D1518)", () => {
     expect(isPinned(metrics(4119))).toBe(false);
     expect(bottomVisible(metrics(4199))).toBe(true);
     expect(bottomVisible(metrics(4190))).toBe(false);
-    expect(farFromBottom(metrics(2000))).toBe(true);
   });
 
   test("prepending keeps the first visible row exactly where it was (0 px drift)", () => {
@@ -315,12 +314,16 @@ describe("scrolling (D1518)", () => {
     expect(captureAnchor([], 0)).toBeNull();
   });
 
-  test("open target: a permalink, then where you left it, then the first unread, else the bottom", () => {
+  test("open target: a permalink, then the first unread (even over where you left it, B2), then where you left it, else the bottom", () => {
     expect(openTarget({ saved: { key: "x", offset: 4 }, permalinkKey: "p", unreadKey: "new-line" })).toEqual({ kind: "row", key: "p" });
-    expect(openTarget({ saved: { key: "x", offset: 4 }, permalinkKey: null, unreadKey: "new-line" })).toEqual({ kind: "anchor", anchor: { key: "x", offset: 4 } });
-    expect(openTarget({ saved: "bottom", permalinkKey: null, unreadKey: "new-line" })).toEqual({ kind: "bottom" });
+    expect(openTarget({ saved: { key: "x", offset: 4 }, permalinkKey: null, unreadKey: "new-line" })).toEqual({ kind: "row", key: "new-line" });
+    expect(openTarget({ saved: "bottom", permalinkKey: null, unreadKey: "new-line" })).toEqual({ kind: "row", key: "new-line" });
+    expect(openTarget({ saved: { key: "x", offset: 4 }, permalinkKey: null, unreadKey: null })).toEqual({ kind: "anchor", anchor: { key: "x", offset: 4 } });
     expect(openTarget({ saved: null, permalinkKey: null, unreadKey: "new-line" })).toEqual({ kind: "row", key: "new-line" });
     expect(openTarget({ saved: null, permalinkKey: null, unreadKey: null })).toEqual({ kind: "bottom" });
+    // A thread whose replies fit opens at its top (its first message whole); a saved place still wins.
+    expect(openTarget({ saved: null, permalinkKey: null, unreadKey: null, headFirst: true })).toEqual({ kind: "top" });
+    expect(openTarget({ saved: "bottom", permalinkKey: null, unreadKey: null, headFirst: true })).toEqual({ kind: "bottom" });
   });
 
   test("opening at a row leaves room for the sticky day band above it, or the bottom when the rest fits", () => {
@@ -331,12 +334,14 @@ describe("scrolling (D1518)", () => {
     expect(rowOpenScrollTop(10, metrics(0))).toBe(0);
   });
 
-  test("the pill: new messages while scrolled up, else the way back to the newest", () => {
-    expect(jumpPill({ pinned: false, hasMoreAfter: false, newBelow: 1, farFromBottom: false })).toEqual({ label: "1 new message" });
-    expect(jumpPill({ pinned: false, hasMoreAfter: false, newBelow: 150, farFromBottom: true })).toEqual({ label: "99+ new messages" });
-    expect(jumpPill({ pinned: true, hasMoreAfter: false, newBelow: 3, farFromBottom: false })).toBeNull();
-    expect(jumpPill({ pinned: true, hasMoreAfter: true, newBelow: 0, farFromBottom: false })).toEqual({ label: "Jump to recent" });
-    expect(jumpPill({ pinned: false, hasMoreAfter: false, newBelow: 0, farFromBottom: false })).toBeNull();
+  test("the pill: new messages while scrolled up, else the way back to the newest whenever not at the bottom (B2)", () => {
+    expect(jumpPill({ pinned: false, hasMoreAfter: false, newBelow: 1 })).toEqual({ label: "1 new message" });
+    expect(jumpPill({ pinned: false, hasMoreAfter: false, newBelow: 150 })).toEqual({ label: "99+ new messages" });
+    expect(jumpPill({ pinned: true, hasMoreAfter: false, newBelow: 3 })).toBeNull();
+    expect(jumpPill({ pinned: true, hasMoreAfter: true, newBelow: 0 })).toEqual({ label: "Jump to recent" });
+    // Regression (B2): a little above the bottom (not "far") still offers the way down.
+    expect(jumpPill({ pinned: false, hasMoreAfter: false, newBelow: 0 })).toEqual({ label: "Jump to recent" });
+    expect(jumpPill({ pinned: true, hasMoreAfter: false, newBelow: 0 })).toBeNull();
   });
 
   test("older and newer pages load near the edges; read targets move forward only", () => {
@@ -407,16 +412,17 @@ describe("the composer's keys and drafts", () => {
   test("drafts per channel and per thread; empty ones are removed; refused storage is ignored", () => {
     const store = new Map<string, string>();
     const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
-    writeDraft({ channelId: "c" }, "channel draft", storage);
-    writeDraft({ channelId: "c", threadRootId: "r" }, "thread draft", storage);
-    expect(readDraft({ channelId: "c" }, storage)).toBe("channel draft");
-    expect(readDraft({ channelId: "c", threadRootId: "r" }, storage)).toBe("thread draft");
-    expect(draftKey({ channelId: "c", threadRootId: "r" })).not.toBe(draftKey({ channelId: "c" }));
-    writeDraft({ channelId: "c" }, "   ", storage);
-    expect(store.has(draftKey({ channelId: "c" }))).toBe(false);
+    const u = "u1";
+    writeDraft({ userId: u, channelId: "c" }, "channel draft", storage);
+    writeDraft({ userId: u, channelId: "c", threadRootId: "r" }, "thread draft", storage);
+    expect(readDraft({ userId: u, channelId: "c" }, storage)).toBe("channel draft");
+    expect(readDraft({ userId: u, channelId: "c", threadRootId: "r" }, storage)).toBe("thread draft");
+    expect(draftKey({ userId: u, channelId: "c", threadRootId: "r" })).not.toBe(draftKey({ userId: u, channelId: "c" }));
+    writeDraft({ userId: u, channelId: "c" }, "   ", storage);
+    expect(store.has(draftKey({ userId: u, channelId: "c" }))).toBe(false);
     const refusing = { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("no"); }, removeItem: () => { throw new Error("no"); } };
-    expect(readDraft({ channelId: "c" }, refusing)).toBe("");
-    expect(() => writeDraft({ channelId: "c" }, "x", refusing)).not.toThrow();
+    expect(readDraft({ userId: u, channelId: "c" }, refusing)).toBe("");
+    expect(() => writeDraft({ userId: u, channelId: "c" }, "x", refusing)).not.toThrow();
   });
 });
 
@@ -429,7 +435,10 @@ describe("failures in words", () => {
     expect(failureText(new ApiError("", 409, { code: "LAST_OWNER" }), "x")).toContain("owner");
     expect(failureText(new ApiError("", 404, {}), "x")).toBe("This is no longer available.");
     expect(failureText(new ApiError("", 503, {}), "x")).toContain("server");
-    expect(failureText(new TypeError("fetch"), "x")).toBe("You appear to be offline.");
+    // No answer at all: offline only when the browser says so, else Nook did not answer (C: "Couldn't reach Nook").
+    expect(failureText(new TypeError("fetch"), "x")).toBe(unreachableText());
+    expect(unreachableText(false)).toBe("You appear to be offline.");
+    expect(unreachableText(true)).toBe("Couldn't reach Nook.");
     expect(failureText("odd", "fallback")).toBe("fallback");
   });
 });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { captureToasts, installDom } from "./support/dom";
 import { answer, browser, emulate, fakeServer, FakeEventSource, key, mountMessages, typeInto, wait, type FakeData } from "./support/messagesHarness";
-import { ACCESS, BOT, CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
+import { ACCESS, BOT, CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import type { ChannelYou } from "../shared/messages";
 
 /**
@@ -297,7 +297,9 @@ describe("the composer", () => {
     await key(edit, { key: "Enter" });
     const reopened = await view.waitFor(() => q(".msg-edit-input") as HTMLTextAreaElement);
     expect(reopened.value).toBe("Edited too fast");
-    expect(toasts.some((toast) => toast.kind === "error" && toast.message.includes("20 seconds"))).toBe(true);
+    // Said in the edit box itself (MSG-A review C: no toast over the composer).
+    expect(q(".msg-edit-error")?.textContent).toContain("20 seconds");
+    expect(toasts.some((toast) => toast.kind === "error")).toBe(false);
     // Cancelled: the message is as the server has it.
     await key(reopened, { key: "Escape" });
     expect(rowWith("My own words")).not.toBeNull();
@@ -323,7 +325,7 @@ describe("the composer", () => {
     await view.waitFor(() => rowWith("Latest from Priya"));
     await typeInto(composer(), "Half a thought");
     await wait(300);
-    expect(localStorage.getItem(`nook.messages.draft.${CHANNEL_ID}`)).toBe("Half a thought");
+    expect(localStorage.getItem(`nook.messages.${ME.id}.draft.${CHANNEL_ID}`)).toBe("Half a thought");
   });
 });
 
@@ -366,7 +368,7 @@ describe("access follows ChannelView.you", () => {
     const { view } = await openChannel(data({}, ACCESS.member));
     await view.waitFor(() => rowWith("Latest from Priya"));
     expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Copy link", "Copy text", "Mark unread"]);
-    expect(await menuLabels(view, rowWith("My own words")!)).toEqual(["Copy link", "Copy text", "Delete message…"]);
+    expect(await menuLabels(view, rowWith("My own words")!)).toEqual(["Copy link", "Copy text", "Mark unread", "Delete message…"]);
     await view.click(q(".msg-members-button")!);
     await view.waitFor(() => qa(".msg-member").length === 3);
     expect(q('.msg-details input[id$="-name"]')).toBeNull();
@@ -701,7 +703,7 @@ describe("emoji: the channel composer", () => {
     await typeKeys(box, "Shipped :tada:");
     expect(box.value).toBe("Shipped 🎉");
     await wait(300);
-    expect(localStorage.getItem(`nook.messages.draft.${CHANNEL_ID}`)).toBe("Shipped 🎉");
+    expect(localStorage.getItem(`nook.messages.${ME.id}.draft.${CHANNEL_ID}`)).toBe("Shipped 🎉");
     void view;
   });
 
@@ -814,5 +816,367 @@ describe("emoji and layout: layout regressions (CSS)", () => {
     const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
     expect(phone).toMatch(/\.msg-topic \{ flex: none;[^}]*\}/);
     expect(css).toMatch(/\.msg-topic \{[^}]*white-space: nowrap;[^}]*\}/);
+  });
+});
+
+// ---------------------------------------------------------------- MSG-A review fixes (A1–A9, B1–B5, C)
+
+describe("MSG-A review fixes", () => {
+  const emit = async (type: string, payload: unknown, id = 50) => { await emojiAct(async () => { FakeEventSource.last!.emit(type, payload, id); }); };
+  const PRIVATE = () => data({ channels: [summary({ kind: "private" })], views: [channelView({ kind: "private" })] });
+  const RANDOM_ID = "02b2451e-53d2-751e-b208-1302a86d00e6";
+  const RANDOM_SHORT = "7a0yduhnbh";
+  const twoChannels = () => data({
+    channels: [summary({ lastReadSeq: 3 }), summary({ id: RANDOM_ID, shortId: RANDOM_SHORT, name: "random", href: `/messages/random-${RANDOM_SHORT}` })],
+    views: [channelView({}, { lastReadSeq: 3 }), channelView({ id: RANDOM_ID, shortId: RANDOM_SHORT, name: "random", href: `/messages/random-${RANDOM_SHORT}` })],
+    messages: { [CHANNEL_ID]: [message(1), message(2, { author: ME, markdown: "My own words" }), message(3, { markdown: "Latest from Priya" })], [RANDOM_ID]: [message(1, { id: messageId(901), channelId: RANDOM_ID, markdown: "Random chatter" })] }
+  });
+  const chipOrder = (row: HTMLElement) => [...row.querySelectorAll(".task-reaction-chip")].map((chip) => chip.getAttribute("aria-label")?.split(" ")[0]);
+
+  test("A1: another person's draft on this browser is never shown, and their (and old un-keyed) keys are purged", async () => {
+    localStorage.setItem(`nook.messages.someone-else.draft.${CHANNEL_ID}`, "Their unsent words");
+    localStorage.setItem(`nook.messages.draft.${CHANNEL_ID}`, "An old build's draft");
+    localStorage.setItem("nook.messages.last", "zzzz");
+    const { view } = await openChannel();
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    expect(composer().value).toBe("");
+    expect(localStorage.getItem(`nook.messages.someone-else.draft.${CHANNEL_ID}`)).toBeNull();
+    expect(localStorage.getItem(`nook.messages.draft.${CHANNEL_ID}`)).toBeNull();
+    expect(localStorage.getItem("nook.messages.last")).toBeNull();
+    await typeInto(composer(), "Mine only");
+    await wait(300);
+    expect(localStorage.getItem(`nook.messages.${ME.id}.draft.${CHANNEL_ID}`)).toBe("Mine only");
+    expect(localStorage.getItem(`nook.messages.${ME.id}.last`)).toBe(SHORT_ID);
+  });
+
+  test("A2: removed from the open private channel (and its open thread): not available, nothing of it stays on screen", async () => {
+    const fake = PRIVATE();
+    const root = fake.messages[CHANNEL_ID]![2]!;
+    fake.messages[CHANNEL_ID]![2] = { ...root, replyCount: 1 };
+    fake.threads[root.id] = [message(9, { threadRootId: root.id, markdown: "Secret reply" })];
+    const { view, server } = await openChannel(fake, { path: [SEGMENT, "t", root.id] });
+    await view.waitFor(() => q(".msg-thread-pane")?.textContent?.includes("Secret reply"));
+    server.override("GET", /^\/messages\/channels\/[^/?]+$/, () => answer(404, { error: "Not found", code: "NOT_FOUND" }));
+    await emit("member.changed", { type: "member.changed", channelId: CHANNEL_ID, userId: ME.id, removed: true });
+    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This channel is not available"));
+    expect(q(".msg-thread-pane")).toBeNull();
+    expect(document.body.textContent).not.toContain("Secret reply");
+    expect(document.body.textContent).not.toContain("Latest from Priya");
+  });
+
+  test("A2: a reset after a removal missed while the stream was down: the open channel now 404s and says not available", async () => {
+    const { view, server } = await openChannel(PRIVATE());
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    server.override("GET", /^\/messages\/bootstrap$/, () => ({ channels: [], lastEventId: 60 }));
+    server.override("GET", /^\/messages\/channels\/[^/?]+$/, () => answer(404, { error: "Not found", code: "NOT_FOUND" }));
+    server.override("GET", /^\/messages\/channels\/[^/]+\/messages/, () => answer(404, { error: "Not found", code: "NOT_FOUND" }));
+    await emit("reset", {}, 60);
+    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This channel is not available"));
+    expect(rowWith("Latest from Priya")).toBeNull();
+    expect(q(".msg-channel-row")).toBeNull();
+  });
+
+  test("A2/A3/A7 (store): a late page after removal is ignored; a send from a permalink window loads the newest page first; stale reaction answers are ignored", async () => {
+    emulate();
+    const fake = data({ messages: { [CHANNEL_ID]: Array.from({ length: 60 }, (_, index) => message(index + 1)) } });
+    const server = fakeServer(fake);
+    const { MessagesStore } = await import("../src/messages/store");
+    const { applyTimelinePage } = await import("../src/messages/storeModel");
+    const store = new MessagesStore(ME);
+    // A3: a window around seq 10 that does not reach the newest messages.
+    store.update((state) => applyTimelinePage(state, CHANNEL_ID, { messages: fake.messages[CHANNEL_ID]!.slice(4, 15), hasMoreBefore: true, hasMoreAfter: true }, "around"));
+    store.send(CHANNEL_ID, "From the old window");
+    await Bun.sleep(30);
+    const order = server.calls.filter((call) => /\/messages(\?|$)/.test(call.path)).map((call) => `${call.method} ${call.path.includes("?") ? "page" : "post"}`);
+    expect(order[0]).toBe("GET page");
+    expect(order).toContain("POST post");
+    const cache = store.state.caches[CHANNEL_ID]!;
+    expect(cache.hasMoreAfter).toBe(false);
+    expect(cache.messages.at(-1)!.markdown).toBe("From the old window");
+    const seqs = cache.messages.slice(0, -1).map((item) => item.seq);
+    expect(seqs).toEqual(Array.from({ length: seqs.length }, (_, index) => seqs[0]! + index));
+    // A2: loadOlder in flight, then removed: the page arrives and changes nothing.
+    let release: () => void = () => undefined;
+    server.override("GET", /\/messages\?before=/, () => new Promise((resolve) => { release = () => resolve({ messages: [message(1)], hasMoreBefore: false, hasMoreAfter: true }); }));
+    const older = store.loadOlder(CHANNEL_ID);
+    await Bun.sleep(5);
+    store.applyEvent({ type: "member.changed", channelId: CHANNEL_ID, userId: ME.id, removed: true });
+    release();
+    await older;
+    expect(store.state.caches[CHANNEL_ID]).toBeUndefined();
+    // A7: a reaction answer from before a later reaction.changed frame does not overwrite it.
+    store.update((state) => applyTimelinePage(state, CHANNEL_ID, { messages: [message(70)], hasMoreBefore: false, hasMoreAfter: false }, "latest"));
+    let answerNow: () => void = () => undefined;
+    server.override("PUT", /^\/reactions\/message\//, () => new Promise((resolve) => { answerNow = () => resolve({ reactions: [{ emoji: "heart", count: 1, reacted: true, names: [], more: 0 }] }); }));
+    const reacting = store.react(message(70), "heart" as never, true, [{ emoji: "heart", count: 1, reacted: true, names: [], more: 0 }] as never);
+    await Bun.sleep(5);
+    store.applyEvent({ type: "reaction.changed", channelId: CHANNEL_ID, messageId: message(70).id, reactions: [{ emoji: "heart", count: 2, reacted: true, names: ["Priya Patel"], more: 0 }] as never }, 80);
+    answerNow();
+    await reacting;
+    expect(store.state.caches[CHANNEL_ID]!.messages[0]!.reactions[0]!.count).toBe(2);
+  });
+
+  test("A5: your own role changes: the channel is fetched again and the manage controls follow", async () => {
+    const { view, server } = await openChannel();
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    const labels = async () => {
+      await view.click(rowWith("Latest from Priya")!.querySelector(".msg-tool-menu button")!);
+      const found = qa(".ui-menu-item").map((item) => item.textContent?.trim());
+      await key(document.activeElement ?? document.body, { key: "Escape" });
+      return found;
+    };
+    expect(await labels()).toContain("Delete message…");
+    server.data.views = [channelView({}, ACCESS.member)];
+    const before = server.callsTo("GET", /^\/messages\/channels\/[^/?]+$/).length;
+    await emit("member.changed", { type: "member.changed", channelId: CHANNEL_ID, userId: ME.id, memberCount: 3, channel: summary({ role: "member" }) });
+    await view.waitFor(() => server.callsTo("GET", /^\/messages\/channels\/[^/?]+$/).length > before);
+    await wait(10);
+    expect(await labels()).not.toContain("Delete message…");
+  });
+
+  test("A6: Alt+↓ in the inline edit does not switch channel (the edit is kept)", async () => {
+    const { view } = await openChannel(twoChannels());
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    await key(composer(), { key: "ArrowUp" });
+    const edit = await view.waitFor(() => q(".msg-edit-input") as HTMLTextAreaElement);
+    await key(edit, { key: "ArrowDown", altKey: true });
+    expect(window.location.pathname).toBe(`/messages/${SEGMENT}`);
+    expect(q(".msg-edit-input")).not.toBeNull();
+    // From a row (not a field) it still switches.
+    await key(rowWith("Latest from Priya")!, { key: "ArrowDown", altKey: true });
+    await view.waitFor(() => window.location.pathname === `/messages/random-${RANDOM_SHORT}`);
+  });
+
+  test("A7: a failed edit fetches the message again (a reaction that arrived meanwhile stays) and says why in the box", async () => {
+    const { view, server } = await openChannel();
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    server.override("PATCH", /\/messages\/messages\//, () => answer(500, { error: "Boom" }));
+    server.override("GET", /^\/messages\/messages\/([^/]+)$/, (m) => ({ message: { ...server.data.messages[CHANNEL_ID]!.find((item) => item.id === m[1])!, reactions: [{ emoji: "heart", count: 1, reacted: false, names: ["Priya Patel"], more: 0 }] } }));
+    await key(composer(), { key: "ArrowUp" });
+    const edit = await view.waitFor(() => q(".msg-edit-input") as HTMLTextAreaElement);
+    await typeInto(edit, "Rewritten");
+    await key(edit, { key: "Enter" });
+    await view.waitFor(() => q(".msg-edit-error"));
+    expect(q(".msg-edit-error")!.textContent).toContain("server did not answer");
+    await key(q(".msg-edit-input")!, { key: "Escape" });
+    const row = await view.waitFor(() => rowWith("My own words"));
+    expect(row.querySelectorAll(".task-reaction-chip")).toHaveLength(1);
+  });
+
+  test("A9: a card made only of unknown block types shows the message's text", async () => {
+    const fake = data();
+    fake.messages[CHANNEL_ID]!.push(message(4, { author: BOT, markdown: "", text: "Fallback words for old clients", blocks: [{ type: "carousel", items: [] }] as never }));
+    const { view } = await openChannel(fake);
+    const row = await view.waitFor(() => rowWith("Fallback words for old clients"));
+    expect(row.querySelector(".msg-card")).toBeNull();
+  });
+
+  test("the stream's echo of your send arriving BEFORE the POST answer: one row, swapped in place", async () => {
+    const { view, server } = await openChannel();
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    let release: () => void = () => undefined;
+    server.override("POST", /\/messages\/channels\/[^/]+\/messages$/, (_m, call) => new Promise((resolve) => { release = () => resolve({ message: message(4, { author: ME, markdown: call.body.markdown, clientId: call.body.clientId }), duplicate: false }); }));
+    await typeInto(composer(), "Echo first");
+    await key(composer(), { key: "Enter" });
+    await view.waitFor(() => q(".msg-pending"));
+    const clientId = server.callsTo("POST", /\/messages$/)[0]!.body.clientId;
+    await emit("message.created", { type: "message.created", channelId: CHANNEL_ID, messageId: message(4).id, message: message(4, { author: ME, markdown: "Echo first", clientId }) }, 6);
+    await view.waitFor(() => !q(".msg-pending"));
+    expect(qa(".msg-channel-pane .msg-row").filter((row) => row.textContent?.includes("Echo first"))).toHaveLength(1);
+    release();
+    await wait(10);
+    expect(qa(".msg-channel-pane .msg-row").filter((row) => row.textContent?.includes("Echo first"))).toHaveLength(1);
+  });
+
+  test("mark read never fires while the tab is hidden; it does once the tab is visible again", async () => {
+    let visibility: DocumentVisibilityState = "hidden";
+    const descriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+    try {
+      const { view, server } = await openChannel(data({ channels: [summary({ unread: true, lastReadSeq: 1 })] }, { lastReadSeq: 1 }));
+      await view.waitFor(() => rowWith("Latest from Priya"));
+      await wait(1300);
+      expect(server.callsTo("POST", /\/read$/)).toHaveLength(0);
+      visibility = "visible";
+      await emojiAct(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      await wait(1300);
+      expect(server.callsTo("POST", /\/read$/).length).toBeGreaterThan(0);
+    } finally {
+      if (descriptor) Object.defineProperty(document, "visibilityState", descriptor);
+      else delete (document as unknown as Record<string, unknown>).visibilityState;
+    }
+  });
+
+  test("B2: back in a channel where messages arrived meanwhile: it opens at the New line at once (from memory)", async () => {
+    const { view, server } = await openChannel(twoChannels());
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    await view.click(qa(".msg-channel-row").find((row) => row.textContent?.includes("random"))!);
+    await view.waitFor(() => qa(".msg-row").some((row) => row.textContent?.includes("Random chatter")));
+    await emit("message.created", { type: "message.created", channelId: CHANNEL_ID, messageId: message(5).id, message: message(5, { markdown: "Arrived while away" }) }, 7);
+    await view.waitFor(() => qa(".msg-channel-row.unread").length === 1);
+    // The revalidation hangs: the New line must come from the cached rows.
+    server.override("GET", /\/messages\/channels\/[^/]+\/messages/, () => new Promise(() => undefined));
+    await view.click(qa(".msg-channel-row").find((row) => row.textContent?.includes("engineering"))!);
+    await view.waitFor(() => rowWith("Arrived while away"));
+    const line = await view.waitFor(() => q(".msg-new-line"));
+    expect(line.nextElementSibling?.textContent).toContain("Arrived while away");
+  });
+
+  test("B3: a reaction.changed frame in another order does not move the chips", async () => {
+    const fake = data();
+    fake.messages[CHANNEL_ID]![2] = { ...fake.messages[CHANNEL_ID]![2]!, reactions: [{ emoji: "heart", count: 1, reacted: false, names: [], more: 0 }, { emoji: "tada", count: 1, reacted: false, names: [], more: 0 }] as never };
+    const { view } = await openChannel(fake);
+    const row = await view.waitFor(() => rowWith("Latest from Priya"));
+    const before = chipOrder(row);
+    expect(before).toHaveLength(2);
+    await emit("reaction.changed", { type: "reaction.changed", channelId: CHANNEL_ID, messageId: message(3).id, reactions: [{ emoji: "tada", count: 2, reacted: false, names: [], more: 0 }, { emoji: "heart", count: 1, reacted: false, names: [], more: 0 }] });
+    await view.waitFor(() => [...rowWith("Latest from Priya")!.querySelectorAll(".task-reaction-chip")].some((chip) => chip.textContent?.includes("2")));
+    expect(chipOrder(rowWith("Latest from Priya")!)).toEqual(before);
+  });
+
+  test("B4: a thread that fails to load says so with Retry (no endless skeleton); Retry loads it", async () => {
+    const fake = data();
+    const root = fake.messages[CHANNEL_ID]![2]!;
+    fake.messages[CHANNEL_ID]![2] = { ...root, replyCount: 1 };
+    fake.threads[root.id] = [message(9, { threadRootId: root.id, markdown: "First reply" })];
+    emulate();
+    const server = fakeServer(fake);
+    let fail = true;
+    server.override("GET", /\/thread(\?.*)?$/, () => fail ? answer(500, { error: "Down" }) : { root: fake.messages[CHANNEL_ID]![2], replies: fake.threads[root.id], hasMore: false });
+    const view = await mountMessages({ path: [SEGMENT, "t", root.id] });
+    await view.waitFor(() => q(".msg-thread-pane")?.textContent?.includes("This thread could not load"));
+    expect(q(".msg-thread-pane .msg-skeleton")).toBeNull();
+    fail = false;
+    await view.click(view.button("Retry", q(".msg-thread-pane")!)!);
+    await view.waitFor(() => q(".msg-thread-pane")?.textContent?.includes("First reply"));
+  });
+
+  test("B5: the finger lifting after a long press does not close the action sheet (scrim and actions ignore the first moment)", async () => {
+    const { view } = await openChannel(data(), { phone: true });
+    const row = await view.waitFor(() => rowWith("Latest from Priya"));
+    await emojiAct(async () => { row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: 20, clientY: 20 })); });
+    await wait(520);
+    await view.waitFor(() => q(".msg-action-sheet"));
+    // The compatibility click lands on the fresh scrim, and on an action: both swallowed.
+    await emojiAct(async () => { row.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" })); });
+    await view.click(q(".file-dialog-scrim")!);
+    await view.click(q(".msg-action-list button")!);
+    expect(q(".msg-action-sheet")).not.toBeNull();
+    expect(window.location.pathname).toBe(`/messages/${SEGMENT}`);
+    // It says which message it acts on.
+    expect(q(".msg-sheet-preview")?.textContent).toBe("Message 3");
+
+    await wait(450);
+    await view.click(q(".file-dialog-scrim")!);
+    await view.waitFor(() => !q(".msg-action-sheet"));
+  });
+
+  test("C: Also send to #channel unticks after each send; Replied to a thread opens the thread", async () => {
+    const fake = data();
+    const root = fake.messages[CHANNEL_ID]![2]!;
+    fake.messages[CHANNEL_ID]![2] = { ...root, replyCount: 1 };
+    fake.threads[root.id] = [message(9, { threadRootId: root.id, markdown: "First reply" })];
+    fake.messages[CHANNEL_ID]!.push(message(10, { threadRootId: root.id, broadcast: true, markdown: "Broadcast reply" }));
+    const { view } = await openChannel(fake);
+    const broadcast = await view.waitFor(() => rowWith("Broadcast reply"));
+    await view.click(broadcast.querySelector(".msg-broadcast-link")!);
+    await view.waitFor(() => window.location.pathname === `/messages/${SEGMENT}/t/${root.id}`);
+    const tick = await view.waitFor(() => q(".msg-thread-pane .msg-broadcast input") as HTMLInputElement);
+    await view.click(tick);
+    expect(tick.checked).toBe(true);
+    const box = q(".msg-thread-pane .msg-composer-input") as HTMLTextAreaElement;
+    await typeInto(box, "Once to the channel");
+    await key(box, { key: "Enter" });
+    expect((q(".msg-thread-pane .msg-broadcast input") as HTMLInputElement).checked).toBe(false);
+  });
+
+  test("C: a send that failed because Nook was unreachable goes again by itself when the stream is back", async () => {
+    const { view, server } = await openChannel();
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    let down = true;
+    server.override("POST", /\/messages\/channels\/[^/]+\/messages$/, (_m, call) => { if (down) throw new TypeError("Failed to fetch"); return { message: message(4, { author: ME, markdown: call.body.markdown, clientId: call.body.clientId }), duplicate: false }; });
+    await typeInto(composer(), "Sent while down");
+    await key(composer(), { key: "Enter" });
+    const alert = await view.waitFor(() => q('.msg-failed [role="alert"]'));
+    expect(alert.textContent).toMatch(/Couldn't reach Nook|offline/);
+    expect(alert.textContent).toContain("goes again");
+    down = false;
+    await emit("open", {});
+    await view.waitFor(() => !q(".msg-failed") && rowWith("Sent while down"));
+  });
+
+  test("C: a failed reaction says so in words (not \"Request failed (500)\")", async () => {
+    const toasts = captureToasts();
+    const fake = data();
+    fake.messages[CHANNEL_ID]![2] = { ...fake.messages[CHANNEL_ID]![2]!, reactions: [{ emoji: "heart", count: 1, reacted: false, names: [], more: 0 }] as never };
+    const { view, server } = await openChannel(fake);
+    const row = await view.waitFor(() => rowWith("Latest from Priya"));
+    server.override("PUT", /^\/reactions\/message\//, () => answer(500, {}));
+    await view.click(row.querySelector(".task-reaction-chip")!);
+    await view.waitFor(() => toasts.some((toast) => toast.kind === "error"));
+    const text = toasts.find((toast) => toast.kind === "error")!.message;
+    expect(text).not.toContain("Request failed");
+    expect(text).toContain("server did not answer");
+  });
+
+  test("C: Mark unread (also on your own message) shows no toast: the New line is the feedback", async () => {
+    const toasts = captureToasts();
+    const { view } = await openChannel();
+    const row = await view.waitFor(() => rowWith("My own words"));
+    await view.click(row.querySelector(".msg-tool-menu button")!);
+    await view.click(qa(".ui-menu-item").find((item) => item.textContent?.includes("Mark unread"))!);
+    await view.waitFor(() => q(".msg-new-line"));
+    expect(toasts.filter((toast) => toast.kind === "success")).toHaveLength(0);
+  });
+
+  test("C: Ctrl+Enter while the shortcode list is open does not send", async () => {
+    const { view, server } = await openForEmoji();
+    const box = composer();
+    await emojiAct(async () => { box.focus(); });
+    await typeKeys(box, "Ship :ta");
+    await view.waitFor(() => emojiList());
+    await key(box, { key: "Enter", ctrlKey: true });
+    expect(server.callsTo("POST", /\/messages$/)).toHaveLength(0);
+  });
+
+  test("C: create channel: a taken name is said under the Name field, which is marked invalid", async () => {
+    const { view, server } = await openChannel();
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    server.override("POST", /^\/messages\/channels$/, () => answer(409, { error: "That name is taken.", code: "NAME_TAKEN" }));
+    await view.click(q('[aria-label="Create a channel"]')!);
+    const input = await view.waitFor(() => q('.msg-dialog input[placeholder="e.g. plan-budget"]') as HTMLInputElement);
+    await typeInto(input, "engineering");
+    await view.click(view.button("Create channel")!);
+    await view.waitFor(() => input.getAttribute("aria-invalid") === "true");
+    expect(document.getElementById(input.getAttribute("aria-describedby")!)?.textContent).toBe("That name is taken.");
+    expect(qa(".msg-dialog .file-dialog-error").filter((item) => !item.classList.contains("msg-name-hint"))).toHaveLength(0);
+  });
+
+  test("C: a previewed public channel has a temporary, active row in the list", async () => {
+    const PUB = "03c2451e-53d2-751e-b208-1302a86d00e7";
+    const fake = data({ views: [channelView(), channelView({ id: PUB, shortId: "8b0yduhnbh", name: "lobby", href: "/messages/lobby-8b0yduhnbh" }, ACCESS.nonMember)], messages: { [CHANNEL_ID]: [message(1)], [PUB]: [message(1, { id: messageId(950), channelId: PUB, markdown: "Lobby talk" })] } });
+    const { view } = await openChannel(fake, { path: ["lobby-8b0yduhnbh"] });
+    await view.waitFor(() => qa(".msg-row").some((row) => row.textContent?.includes("Lobby talk")));
+    const row = await view.waitFor(() => q(".msg-channel-row.preview"));
+    expect(row.classList.contains("active")).toBe(true);
+    expect(row.textContent).toContain("lobby");
+  });
+
+  test("C: a channel that fails to load keeps its header (the name from your list)", async () => {
+    emulate();
+    const server = fakeServer(data());
+    server.override("GET", /\/messages\/channels\/[^/]+\/messages/, () => answer(500, {}));
+    const view = await mountMessages({ path: [SEGMENT] });
+    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This channel could not load"));
+    expect(q(".msg-channel-header h1")?.textContent).toBe("engineering");
+  });
+
+  test("C: the empty module on a computer shows one empty state (the page), with a quiet list", async () => {
+    emulate();
+    fakeServer(data({ channels: [], views: [] }));
+    const view = await mountMessages({ role: "admin" });
+    await view.waitFor(() => q(".msg-state")?.textContent?.includes("Welcome to Messages"));
+    expect(q(".msg-channels .ui-empty")).toBeNull();
+    expect(qa(".ui-empty")).toHaveLength(1);
   });
 });
