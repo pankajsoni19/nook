@@ -24,6 +24,8 @@ import "./checkins/index";
 import "./crm/index";
 import "./bookings/index";
 import "./townhall/index";
+// Lane MESSAGES (docs/plan/MESSAGES.md): channels, threads, and agents' cards.
+import "./messages/index";
 // Wave 3: flows across two modules (server/wiring, D1040–D1059).
 import "./wiring/index";
 

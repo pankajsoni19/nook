@@ -1,0 +1,321 @@
+# Messages module: decision log (D1500–D1699)
+
+Append-only. One entry per decision, committed with the change it governs. Plan: [MESSAGES.md](MESSAGES.md). Earlier research: [research/2026-09-30-messages-module.md](research/2026-09-30-messages-module.md) (its D301–D340 were never built; each one that matters is restated, confirmed, amended or rejected here and in MESSAGES.md §2).
+
+Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternatives** · **Reasoning** · **Fit with repo history** · **Reversibility / status**.
+
+---
+
+## D1500: MESSAGES.md is the plan of record; the 2026-09-30 research is reopened and superseded
+
+- **Date:** 2026-12-05. **Decided by:** operator (reopening), feature director (the refresh).
+- **Context:** the research was marked "not planned" on 2026-10-12; since then the product gained the workspace-module framework, the left sidebar, ⌘K search, friendly URLs, mentions, integrations, REST v1 and three realtime hubs.
+- **Alternatives:** (a) build from the research as written: fastest to start, but it plans its own emoji registry, mention syntax, notices table and module wiring that the product now has differently; (b) rewrite from nothing: loses the Slack/Mattermost/Zulip study, threat rows and limits; (c) keep the research as the study and write a refreshed plan that says what each decision becomes.
+- **Reasoning:** (c) keeps the evidence and removes every duplicate of a shipped primitive.
+- **Fit:** research D301–D340 dispositions are in MESSAGES.md §2; follows the WORKSPACE_MODULES.md habit of a plan doc per lane.
+- **Status:** final.
+
+## D1501: Messages is a workspace module with its own `channel_members` table and no access container
+
+- **Date:** 2026-12-05. **Decided by:** internal discussion (worker A1 argued framework-native `accessContainer` on `item_members`; worker A2 argued own membership table; feature director judged).
+- **Context:** the framework offers a shared ACL (`item_members`, levels view/comment/edit/manage, audiences, the shared access sheet, key reach) that did not exist when the research chose its own table (D302).
+- **Alternatives:**
+  - *Access container `channel`.* Pros: one reviewed access engine, no admin bypass, `all_users` already excludes guests and integrations, key reach and the key picker for free, shared access sheet. Cons (verified in `server/access/workspaceItems.ts`): member rows are deleted and ignored for any audience other than `selected`, so public-channel membership, unread position and notify level need a second table anyway; the sheet always accepts groups as principals (D302 rejected that: fan-out and unread would have to expand groups live); one owner only; the level ladder reads backwards for chat ("view" would mean "may post"); the sheet's replace-all PUT is wrong for join/leave; DMs would have to be hidden containers; needs a rebuild of `item_members`, `item_group_grants` and `mail_share_log` CHECKs on upgraded databases.
+  - *Own table* (chosen). Pros: one table holds membership and per-member state, one predicate, no rebuild (039 already put `messages`/`channel` in `api_key_grants`), Slack's join/leave semantics modelled directly; per-channel key grants work the way the `agent` resource kind does (`RESOURCE_KINDS`, `SELECTOR_KINDS`, a lookup in `keyResources.ts`). Cons: bespoke member UI and routes; `MODULE_CONTAINER` must tolerate a module without a container; the key picker needs a `messages` branch; no live group sync.
+- **Reasoning:** the container's audience model cannot express "joinable public channel with per-member state", so the split it forces costs more than the reuse saves, and the migration risk is avoidable. `accessContainer` is optional in `WorkspaceModuleDef`, and the agents and vault modules are precedents for module-owned sharing with per-resource key grants.
+- **Fit:** confirms research D302; follows `agent_access` (039) and vault members; departs from the WORKSPACE_MODULES.md default that a module's container uses `item_members`.
+- **Status:** final. Reversible only with a data migration.
+
+## D1502: Scope pair is `messages:read` / `messages:write`; grants may name channels; 039's `post` word stays unused
+
+- **Date:** 2026-12-05. **Decided by:** internal discussion (A1 for `write`, A2 for `post` with `write` as fallback) + feature director.
+- **Context:** the research planned `messages:post` and 039 reserved the `post` permission word; every workspace module since uses `<module>:read` + `<module>:write`, and several lists derive that pair (`WORKSPACE_SCOPES`, the client's grant scopes, `mcpWorkTools`).
+- **Alternatives:** `messages:post`: says exactly what the scope allows, but needs `post` in `KEY_PERMISSIONS`, `permissionImplies`, a client override, key-UI wording and scope-test classification. `messages:write`: uniform, half the shared edits; the name is broader than what the tools do.
+- **Reasoning:** the tools define what a key can do (post and reply only), not the scope's name; uniformity keeps the key UI and role caps untouched. If edit-own or other writes arrive (MSG-D) they sit under the same scope without a rename.
+- **Fit:** amends research D326/D336; follows the standing "scope pair per module" rule (DEVELOPMENT_PLAN, D70). The unused `post` word in the CHECK is harmless.
+- **Status:** final (renaming a released scope would break keys).
+
+## D1503: The v1 "authed agent" is a Nook key; a bot is an integration added to a channel by name
+
+- **Date:** 2026-12-05. **Decided by:** internal discussion (worker B1 argued keys, integrations and a pull feed first; worker B2 argued incoming webhook URLs, push webhooks and chat agents early; feature director judged).
+- **Context:** the operator's headline: authed agents send structured data in and get structured data out. Candidates for "agent": an external program with a Nook key, an incoming-webhook token, Nook's own chat agents.
+- **Alternatives:**
+  - *Keys and integrations first* (chosen). Pros: inside the documented key model (D261–D288): grants ∩ role ∩ policy re-checked per call, audit, rate limits, revocation, the central inventory; integrations already exist as non-session users shared with by name, with attribution flags; MCP and REST come from one tool definition. Cons: tools that only speak "Slack webhook URL" need a relay until MSG-D; only admins create integrations; agents poll.
+  - *Webhook URLs, push and chat agents early.* Pros: matches what people expect from "bots in channels"; the egress guard and mail outbox make push cheap. Cons: three new security boundaries at once (a public token-only POST that writes content; outbound POSTs of channel content to manager-chosen hosts; model runs fed other people's text with replies shown to a wider audience than the runner), each needing the operator's sign-off under the escalation rule.
+- **Reasoning:** the key path delivers both directions in the first wave with no new boundary, and the event log it needs is the same one push webhooks will later read, so nothing is redone.
+- **Fit:** confirms research D326 and moves it from the last wave to the first; uses integrations (D287, migration 036) where the research said "service accounts cover this later" (D340). A person's key posts as the person, marked "via <key name>"; an integration shows a BOT badge (server-derived, T765).
+- **Status:** final for MSG-A.
+
+## D1504: Structured data in = `nook.blocks/v1` display blocks from the first wave, with a required text fallback
+
+- **Date:** 2026-12-05. **Decided by:** feature director (after discussion B).
+- **Context:** the research defined the schema (D328) but shipped it last, with Slack Block Kit mapping, images and action buttons.
+- **Alternatives:** (a) Markdown only in MSG-A: least work, but the headline requirement waits three waves; (b) the whole D328 now: images need the unfurl image proxy and buttons need a return channel that does not exist yet; (c) display blocks now (`header`, `section` with `fields`, `divider`, `context`, `table`, `code`, `list`, `status`), versioned so `image` and `actions` can be added.
+- **Reasoning:** (c) is pure validation and React rendering: no fetches, no new endpoint. `text` is mandatory so every surface that cannot render blocks (search, notifications, mail, other agents) has something safe. People do not author blocks. `status` (tone + label) is added to the research's list because agent output is mostly "what happened and did it work".
+- **Fit:** confirms D328's caps (50 blocks, 64 KiB, table 20 × 100); defers its Slack mapping to the incoming-webhook wave (D1506), `image` to MSG-C/E and `actions` to MSG-D.
+- **Status:** final; the schema is versioned (`nook.blocks/v1`) and additive.
+
+## D1505: Structured data out = typed read tools plus a cursor event feed over a durable, ids-only event log
+
+- **Date:** 2026-12-05. **Decided by:** feature director (after discussion B).
+- **Context:** agents must receive messages and events as typed JSON. Options: MCP reads, a REST/event feed, signed push webhooks, interactive payloads.
+- **Alternatives:** (a) read tools only: an agent cannot tell what changed without re-reading channels; (b) push webhooks now: a new outbound call class (D1506); (c) `list_message_events({cursor})` over `message_events`, the same log the browser stream resumes from.
+- **Reasoning:** (c) follows the existing cursor-tool convention, is REST for free (`/api/v1/tools/list_message_events`), and stores ids only: content is resolved at read time under the key's current reach, so lost access and deletions are respected. Long-poll, key SSE and push are later consumers of the same log.
+- **Fit:** amends research D336 (adds the feed) and §3 (log retention 72 h → 7 days so an agent that was down over a weekend can catch up; an expired cursor returns `CURSOR_EXPIRED`).
+- **Status:** final for MSG-A; retention is a constant.
+
+## D1506: Incoming webhook URLs, outgoing webhooks, chat agents as participants and unfurl wait for later waves and the operator's sign-off
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** each is a new security boundary under the lane's escalation rule: a public token-only POST class that writes content; outbound POSTs carrying channel content (including private channels) to hosts chosen by channel managers; model runs triggered by other people's text; server fetches of arbitrary URLs.
+- **Alternatives:** build them now on defaults (fast, but not the lane's call to make) or sequence them after the key path and ask.
+- **Reasoning:** nothing in MSG-A to MSG-C depends on them, so work continues on the reversible default "not built yet"; the designs are known (research D327, D329–D334; egress guard; mail-outbox pattern) and can start as soon as the operator agrees.
+- **Fit:** defers research D327, D329–D334; THREAT_MODEL rows T286–T293 in the research describe the mitigations.
+- **Status:** **pending operator** (question in the MSG-A report). Default until answered: planned for MSG-D/E, off.
+
+## D1507: Realtime is SSE on a module endpoint, one stream per tab, resumed from the event log; membership is checked when each event is sent
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** the research chose SSE over WebSocket when nothing in Nook was realtime; three SSE hubs now exist with shared plumbing.
+- **Alternatives:** WebSocket: bidirectional, but needs its own origin/CSRF handling and a second write path, and nothing here streams client → server; reuse a chat hub: both are keyed per chat/run with no durable log; a generic `/api/events` in `server/index.ts`: lanes may not edit that file and no other module needs it yet; module endpoint `GET /api/messages/events` (chosen).
+- **Reasoning:** writes stay on the hardened JSON path; `EventSource` gives `Last-Event-ID` resume for free on a GET that needs no CSRF token; `keepRequestOpen`, `SSE_TIMING` and `takeStream` are reused. Reading the log per stream and checking membership at send time removes the research's membership snapshot (and its T283 race): a removed member's next event simply is not sent.
+- **Fit:** confirms research D310; amends §3 (endpoint, 7-day log, 429 over the cap as the chat streams do, no snapshot).
+- **Status:** final; the transport is internal to the client.
+
+## D1508: Access: membership is the predicate; no admin bypass; guests and integrations only by name; viewers and guests may post where they are members
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** research D302, D337, D338 and open decision M-O1 (may viewers and guests post?).
+- **Alternatives for M-O1:** read-only as everywhere else: consistent, but a chat you cannot answer in is not chat; allow posting in channels they belong to through declared `readOnlyWrites` (chosen).
+- **Reasoning:** the membership list already bounds reach; Town hall is the precedent for viewers and guests writing through `readOnlyWrites`. Creating and managing channels still needs `content.write` (D71 ceiling). Keys keep the role cap: a viewer's key cannot post.
+- **Fit:** confirms D302 (minus the `managers_add_only` setting: in MSG-A only managers add to private channels), D337 (admins see nothing of private channels; D73, T86), D338 with M-O1's default; 404 for missing and forbidden (T5).
+- **Status:** final; M-O1 is reversible by removing the `readOnlyWrites` entries.
+
+## D1509: Migration 172 creates channels, members, messages and the event log; ids are UUIDv7; ordering is a global `seq`; the `kind` CHECK lists all four kinds now
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** research §5 planned one migration with every table for all waves.
+- **Alternatives:** all tables now: unused tables for features that may change (notices, webhooks, unfurl are already redesigned); only what MSG-A uses (chosen), with later waves adding tables and columns in 173+.
+- **Reasoning:** released migrations are immutable, so unused schema is a liability. The exception is `channels.kind`: a CHECK cannot be widened without a rebuild, so it lists `public, private, dm, group_dm` from the start.
+- **Fit:** confirms D305 (global `seq`, keyset pages, 40,000-character body, 64 KiB blocks); follows the framework rules (length CHECKs, `short_id`, Bin columns, lane file under `server/migrations/workspace/`).
+- **Status:** final once released.
+
+## D1510: Threads are one level deep with "also send to channel"; thread follows arrive with notifications in MSG-B
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context / alternatives:** nested replies (rejected by the research with Slack and Matrix evidence) vs one level. Follows have no effect without notifications.
+- **Reasoning:** Slack parity; a reply to a reply is refused with 400.
+- **Fit:** confirms D306; `thread_follows` moves to MSG-B.
+- **Status:** final.
+
+## D1511: Authors edit and delete their own messages; managers delete anyone's; a delete wipes the content and leaves a tombstone only when there are replies
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Alternatives:** Bin for single messages (recoverable, but keeps deleted text and adds a surface that could leak); edit history (not Slack's default).
+- **Reasoning:** "delete" should mean gone (T769); the confirm dialog is the guard.
+- **Fit:** confirms D311. Key tools cannot edit or delete in MSG-A.
+- **Status:** final.
+
+## D1512: No read receipts, typing indicators, presence or @here
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** the operator asked to lean to Slack; Slack has typing and presence (no read receipts).
+- **Alternatives:** add typing and presence: familiar, but they are activity signals about people visible to others, which the product has avoided everywhere (and they need client → server streaming).
+- **Reasoning:** the privacy stance outweighs parity here; unread state is private to each person (T768).
+- **Fit:** confirms D309 and M-O13. Logged as the Slack departures in MESSAGES.md §3 rows 27–28.
+- **Status:** final for v1; revisit on request.
+
+## D1513: Reactions use the shared registry with the curated 12; the full emoji set and `:shortcode` come from lane EMOJI
+
+- **Date:** 2026-12-05. **Decided by:** root director (lane assignment) + feature director.
+- **Alternatives:** the research's own emoji registry and picker (D324–D325): duplicates lane EMOJI's work.
+- **Reasoning:** one emoji set across the app; `registerReactionTarget({kind: "message"})` needs no migration.
+- **Fit:** confirms D323, rejects D324–D325.
+- **Status:** final; the full set is picked up in MSG-B.
+
+## D1514: Messages render with Chat's Markdown renderer; the composer is a plain auto-growing textarea, not Tiptap
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** research D313 planned a new `marked`-lexer renderer (it now exists as `src/chat/markdown/render.tsx`, reused by reports) and D314 a Tiptap composer.
+- **Alternatives for the composer:** Tiptap: WYSIWYG formatting like Slack's, but a heavy chunk on the most-opened screen, slower first paint, and its own mention and emoji plumbing; textarea (chosen): instant, `MentionTextarea` already gives @mention autocomplete on a textarea, and lane EMOJI is adding `:shortcode` to shared textarea composers.
+- **Reasoning:** the feel budgets (D1518) and reuse of two shared lanes' work outweigh WYSIWYG; typed Markdown renders on send. A formatting toolbar that wraps the selection is planned for MSG-C.
+- **Fit:** supersedes D313 (reuse, not rebuild), amends D314. The renderer builds React elements from tokens: no HTML path (T764).
+- **Status:** reversible (the stored format is Markdown either way).
+
+## D1515: URLs are `/messages`, `/messages/<name>-<shortId>`, `…/t/<messageId>` and `…/m/<messageId>`
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Alternatives:** the research's `/messages/c/<uuid>` (D304): stable but unreadable, against FRIENDLY_URLS.md; `/messages/<name>` alone: breaks on rename and leaks whether a private name exists; a global message number in thread links: shorter, but exposes instance-wide message volume.
+- **Reasoning:** the framework convention: the slug is cosmetic and the short id is authoritative; every miss returns the same 404.
+- **Fit:** amends D304; follows D773/D775 (friendly URLs) and Town hall's `slugSegment`.
+- **Status:** final once released (links get shared).
+
+## D1516: One sidebar row "Messages" with its own icon; channels are a content column inside the module; Chat stays "Chat"
+
+- **Date:** 2026-12-05. **Decided by:** worker (UI designer) + director sign-off.
+- **Context:** the global sidebar can host module sections; Chat already uses the `MessagesSquare` icon and the sidebar id `chat`.
+- **Alternatives:** channels as sections in the global sidebar: one list, but in rail mode (761–1279 px, the default there) they would hide in a flyout, wrong for the most-used screen; a second column inside the module (chosen), as Chat's list is.
+- **Reasoning:** LEFT_NAV.md keeps item lists as content columns (D1282, D1291). Naming: Chat = you and an AI agent; Messages = people and bots in channels; icon `Hash`.
+- **Fit:** follows LEFT_NAV.md; amends research D339 (launcher tile, Today section deferred).
+- **Status:** reversible.
+
+## D1517: The UI spec from the design pass is adopted (panes, density, type scale, states, motion, scrolling)
+
+- **Date:** 2026-12-05. **Decided by:** worker (UI designer) + director sign-off.
+- **Context:** the operator asked for a design pass before code, in the app's existing visual language.
+- **Choices made where the app had no precedent** (alternatives in brackets): the thread overlays the timeline when three panes do not fit at 1280 [squeeze below the 440 px minimum]; mention badge in the app's yellow [Slack's red; red is kept for the "New" line]; a 36 px message avatar [the 24 px shared size is too small for a timeline]; bots are square with a "BOT" badge in the integration-badge style; 32 px toolbar icon buttons on desktop, 44 px at 390; on touch Enter is a newline and Send sends [Slack mobile]; skeleton only after 150 ms without cache [always: flashes on fast loads]; nothing animates when messages or reactions arrive.
+- **Reasoning:** each choice protects a feel requirement (no reflow, no jumps) or an existing convention. The app is dark-only (`color-scheme: dark`), so there is no light theme to check.
+- **Fit:** uses tokens and classes from `src/styles.css`, `ui/workspace.css`, `chat.css`, `sidebar.css`; shared button classes unchanged (checked with `scripts/buttonMetrics.ts`).
+- **Status:** reversible; summarized in MESSAGES.md §5.6.
+
+## D1518: Feel budgets are set and measured each wave on a seeded 5,000-message channel
+
+- **Date:** 2026-12-05. **Decided by:** operator (requirement) + feature director (numbers, from the design pass).
+- **Decision detail:** cached channel switch ≤ 50 ms p95; cold ≤ 300 ms p75; send-to-echo in the same frame; echo-to-ack ≤ 400 ms locally; zero layout shift in the timeline; 0 px prepend drift; no long task over 50 ms with 400 rows mounted; chunk ≤ 60 KB gzip. Measured with `performance.mark` on the production build on the QA server.
+- **Alternatives:** no numbers ("feels fast"): not checkable.
+- **Fit:** new for this lane; `tests/support/cpuTime.ts` is the precedent for work budgets in tests.
+- **Status:** targets are reversible; measurements are reported per wave.
+
+## D1519: The wave cut follows the Slack parity ranking: A channels + agents core, B DMs/mentions/notifications/search, C files/pins/archive, D interactive agents and webhooks, E chat agents and unfurl
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** the research put every agent feature in its last wave and the Notes tab in the third.
+- **Alternatives:** the research's cut; DMs in the first wave (rank 5): they need the people picker rules for guests and are of little use without notifications, which need mentions.
+- **Reasoning:** the first wave must be a usable team chat and must already show the operator's headline (agents in and out). The Notes tab drops out of the wave plan (rank 33; notes can be linked).
+- **Fit:** re-cuts research §13; MESSAGES.md §3–§4.
+- **Status:** reversible between waves.
+
+## D1520: MSG-A has no archive or delete for channels
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Alternatives:** ship delete-to-Bin now: a Bin provider, purge, sweep and its leak checks are a wave-C-sized piece.
+- **Reasoning:** rename and leaving cover mistakes for one release; the Bin columns exist in 172 so MSG-C adds no rebuild.
+- **Fit:** defers D308.
+- **Status:** scheduled for MSG-C.
+
+## D1521: UI is validated by screenshots that people open, and covered by unit tests
+
+- **Date:** 2026-12-05. **Decided by:** operator (via root director).
+- **Decision detail:** every UI worker drives the real flows on the QA server and saves screenshots at 1585, 1280 and 390 px for each state; a UI claim without a screenshot path is unverified; reviewers and the director re-open them. Component and model tests cover states, keyboard, composer, grouping/unread, role-dependent controls and history; each UI bug found gets a regression test; logic lives in model files.
+- **Fit:** tightens the standing Visual QA rule in TODO.md.
+- **Status:** final.
+
+## D1522: Posts are idempotent by `clientId`; pending rows are keyed by it so the ack swaps in place
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Alternatives:** no idempotency: a retried send after a dropped response duplicates the message.
+- **Reasoning:** optimistic sending needs safe retries; a unique `(author_user_id, client_id)` returns the stored message on a repeat. The stream's `message.created` for one's own message is matched by `clientId`, so there is never a duplicate row or a re-sort.
+- **Fit:** confirms research §6.2 (without its 24 h window: the uniqueness is permanent and costs one index).
+- **Status:** final.
+
+---
+
+*Entries below were made while building MSG-A (2026-12-05).*
+
+## D1523: Only members get stream events; a non-member previewing a public channel polls
+
+- **Date:** 2026-12-05. **Decided by:** worker (server implementer) + director sign-off.
+- **Context:** every admin, member and viewer can read every public channel, so "readers" of a public channel is the whole team.
+- **Alternatives:** stream to all readers: every person would receive every public channel's traffic, joined or not (cost, and noise in the client cache); stream to members only and let the preview poll every 15 s until Join (chosen).
+- **Reasoning:** Slack also treats a preview as a lesser state; joining is one click. The same rule bounds what keys see (D1503).
+- **Fit:** narrows MESSAGES.md §5.4 ("channels its user can read") to "is a member of"; listed in TODO leftovers as a possible later improvement.
+- **Status:** reversible.
+
+## D1524: A channel with no live owner can be claimed by its longest-standing manager, else member
+
+- **Date:** 2026-12-05. **Decided by:** worker (server fix) + director sign-off, after the independent review.
+- **Context:** the review found that LAST_OWNER refused removing a blocked co-owner, and that a channel whose only owner is blocked had nobody who could change roles; D1508 forbids an admin bypass.
+- **Alternatives:** let admins take over any channel: breaks "admins never read private channels" (D73); automatic promotion on block: silent role changes; a claim by exactly one eligible member (chosen): the longest-standing live person with team role admin or member, managers before members, via the normal role route on themselves; audited `messages.owner_claimed`.
+- **Reasoning:** the claimant is already a member, so nothing new becomes readable; the re-check runs inside the write so two people cannot both win. "Last owner" now means "no other live owner".
+- **Fit:** amends research D302's LAST_OWNER rule; no admin bypass kept.
+- **Status:** reversible. The UI for it is a leftover (the server route works).
+
+## D1525: A repeated `clientId` is a duplicate only from the surface that sent it
+
+- **Date:** 2026-12-05. **Decided by:** worker (server fix) + director sign-off, after review.
+- **Context:** idempotency was keyed on the author alone, so two keys of one owner (or a key and the web app) reusing an id would get each other's message back.
+- **Alternatives:** document it; widen the unique index to include the key (a schema change); keep the index and compare the stored key on a repeat (chosen): a different surface gets 409 `CLIENT_ID_REUSED`, and the web app retries once under a new id.
+- **Reasoning:** no schema change, and a caller never receives a message it did not send.
+- **Fit:** refines D1522.
+- **Status:** final.
+
+## D1526: Web posts and edits are not audited; key posts, structural changes and a manager deleting someone else's message are
+
+- **Date:** 2026-12-05. **Decided by:** worker (server implementer) + director sign-off.
+- **Context:** the audit log records who did what across the product; chat produces far more events than any other module.
+- **Alternatives:** audit every message: the audit log would be mostly chat; audit nothing: loses the `{via, keyId}` trail the MCP rule requires.
+- **Reasoning:** the message row is its own record of who posted what; the audit log keeps what a reviewer asks about (agents, membership, roles, moderation). Entries carry ids only, never text.
+- **Fit:** follows the MCP audit rule (D70) and the "ids only" audit convention.
+- **Status:** reversible.
+
+## D1527: Admins managing an integration's keys see and grant only channels they can read themselves
+
+- **Date:** 2026-12-05. **Decided by:** feature director, after both reviews.
+- **Context:** integration keys are managed by admins (T212). The picker, the grant check and the key detail resolved channel names as the integration, so an admin outside a private channel could see its name and grant a key read access to it.
+- **Alternatives:** accept it as the integration precedent; filter by the acting admin (chosen): the picker lists, the grant accepts, and responses name only channels the admin can read; anything else answers like an unknown id.
+- **Reasoning:** "no admin bypass … everywhere" (D1508, T761) has to include the key screens, or the rule is not true.
+- **Fit:** tightens T212's behaviour for the `channel` kind only; touches `server/team/serviceAccounts.ts` and a few lines of `integrationRoutes.ts`.
+- **Status:** final.
+
+## D1528: Instance-wide message `seq` and event ids are an accepted residual
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** the review noted that gaps in the global counters let any user or key infer how much is being written elsewhere, including in private channels (volume and timing, never content or names).
+- **Alternatives:** per-channel sequences plus an opaque global cursor: a second ordering scheme and more complex resume for a weak signal.
+- **Reasoning:** the simplicity of one ordering (D1509) is worth more; recorded under T760 in THREAT_MODEL.md.
+- **Fit:** keeps D1509 as designed.
+- **Status:** accepted residual; revisit if a deployment needs it.
+
+## D1529: Messages uses lane EMOJI's shared `:shortcode` list and picker; reactions stay the curated 12; Slack-style aliases are not enabled
+
+- **Date:** 2026-12-05. **Decided by:** root director (use the shared pieces) + feature director (the rest).
+- **Context:** lane EMOJI merged mid-wave with a shared hook, picker and generated catalog, and left "Slack-style aliases if Messages wants them" (D1403).
+- **Decision detail:** the composer, thread composer and inline edit call the shared hook's lower-level functions so the textareas stay uncontrolled (D1530); the picker opens above the whole composer box through a virtual anchor so it never covers the text or Send. With the list open, Enter and Tab pick and never send.
+- **Alternatives for aliases:** enable them: Slack users' muscle memory (`:+1:`, `:thumbsup:`); but there is no switch on the shared piece: it means regenerating the catalog, which changes every composer in the app. Not enabled; GitHub names already cover the common ones.
+- **Reasoning:** one emoji set across the app matters more than Slack's spellings; any-emoji reactions need a validated free-form key in the shared reactions service, planned for MSG-B with lane EMOJI's owner.
+- **Fit:** carries out D1513; amends the parity table row 7 (the full reaction set is MSG-B).
+- **Status:** reversible; aliases are a request to lane EMOJI's owner, logged in TODO.
+
+## D1530: Composer and edit textareas are uncontrolled, and a channel paints its newest 30 rows first
+
+- **Date:** 2026-12-05. **Decided by:** worker (client implementer) + director sign-off.
+- **Context:** measuring the feel budgets showed 40–78 ms per keystroke with 450 rows mounted: React rewriting a controlled textarea's text triggered the shell's `:has()` rules and a whole-page style recalculation. Switches into long channels were slow to first paint.
+- **Alternatives:** change the shell's CSS (shared, other lanes' screens); virtualize the timeline (large, risky for scroll anchoring); keep panes alive (more memory, more state). Chosen: uncontrolled textareas with a mirrored draft, and a progressive first frame.
+- **Reasoning:** the smallest change that brought typing to no long tasks and cold switch to p75 about 90 ms. The cost: a 0.013 layout-shift entry on first mount and a cached-switch p95 of 77 ms (D1532).
+- **Fit:** serves D1518; the `:has()` cost is recorded in TODO for the shell's owner.
+- **Status:** reversible.
+
+## D1531: Slack behaviours chosen where the first build differed: open at "New", stable reaction order, send jumps to latest, no routine toasts
+
+- **Date:** 2026-12-05. **Decided by:** worker (UX reviewer) proposed; feature director decided.
+- **Context:** the independent UX review drove the first build and listed what a daily Slack user would trip over.
+- **Decision detail:** (1) a channel with unread messages opens at the "New" line even over a saved scroll position, and a pill shows whenever the view is not at the bottom; (2) reaction chips keep their place and new ones append, never re-sorting by count under the cursor; (3) sending from a scrolled-back window first loads the newest page, so history never shows a hidden gap; (4) "Also send to #channel" unticks after each send; (5) Messages shows no toast for routine actions (mark unread, channel updated) and puts errors inline; copy actions still toast, having no other feedback; (6) "Mark unread" is offered on every message; (7) a previewed public channel gets a temporary row in the list.
+- **Alternatives:** keeping the saved position (1) hides new messages; ordering by count (2) moves targets; inserting after a gap (3) silently drops history.
+- **Reasoning:** the operator's "lean to Slack" rule.
+- **Fit:** each has a regression test in `tests/messagesUi.test.tsx` or `tests/messagesReviewFixes.test.ts`.
+- **Status:** reversible.
+
+## D1532: MSG-A ships with two feel budgets missed but not visible: cached switch p95 77 ms (target 50) and a 0.013 load layout shift (target 0)
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** measured on the production build against the 5,000-message channel by the builder, and again by the independent UX reviewer, who judged neither visible (no blank frame, no jump between captured frames). All other budgets pass: send-to-echo 3 ms, echo-to-ack 22 ms, prepend drift 0 px, reaction and ack shift 0, chunk 25.5 KB gzip.
+- **Alternatives:** hold the wave for keep-alive panes (the likely fix for both): a structural change to the pane lifecycle late in the wave, with scroll-restoration risk.
+- **Reasoning:** the misses are measurable, not perceivable; the fix deserves its own review. Both are in TODO "Leftovers (lane MESSAGES)" as the first items for MSG-B.
+- **Fit:** D1518 says measurements are reported per wave, including misses.
+- **Status:** open leftover.
+
+## D1533: Smaller rules settled while building
+
+- **Date:** 2026-12-05. **Decided by:** workers (server and client implementers) + director sign-off.
+- **Context:** details the plan left open.
+- **Decision detail:**
+  - A person who joins a channel starts with its history marked read; posting marks the channel read; unread counts only other people's timeline messages, never system rows.
+  - Only people with team role admin or member can be channel owner or manager; guests can be added only when the instance's share-with-guests policy is on; integrations only by a manager or owner.
+  - `via` is empty for an integration's own posts (it speaks under its own name with the BOT badge); the key id is still stored.
+  - A tombstone loses its reactions; removing the last reply under a tombstone removes the tombstone.
+  - Messages has no mail category and no Today section until notifications exist (MSG-B); the `channels` search scope matches names and topics only.
+  - Edits are rate limited like posts (30 a minute); the message text projection uses only linear-time patterns (the review found a quadratic one, T770).
+  - The browser stream closes on `pagehide` and reopens on `pageshow`, so a reload never strands one of the browser's six connections.
+- **Alternatives / reasoning:** each is the simpler or safer of two obvious options; none adds a surface.
+- **Fit:** details under D1503, D1507, D1508 and D1511.
+- **Status:** reversible, each one.

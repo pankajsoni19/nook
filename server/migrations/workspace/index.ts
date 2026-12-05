@@ -15,6 +15,7 @@ import { cardPriorityMigration } from "../123_card_priority";
 import { moduleShareLogMigration } from "../155_module_share_log";
 import { publicTownhallSettingMigration } from "../160_public_townhall_setting";
 import { noteCommentsMigration } from "../165_note_comments";
+import { messagesMigrations } from "./messages";
 
 /**
  * The workspace modules' migrations (docs/plan/WORKSPACE_MODULES.md §0, §B.1), concatenated in id-block
@@ -46,5 +47,7 @@ export const workspaceMigrations: Migration[] = [
   publicTownhallSettingMigration,
   // 165 (threaded note comments, D1430–D1439: note_comment_threads, note_comment_reads, the notes purge trigger,
   // the `comment` share level for notes and folders, notes/folders.share_role) needs 001, 002, 029, and 086. 166–169 are reserved.
-  noteCommentsMigration
+  noteCommentsMigration,
+  // 172–189 (lane MESSAGES, docs/plan/MESSAGES.md): channels, members, messages, and the event log; last so the ids ascend.
+  ...messagesMigrations
 ];

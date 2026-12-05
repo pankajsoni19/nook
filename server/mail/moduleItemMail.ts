@@ -39,7 +39,8 @@ export type Described = { title: string; lead: string; meta?: string; action?: s
 
 export function moduleItemMail(options: {
   name: string;
-  category: WorkspaceModuleId;
+  /** A module's mail category (Messages has none until its notifications, MSG-B). */
+  category: Exclude<WorkspaceModuleId, "messages">;
   eyebrow: string;
   reason: string;
   describe: (input: DescribeInput) => Described | null;

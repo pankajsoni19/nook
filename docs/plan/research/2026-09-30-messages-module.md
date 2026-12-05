@@ -1,6 +1,6 @@
 # Nook: Messages module (Slack-like channels, DMs, threads, webhooks)
 
-> **Status (2026-10-12): not planned.** The operator decided not to build the Messages module. This document is kept for reference only; its migration numbers are not reserved.
+> **Status (2026-12-05): reopened and superseded.** The operator reopened the Messages module on 2026-12-05 (it had been marked "not planned" on 2026-10-12). The plan of record is now [../MESSAGES.md](../MESSAGES.md), with decisions in [../MESSAGES_DECISIONS.md](../MESSAGES_DECISIONS.md) (D1500–D1699); it says what each decision below became. This document is kept as the study behind it; its migration numbers, D301–D340 and T280–T299 were never used.
 
 *2026-09-30. Research and plan only; no code has changed. TODO.md named the target file `2026-09-27-messages-module.md` (the date the operator queued it); this doc carries the date the research ran. The operator's requirement list (TODO.md, "Messages module") is the brief, and every item in it gets a decision below.*
 

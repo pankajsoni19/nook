@@ -127,6 +127,8 @@ export type McpErrorCode =
   | "AGENT_SECRET_INTEGRITY"
   // S3 storage: the object store could not be reached (a retry may work).
   | "STORAGE_UNAVAILABLE"
+  // Messages (D1505): list_message_events got a cursor older than the 7-day event log (start again without one).
+  | "CURSOR_EXPIRED"
   | "INTERNAL";
 
 /**

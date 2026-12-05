@@ -37,7 +37,9 @@ test("mcpScopesForRole: admins all, members all but team:read, viewers read scop
   // Viewers get no inbox scopes (D152), not even inbox:read.
   expect(mcpScopesForRole("viewer")).toEqual(["notes:read", "files:read", "tasks:read", "today:read", "calendar:read", "collections:read", "whiteboards:read", "agents:read", "reports:read",
     // Workspace modules (D800): their read scopes.
-    "forms:read", "time:read", "goals:read", "checkins:read", "crm:read", "bookings:read", "townhall:read"]);
+    "forms:read", "time:read", "goals:read", "checkins:read", "crm:read", "bookings:read", "townhall:read",
+    // Messages (D1502): read channels you are a member of; viewers never post through a key (D1508).
+    "messages:read"]);
   expect(normalizeScopes(["inbox:write"])).toEqual(["inbox:read", "inbox:write"]);
   expect(hasScope(["inbox:write"], "inbox:read")).toBe(true);
   expect(hasScope(["inbox:read"], "inbox:write")).toBe(false);
@@ -72,7 +74,9 @@ test("viewers can hold none of the Wave 19 scopes (snapshot, T144)", async () =>
   const { effectiveMcpScopes, mcpScopesForRole } = await import("../server/team/roles");
   expect(mcpScopesForRole("viewer")).toEqual(["notes:read", "files:read", "tasks:read", "today:read", "calendar:read", "collections:read", "whiteboards:read", "agents:read", "reports:read",
     // Workspace modules (D800): their read scopes.
-    "forms:read", "time:read", "goals:read", "checkins:read", "crm:read", "bookings:read", "townhall:read"]);
+    "forms:read", "time:read", "goals:read", "checkins:read", "crm:read", "bookings:read", "townhall:read",
+    // Messages (D1502): read channels you are a member of; viewers never post through a key (D1508).
+    "messages:read"]);
   expect(effectiveMcpScopes(["notes:publish", "files:write", "bin:write", "notes:read"], "viewer")).toEqual(["notes:read"]);
   expect(mcpScopesForRole("member")).toContain("bin:write");
 });

@@ -131,6 +131,11 @@ export async function loadResources(module: GrantModule): Promise<ResourceOption
     const { reports } = await api<{ reports: Array<{ id: string; title: string; isOwner: boolean }> }>("/reports");
     return reports.map((report) => ({ value: resourceToken("report", report.id), label: report.title, writable: report.isOwner }));
   }
+  if (module === "messages") {
+    // Messages (D1501): the channels you are a member of (a key never reaches a channel you only could join).
+    const { resources } = await api<{ resources: Array<{ kind: ResourceKind; id: string; name: string; writable: boolean }> }>("/messages/key-resources");
+    return resources.map((item) => ({ value: resourceToken(item.kind, item.id), label: `#${item.name}`, writable: item.writable }));
+  }
   if ((WORKSPACE_MODULE_IDS as readonly string[]).includes(module)) {
     // Workspace modules (W1-CORE): one generic list of the module's containers the caller can open.
     const { resources } = await api<{ resources: Array<{ kind: ResourceKind; id: string; name: string; writable: boolean; ownerName: string | null }> }>(`/workspace/key-resources?module=${encodeURIComponent(module)}`);

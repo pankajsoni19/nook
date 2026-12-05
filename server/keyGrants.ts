@@ -22,7 +22,8 @@ export const KEY_PERMISSIONS = ["read", "comment", "write", "draft", "publish", 
 export type KeyPermission = typeof KEY_PERMISSIONS[number];
 
 // Workspace containers (§B.9): the table accepts them since 085.
-export const RESOURCE_KINDS = ["folder", "note", "document", "board", "task_view", "collection", "calendar", "routine", "whiteboard", "vault", "agent", "knowledge_base", "report", ...WORKSPACE_CONTAINER_KINDS] as const;
+// Messages (D1501): a channel, the way `agent` is one (no access container); the table accepts it since 039.
+export const RESOURCE_KINDS = ["folder", "note", "document", "board", "task_view", "collection", "calendar", "routine", "whiteboard", "vault", "agent", "knowledge_base", "report", ...WORKSPACE_CONTAINER_KINDS, "channel"] as const;
 export type ResourceKind = typeof RESOURCE_KINDS[number];
 
 export type KeyKind = "general" | "vault";
@@ -81,7 +82,10 @@ export const SCOPE_GRANTS: Record<McpScope, { module: GrantModule; permission: K
   "bookings:read": { module: "bookings", permission: "read" },
   "bookings:write": { module: "bookings", permission: "write" },
   "townhall:read": { module: "townhall", permission: "read" },
-  "townhall:write": { module: "townhall", permission: "write" }
+  "townhall:write": { module: "townhall", permission: "write" },
+  // Messages (D1502): read channels and threads; write posts and replies (nothing else).
+  "messages:read": { module: "messages", permission: "read" },
+  "messages:write": { module: "messages", permission: "write" }
 };
 
 export const scopeToGrant = (scope: McpScope) => SCOPE_GRANTS[scope];
@@ -130,7 +134,10 @@ export const SELECTOR_KINDS: Partial<Record<GrantModule, readonly ResourceKind[]
   checkins: ["checkin"],
   crm: ["contact_book"],
   bookings: ["booking_type"],
-  townhall: ["townhall_session"]
+  townhall: ["townhall_session"],
+  // Messages (D1501): chosen channels; a message anchors on its channel. A key reaches only channels its
+  // owner is a member of, whatever the grant names (server/messages/access.ts).
+  messages: ["channel"]
 };
 
 /**
@@ -255,7 +262,7 @@ export function dedupeGrants(grants: readonly Grant[]): Grant[] {
 const ADDED_MODULE_WORDS: Record<string, string> = {
   notes: "Notes", files: "Files", tasks: "Tasks", today: "Today", calendar: "Calendar", collections: "Collections", team: "Team", inbox: "Inbox",
   bin: "Bin", whiteboards: "Whiteboards", agents: "Chat", reports: "Reports", vault: "Vault",
-  forms: "Forms", time: "Time", goals: "Goals", checkins: "Standups", crm: "Contacts", bookings: "Bookings", townhall: "Townhall"
+  forms: "Forms", time: "Time", goals: "Goals", checkins: "Standups", crm: "Contacts", bookings: "Bookings", townhall: "Townhall", messages: "Messages"
 };
 const ADDED_PERMISSION_WORDS: Record<string, string> = { read: "read", comment: "comment", write: "write", draft: "write drafts", publish: "publish", create: "create", run: "run agents" };
 

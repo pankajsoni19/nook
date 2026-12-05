@@ -37,7 +37,9 @@ export type ItemKind =
   | WorkspaceItemKind;
 
 /** The workspace modules' item kinds: their containers and what sits in them (each lane registers its lookups). */
-export type WorkspaceItemKind = WorkspaceContainerKind | "response" | "time_entry" | "key_result" | "checkin_round" | "contact" | "company" | "deal" | "interaction" | "booking" | "townhall_question";
+export type WorkspaceItemKind = WorkspaceContainerKind | "response" | "time_entry" | "key_result" | "checkin_round" | "contact" | "company" | "deal" | "interaction" | "booking" | "townhall_question"
+  // Messages (D1501): a channel anchors on itself, a message on its channel (server/messages/index.ts registers both).
+  | "channel" | "message";
 type BuiltinItemKind = Exclude<ItemKind, WorkspaceItemKind>;
 
 export type Anchor = { kind: ResourceKind; id: string };
@@ -88,7 +90,8 @@ export const ANCHOR_KINDS: Record<ItemKind, readonly ResourceKind[]> = {
   form: ["form"], response: ["form"], time_project: ["time_project"], time_entry: ["time_project"], goal: ["goal"], key_result: ["goal"],
   checkin: ["checkin"], checkin_round: ["checkin"], contact_book: ["contact_book"], contact: ["contact_book"], company: ["contact_book"],
   deal: ["contact_book"], interaction: ["contact_book"], booking_type: ["booking_type"], booking: ["booking_type"],
-  townhall_session: ["townhall_session"], townhall_question: ["townhall_session"]
+  townhall_session: ["townhall_session"], townhall_question: ["townhall_session"],
+  channel: ["channel"], message: ["channel"]
 };
 
 /**

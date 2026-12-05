@@ -62,7 +62,8 @@ export const IMPLIED_READ_SCOPE: Partial<Record<McpScope, McpScope>> = {
   "checkins:write": "checkins:read",
   "crm:write": "crm:read",
   "bookings:write": "bookings:read",
-  "townhall:write": "townhall:read"
+  "townhall:write": "townhall:read",
+  "messages:write": "messages:read"
 };
 
 /**
@@ -73,7 +74,7 @@ export const IMPLIED_READ_SCOPE: Partial<Record<McpScope, McpScope>> = {
  */
 export const MCP_WRITE_SCOPES: readonly McpScope[] = [
   "notes:write-draft", "notes:publish", "files:write", "tasks:write", "calendar:write", "collections:write", "bin:write", "inbox:write", "whiteboards:write", "reports:write",
-  "forms:write", "time:write", "goals:write", "checkins:write", "crm:write", "bookings:write", "townhall:write"
+  "forms:write", "time:write", "goals:write", "checkins:write", "crm:write", "bookings:write", "townhall:write", "messages:write"
 ];
 
 export const isWriteScope = (scope: McpScope) => MCP_WRITE_SCOPES.includes(scope);

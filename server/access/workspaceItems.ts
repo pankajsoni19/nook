@@ -344,7 +344,9 @@ export function registerWorkspaceAccessRoutes(app: Hono<AppEnv>) {
     const module = c.req.query("module") ?? "";
     if (!isWorkspaceModuleId(module)) return c.json({ error: "Invalid request", details: ["module must be a workspace module"] }, 400);
     const kind = MODULE_CONTAINER[module];
-    const container = containers.get(kind);
+    // A module without a container (Messages, D1501) lists its own key resources on its own route.
+    const container = kind ? containers.get(kind) : undefined;
+    if (!kind) return c.json({ resources: [] });
     if (!container) return c.json({ resources: [] });
     const userId = c.get("user").id;
     const rows = db.query(`SELECT c.id, c.${container.nameColumn} AS name, c.owner_id, u.display_name AS owner_name FROM ${container.table} c JOIN users u ON u.id = c.owner_id

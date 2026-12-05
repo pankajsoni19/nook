@@ -39,7 +39,7 @@ test("every role sees exactly the apps Home's launcher shows, A–Z by name (D13
   }
   const all = buildNavTree({ disabledModules: [], features: SERVER_FEATURES.admin, role: "admin", active: "home" });
   expect(appIds(all)).toEqual([...DEFAULT_APP_ORDER]);
-  expect(appIds(all)).toEqual(["bookings", "calendar", "chat", "collections", "crm", "files", "forms", "goals", "notes", "reports", "checkins", "tasks", "time", "townhall", "vault", "whiteboards"]);
+  expect(appIds(all)).toEqual(["bookings", "calendar", "chat", "collections", "crm", "files", "forms", "goals", "messages", "notes", "reports", "checkins", "tasks", "time", "townhall", "vault", "whiteboards"]);
 });
 
 test("guests never see Vault, Chat, Reports, Contacts, Bookings, or the Inbox; Time once on a time project", () => {

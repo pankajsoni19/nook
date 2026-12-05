@@ -1,0 +1,444 @@
+/*
+ * Messages (docs/plan/MESSAGES.md §5.6, D1517): channels | timeline | thread. Dark only, on the :root
+ * tokens and the app's existing surfaces (the sidebar's rows and active colours, Chat's composer, the
+ * Markdown styles for code and tables). Every class is `.msg-*`; the shared button classes are not
+ * restyled here. Nothing animates but the overlay thread's slide, the pills, and a permalink's flash.
+ */
+
+/* ---------------------------------------------------------------- the page and the panes */
+
+/* The page never scrolls: each pane does (the timeline, the list, the thread). */
+.msg-app.app-page:not(.tasks-app):not(.collections-app) { display: flex; flex-direction: column; overflow: hidden; container: msg-app / inline-size; }
+.msg-app > .app-page-header { flex: none; border-bottom: 1px solid #1f1f22; }
+.msg-layout { position: relative; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+@container msg-app (max-width: 1099px) { .msg-layout { grid-template-columns: 232px minmax(0, 1fr); } }
+
+.msg-list-pane { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-right: 1px solid var(--border); padding: 12px 8px 24px; scrollbar-width: thin; }
+
+.msg-channel-pane { --msg-surface: #0b0b0d; position: relative; min-width: 0; min-height: 0; display: grid; background: var(--msg-surface); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+.msg-channel-pane > .msg-channel-header { grid-column: 1; grid-row: 1; }
+.msg-channel-pane > .msg-timeline-wrap { grid-column: 1; grid-row: 2; }
+.msg-channel-pane > .msg-composer-slot { grid-column: 1; grid-row: 3; }
+.msg-state-pane { display: block; overflow-y: auto; }
+.msg-state { display: grid; align-content: start; padding: clamp(28px, 8vh, 72px) clamp(16px, 4vw, 40px); }
+.msg-state .ui-empty { max-width: 520px; width: 100%; justify-self: center; }
+
+/* The thread: a third column when the three fit (≥ 1100 px of page), else it overlays the timeline's right edge. */
+.msg-thread-pane { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; --msg-surface: #0f0f11; background: var(--msg-surface); border-left: 1px solid var(--border); }
+@container msg-app (min-width: 1100px) {
+  .msg-thread-open .msg-channel-pane { grid-template-columns: minmax(440px, 1fr) 400px; }
+  .msg-thread-open .msg-thread-pane { grid-column: 2; grid-row: 1 / -1; }
+}
+@container msg-app (max-width: 1099px) {
+  .msg-thread-pane { position: absolute; z-index: 20; top: 0; right: 0; bottom: 0; width: min(400px, 100%); box-shadow: -24px 0 60px rgb(0 0 0 / 55%); animation: msg-slide .16s ease-out; }
+}
+/*
+ * The overlay covers the timeline's right 400 px: the jump pill and the sticky day pill are centred on
+ * the part still visible (QA 1280: centred on the full width they showed as "Jump t…", "Tod…"). Not on
+ * phones, where the thread covers the whole channel.
+ */
+@media (min-width: 761px) {
+  @container msg-app (max-width: 1099px) {
+    .msg-thread-open .msg-channel-pane > .msg-timeline-wrap .msg-jump { left: max(50% - 200px, 0px); }
+    .msg-thread-open .msg-channel-pane > .msg-timeline-wrap .msg-day { padding-right: 400px; }
+    .msg-thread-open .msg-channel-pane > .msg-timeline-wrap .msg-day::before { right: 420px; }
+  }
+}
+@keyframes msg-slide { from { transform: translateX(24px); opacity: .6; } }
+
+/* ---------------------------------------------------------------- the channel list */
+
+.msg-channels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.msg-browse-button { width: 100%; height: 30px; display: flex; align-items: center; gap: 9px; border: 0; border-radius: 8px; padding: 0 12px; background: transparent; color: #b4b4ba; font-size: .86rem; font-weight: 550; text-align: left; cursor: pointer; }
+.msg-browse-button:hover { background: var(--panel-hover); color: #fff; }
+.msg-browse-button svg { width: 16px; height: 16px; flex: none; color: #8f8f96; }
+.msg-channels-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 12px 0 2px; padding: 0 4px 0 10px; }
+.msg-section-label { margin: 0; color: #7c7c83; font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.msg-channel-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin: 0; padding: 0; list-style: none; }
+.msg-channel-rows > li { min-width: 0; }
+.msg-channel-row { min-width: 0; height: 30px; display: flex; align-items: center; gap: 8px; border-radius: 8px; padding: 0 10px; color: #a9a9b0; font-size: .88rem; font-weight: 500; text-decoration: none; }
+.msg-channel-row:hover { background: var(--panel-hover); color: #ececee; }
+.msg-channel-row svg { width: 15px; height: 15px; flex: none; color: #75757c; }
+.msg-channel-row.unread { color: #fafafa; font-weight: 750; }
+.msg-channel-row.unread svg { color: #c9c9ce; }
+.msg-channel-row.active { background: #2b271d; color: var(--yellow-strong); }
+.msg-channel-row.active svg { color: var(--yellow); }
+.msg-channel-row:focus-visible, .msg-browse-button:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
+.msg-channel-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A public channel being previewed (not yours): its temporary row while it is open. */
+.msg-channel-row.preview .msg-channel-name { font-style: italic; }
+.msg-mention-badge { flex: none; min-width: 18px; height: 18px; display: inline-grid; place-items: center; border-radius: 9px; padding: 0 5px; background: var(--yellow); color: #281f0b; font-size: .68rem; font-weight: 800; }
+.msg-channel-skeleton { height: 30px; display: flex; align-items: center; padding: 0 10px; }
+.msg-channel-skeleton span { height: 10px; border-radius: 5px; background: #1c1c1f; }
+.msg-channels .ui-empty.compact { padding: 14px 6px; }
+.msg-list-note { padding: 6px 10px; }
+.msg-channels .ui-empty-text { font-size: .84rem; }
+
+/* ---------------------------------------------------------------- shared small controls */
+
+.msg-icon-button { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border: 0; border-radius: 8px; padding: 0; background: transparent; color: #a1a1a8; cursor: pointer; }
+.msg-icon-button:hover { background: var(--panel-hover); color: #fff; }
+.msg-icon-button svg { width: 17px; height: 17px; }
+.msg-create { width: 26px; height: 26px; }
+.msg-create svg { width: 16px; height: 16px; }
+.msg-button { min-height: 32px; min-width: 64px; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; border: 1px solid #3a3a3f; border-radius: 8px; padding: 0 12px; background: #212125; color: #e1e1e3; font-size: .8rem; font-weight: 650; white-space: nowrap; cursor: pointer; }
+.msg-button:hover:not(:disabled) { border-color: #45454b; background: #2a2a2f; }
+.msg-button svg { width: 15px; height: 15px; flex: none; }
+.msg-button-primary { border-color: transparent; background: var(--yellow); color: #281f0b; }
+.msg-button-primary:hover:not(:disabled) { border-color: transparent; background: var(--yellow-strong); }
+:is(.msg-icon-button, .msg-button, .msg-members-button, .msg-thread-summary, .msg-jump, .msg-send, .msg-composer-tool, .msg-tool, .msg-row-more, .msg-system-more):focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
+.msg-muted { margin: 0; color: var(--muted); font-size: .86rem; line-height: 1.5; }
+.msg-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------------------------------------------------------------- the channel header */
+
+.msg-channel-header { min-width: 0; height: 52px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #1f1f22; padding: 0 16px 0 20px; }
+.msg-channel-title { min-width: 0; flex: 1 1 auto; display: flex; align-items: baseline; gap: 12px; }
+.msg-channel-title h1 { min-width: 0; flex: 0 1 auto; display: flex; align-items: center; gap: 6px; margin: 0; color: #f4f4f5; font-size: 1rem; font-weight: 750; line-height: 1.3; }
+.msg-channel-title h1 > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-channel-title h1 svg { width: 17px; height: 17px; flex: none; color: #8f8f96; }
+.msg-topic { min-width: 0; flex: 1 1 0; margin: 0; overflow: hidden; border-left: 1px solid #2c2c31; padding-left: 12px; color: #8d8d94; font-size: .84rem; text-overflow: ellipsis; white-space: nowrap; }
+.msg-title-skeleton { width: 140px; height: 12px; border-radius: 6px; background: #1c1c1f; }
+.msg-members-button { flex: none; min-height: 32px; min-width: 64px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #333338; border-radius: 8px; padding: 0 12px; background: transparent; color: #c9c9ce; font-size: .82rem; font-weight: 650; font-variant-numeric: tabular-nums; cursor: pointer; }
+.msg-members-button:hover { border-color: #45454b; background: var(--panel-hover); color: #fff; }
+.msg-members-button svg { width: 15px; height: 15px; }
+
+/* ---------------------------------------------------------------- the timeline */
+
+.msg-timeline-wrap { position: relative; min-height: 0; display: flex; flex-direction: column; }
+.msg-timeline { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.msg-scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; overflow-anchor: none; padding: 0 0 12px; scrollbar-width: thin; }
+.msg-list { min-width: 0; }
+.msg-rows { margin: 0; padding: 0; list-style: none; }
+.msg-day-group { position: relative; }
+/*
+ * A day: a 36 px band with a solid backing, sticky at the top of its own day, so the rows scroll
+ * cleanly under it (the pill never sits on top of a line of text). In place it is the day's divider.
+ */
+.msg-day { position: sticky; z-index: 3; top: 0; height: 36px; display: flex; align-items: center; justify-content: center; margin-top: 6px; background: var(--msg-surface, var(--bg)); pointer-events: none; }
+.msg-day::before { content: ""; position: absolute; left: 20px; right: 20px; top: 50%; border-top: 1px solid #222226; }
+/* Under the band a short fade, so a line scrolling beneath it is not cut off sharply into half a line of text (QA 1280). */
+.msg-day::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 8px; background: linear-gradient(var(--msg-surface, var(--bg)), transparent); }
+.msg-day > span { position: relative; height: 24px; display: inline-flex; align-items: center; border: 1px solid #2c2c31; border-radius: 999px; padding: 0 12px; background: #131315; color: #c9c9ce; font-size: .74rem; font-weight: 650; white-space: nowrap; }
+.msg-older { margin: 12px 0; color: #77777e; font-size: .8rem; text-align: center; }
+
+.msg-intro { display: grid; justify-items: start; gap: 6px; padding: 28px 20px 8px 20px; }
+.msg-intro-icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: #1c1c1f; color: #f4ca67; }
+.msg-intro-icon svg { width: 20px; height: 20px; }
+.msg-intro-title { margin: 6px 0 0; color: #f4f4f5; font-size: 1.12rem; font-weight: 750; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.msg-intro-text { max-width: 64ch; margin: 0; color: #9a9aa1; font-size: .88rem; line-height: 1.5; overflow-wrap: anywhere; }
+
+/* A row: 36 px avatar in a 52 px gutter, the name and time, the body. */
+.msg-row { position: relative; display: grid; grid-template-columns: 52px minmax(0, 1fr); padding: 8px 20px 4px 16px; outline: none; }
+.msg-row.msg-compact { padding-top: 1px; padding-bottom: 1px; }
+.msg-row:hover, .msg-row:focus-within, .msg-row.msg-picking { background: rgb(255 255 255 / 2.4%); }
+.msg-row:focus-visible { box-shadow: inset 2px 0 0 var(--yellow); background: rgb(255 255 255 / 3.5%); }
+.msg-gutter { min-width: 0; padding-top: 2px; }
+.msg-avatar { width: 36px; height: 36px; display: grid; place-items: center; overflow: hidden; border-radius: 50%; background: #2b271d; color: #f5cf79; font-size: .88rem; font-weight: 750; user-select: none; }
+.msg-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.msg-avatar.avatar-integration { border-radius: 9px; background: #1f2633; color: #9cc0ff; }
+.msg-avatar-sm { width: 28px; height: 28px; font-size: .74rem; }
+.msg-avatar-sm.avatar-integration { border-radius: 7px; }
+.msg-avatar-xs { width: 20px; height: 20px; border-radius: 6px; font-size: .62rem; }
+.msg-hover-time { display: block; visibility: hidden; padding-right: 8px; color: #6f6f76; font-size: .68rem; font-variant-numeric: tabular-nums; line-height: 1.4rem; text-align: right; white-space: nowrap; }
+.msg-row:hover .msg-hover-time, .msg-row:focus-within .msg-hover-time { visibility: visible; }
+.msg-main { min-width: 0; }
+.msg-meta { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; line-height: 1.4; }
+.msg-author { min-width: 0; overflow: hidden; color: #f4f4f5; font-size: .88rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.msg-time { color: #85858c; font-size: .76rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.msg-bot-badge { flex: none; align-self: center; display: inline-flex; align-items: center; border-radius: 5px; padding: 0 5px; background: #1f2633; color: #9cc0ff; font-size: .62rem; font-weight: 800; letter-spacing: .04em; line-height: 1.6; }
+.msg-via { color: #8d8d94; font-size: .74rem; font-style: italic; }
+.msg-body { min-width: 0; color: #ececef; font-size: .93rem; line-height: 1.5; }
+.msg-body .chat-md { line-height: 1.5; }
+.msg-body .chat-md p { margin-bottom: .45em; }
+.msg-body .chat-md > :last-child { margin-bottom: 0; }
+.msg-edited { display: block; color: #77777e; font-size: .72rem; line-height: 1.4; }
+.msg-broadcast-note { margin: 0 0 2px; color: #8d8d94; font-size: .76rem; }
+.msg-broadcast-link { border: 0; border-radius: 4px; padding: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: #4a4a50; text-underline-offset: 2px; cursor: pointer; }
+.msg-broadcast-link:hover { color: #f3ce79; text-decoration-color: currentColor; }
+.msg-broadcast-link:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+/* Markdown tables in a message are as wide as their columns (at most the row), scrolling inside when wider; Chat's own stay as they are. */
+.msg-body .chat-md-table { width: fit-content; max-width: 100%; }
+.msg-card-fallback { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.msg-tombstone { margin: 2px 0; color: #77777e; font-size: .88rem; font-style: italic; }
+.msg-deleted .msg-avatar { opacity: .45; }
+.msg-reactions { margin-top: 6px; }
+.msg-reactions .task-reaction-chip { min-height: 26px; padding: 0 12px; font-size: .78rem; }
+.msg-reactions .task-reaction-glyph { font-size: 15px; }
+.msg-reactions .task-reaction-add { width: 26px; height: 26px; visibility: hidden; }
+.msg-row:hover .msg-reactions .task-reaction-add, .msg-row:focus-within .msg-reactions .task-reaction-add { visibility: visible; }
+
+.msg-thread-summary { display: inline-flex; max-width: calc(100% + 12px); align-items: center; gap: 8px; margin: 4px 0 2px -12px; border: 1px solid transparent; border-radius: 8px; padding: 3px 12px; background: transparent; color: inherit; font-size: .8rem; text-align: left; cursor: pointer; }
+.msg-thread-summary:hover { border-color: #2c2c31; background: #141416; }
+.msg-thread-avatars { display: inline-flex; gap: 3px; }
+.msg-thread-count { flex: none; color: #f3ce79; font-weight: 700; }
+.msg-thread-last { min-width: 0; overflow: hidden; color: #85858c; font-size: .76rem; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The hover toolbar (computers): React, Reply, Edit, ⋯. */
+.msg-toolbar { position: absolute; z-index: 4; top: -15px; right: 16px; display: none; align-items: center; gap: 1px; border: 1px solid #36363b; border-radius: 9px; padding: 2px; background: #18181b; box-shadow: 0 8px 24px rgb(0 0 0 / 45%); }
+.msg-row:hover > .msg-toolbar, .msg-row:focus-within > .msg-toolbar, .msg-row.msg-picking > .msg-toolbar { display: flex; }
+.msg-rows > .msg-row:first-child > .msg-toolbar { top: 2px; }
+.msg-tool, .msg-toolbar .msg-tool-menu > .icon-button { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 7px; padding: 0; background: transparent; color: #b4b4ba; cursor: pointer; }
+.msg-tool:hover, .msg-toolbar .msg-tool-menu > .icon-button:hover { background: var(--panel-hover); color: #fff; }
+.msg-tool svg, .msg-toolbar .msg-tool-menu > .icon-button svg { width: 17px; height: 17px; }
+.msg-toolbar .ui-menu { top: calc(100% + 4px); }
+.msg-row-more { display: none; }
+
+/* An optimistic send and a failed one. */
+.msg-sending { display: block; color: #77777e; font-size: .72rem; opacity: 0; animation: msg-reveal 0s linear 1s forwards; }
+@keyframes msg-reveal { to { opacity: 1; } }
+.msg-failed { background: rgb(251 113 133 / 4%); }
+/* The reason, then Retry and Delete together: on one line when it fits, the buttons below it when not. */
+.msg-failed-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 6px; color: #fda4af; font-size: .82rem; }
+.msg-failed-text { min-width: 0; flex: 0 1 auto; display: flex; align-items: flex-start; gap: 7px; line-height: 1.45; overflow-wrap: anywhere; }
+.msg-failed-text > svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.msg-failed-actions { flex: none; display: flex; gap: 8px; }
+
+/* System rows: one quiet line each, aligned with the bodies. */
+.msg-system { padding: 4px 20px 4px 68px; color: #8d8d94; font-size: .82rem; }
+.msg-system ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.msg-system li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.msg-system-text { min-width: 0; overflow-wrap: anywhere; }
+.msg-system-time { flex: none; color: #6f6f76; font-size: .7rem; visibility: hidden; }
+.msg-system:hover .msg-system-time { visibility: visible; }
+.msg-system-more { margin-top: 2px; border: 0; border-radius: 6px; padding: 2px 6px 2px 0; background: transparent; color: #c9a85c; font-size: .78rem; cursor: pointer; }
+
+/* The "New" line (red; the badge yellow is for mentions). */
+.msg-new-line { display: flex; align-items: center; gap: 8px; margin: 6px 20px 2px 16px; color: var(--red); font-size: .68rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.msg-new-line::before { content: ""; flex: 1 1 auto; border-top: 1px solid rgb(251 113 133 / 70%); }
+
+.msg-flash { animation: msg-flash 1.6s ease-out; }
+@keyframes msg-flash { from { background: #3a301d; } to { background: transparent; } }
+
+/* Inline edit. */
+.msg-edit { display: grid; gap: 6px; margin: 2px 0 4px; }
+.msg-edit-input { width: 100%; min-height: 44px; border: 1px solid #6b582f; border-radius: 10px; padding: 9px 12px; background: #0b0b0d; color: #ededee; font: inherit; font-size: .93rem; line-height: 1.5; resize: none; outline: 0; box-shadow: var(--field-ring); }
+.msg-edit-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.msg-edit-hint { margin-right: auto; color: #77777e; font-size: .74rem; }
+.msg-edit-error { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: #fda4af; font-size: .82rem; line-height: 1.45; overflow-wrap: anywhere; }
+.msg-edit-error > svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.msg-inline-error { color: #fda4af; }
+
+/* The jump pill and the reconnecting bar overlay the timeline (no reflow). */
+.msg-jump { position: absolute; z-index: 5; left: 50%; bottom: 12px; transform: translateX(-50%); min-height: 32px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #4b3f22; border-radius: 999px; padding: 0 14px; background: #1f1d16; color: #f3ce79; font-size: .8rem; font-weight: 700; white-space: nowrap; box-shadow: 0 10px 30px rgb(0 0 0 / 50%); cursor: pointer; animation: msg-pill .12s ease-out; }
+.msg-jump:hover { background: #2b271d; }
+.msg-jump svg { width: 15px; height: 15px; }
+@keyframes msg-pill { from { opacity: 0; transform: translate(-50%, 6px); } }
+.msg-stream-bar { position: absolute; z-index: 6; top: 8px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; border: 1px solid #4a3a22; border-radius: 999px; padding: 5px 14px; background: #2a1f14; color: #f3b56e; font-size: .78rem; font-weight: 650; white-space: nowrap; box-shadow: 0 10px 30px rgb(0 0 0 / 45%); animation: msg-pill .12s ease-out; }
+.msg-stream-bar svg { width: 15px; height: 15px; }
+
+/* The skeleton has the real row geometry (36 px avatar, a name line, a body line). */
+.msg-skeleton { display: grid; gap: 14px; padding: 18px 20px 18px 16px; }
+.msg-skeleton-row { display: grid; grid-template-columns: 52px minmax(0, 1fr); }
+.msg-skeleton-avatar { width: 36px; height: 36px; border-radius: 50%; background: #1a1a1d; }
+.msg-skeleton-lines { display: grid; align-content: start; gap: 8px; padding-top: 4px; }
+.msg-skeleton-lines > span { height: 10px; border-radius: 5px; background: #1a1a1d; }
+
+/* ---------------------------------------------------------------- agent cards (nook.blocks/v1) */
+
+.msg-card.chat-md { width: fit-content; min-width: min(100%, 280px); max-width: min(100%, 680px); display: grid; gap: 10px; margin: 4px 0 2px; border: 1px solid #2c2c31; border-left: 3px solid #4b3f22; border-radius: 10px; padding: 12px 14px; background: #111113; line-height: 1.5; }
+.msg-card.chat-md > * { margin: 0; }
+.msg-card-header { color: #fafafa; font-size: .98rem; font-weight: 750; overflow-wrap: anywhere; }
+.msg-card-section { min-width: 0; display: grid; gap: 8px; font-size: .9rem; }
+.msg-card-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 18px; margin: 0; }
+.msg-card-field { min-width: 0; display: grid; gap: 1px; }
+.msg-card-field dt { color: #8d8d94; font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; overflow-wrap: anywhere; }
+.msg-card-field dd { margin: 0; color: #e1e1e3; font-size: .88rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.msg-card-divider { width: 100%; border: 0; border-top: 1px solid #2c2c31; }
+.msg-card-context { display: flex; flex-wrap: wrap; gap: 2px 0; color: #85858c; font-size: .76rem; overflow-wrap: anywhere; }
+.msg-card-context > span + span::before { content: "·"; margin: 0 7px; color: #5b5b62; }
+.msg-card-list { margin: 0; padding-left: 1.3em; font-size: .9rem; }
+.msg-card-list li + li { margin-top: 2px; }
+.msg-card.chat-md .msg-card-table, .msg-card.chat-md .msg-card-code { margin: 0; }
+.msg-card-status-row { display: flex; }
+.msg-card-status { display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; padding: 3px 11px 3px 9px; font-size: .78rem; font-weight: 700; overflow-wrap: anywhere; }
+.msg-card-status-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: currentColor; }
+.msg-tone-neutral { background: #212125; color: #c9c9ce; }
+.msg-tone-success { background: #15241a; color: #9ad5a0; }
+.msg-tone-warning { background: #2a1f14; color: #f3b56e; }
+.msg-tone-danger { background: #3a1d22; color: #fda4af; }
+.msg-tone-info { background: #1f2633; color: #9cc0ff; }
+
+/* ---------------------------------------------------------------- the composer */
+
+.msg-composer-slot { min-width: 0; }
+.msg-composer { padding: 6px 20px 8px; }
+.msg-composer-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border: 1px solid #333338; border-radius: 12px; background: #0b0b0d; }
+.msg-composer-box:focus-within { border-color: #6b582f; box-shadow: 0 0 0 3px rgb(246 196 83 / 10%); }
+.msg-composer-input { width: 100%; min-height: 42px; border: 0; padding: 10px 4px 10px 14px; background: transparent; color: #ededee; font: inherit; font-size: .93rem; line-height: 1.5; resize: none; outline: 0; }
+.msg-composer-input::placeholder { overflow: hidden; color: #6f6f76; text-overflow: ellipsis; white-space: nowrap; }
+.msg-composer-tools { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 5px 5px 5px 0; }
+.msg-composer-tool { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: #a1a1a8; cursor: pointer; }
+.msg-composer-tool:hover, .msg-composer-tool[aria-expanded="true"] { background: var(--panel-hover); color: #fff; }
+.msg-composer-tool svg { width: 18px; height: 18px; }
+.msg-send { min-height: 32px; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 8px; padding: 0 14px 0 12px; background: var(--yellow); color: #281f0b; font-size: .82rem; font-weight: 750; cursor: pointer; }
+.msg-send:hover:not(:disabled) { background: var(--yellow-strong); }
+.msg-send:disabled { opacity: .35; cursor: default; }
+.msg-send svg { width: 16px; height: 16px; }
+.msg-composer-foot { height: 22px; display: flex; align-items: center; gap: 14px; padding: 2px 4px 0; overflow: hidden; }
+.msg-composer-hint { min-width: 0; margin-left: auto; overflow: hidden; color: #6f6f76; font-size: .72rem; text-overflow: ellipsis; white-space: nowrap; }
+.msg-broadcast { flex: none; display: inline-flex; align-items: center; gap: 7px; color: #c9c9ce; font-size: .8rem; cursor: pointer; }
+.msg-broadcast input { width: 15px; height: 15px; margin: 0; accent-color: var(--yellow); }
+
+.msg-join-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 8px 20px 12px; border: 1px solid #2c2c31; border-radius: 12px; padding: 12px 12px 12px 16px; background: #131315; }
+.msg-join-bar p { min-width: 0; margin: 0; color: #c9c9ce; font-size: .88rem; overflow-wrap: anywhere; }
+.msg-join-bar strong { color: #fafafa; }
+.msg-read-only { margin: 8px 20px 12px; border: 1px dashed #303035; border-radius: 12px; padding: 12px 16px; color: #9a9aa1; font-size: .86rem; text-align: center; }
+
+/* ---------------------------------------------------------------- the thread pane */
+
+.msg-thread-header { height: 52px; min-width: 0; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #1f1f22; padding: 0 10px 0 16px; }
+.msg-thread-title { min-width: 0; flex: 1 1 auto; display: flex; align-items: baseline; gap: 10px; }
+.msg-thread-title h2 { margin: 0; color: #f4f4f5; font-size: .98rem; font-weight: 750; }
+.msg-thread-title span { min-width: 0; overflow: hidden; color: #85858c; font-size: .82rem; text-overflow: ellipsis; white-space: nowrap; }
+.msg-thread-pane .msg-timeline { min-height: 0; }
+.msg-thread-pane .msg-row { padding-right: 14px; padding-left: 12px; }
+.msg-thread-pane .msg-toolbar { right: 10px; }
+.msg-thread-root { margin: 0; padding: 10px 0 0; list-style: none; }
+.msg-replies-divider { display: flex; align-items: center; gap: 10px; margin: 8px 14px 6px 12px; color: #85858c; font-size: .76rem; font-weight: 650; }
+.msg-replies-divider::after { content: ""; flex: 1 1 auto; border-top: 1px solid #222226; }
+.msg-thread-pane .msg-composer { padding: 6px 14px 8px; }
+
+/* ---------------------------------------------------------------- dialogs and sheets */
+
+.file-dialog.msg-dialog { width: min(480px, calc(100vw - 32px)); }
+/*
+ * As tall as their content, up to a cap (a fixed height left large empty areas, QA): the body scrolls past
+ * it. Held at the top rather than centred, so the search box never moves while results come and go.
+ */
+.file-dialog.msg-browse, .file-dialog.msg-details { width: min(560px, calc(100vw - 32px)); height: fit-content; max-height: min(640px, calc(100dvh - 48px)); margin: max(24px, min(12vh, 120px)) auto auto; }
+.msg-name-hint { min-height: 1.45em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-foot-error { flex: 1 1 100%; margin: 0; }
+/* Messages' own search boxes have their own clear (×): not the browser's as well. */
+.msg-sheet-search input[type="search"]::-webkit-search-cancel-button, .msg-sheet-search input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+.msg-thread-state { padding: 28px 16px; }
+.msg-form .msg-name-field { display: flex; align-items: center; border: 1px solid var(--field-border); border-radius: var(--field-radius); background: var(--field-bg); }
+.msg-form .msg-name-field:focus-within { border-color: var(--field-focus); box-shadow: var(--field-ring); }
+.msg-form .msg-name-field > span { padding-left: 12px; color: #77777e; font-size: .95rem; }
+.msg-form .msg-name-field > input { flex: 1 1 auto; min-width: 0; border: 0; padding-left: 6px; background: transparent; box-shadow: none; }
+.file-dialog-form.msg-form .msg-name-field > input:focus { border: 0; box-shadow: none; }
+.msg-kind { display: grid; gap: 8px; margin: 6px 0 4px; border: 0; padding: 0; }
+.msg-kind legend { margin-bottom: 8px; padding: 0; color: #8d8d94; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.file-dialog-form .msg-kind label { min-height: 56px; display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 10px; border: 1px solid #303035; border-radius: 10px; padding: 8px 12px; background: #0f0f11; color: #e1e1e3; font-size: .88rem; font-weight: 500; letter-spacing: normal; text-transform: none; cursor: pointer; }
+.file-dialog-form .msg-kind label.selected { border-color: #6b582f; background: #1f1d16; }
+.msg-kind input { margin: 0; accent-color: var(--yellow); }
+.msg-kind svg { width: 16px; height: 16px; color: #a1a1a8; }
+.msg-kind span { display: grid; gap: 1px; min-width: 0; }
+.msg-kind strong { font-weight: 650; }
+.msg-kind small { color: #8d8d94; font-size: .78rem; }
+.msg-form label small { font-weight: 500; letter-spacing: normal; text-transform: none; }
+.msg-inline-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.msg-inline-actions :is(.primary-button, .secondary-button) { min-height: 38px; min-width: 64px; margin: 0; padding: 0 14px; font-size: .84rem; font-weight: 650; }
+
+.msg-sheet-search { display: flex; align-items: center; gap: 8px; margin: 2px 20px 10px; min-height: 44px; border: 1px solid var(--field-border); border-radius: var(--field-radius); padding: 0 6px 0 12px; background: var(--field-bg); color: #8d8d94; }
+.msg-sheet-search:focus-within { border-color: var(--field-focus); box-shadow: var(--field-ring); }
+.msg-sheet-search > svg { width: 16px; height: 16px; flex: none; }
+.msg-sheet-search input { flex: 1 1 auto; min-width: 0; border: 0; background: transparent; color: #ededee; font-size: .9rem; outline: 0; }
+.msg-sheet-body { display: grid; align-content: start; gap: 8px; padding: 0 20px 18px; }
+.msg-browse-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.msg-browse-row { display: flex; align-items: center; gap: 10px; border-top: 1px solid #222226; padding: 6px 0; }
+.msg-browse-row:first-child { border-top: 0; }
+.msg-browse-open { min-width: 0; flex: 1 1 auto; min-height: 44px; display: grid; gap: 1px; border: 0; border-radius: 8px; padding: 4px 12px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.msg-browse-open:hover { background: var(--panel-hover); }
+.msg-browse-name { min-width: 0; display: flex; align-items: center; gap: 5px; overflow: hidden; color: #f4f4f5; font-size: .92rem; font-weight: 650; white-space: nowrap; }
+.msg-browse-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.msg-browse-name svg { width: 14px; height: 14px; flex: none; color: #8f8f96; }
+.msg-browse-meta { min-width: 0; overflow: hidden; color: #85858c; font-size: .78rem; text-overflow: ellipsis; white-space: nowrap; }
+.msg-more { justify-self: center; }
+
+.msg-details-section { display: grid; gap: 8px; padding: 6px 0 14px; }
+.msg-details-section + .msg-details-section { border-top: 1px solid #222226; padding-top: 14px; }
+.msg-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
+.msg-details .msg-about-form { padding: 0; }
+.msg-about { display: grid; gap: 8px; margin: 0; }
+.msg-about dt { color: #8d8d94; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.msg-about dd { margin: 2px 0 0; color: #e1e1e3; font-size: .9rem; overflow-wrap: anywhere; }
+.msg-member-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.msg-member { min-height: 48px; display: flex; align-items: center; gap: 10px; border-top: 1px solid #1d1d20; padding: 6px 0; }
+.msg-member:first-child { border-top: 0; }
+.msg-member-name { min-width: 0; flex: 1 1 0; display: flex; align-items: center; gap: 6px; overflow: hidden; color: #e1e1e3; font-size: .9rem; white-space: nowrap; }
+.msg-member-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.msg-role { flex: none; color: #8d8d94; font-size: .8rem; }
+.msg-role-hint { color: #77777e; font-size: .74rem; text-transform: capitalize; }
+.msg-member > .ui-select-root { width: 132px; flex: none; }
+.msg-add-people { display: grid; gap: 6px; border: 1px solid #2c2c31; border-radius: 12px; padding: 10px 12px; background: #111113; }
+.msg-add-people .msg-sheet-search { margin: 0; }
+.msg-details-foot { border-top: 1px solid #222226; }
+.msg-details-foot:empty { display: none; }
+
+.msg-sheet-preview { margin: 0 20px 10px; overflow: hidden; color: #9a9aa1; font-size: .86rem; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.file-dialog.msg-action-sheet:focus { outline: none; }
+.msg-quick-reactions { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; padding: 4px 20px 10px; }
+.msg-quick-reactions button { height: 48px; border: 1px solid #2e2e33; border-radius: 12px; padding: 0 12px; background: #1d1d21; font-size: 22px; cursor: pointer; }
+.msg-quick-reactions button.pressed { border-color: #6b572c; background: #2b261b; }
+.msg-action-list { display: grid; margin: 0; padding: 0 8px 12px; list-style: none; }
+.msg-action-list button { width: 100%; min-height: 52px; display: flex; align-items: center; gap: 14px; border: 0; border-radius: 10px; padding: 0 14px; background: transparent; color: #e4e4e7; font-size: .95rem; text-align: left; cursor: pointer; }
+.msg-action-list button:hover { background: var(--panel-hover); }
+.msg-action-list button svg { width: 19px; height: 19px; color: #a1a1a8; }
+.msg-action-list button.danger { color: #ffb4bd; }
+.msg-action-list button.danger svg { color: inherit; }
+
+.msg-link-url { margin: 0; padding: 4px 20px; overflow-wrap: anywhere; }
+.msg-link-url code { display: block; border: 1px solid #333338; border-radius: 10px; padding: 10px 12px; background: #0b0b0d; color: #ededee; font-size: .86rem; white-space: pre-wrap; }
+.msg-link-hint { padding: 0 20px; }
+.msg-link-open { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 64px; margin: 0; padding: 0 18px; font-size: .84rem; text-decoration: none; }
+
+/* ---------------------------------------------------------------- phones: one pane at a time */
+
+@media (max-width: 760px) {
+  .msg-layout { display: block; }
+  .msg-list-pane, .msg-channel-pane { height: 100%; }
+  .msg-app:not([data-pane="list"]) .msg-list-pane { display: none; }
+  .msg-app[data-pane="list"] .msg-channel-pane { display: none; }
+  .msg-list-pane { border-right: 0; padding: 10px 10px 32px; }
+  .msg-browse-button, .msg-channel-row, .msg-channel-skeleton { height: 44px; font-size: .95rem; }
+  .msg-create { width: 44px; height: 44px; }
+  .msg-icon-button { width: 44px; height: 44px; }
+  .msg-channel-header { height: 56px; gap: 4px; padding: 0 8px 0 4px; }
+  .msg-channel-title { flex-direction: column; align-items: stretch; gap: 0; }
+  /* One ellipsised line under the name, inside the 56 px header (QA 390: `flex: 1 1 0` in a column gave it no height). */
+  .msg-topic { flex: none; border-left: 0; padding-left: 0; font-size: .78rem; line-height: 1.3; }
+  .msg-members-button { min-height: 44px; min-width: 64px; justify-content: center; }
+  .msg-row { grid-template-columns: 46px minmax(0, 1fr); padding: 8px 12px 4px 10px; }
+  .msg-row.msg-compact { padding-top: 2px; padding-bottom: 2px; }
+  .msg-row:hover { background: transparent; }
+  .msg-toolbar, .msg-row:hover > .msg-toolbar, .msg-row:focus-within > .msg-toolbar { display: none; }
+  .msg-meta { flex-wrap: nowrap; }
+  .msg-row-more { display: grid; place-items: center; width: 44px; height: 44px; flex: none; margin: -12px -10px -12px auto; border: 0; border-radius: 10px; background: transparent; color: #77777e; }
+  .msg-row-more svg { width: 18px; height: 18px; }
+  .msg-reactions .task-reaction-chip { min-height: 44px; padding: 0 12px; font-size: .84rem; }
+  .msg-reactions .task-reaction-add { width: 44px; height: 44px; visibility: visible; }
+  .msg-thread-summary { min-height: 44px; }
+  .msg-system { padding-left: 56px; padding-right: 12px; }
+  .msg-new-line { margin: 6px 12px 2px 10px; }
+  .msg-day::before { left: 12px; right: 12px; }
+  .msg-intro { padding: 22px 14px 8px; }
+  .msg-composer { padding: 6px 10px calc(6px + env(safe-area-inset-bottom)); }
+  /* Inset like on a computer (QA 390: Send sat flush on the box's border), the targets still 44 px. */
+  .msg-composer-tools { padding: 4px 4px 4px 0; }
+  .msg-composer-tool { width: 44px; height: 44px; }
+  .msg-send { min-height: 44px; min-width: 64px; justify-content: center; }
+  .msg-composer-foot { display: none; }
+  .msg-composer-foot:has(.msg-broadcast) { display: flex; height: auto; min-height: 44px; }
+  .msg-broadcast { min-height: 44px; }
+  .msg-composer-foot:has(.msg-broadcast) .msg-composer-hint { display: none; }
+  .msg-button { min-height: 44px; }
+  .msg-join-bar { margin: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .msg-join-bar .action-button { width: 100%; }
+  .msg-read-only { margin: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .msg-thread-pane { position: absolute; z-index: 20; inset: 0; width: auto; border-left: 0; box-shadow: none; animation: none; }
+  .msg-thread-header { height: 56px; padding: 0 8px 0 4px; }
+  .msg-thread-pane .msg-row { padding-right: 12px; padding-left: 10px; }
+  .msg-thread-pane .msg-composer { padding: 6px 10px calc(6px + env(safe-area-inset-bottom)); }
+  .msg-jump { min-height: 44px; }
+  .msg-member { min-height: 56px; }
+  .msg-member > .ui-select-root { width: 120px; }
+  /* Every Messages dialog is the phone's full-width bottom sheet (QA 390: the 480 px cap left a 32 px gap). */
+  .file-dialog.msg-dialog, .file-dialog.msg-browse, .file-dialog.msg-details { width: auto; height: auto; margin: 0; }
+  /* Browse and Details stay the phone's full-screen sheets (the computer's height cap is not for them). */
+  .file-dialog.msg-browse, .file-dialog.msg-details { max-height: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-thread-pane, .msg-jump, .msg-stream-bar, .msg-flash { animation: none; }
+}

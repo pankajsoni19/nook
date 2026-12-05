@@ -9,6 +9,7 @@
  */
 import { WORKSPACE_MODULE_IDS } from "./workspaceModules";
 
+// Messages joined with its UI (MSG-A, docs/plan/MESSAGES.md, D1516): every workspace module has a row.
 export const SIDEBAR_APP_IDS = ["notes", "files", "tasks", "collections", "calendar", "whiteboards", "vault", "chat", "reports", ...WORKSPACE_MODULE_IDS] as const;
 export type SidebarAppId = (typeof SIDEBAR_APP_IDS)[number];
 

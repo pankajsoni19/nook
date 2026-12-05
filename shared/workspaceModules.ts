@@ -9,7 +9,7 @@
  */
 
 /** Module ids, in Settings order (after `reports`). Server MODULE_IDS and the client's spread these. */
-export const WORKSPACE_MODULE_IDS = ["forms", "time", "goals", "checkins", "crm", "bookings", "townhall"] as const;
+export const WORKSPACE_MODULE_IDS = ["forms", "time", "goals", "checkins", "crm", "bookings", "townhall", "messages"] as const;
 export type WorkspaceModuleId = typeof WORKSPACE_MODULE_IDS[number];
 export const isWorkspaceModuleId = (value: unknown): value is WorkspaceModuleId =>
   typeof value === "string" && (WORKSPACE_MODULE_IDS as readonly string[]).includes(value);
@@ -22,14 +22,16 @@ export const WORKSPACE_MODULE_LABELS: Record<WorkspaceModuleId, { label: string;
   checkins: { label: "Standups", path: "/standups", description: "Scheduled standups, retros, and pulse surveys." },
   crm: { label: "Contacts", path: "/contacts", description: "Contacts, companies, deals, and follow-ups." },
   bookings: { label: "Bookings", path: "/bookings", description: "Booking pages, availability, and meetings people book with you." },
-  townhall: { label: "Townhall", path: "/townhall", description: "All-hands and AMA sessions: questions, upvotes, live polls, and recaps." }
+  townhall: { label: "Townhall", path: "/townhall", description: "All-hands and AMA sessions: questions, upvotes, live polls, and recaps." },
+  // Lane MESSAGES (docs/plan/MESSAGES.md, D1501): channels, threads, and agents posting structured cards.
+  messages: { label: "Messages", path: "/messages", description: "Channels and threads for your team, its integrations, and agents." }
 };
 
 /** The MCP scopes of the seven modules (§0): a read and a write scope each; write implies read. */
 export const WORKSPACE_SCOPES = [
   "forms:read", "forms:write", "time:read", "time:write", "goals:read", "goals:write",
   "checkins:read", "checkins:write", "crm:read", "crm:write", "bookings:read", "bookings:write",
-  "townhall:read", "townhall:write"
+  "townhall:read", "townhall:write", "messages:read", "messages:write"
 ] as const;
 export type WorkspaceScope = typeof WORKSPACE_SCOPES[number];
 
@@ -40,11 +42,14 @@ export type WorkspaceScope = typeof WORKSPACE_SCOPES[number];
 export const WORKSPACE_CONTAINER_KINDS = ["form", "time_project", "goal", "checkin", "contact_book", "booking_type", "townhall_session"] as const;
 export type WorkspaceContainerKind = typeof WORKSPACE_CONTAINER_KINDS[number];
 
-/** The container kind each module shares by, and back. */
-export const MODULE_CONTAINER: Record<WorkspaceModuleId, WorkspaceContainerKind> = {
-  forms: "form", time: "time_project", goals: "goal", checkins: "checkin", crm: "contact_book", bookings: "booking_type", townhall: "townhall_session"
+/**
+ * The container kind each module shares by, and back. Messages has none (D1501): channels keep their
+ * own `channel_members` table and are a key resource kind of their own (`channel`), so its entry is null.
+ */
+export const MODULE_CONTAINER: Record<WorkspaceModuleId, WorkspaceContainerKind | null> = {
+  forms: "form", time: "time_project", goals: "goal", checkins: "checkin", crm: "contact_book", bookings: "booking_type", townhall: "townhall_session", messages: null
 };
-export const CONTAINER_MODULE: Record<WorkspaceContainerKind, WorkspaceModuleId> = {
+export const CONTAINER_MODULE: Record<WorkspaceContainerKind, Exclude<WorkspaceModuleId, "messages">> = {
   form: "forms", time_project: "time", goal: "goals", checkin: "checkins", contact_book: "crm", booking_type: "bookings", townhall_session: "townhall"
 };
 
@@ -64,7 +69,7 @@ export const WORKSPACE_PROPOSAL_TARGETS = [
 ] as const;
 
 /** Email categories (Settings → Notifications), one per module; keys of `email_prefs.categories`. */
-export const WORKSPACE_MAIL_CATEGORIES = WORKSPACE_MODULE_IDS;
+export const WORKSPACE_MAIL_CATEGORIES = WORKSPACE_MODULE_IDS.filter((id): id is Exclude<WorkspaceModuleId, "messages"> => id !== "messages");
 
 /** Access levels of the generic member tables (§B.9): owner sits above manage and is not stored. */
 export const ITEM_LEVELS = ["view", "comment", "edit", "manage"] as const;

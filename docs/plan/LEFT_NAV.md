@@ -78,6 +78,7 @@ The global bar goes away. Each page keeps one header row, about 52px:
 | Contacts | People, Companies, Deals, Lists, Follow-ups, Insights, Settings | Search, pipeline picker |
 | Bookings | Upcoming, Past, Cancelled, Booking types, Availability, Insights, Profile | – |
 | Townhall | Sessions, Insights | All / Live / Upcoming / Past chips; a session's Q&A / Polls / Recap |
+| Messages | – (the channels are the module's own column, D1516, and a ⌘K group) | Browse channels, Create channel, the channel list, a thread (its own route, `/t/<id>`) |
 | Tasks | Boards, My work, Views, plus up to 8 recent or starred boards | Board view switch (Board / List / Table / Timeline / Calendar), filter bar, sprint bar |
 | Inbox | Pending, History, Routines | – |
 | Reports | All, Favorites, Unfiled, Folders, Lists, Shared (today's `ReportFolderNav`) | Report toolbar, filters |

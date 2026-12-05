@@ -1,0 +1,149 @@
+import { MESSAGE_LIMITS } from "../../shared/messages";
+
+/**
+ * The composer's keys and drafts (docs/plan/MESSAGES.md §5.6 "Composer"). Pure.
+ *
+ * Enter sends, Shift+Enter is a new line, and nothing happens during IME composition (a Japanese or
+ * Chinese input method confirms its candidate with Enter). On a touch device Enter is a new line and
+ * the Send button sends (Slack mobile). Up in an empty composer edits your last message. Escape closes
+ * the topmost layer. Alt+↑/↓ moves to the previous or next channel, Alt+Shift+↑/↓ to the next unread.
+ */
+
+export type KeyInput = { key: string; shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean; keyCode?: number };
+
+export type ComposerAction = "send" | "edit-last" | "escape" | "channel-prev" | "channel-next" | "unread-prev" | "unread-next";
+
+/** Alt+↑/↓ and Alt+Shift+↑/↓ anywhere in Messages (not only in the composer). */
+export function navigationKeyAction(input: KeyInput): ComposerAction | null {
+  if (!input.altKey || input.ctrlKey || input.metaKey) return null;
+  if (input.key === "ArrowUp") return input.shiftKey ? "unread-prev" : "channel-prev";
+  if (input.key === "ArrowDown") return input.shiftKey ? "unread-next" : "channel-next";
+  return null;
+}
+
+type KeyTarget = { tagName?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null;
+
+/**
+ * Whether Alt+↑/↓ pressed on `target` may switch channel (MSG-A review A6): not from the inline edit
+ * (switching would lose the edit) nor from any other field (a search box, a dialog's input), where the
+ * arrows move the caret. The composer handles the keys itself.
+ */
+export function channelKeysAllowed(target: KeyTarget): boolean {
+  if (!target) return true;
+  if (target.closest?.(".msg-edit")) return false;
+  const tag = (target.tagName ?? "").toUpperCase();
+  return !(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable);
+}
+
+/** What a key in the composer does; null leaves it to the textarea (typing, a new line). */
+export function composerKeyAction(input: KeyInput, context: { touch: boolean; empty: boolean }): ComposerAction | null {
+  // IME composition (keyCode 229 covers browsers that end composition before keydown).
+  if (input.isComposing || input.keyCode === 229) return null;
+  const navigation = navigationKeyAction(input);
+  if (navigation) return navigation;
+  if (input.key === "Enter") {
+    if (input.altKey) return null;
+    if (input.ctrlKey || input.metaKey) return "send";
+    if (input.shiftKey || context.touch) return null;
+    return "send";
+  }
+  if (input.key === "ArrowUp" && context.empty && !input.shiftKey && !input.ctrlKey && !input.metaKey) return "edit-last";
+  if (input.key === "Escape") return "escape";
+  return null;
+}
+
+/** What a key in an inline edit does: Enter saves (not on touch, not while composing), Escape cancels. */
+export function editKeyAction(input: KeyInput, context: { touch: boolean }): "save" | "cancel" | null {
+  if (input.isComposing || input.keyCode === 229) return null;
+  if (input.key === "Escape") return "cancel";
+  if (input.key === "Enter" && !input.shiftKey && !input.altKey && (input.ctrlKey || input.metaKey || !context.touch)) return "save";
+  return null;
+}
+
+/** The text a send would post: trailing whitespace dropped (the server does the same), or null when empty or too long. */
+export function sendableText(value: string): string | null {
+  const text = value.replace(/\s+$/u, "");
+  if (!text.trim() || text.length > MESSAGE_LIMITS.body) return null;
+  return text;
+}
+
+/** The hint line under the composer (fixed height; the same words on every channel). */
+export function composerHint(options: { touch: boolean; length: number }): string {
+  if (options.length > MESSAGE_LIMITS.body) return `${(options.length - MESSAGE_LIMITS.body).toLocaleString()} characters over the limit`;
+  if (options.touch) return "Markdown works: **bold**, _italic_, `code`";
+  return "Enter to send · Shift+Enter for a new line · Markdown works";
+}
+
+// ---------------------------------------------------------------- drafts (this device, D1517)
+
+/**
+ * Everything Messages keeps on this device is under `nook.messages.<userId>.` (MSG-A review A1): an
+ * unsent draft or the last channel never reaches the next person who signs in on the same browser.
+ */
+export const STORAGE_PREFIX = "nook.messages.";
+export const userPrefix = (userId: string) => `${STORAGE_PREFIX}${userId}.`;
+
+export type DraftScope = { userId: string; channelId: string; threadRootId?: string | null };
+
+export const draftKey = (scope: DraftScope) => `${userPrefix(scope.userId)}draft.${scope.channelId}${scope.threadRootId ? `.t.${scope.threadRootId}` : ""}`;
+
+/** The channel a computer reopens at /messages, per person. */
+export const lastChannelKey = (userId: string) => `${userPrefix(userId)}last`;
+
+type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type ListableStorage = DraftStorage & Pick<Storage, "key" | "length">;
+
+/**
+ * When Messages starts for a person: removes every Messages key that is not theirs (another person's
+ * drafts, and the un-keyed `nook.messages.draft.*` / `nook.messages.last` of earlier builds). Returns
+ * how many went.
+ */
+export function purgeOtherUsersStorage(userId: string, store: ListableStorage | null = storage() as ListableStorage | null): number {
+  if (!store) return 0;
+  try {
+    const own = userPrefix(userId);
+    const doomed: string[] = [];
+    for (let index = 0; index < store.length; index += 1) {
+      const key = store.key(index);
+      if (key && key.startsWith(STORAGE_PREFIX) && !key.startsWith(own)) doomed.push(key);
+    }
+    for (const key of doomed) store.removeItem(key);
+    return doomed.length;
+  } catch { return 0; }
+}
+
+const storage = (): DraftStorage | null => {
+  try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; }
+};
+
+export function readDraft(scope: DraftScope, store: DraftStorage | null = storage()): string {
+  try { return store?.getItem(draftKey(scope)) ?? ""; } catch { return ""; }
+}
+
+/** Saves a draft; an empty one is removed. Storage that refuses (full, private mode) is ignored. */
+export function writeDraft(scope: DraftScope, text: string, store: DraftStorage | null = storage()) {
+  try {
+    if (!text.trim()) store?.removeItem(draftKey(scope));
+    else store?.setItem(draftKey(scope), text.slice(0, MESSAGE_LIMITS.body + 1000));
+  } catch { /* storage refused */ }
+}
+
+type Rect = { top: number; left: number; width: number; height: number; right?: number };
+
+/**
+ * Where the composer's emoji picker is anchored (QA 1585: anchored on the button, the popover covered
+ * the composer's first lines and Send). The anchor is the whole composer box's height, so the shared
+ * placement puts the popover above (or below) the box, never over it, and its left edge is set so the
+ * popover's right edge meets the box's right edge (the button's own left when the width is not known
+ * yet). Its width is the button's, so the popover keeps its own width.
+ */
+export function pickerAnchorBox(box: Rect | null, button: Rect | null, popupWidth: number): { top: number; left: number; width: number; height: number } {
+  if (!box) return button ? { top: button.top, left: button.left, width: button.width, height: button.height } : { top: 0, left: 0, width: 0, height: 0 };
+  const right = box.right ?? box.left + box.width;
+  const width = button?.width ?? 0;
+  const left = popupWidth > 0 ? Math.max(box.left, right - popupWidth) : button?.left ?? box.left;
+  return { top: box.top, left, width, height: box.height };
+}
+
+/** Whether the page is used by touch (Enter is a new line there). */
+export const isTouchDevice = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;

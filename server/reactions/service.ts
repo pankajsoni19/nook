@@ -97,11 +97,10 @@ export async function setReaction(userId: string, kind: string, targetId: string
   const write = () => {
     // Re-check under the lock: a board unshared or a card binned meanwhile is 404 (T151).
     if (!target.readable(targetId, userId)) throw notFound();
-    if (on) {
-      db.query("INSERT OR IGNORE INTO reactions (target_kind, target_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?, ?)").run(kind, targetId, userId, emoji, now());
-    } else {
-      db.query("DELETE FROM reactions WHERE target_kind = ? AND target_id = ? AND user_id = ? AND emoji = ?").run(kind, targetId, userId, emoji);
-    }
+    const changes = on
+      ? db.query("INSERT OR IGNORE INTO reactions (target_kind, target_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?, ?)").run(kind, targetId, userId, emoji, now()).changes
+      : db.query("DELETE FROM reactions WHERE target_kind = ? AND target_id = ? AND user_id = ? AND emoji = ?").run(kind, targetId, userId, emoji).changes;
+    if (changes) target.changed?.(targetId, userId);
     return { reactions: reactionAggregates(kind, userId, [targetId]).get(targetId) ?? [] };
   };
   return found.lockKey ? withResourceLock(found.lockKey, async () => write()) : write();

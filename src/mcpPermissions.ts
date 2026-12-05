@@ -54,7 +54,10 @@ export const MCP_PERMISSIONS: readonly McpPermission[] = [
   { scope: "bookings:read", label: "Read bookings", help: "Your booking types and the bookings made with you." },
   { scope: "bookings:write", label: "Write bookings", help: "Change your booking types and manage your bookings; never cancels a booking for you.", implies: "bookings:read" },
   { scope: "townhall:read", label: "Read townhalls", help: "Townhall sessions you can open, their questions, and recaps." },
-  { scope: "townhall:write", label: "Ask in townhalls", help: "Ask and upvote questions, and moderate the sessions you can edit.", implies: "townhall:read" }
+  { scope: "townhall:write", label: "Ask in townhalls", help: "Ask and upvote questions, and moderate the sessions you can edit.", implies: "townhall:read" },
+  { scope: "messages:read", label: "Read messages", help: "Channels you are a member of, their messages and threads, and the event feed." },
+  { scope: "messages:write", label: "Post messages", help: "Post messages and thread replies as you in channels you are a member of.", implies: "messages:read",
+    warning: "Everyone in the channel sees what an agent posts." }
 ];
 
 /** The permissions offered when creating a key: every scope that has tools. */
@@ -82,7 +85,7 @@ export function offeredMcpPermissions(role: string | undefined) {
  */
 export const MCP_WRITE_SCOPES: readonly McpScope[] = [
   "notes:write-draft", "notes:publish", "files:write", "tasks:write", "calendar:write", "collections:write", "bin:write", "inbox:write", "whiteboards:write", "reports:write",
-  "forms:write", "time:write", "goals:write", "checkins:write", "crm:write", "bookings:write", "townhall:write"
+  "forms:write", "time:write", "goals:write", "checkins:write", "crm:write", "bookings:write", "townhall:write", "messages:write"
 ];
 
 export const isWriteScope = (scope: McpScope) => MCP_WRITE_SCOPES.includes(scope);

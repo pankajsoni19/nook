@@ -16,7 +16,7 @@ import { parseJson, uuid } from "../validation";
 import { BLOCK_REASON_MAX, TeamError } from "./service";
 import {
   blockIntegration, createIntegration, deleteIntegration, INTEGRATION_DESCRIPTION_MAX, INTEGRATION_EXCLUDED_MODULES, INTEGRATION_NAME_MAX, INTEGRATION_ROLES,
-  integrationDetail, IntegrationError, integrationResources, listIntegrations, RETIRED_MESSAGE, unblockIntegration, updateIntegration
+  hideChannelNamesFromAdmin, integrationDetail, IntegrationError, integrationResources, listIntegrations, refuseChannelsHiddenFromAdmin, RETIRED_MESSAGE, unblockIntegration, updateIntegration
 } from "./serviceAccounts";
 
 /**
@@ -81,9 +81,10 @@ function refuseExcludedModules(modules: readonly string[] | undefined) {
 }
 
 /** The key list for the integration detail: its keys and the policy summary for its role, minus the modules it can never hold. */
-function integrationKeys(id: string) {
+function integrationKeys(id: string, adminId: string) {
   const listed = listApiKeys(id);
-  return { ...listed, policy: { ...listed.policy, modules: listed.policy.modules.filter((module) => !INTEGRATION_EXCLUDED_MODULES.includes(module)) } };
+  // T761: a private channel's name only for an admin who can read it.
+  return { ...listed, keys: listed.keys.map((key) => hideChannelNamesFromAdmin(adminId, key)), policy: { ...listed.policy, modules: listed.policy.modules.filter((module) => !INTEGRATION_EXCLUDED_MODULES.includes(module)) } };
 }
 
 export function registerIntegrationRoutes(app: Hono<AppEnv>, gates: { read: Gate; write: Gate }) {
@@ -101,7 +102,7 @@ export function registerIntegrationRoutes(app: Hono<AppEnv>, gates: { read: Gate
     if (refused) return refused;
     const id = idOf(c, "integrationId");
     const integration = id ? integrationDetail(id) : null;
-    return integration ? c.json({ integration, keys: integrationKeys(integration.id) }) : notFound(c);
+    return integration ? c.json({ integration, keys: integrationKeys(integration.id, c.get("user").id) }) : notFound(c);
   });
 
   app.patch("/api/team/integrations/:integrationId", async (c) => {
@@ -147,7 +148,7 @@ export function registerIntegrationRoutes(app: Hono<AppEnv>, gates: { read: Gate
     if (!id || !integrationAccount(id)) return notFound(c);
     const module = moduleSchema.safeParse(c.req.query("module"));
     if (!module.success) return c.json({ error: "Invalid request", details: ["module is not a key module"] }, 400);
-    return c.json({ resources: integrationResources(id, module.data) });
+    return c.json({ resources: integrationResources(id, module.data, c.get("user").id) });
   });
 
   // ------------------------------------------------------------------ the integration's keys
@@ -157,7 +158,7 @@ export function registerIntegrationRoutes(app: Hono<AppEnv>, gates: { read: Gate
     if (refused) return refused;
     const id = idOf(c, "integrationId");
     const keyId = idOf(c, "keyId");
-    const key = id && keyId && integrationAccount(id) ? ownApiKey(id, keyId) : null;
+    const key = id && keyId && integrationAccount(id) ? hideChannelNamesFromAdmin(c.get("user").id, ownApiKey(id, keyId)) : null;
     return key ? c.json({ key, events: keyEvents(key.id) }) : keyNotFound(c);
   });
 
@@ -178,6 +179,7 @@ export function registerIntegrationRoutes(app: Hono<AppEnv>, gates: { read: Gate
       refuseExcludedModules(general.map((grant) => grant.module));
       // Every check that needs no password runs first, against the integration (its role, policy, and shares).
       const { grants, days, ipAllowlist } = precheckKeyCreate({ id: integration.id, role: integration.role }, { ...body, grants: general });
+      refuseChannelsHiddenFromAdmin(admin.id, grants);
       if (createLimited(admin.id)) throw new KeyError(429, "RATE_LIMITED", "Too many API keys created. Try again later.");
       const reauth = await checkReauth(admin.id, body, "integration_key", c.get("sessionId"));
       if (!reauth.ok) {
@@ -187,7 +189,7 @@ export function registerIntegrationRoutes(app: Hono<AppEnv>, gates: { read: Gate
       if (reauth.recoveryCodeUsed) mailTwoFactor(admin.id, "recovery_used");
       checkKeyCount(integration.id, readPolicies());
       const created = createApiKey(integration.id, { name: body.name, description: body.description ?? null, surfaces: body.surfaces, grants, expiresInDays: days, limits: parseLimits(body.limits ? JSON.stringify(body.limits) : null), ipAllowlist }, { actorId: admin.id });
-      return { key: { ...ownApiKey(integration.id, created.id), token: created.token } };
+      return { key: { ...hideChannelNamesFromAdmin(admin.id, ownApiKey(integration.id, created.id)), token: created.token } };
     }, 201);
   });
 
@@ -208,6 +210,7 @@ export function registerIntegrationRoutes(app: Hono<AppEnv>, gates: { read: Gate
         refuseRetired(integration);
         if (integration.disabled_at !== null) throw new KeyError(409, "INTEGRATION_BLOCKED", "Unblock this integration before adding access to its keys");
         refuseExcludedModules(plan.added.map((grant) => grant.module));
+        refuseChannelsHiddenFromAdmin(admin.id, plan.added);
         if (createLimited(admin.id)) throw new KeyError(429, "RATE_LIMITED", "Too many key changes. Try again later.");
         const reauth = await checkReauth(admin.id, body, "integration_key_update", c.get("sessionId"));
         if (!reauth.ok) {
@@ -217,7 +220,7 @@ export function registerIntegrationRoutes(app: Hono<AppEnv>, gates: { read: Gate
         if (reauth.recoveryCodeUsed) mailTwoFactor(admin.id, "recovery_used");
       }
       const { changed } = narrowApiKey(id, keyId, body, admin.id, { widen: plan.added.length > 0 });
-      return { changed, key: ownApiKey(id, keyId) };
+      return { changed, key: hideChannelNamesFromAdmin(admin.id, ownApiKey(id, keyId)) };
     });
   });
 
@@ -235,6 +238,7 @@ export function registerIntegrationRoutes(app: Hono<AppEnv>, gates: { read: Gate
       refuseRetired(integration);
       if (integration.disabled_at !== null) throw new KeyError(409, "INTEGRATION_BLOCKED", "Unblock this integration before rotating its keys");
       refuseExcludedModules(body.grants?.map((grant) => grant.module));
+      refuseChannelsHiddenFromAdmin(admin.id, body.grants);
       checkRotation(integration.id, keyId, body.graceHours, body.expiresInDays, changes);
       if (createLimited(admin.id)) throw new KeyError(429, "RATE_LIMITED", "Too many API keys created. Try again later.");
       const reauth = await checkReauth(admin.id, body, "integration_key_rotate", c.get("sessionId"));
@@ -244,7 +248,7 @@ export function registerIntegrationRoutes(app: Hono<AppEnv>, gates: { read: Gate
       }
       if (reauth.recoveryCodeUsed) mailTwoFactor(admin.id, "recovery_used");
       const rotated = rotateApiKey(integration.id, keyId, body.graceHours, body.expiresInDays, changes, admin.id);
-      return { key: { ...ownApiKey(integration.id, rotated.id), token: rotated.token }, oldKey: ownApiKey(integration.id, keyId) };
+      return { key: { ...hideChannelNamesFromAdmin(admin.id, ownApiKey(integration.id, rotated.id)), token: rotated.token }, oldKey: hideChannelNamesFromAdmin(admin.id, ownApiKey(integration.id, keyId)) };
     }, 201);
   });
 
