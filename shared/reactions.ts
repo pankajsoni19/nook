@@ -43,4 +43,22 @@ export const REACTION_NAMES_MAX = 10;
  * reacted (never the caller: `reacted` says that), oldest first, at most 10; `more` counts the other
  * people beyond those. So `count = names.length + more + (reacted ? 1 : 0)`.
  */
-export type ReactionAggregate = { emoji: ReactionKey; count: number; reacted: boolean; names: string[]; more: number };
+export type ReactionAggregate<K extends string = ReactionKey> = { emoji: K; count: number; reacted: boolean; names: string[]; more: number };
+
+/**
+ * Which keys a reaction target takes (docs/plan/MESSAGES.md §7.7, D1542): `curated`, the 12 above
+ * (every target but one); `full`, any emoji of the shared catalog by its canonical shortcode, plus the
+ * curated keys (messages). Stored keys are `[a-z0-9_+-]`, 1–64 (migration 174).
+ */
+export type EmojiSet = "curated" | "full";
+
+/**
+ * The catalog's canonical shortcode for each curated glyph (tests/messagesReactions.test.ts checks it
+ * against src/ui/emojiCatalog.json). A `full` target stores the curated key when one of these emoji
+ * is picked by any of its names, so a message's 👍 is one chip whether it was sent as `thumbs_up`,
+ * `+1` or `thumbsup`, and reactions stored before D1542 keep counting together with new ones.
+ */
+export const CURATED_SHORTCODES: Readonly<Record<ReactionKey, string>> = {
+  thumbs_up: "+1", thumbs_down: "-1", heart: "heart", laugh: "joy", tada: "tada", eyes: "eyes",
+  rocket: "rocket", check: "white_check_mark", fire: "fire", thinking: "thinking", pray: "pray", sad: "cry"
+};

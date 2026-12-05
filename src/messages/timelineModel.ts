@@ -170,6 +170,14 @@ export function dayGroups(items: readonly TimelineItem[]): Array<{ key: string; 
 
 /** Rows a channel opening at its bottom draws in its first frame; the rest follow right after it painted (D1518: a switch within 50 ms). */
 export const FIRST_FRAME_ROWS = 30;
+/**
+ * D1534: only a list longer than a page paints progressively (a channel evicted from the kept panes,
+ * back with up to 200 cached rows). A first page (50 rows) paints whole in its first frame: the day
+ * holding it never grows after first paint, so loading a channel makes no layout shift.
+ */
+export const PROGRESSIVE_FROM_ROWS = 120;
+/** Whether a visit opening at the bottom paints the newest rows first (the rest a frame later). */
+export const paintsProgressively = (rows: number) => rows > PROGRESSIVE_FROM_ROWS;
 
 /**
  * The newest `count` rows, starting with the day they fall in (so the top one keeps its day band).
@@ -182,6 +190,23 @@ export function tailItems(items: readonly TimelineItem[], count: number): readon
   if (tail[0]!.type === "day") return tail;
   for (let index = start - 1; index >= 0; index -= 1) if (items[index]!.type === "day") return [items[index]!, ...tail];
   return tail;
+}
+
+/** A row's height for space held before it is drawn (between a compact row and a full one). */
+export const RESERVED_ROW_PX = 40;
+
+/**
+ * The rows of the first frame's top day that `tailItems` left out (D1534): the first frame holds their
+ * place, so the day (its band, its box) does not grow from where it first painted when they arrive,
+ * which the browser counts as a layout shift. 0 when the cut falls on a day's start.
+ */
+export function omittedInFirstDay(items: readonly TimelineItem[], count: number): number {
+  if (items.length <= count) return 0;
+  const start = items.length - count;
+  if (items[start]!.type === "day") return 0;
+  let omitted = 0;
+  for (let index = start - 1; index >= 0 && items[index]!.type !== "day"; index -= 1) if (items[index]!.type !== "new") omitted += 1;
+  return omitted;
 }
 
 /** The `nook.blocks/v1` block types this client draws (Blocks.tsx). */

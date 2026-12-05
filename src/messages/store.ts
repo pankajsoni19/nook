@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from "react";
 import type { ReactionKey } from "../../shared/reactions";
-import { MESSAGE_LIMITS, type ChannelView, type MessageAuthor, type MessageView } from "../../shared/messages";
+import { MESSAGE_LIMITS, type ChannelView, type FollowedThread, type MessageAuthor, type MessageView } from "../../shared/messages";
 import * as messagesApi from "./api";
 import {
   addPending, applyBootstrap, applyChannelView, applyEvent, applyIfCurrent, applyThreadPage, applyTimelinePage, channelEpoch, dropChannel, emptyCache, ensureThread,
   failPending, findPending, initialState, markThreadGone, networkFailedSends, newClientId, receiveMessage, removePending, renamePending, replaceMessage, retryPending,
-  patchFound, setReactions, setThreadFailed, trimCache, type MessagesState
+  patchFound, setReactions, bumpOpened, forgetChannelExtras, setThreadFailed, trimCache, setNotice, removeFromNotice, applyThreadState, type MessagesState
 } from "./storeModel";
 import { purgeOtherUsersStorage } from "./composerModel";
 import { acked } from "./perf";
@@ -296,12 +296,13 @@ export class MessagesStore {
 
   private async post(pending: PendingMessage, fresh = false): Promise<void> {
     try {
-      const { message } = await messagesApi.postMessage(pending.channelId, {
+      const result = await messagesApi.postMessage(pending.channelId, {
         markdown: pending.markdown, clientId: pending.clientId,
         ...(pending.threadRootId ? { threadRootId: pending.threadRootId, broadcast: pending.broadcast } : {})
       });
+      const { message } = result;
       acked(pending.clientId);
-      this.update((state) => receiveMessage(state, message));
+      this.update((state) => setNotice(receiveMessage(state, message), message.id, { notInChannel: result.notInChannel ?? [], warnings: result.warnings ?? [] }));
       // The newest page did not load before the send (offline then): load it now, so the message shows.
       if ((!pending.threadRootId || pending.broadcast) && this.state.caches[pending.channelId]?.hasMoreAfter) void this.loadLatest(pending.channelId).catch(() => undefined);
     } catch (reason) {
@@ -345,8 +346,8 @@ export class MessagesStore {
     const optimistic = { ...message, markdown, editedAt: message.editedAt ?? new Date().toISOString() };
     this.update((state) => replaceMessage(state, optimistic));
     try {
-      const { message: saved } = await messagesApi.editMessage(message.id, markdown);
-      this.update((state) => replaceMessage(state, saved));
+      const result = await messagesApi.editMessage(message.id, markdown);
+      this.update((state) => setNotice(replaceMessage(state, result.message), message.id, { notInChannel: result.notInChannel ?? [], warnings: result.warnings ?? [] }));
     } catch (reason) {
       await this.refetchMessage(message.id, (current) => current.markdown === markdown ? { ...current, markdown: message.markdown, editedAt: message.editedAt } : null);
       throw reason;
@@ -376,7 +377,7 @@ export class MessagesStore {
    * when no `reaction.changed` frame for the message came after the request started (the frame is newer);
    * a failure fetches the message again instead of restoring a snapshot (A7).
    */
-  async react(message: MessageView, emoji: ReactionKey, on: boolean, optimistic: MessageView["reactions"]) {
+  async react(message: MessageView, emoji: string, on: boolean, optimistic: MessageView["reactions"]) {
     const before = message.reactions;
     const frames = this.reactionFrames.get(message.id) ?? 0;
     const fresh = () => (this.reactionFrames.get(message.id) ?? 0) === frames;
@@ -435,6 +436,84 @@ export class MessagesStore {
     const { channel } = await messagesApi.updateChannel(channelId, patch);
     this.update((state) => applyChannelView(state, channel));
     return channel;
+  }
+
+  // ---------------------------------------------------------------- MSG-B: DMs, notices, thread follows
+
+  /** Opens (or finds) the DM or group DM with these people (D1537); your list gains it. */
+  async openDm(userIds: string[]) {
+    const { channel } = await messagesApi.openDm(userIds);
+    this.update((state) => applyChannelView(state, channel));
+    const bootstrap = await messagesApi.loadBootstrap().catch(() => null);
+    if (bootstrap) this.update((state) => applyBootstrap(state, bootstrap.channels));
+    // Just opened: the top of Direct messages (a new conversation has no activity to sort by yet).
+    this.update((state) => bumpOpened(state, channel.id));
+    return channel;
+  }
+
+  /** "Close conversation": the DM leaves your list until its next message (D1537). */
+  async hide(channelId: string) {
+    await messagesApi.hideConversation(channelId);
+    this.update((state) => {
+      const next = forgetChannelExtras(state, channelId);
+      return next.channels.some((item) => item.id === channelId) ? { ...next, channels: next.channels.filter((item) => item.id !== channelId) } : next;
+    });
+  }
+
+  dismissNotice(messageId: string) {
+    this.update((state) => setNotice(state, messageId, null));
+  }
+
+  /** People were added to the conversation from a notice: they leave it. */
+  noticeAdded(messageId: string, userIds: string[]) {
+    this.update((state) => removeFromNotice(state, messageId, userIds));
+  }
+
+  /** Follow or unfollow a thread (D1540); the root's state follows the answer. */
+  async follow(rootId: string, on: boolean) {
+    this.update((state) => applyThreadState(state, rootId, { following: on }));
+    try {
+      const result = await messagesApi.setFollow(rootId, on);
+      this.update((state) => applyThreadState(state, result.threadRootId, { following: result.following, threadUnread: result.threadUnread }));
+      return result;
+    } catch (reason) {
+      this.update((state) => applyThreadState(state, rootId, { following: !on }));
+      throw reason;
+    }
+  }
+
+  /** The Threads row's count from the first page of your followed threads (kept live after, D1540). */
+  loadThreadBadges() {
+    return this.once("thread-badges", async () => {
+      const page = await messagesApi.loadThreads();
+      this.trackThreads(page.threads);
+      return page;
+    });
+  }
+
+  /** Threads seen on a Threads page: their unread counts join the row's. */
+  trackThreads(threads: FollowedThread[]) {
+    this.update((state) => {
+      const badges = { ...(state.threadBadges ?? {}) };
+      for (const thread of threads) {
+        if (thread.unread > 0) badges[thread.root.id] = thread.unread;
+        else delete badges[thread.root.id];
+      }
+      return { ...state, threadBadges: badges };
+    });
+  }
+
+  /** Your read position in a thread (forward only; the badge and the thread's bell row follow). */
+  /** The newest reply seq this tab marked read per thread (a non-follower's read position is not sent to the client, B3). */
+  readonly markedThreads = new Map<string, number>();
+
+  markThreadRead(rootId: string, seq: number) {
+    return this.once(`thread-read:${rootId}:${seq}`, async () => {
+      const result = await messagesApi.markThreadRead(rootId, seq);
+      this.markedThreads.set(rootId, Math.max(seq, this.markedThreads.get(rootId) ?? 0));
+      this.update((state) => applyThreadState(state, result.threadRootId, { following: result.following, threadUnread: result.threadUnread }));
+      return result;
+    });
   }
 }
 

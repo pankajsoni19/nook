@@ -13,7 +13,7 @@ export type CommandPaletteProps = {
    * Search across apps (D1340): asks the server's All scope and turns its sections into one group
    * per app. Absent: the palette filters its own entries only.
    */
-  search?: { run: PaletteSearchRun; groups: (sections: readonly SearchSection[]) => PaletteGroup[] };
+  search?: { run: PaletteSearchRun; groups: (sections: readonly SearchSection[], query?: string) => PaletteGroup[] };
   onRun: (entry: PaletteEntry) => void;
   onClose: () => void;
   /** The text to start with (tests; reopening keeps nothing). */
@@ -38,7 +38,8 @@ export function CommandPalette({ entries, searchNotes, search, onRun, onClose, i
   const listId = `${baseId}-list`;
   const optionId = (index: number) => `${baseId}-option-${index}`;
   const remote = usePaletteSearch(query, search?.run);
-  const resultGroups = useMemo(() => search && remote.sections.length ? search.groups(remote.sections) : [], [search, remote.sections]);
+  // The live query (not the one the shown results answered): "See all results" searches what is typed now.
+  const resultGroups = useMemo(() => search && remote.sections.length ? search.groups(remote.sections, query) : [], [search, remote.sections, query]);
   const groups = useMemo(() => withResults(filterPalette(entries, query, searchNotes), query.trim() ? resultGroups : []), [entries, query, searchNotes, resultGroups]);
   const flat = useMemo(() => flatPalette(groups), [groups]);
   const found = activeId === null ? -1 : flat.findIndex((entry) => entry.id === activeId);

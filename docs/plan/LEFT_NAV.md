@@ -36,6 +36,7 @@ The sidebar, from top to bottom:
 1. **Workspace brand and collapse toggle.**
 2. **Search / jump to (⌘K).** It opens a command palette in phase 4; until then it is the existing global search.
 3. **Home, Inbox (with badge), Notifications (with badge).**
+   - A workspace module may give its own row a badge (D1536, MSG-B): `WorkspaceClientModule.sidebarBadge` is a React hook, `(context: { current }) => { kind: "dot", label } | { kind: "count", count, label } | null`, which the sidebar runs (in a small host component of its own) only while the row is shown. The row draws it with the existing `.app-sidebar-badge` (a count, 99+ past 99; a dot is the same class with `.app-sidebar-badge-dot`, light, since the yellow is for what is addressed to you) and its accessible name becomes "<App>, <label>". The expanded sidebar, the rail and the phone drawer all show it; a module without the hook renders exactly as before. Messages uses it: a dot for unread channels and a yellow count for mentions, live from its store while Messages is on screen, else polled from `GET /api/messages/unread` (no stream outside the module).
 4. **Apps**, in `MODULES` order, filtered exactly as the launcher is today: `disabledModules`, `unavailableModules(features)`, guest rules, and `readyWorkspaceModules()`.
    - The **active app expands in place** to show its sections (§2.3).
    - Other apps stay one row each.

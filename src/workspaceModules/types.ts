@@ -74,6 +74,20 @@ export type WorkKindRendererDef = { icon: LucideIcon; label: string; render?: (s
 /** One item-activity kind's line in ItemTimeline (§B.5): "moved *Grow MRR* to At risk" (after the actor's name). */
 export type ActivityRendererDef = (entry: ItemActivityEntry) => ReactNode;
 
+/**
+ * A module's mark on its sidebar row (D1536, docs/plan/LEFT_NAV.md §2.1): a dot (something new) or a
+ * count (99+ past 99), drawn with the sidebar's own badge, and words for the row's accessible name
+ * ("Messages, 3 mentions").
+ */
+export type SidebarBadge = { kind: "dot"; label: string } | { kind: "count"; count: number; label: string };
+/** What the sidebar tells a badge hook: whether the module is the app on screen. */
+export type SidebarBadgeContext = { current: boolean };
+/**
+ * A React hook the sidebar calls once per render of the module's row (and only while the row is
+ * shown): it may subscribe, fetch, and poll; null shows nothing.
+ */
+export type SidebarBadgeHook = (context: SidebarBadgeContext) => SidebarBadge | null;
+
 /** The module's section in global search's All scope (§B.12). */
 export type SearchRendererDef = {
   scope: string;
@@ -81,6 +95,8 @@ export type SearchRendererDef = {
   icon: LucideIcon;
   /** One result's row: title, a short second line, and its in-app href. */
   row: (result: Record<string, unknown>) => { key: string; title: string; meta?: string; href: string };
+  /** Optional: a last row in the group that opens the module's own results page for the query (Messages' "See all results"). */
+  seeAll?: { label: string; href: (query: string) => string };
 };
 
 /** A public page a module renders under /p/… (§B.8): no session; it fetches /api/public/… itself. */
@@ -120,6 +136,8 @@ export type WorkspaceClientModule = {
   formatRoute?: (route: WorkspaceRoute) => string;
   /** A tile on the Today launcher (to `/<segment>`). */
   launcher?: boolean;
+  /** Its sidebar row's badge (D1536): a dot or a count; absent, the row has none. */
+  sidebarBadge?: SidebarBadgeHook;
   /** Its top-level views, in order: the sidebar's nested rows and ModuleHome's phone strip (D1280). */
   sections?: readonly WorkspaceSectionDef[];
   /**
@@ -142,6 +160,11 @@ export type WorkspaceClientModule = {
   slashItems?: readonly SlashItemDef[];
   activityRenderers?: Readonly<Record<string, ActivityRendererDef>>;
   searchRenderer?: SearchRendererDef;
+  /**
+   * More than one search scope (Messages: Channels, then Messages, D1541): one palette group each, in
+   * this order. When present it is used instead of `searchRenderer`.
+   */
+  searchRenderers?: readonly SearchRendererDef[];
   cardSections?: readonly CardSectionDef[];
   cardFaceBadges?: readonly CardFaceBadgeDef[];
   cardHeaderActions?: readonly CardHeaderActionDef[];

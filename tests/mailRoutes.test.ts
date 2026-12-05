@@ -89,7 +89,9 @@ describe("preferences", () => {
       // @mentions (docs/plan/MENTIONS.md D1328): on by default.
       mentions: true,
       // Workspace modules (D809): one category per module, on by default.
-      forms: true, time: true, goals: true, checkins: true, crm: true, bookings: true, townhall: true });
+      forms: true, time: true, goals: true, checkins: true, crm: true, bookings: true, townhall: true,
+      // Messages (docs/plan/MESSAGES.md D1539): mentions, DMs and followed threads, on by default.
+      messages: true });
     const input = { enabled: true, categories: { ...initial.body.prefs.categories, comments: false }, digest: "off", digestLocalTime: "08:00", quietHours: { start: "22:00", end: "07:30" }, tz: "Europe/Berlin", revision: 0 };
     const saved = await call(session, "PUT", "/mail/settings", input);
     expect(saved.status).toBe(200);

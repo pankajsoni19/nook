@@ -1,6 +1,7 @@
 import { db, now } from "../db";
 import { withResourceLock } from "../storage";
-import { isReactionKey, REACTION_NAMES_MAX, type ReactionAggregate, type ReactionKey } from "../../shared/reactions";
+import { isReactionKey, REACTION_NAMES_MAX, type ReactionAggregate } from "../../shared/reactions";
+import { fullSetKey, isFullSetKey } from "./emojiSet";
 import { reactionTarget } from "./targets";
 
 /**
@@ -10,7 +11,7 @@ import { reactionTarget } from "./targets";
  * untouched (D190).
  */
 export class ReactionError extends Error {
-  constructor(readonly status: 400 | 403 | 404 | 429, message: string, readonly code?: string, readonly retryAfter?: number) {
+  constructor(readonly status: 400 | 403 | 404 | 409 | 429, message: string, readonly code?: string, readonly retryAfter?: number) {
     super(message);
   }
   body() {
@@ -50,8 +51,11 @@ type AggregateRow = { target_id: string; emoji: string; count: number; reacted: 
  * targets the caller can already read: callers embed them in payloads they have authorised (T151).
  * Reactions of blocked accounts are kept but neither counted nor named while blocked.
  */
-export function reactionAggregates(kind: string, userId: string, targetIds: readonly string[]) {
-  const result = new Map<string, ReactionAggregate[]>();
+export function reactionAggregates(kind: "message", userId: string, targetIds: readonly string[]): Map<string, ReactionAggregate<string>[]>;
+export function reactionAggregates(kind: string, userId: string, targetIds: readonly string[]): Map<string, ReactionAggregate[]>;
+export function reactionAggregates(kind: string, userId: string, targetIds: readonly string[]): Map<string, ReactionAggregate<string>[]> {
+  const result = new Map<string, ReactionAggregate<string>[]>();
+  const shown = reactionTarget(kind)?.emojiSet === "full" ? isFullSetKey : isReactionKey;
   if (!targetIds.length) return result;
   // The inner ORDER BY feeds json_group_array oldest first, so the names are the earliest reactors.
   const rows = db.query(`
@@ -66,11 +70,11 @@ export function reactionAggregates(kind: string, userId: string, targetIds: read
     GROUP BY r.target_id, r.emoji
     ORDER BY r.target_id, first_at, r.emoji`).all({ kind, userId, targetIds: JSON.stringify(targetIds) }) as AggregateRow[];
   for (const row of rows) {
-    // A key dropped from the curated set later stays in the table but is not shown.
-    if (!isReactionKey(row.emoji)) continue;
+    // A key dropped from the target's set later stays in the table but is not shown.
+    if (!shown(row.emoji)) continue;
     const others = (row.names ? JSON.parse(row.names) : []) as string[];
     const list = result.get(row.target_id) ?? [];
-    list.push({ emoji: row.emoji as ReactionKey, count: row.count, reacted: row.reacted === 1, names: others.slice(0, REACTION_NAMES_MAX), more: Math.max(0, others.length - REACTION_NAMES_MAX) });
+    list.push({ emoji: row.emoji, count: row.count, reacted: row.reacted === 1, names: others.slice(0, REACTION_NAMES_MAX), more: Math.max(0, others.length - REACTION_NAMES_MAX) });
     result.set(row.target_id, list);
   }
   return result;
@@ -88,7 +92,11 @@ const notFound = () => new ReactionError(404, "Not found");
 export async function setReaction(userId: string, kind: string, targetId: string, emoji: string, on: boolean) {
   const target = reactionTarget(kind);
   if (!target) throw notFound();
-  if (!isReactionKey(emoji)) throw new ReactionError(400, "Choose one of the listed reactions", "INVALID_EMOJI");
+  // Curated targets take the 12 keys only; a full-set target (messages, D1542) any catalog shortcode,
+  // stored by its canonical name (T777).
+  const key = target.emojiSet === "full" ? fullSetKey(emoji) : isReactionKey(emoji) ? emoji : null;
+  if (key === null) throw new ReactionError(400, target.emojiSet === "full" ? "Choose an emoji from the picker" : "Choose one of the listed reactions", "INVALID_EMOJI");
+  emoji = key;
   const retryAfter = reactionRateLimited(userId);
   if (retryAfter) throw new ReactionError(429, "Slow down a little.", "RATE_LIMITED", retryAfter);
   const found = target.readable(targetId, userId);
@@ -97,6 +105,16 @@ export async function setReaction(userId: string, kind: string, targetId: string
   const write = () => {
     // Re-check under the lock: a board unshared or a card binned meanwhile is 404 (T151).
     if (!target.readable(targetId, userId)) throw notFound();
+    if (on && target.maxDistinct !== undefined) {
+      // Counts what the chips show (reactionAggregates): live accounts' reactions with a shown key, so a
+      // blocked account's reactions, or keys dropped from the set, never use up the cap.
+      const shown = target.emojiSet === "full" ? isFullSetKey : isReactionKey;
+      const visible = (db.query(`SELECT DISTINCT r.emoji FROM reactions r JOIN users u ON u.id = r.user_id AND u.disabled_at IS NULL
+        WHERE r.target_kind = ? AND r.target_id = ?`).all(kind, targetId) as Array<{ emoji: string }>).map((row) => row.emoji).filter(shown);
+      if (!visible.includes(emoji) && visible.length >= target.maxDistinct) {
+        throw new ReactionError(409, `At most ${target.maxDistinct} different emoji on one message`, "TOO_MANY_REACTIONS");
+      }
+    }
     const changes = on
       ? db.query("INSERT OR IGNORE INTO reactions (target_kind, target_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?, ?)").run(kind, targetId, userId, emoji, now()).changes
       : db.query("DELETE FROM reactions WHERE target_kind = ? AND target_id = ? AND user_id = ? AND emoji = ?").run(kind, targetId, userId, emoji).changes;

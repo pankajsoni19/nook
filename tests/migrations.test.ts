@@ -715,9 +715,9 @@ describe("database migrations", () => {
     expect(() => react.run("card_comment", m1, "u1", "thumbs_up", old)).toThrow();
     react.run("card_comment", m1, "u1", "tada", old);
     expect(count()).toBe(9);
-    // Shape CHECKs: keys only, never glyphs, capitals, or spaces; a 36-character target id.
+    // Shape CHECKs: keys only, never glyphs, capitals, or spaces; a 36-character target id. Keys are [a-z0-9_+-], 1–64 since migration 174 (D1542).
     for (const [kind, target, emoji] of [["card_comment", m1, "👍"], ["card_comment", m1, "Thumbs"], ["card_comment", m1, "thumbs up"], ["card_comment", m1, ""],
-      ["card_comment", m1, "x".repeat(25)], ["Card", m1, "heart"], ["", m1, "heart"], ["card-comment", m1, "heart"], ["card_comment", "short", "heart"]] as const) {
+      ["card_comment", m1, "x".repeat(65)], ["card_comment", m1, "a.b"], ["Card", m1, "heart"], ["", m1, "heart"], ["card-comment", m1, "heart"], ["card_comment", "short", "heart"]] as const) {
       expect(() => react.run(kind, target, "u1", emoji, old)).toThrow();
     }
     expect(() => react.run("card_comment", m1, "missing", "eyes", old)).toThrow();

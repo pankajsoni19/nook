@@ -65,7 +65,7 @@ beforeAll(async () => {
 describe("migration 172", () => {
   test("is registered and its tables refuse bad rows", () => {
     expect(registeredMigrationIds).toContain(172);
-    expect(registeredMigrationIds.at(-1)).toBe(172);
+    expect(registeredMigrationIds.at(-1)).toBe(174);
     for (const table of ["channels", "channel_members", "message_seq", "messages", "message_events"]) {
       expect(db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)).not.toBeNull();
     }
@@ -374,9 +374,9 @@ describe("unread (T768)", () => {
     const summary = async (session: Session) => (await api(session, "GET", "/messages/bootstrap")).body.channels.find((entry: Json) => entry.id === channel.id);
     expect(await summary(member)).toMatchObject({ unread: true, mentionCount: 0 });
     expect(await summary(owner)).toMatchObject({ unread: false, lastReadSeq: second.seq });
-    expect((await api(member, "POST", `/messages/channels/${channel.id}/read`, { seq: second.seq })).body).toEqual({ lastReadSeq: second.seq, unread: false });
+    expect((await api(member, "POST", `/messages/channels/${channel.id}/read`, { seq: second.seq })).body).toEqual({ lastReadSeq: second.seq, unread: false, mentionCount: 0, hidden: false });
     expect((await api(member, "POST", `/messages/channels/${channel.id}/read`, { seq: first.seq })).body.lastReadSeq).toBe(second.seq);
-    expect((await api(member, "POST", `/messages/channels/${channel.id}/unread`, { seq: second.seq })).body).toEqual({ lastReadSeq: second.seq - 1, unread: true });
+    expect((await api(member, "POST", `/messages/channels/${channel.id}/unread`, { seq: second.seq })).body).toEqual({ lastReadSeq: second.seq - 1, unread: true, mentionCount: 0, hidden: false });
     // Every payload the owner can get about the channel is free of the member's read position.
     const ownerPayloads = [
       await api(owner, "GET", `/messages/channels/${channel.id}`), await api(owner, "GET", `/messages/channels/${channel.id}/members`),
@@ -484,7 +484,7 @@ describe("event stream (D1507, T763, T770)", () => {
       // The owner gets the message but never the member's read position.
       expect(ownerStream.frames.some((frame) => frame.event === "message.created" && frame.data.messageId === message.id)).toBe(true);
       // Posting read the channel for the owner (one frame, their own); the member's read is never sent to them.
-      expect(ownerStream.frames.filter((frame) => frame.event === "read.updated" && frame.data.channelId === channel.id).map((frame) => frame.data)).toEqual([{ type: "read.updated", channelId: channel.id, lastReadSeq: message.seq, unread: false }]);
+      expect(ownerStream.frames.filter((frame) => frame.event === "read.updated" && frame.data.channelId === channel.id).map((frame) => frame.data)).toEqual([{ type: "read.updated", channelId: channel.id, lastReadSeq: message.seq, unread: false, mentionCount: 0, hidden: false, channel: expect.objectContaining({ id: channel.id, lastReadSeq: message.seq, unread: false, mentionCount: 0 }) }]);
     } finally {
       await memberStream.close();
       await adminStream.close();
@@ -575,5 +575,70 @@ describe("event stream (D1507, T763, T770)", () => {
     const again = await openStream(viewer);
     expect(again.response.status).toBe(200);
     await again.close();
+  });
+});
+
+describe("MSG-B: the sidebar's unread counts and the ownership claim flag (D1536, D1543)", () => {
+  const block = (userId: string) => db.query("UPDATE users SET disabled_at = ? WHERE id = ?").run(new Date().toISOString(), userId);
+  const unblock = (userId: string) => db.query("UPDATE users SET disabled_at = NULL WHERE id = ?").run(userId);
+
+  test("GET /messages/unread gives the caller's own counts and nothing else", async () => {
+    resetMessagePostLimit();
+    const reader = await createUser("Msg unread reader");
+    setRole(reader, "member");
+    expect(await api(reader, "GET", "/messages/unread")).toMatchObject({ status: 200, body: { unreadChannels: 0, mentions: 0 } });
+    const first = await newChannel(owner, { memberIds: [reader.userId, member.userId] });
+    const second = await newChannel(owner, { kind: "private", memberIds: [reader.userId] });
+    await newChannel(owner, { kind: "private" });
+    await post(owner, first.id, "one");
+    await post(owner, first.id, "two");
+    await post(owner, second.id, "three");
+    const counts = await api(reader, "GET", "/messages/unread");
+    expect(counts.status).toBe(200);
+    // Counts only: no ids, names or text of any channel.
+    expect(Object.keys(counts.body).sort()).toEqual(["mentions", "unreadChannels"]);
+    expect(counts.body).toEqual({ unreadChannels: 2, mentions: 0 });
+    // Your own message in a third channel never makes it unread for you.
+    const third = await newChannel(reader);
+    await post(reader, third.id, "mine");
+    expect((await api(reader, "GET", "/messages/unread")).body).toEqual({ unreadChannels: 2, mentions: 0 });
+    // Reading one channel lowers only the reader's count.
+    const page = await api(reader, "GET", `/messages/channels/${second.id}/messages`);
+    await api(reader, "POST", `/messages/channels/${second.id}/read`, { seq: page.body.messages.at(-1).seq });
+    expect((await api(reader, "GET", "/messages/unread")).body).toEqual({ unreadChannels: 1, mentions: 0 });
+    expect((await api(member, "GET", "/messages/unread")).body.unreadChannels).toBeGreaterThanOrEqual(1);
+    // Signed out: refused.
+    expect((await api(null, "GET", "/messages/unread")).status).toBe(401);
+  });
+
+  test("you.canClaimOwnership is true only for the one eligible claimant while no live owner remains", async () => {
+    resetMessagePostLimit();
+    const early = await createUser("Msg claim early member");
+    const manager = await createUser("Msg claim manager");
+    setRole(early, "member");
+    setRole(manager, "member");
+    const channel = await newChannel(owner, { kind: "private", memberIds: [viewer.userId] });
+    const path = `/messages/channels/${channel.id}/members`;
+    await Bun.sleep(5);
+    await api(owner, "POST", path, { userIds: [early.userId] });
+    await Bun.sleep(5);
+    await api(owner, "POST", path, { userIds: [manager.userId] });
+    expect((await api(owner, "PATCH", `${path}/${manager.userId}`, { role: "manager" })).status).toBe(200);
+    const flag = async (session: Session) => (await api(session, "GET", `/messages/channels/${channel.id}`)).body.channel?.you?.canClaimOwnership;
+    // A live owner: nobody may claim.
+    for (const session of [owner, viewer, early, manager]) expect(await flag(session)).toBe(false);
+    block(owner.userId);
+    try {
+      // The manager is the claimant; the longer-standing member and the viewer are not; an admin outside sees nothing.
+      expect(await flag(manager)).toBe(true);
+      expect(await flag(early)).toBe(false);
+      expect(await flag(viewer)).toBe(false);
+      expect((await api(admin, "GET", `/messages/channels/${channel.id}`)).status).toBe(404);
+      expect((await api(manager, "PATCH", `${path}/${manager.userId}`, { role: "owner" })).status).toBe(200);
+      // Claimed: the flag is gone for everyone.
+      for (const session of [viewer, early, manager]) expect(await flag(session)).toBe(false);
+    } finally {
+      unblock(owner.userId);
+    }
   });
 });

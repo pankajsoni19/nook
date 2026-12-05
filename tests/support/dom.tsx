@@ -115,6 +115,8 @@ export type Rendered = {
   /** Retries `check` (inside `act`) until it returns a truthy value or throws no more; fails after `timeout` ms. */
   waitFor: <T>(check: () => T, timeout?: number) => Promise<NonNullable<T>>;
   rerender: (node: ReactNode) => Promise<void>;
+  /** Unmounts this tree now (inside `act`) and removes its container; the test's cleanup skips it. */
+  unmount: () => Promise<void>;
 };
 
 export async function render(node: ReactNode): Promise<Rendered> {
@@ -150,6 +152,11 @@ export async function render(node: ReactNode): Promise<Rendered> {
         await settle();
       }
     },
-    rerender: async (next) => { await act(async () => { root.render(next); }); }
+    rerender: async (next) => { await act(async () => { root.render(next); }); },
+    unmount: async () => {
+      mounted = mounted.filter((entry) => entry.root !== root);
+      await act(async () => { root.unmount(); });
+      container.remove();
+    }
   };
 }

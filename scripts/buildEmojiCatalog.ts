@@ -7,12 +7,20 @@
  *
  * Updating: bump the pin in package.json, run this, review the diff.
  *
+ * It also writes server/reactions/emojiShortcodes.json (docs/plan/MESSAGES.md §7.7, D1542): every
+ * emoji's shortcodes, canonical first, so the server can check a message reaction's key without the
+ * client chunk (the production image ships server/ and shared/ only). `--check` covers both files.
+ *
+ * Slack-style aliases (D1542): the `iamcal` preset (Slack's names, same pinned package) adds extra names
+ * for the same emoji after GitHub's and emojibase's are given out, so no canonical name changes and no
+ * name moves to another emoji; `:thumbsup:`, `:+1:` and `:thinking_face:` all work.
+ *
  * One row per emoji: [glyph, name, shortcodes (space-separated), extra search words (space-separated),
  * 1 when the five single skin tones follow the simple rule (D1405) else 0]. Rows are grouped by the
  * picker's nine categories, in emojibase order.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** D1402: newer emoji draw as empty boxes on many current systems. */
 export const EMOJI_VERSION_CAP = 15;
@@ -38,6 +46,8 @@ type ShortcodeFile = Record<string, string | string[]>;
 
 export type CatalogRow = [glyph: string, name: string, shortcodes: string, keywords: string, toned: 0 | 1];
 export type EmojiCatalogFile = { cap: number; categories: Record<string, CatalogRow[]> };
+/** The server's copy: one row per emoji that has shortcodes, canonical name first. */
+export type ServerShortcodeFile = { cap: number; emoji: string[][] };
 
 const SHORTCODE = /^[a-z0-9_+-]+$/;
 const FE0F = 0xfe0f;
@@ -57,8 +67,11 @@ function isSimplyToned(source: SourceEmoji) {
   return single.every((skin) => skin.version <= EMOJI_VERSION_CAP && skin.emoji === tonedBySimpleRule(source.emoji, skin.tone as number));
 }
 
-/** The catalog from emojibase's data and its `github` and `emojibase` shortcode presets (pure; the freshness test calls it). */
-export function buildEmojiCatalog(data: readonly SourceEmoji[], github: ShortcodeFile, emojibase: ShortcodeFile): EmojiCatalogFile {
+/**
+ * The catalog from emojibase's data and its `github` and `emojibase` shortcode presets, plus the
+ * `iamcal` (Slack) preset as extra names when given (pure; the freshness test calls it).
+ */
+export function buildEmojiCatalog(data: readonly SourceEmoji[], github: ShortcodeFile, emojibase: ShortcodeFile, slack: ShortcodeFile = {}): EmojiCatalogFile {
   const kept = data
     .filter((item) => item.group !== undefined && GROUPS[item.group] !== undefined && item.version <= EMOJI_VERSION_CAP)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -77,6 +90,8 @@ export function buildEmojiCatalog(data: readonly SourceEmoji[], github: Shortcod
   };
   for (const item of kept) claim(item.hexcode, list(github[item.hexcode]));
   for (const item of kept) if (!codes.get(item.hexcode)?.length) claim(item.hexcode, list(emojibase[item.hexcode]));
+  // D1542: Slack's names last, as extra names only (an emoji with no GitHub or emojibase name gets none from here either).
+  for (const item of kept) if (codes.get(item.hexcode)?.length) claim(item.hexcode, list(slack[item.hexcode]));
 
   const categories: Record<string, CatalogRow[]> = Object.fromEntries(CATEGORY_ORDER.map((id) => [id, []]));
   const seen = new Set<string>();
@@ -100,12 +115,39 @@ export function formatEmojiCatalog(catalog: EmojiCatalogFile) {
   return `{\n  "cap": ${catalog.cap},\n  "categories": {\n    ${sections.join(",\n    ")}\n  }\n}\n`;
 }
 
+/** The server's file: `{cap, emoji: [[canonical, ...aliases], ...]}`, one emoji per line. */
+export function formatServerShortcodes(catalog: EmojiCatalogFile) {
+  const rows = Object.values(catalog.categories).flat().filter((row) => row[2]).map((row) => row[2].split(" "));
+  return `{\n  "cap": ${catalog.cap},\n  "emoji": [\n${rows.map((codes) => `    ${JSON.stringify(codes)}`).join(",\n")}\n  ]\n}\n`;
+}
+
 const root = join(import.meta.dir, "..");
 export const CATALOG_PATH = join(root, "src", "ui", "emojiCatalog.json");
-const sourceDir = join(root, "node_modules", "emojibase-data", "en");
+export const SERVER_SHORTCODES_PATH = join(root, "server", "reactions", "emojiShortcodes.json");
+/** The installed package's `en` folder (resolved like an import, so a worktree finds its parent's install), or null. */
+export function emojibaseSourceDir(): string | null {
+  try {
+    return join(dirname(Bun.resolveSync("emojibase-data/package.json", root)), "en");
+  } catch {
+    return null;
+  }
+}
 
 /** The catalog text from the installed package, or null when it is not installed (a production-only install). */
 export function buildFromInstalledPackage(): string | null {
+  const catalog = catalogFromInstalledPackage();
+  return catalog ? formatEmojiCatalog(catalog) : null;
+}
+
+/** Both generated files' text from the installed package, or null when it is not installed. */
+export function buildFilesFromInstalledPackage(): { catalog: string; server: string } | null {
+  const catalog = catalogFromInstalledPackage();
+  return catalog ? { catalog: formatEmojiCatalog(catalog), server: formatServerShortcodes(catalog) } : null;
+}
+
+function catalogFromInstalledPackage(): EmojiCatalogFile | null {
+  const sourceDir = emojibaseSourceDir();
+  if (!sourceDir) return null;
   let read: (path: string) => unknown;
   try {
     read = (path: string) => JSON.parse(readFileSync(join(sourceDir, path), "utf8"));
@@ -113,24 +155,29 @@ export function buildFromInstalledPackage(): string | null {
   } catch {
     return null;
   }
-  return formatEmojiCatalog(buildEmojiCatalog(read("data.json") as SourceEmoji[], read("shortcodes/github.json") as ShortcodeFile, read("shortcodes/emojibase.json") as ShortcodeFile));
+  return buildEmojiCatalog(read("data.json") as SourceEmoji[], read("shortcodes/github.json") as ShortcodeFile, read("shortcodes/emojibase.json") as ShortcodeFile,
+    read("shortcodes/iamcal.json") as ShortcodeFile);
 }
 
 if (import.meta.main) {
-  const text = buildFromInstalledPackage();
-  if (text === null) {
+  const files = buildFilesFromInstalledPackage();
+  const text = files?.catalog ?? null;
+  if (files === null || text === null) {
     console.error("emojibase-data is not installed: run bun install first");
     process.exit(2);
   }
   if (process.argv.includes("--check")) {
     const current = readFileSync(CATALOG_PATH, "utf8");
-    if (current !== text) {
-      console.error("src/ui/emojiCatalog.json is stale: run bun --no-env-file scripts/buildEmojiCatalog.ts");
+    let server = "";
+    try { server = readFileSync(SERVER_SHORTCODES_PATH, "utf8"); } catch { /* missing counts as stale */ }
+    if (current !== text || server !== files.server) {
+      console.error("src/ui/emojiCatalog.json or server/reactions/emojiShortcodes.json is stale: run bun --no-env-file scripts/buildEmojiCatalog.ts");
       process.exit(1);
     }
-    console.log("src/ui/emojiCatalog.json is current");
+    console.log("src/ui/emojiCatalog.json and server/reactions/emojiShortcodes.json are current");
   } else {
     writeFileSync(CATALOG_PATH, text);
+    writeFileSync(SERVER_SHORTCODES_PATH, files.server);
     const catalog = JSON.parse(text) as EmojiCatalogFile;
     const rows = Object.values(catalog.categories).flat();
     console.log(`${rows.length} emoji, ${rows.reduce((sum, row) => sum + (row[2] ? row[2].split(" ").length : 0), 0)} shortcodes, ${rows.filter((row) => row[4]).length} with skin tones, ${Buffer.byteLength(text)} bytes`);

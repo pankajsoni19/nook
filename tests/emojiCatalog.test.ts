@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFromInstalledPackage, CATALOG_PATH, EMOJI_VERSION_CAP } from "../scripts/buildEmojiCatalog";
+import { buildFilesFromInstalledPackage, buildFromInstalledPackage, CATALOG_PATH, EMOJI_VERSION_CAP, emojibaseSourceDir, SERVER_SHORTCODES_PATH } from "../scripts/buildEmojiCatalog";
 import { loadEmojiCatalog } from "../src/ui/emojiData";
 import {
   displayGlyph, EMOJI_RECENT_KEY, EMOJI_RECENT_MAX, EMOJI_SKIN_TONE_KEY, EMOJI_SUGGEST_LIMIT, findEmoji, rankShortcodes, readRecentEmoji, readSkinTone,
@@ -23,11 +23,17 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 const failing = { getItem: () => { throw new Error("SecurityError"); }, setItem: () => { throw new Error("QuotaExceededError"); } };
 
-const packageInstalled = existsSync(join(import.meta.dir, "..", "node_modules", "emojibase-data", "en", "data.json"));
+// Resolved like an import, so a git worktree finds its parent checkout's install.
+const sourceDir = emojibaseSourceDir();
+const packageInstalled = sourceDir !== null && existsSync(join(sourceDir, "data.json"));
 
 describe("T707 the checked-in catalog is a fresh build of the pinned package", () => {
   test.skipIf(!packageInstalled)("regenerating in memory gives the same file", () => {
     expect(buildFromInstalledPackage()).toBe(readFileSync(CATALOG_PATH, "utf8"));
+  });
+
+  test.skipIf(!packageInstalled)("and so is the server's shortcode copy (D1542)", () => {
+    expect(buildFilesFromInstalledPackage()?.server).toBe(readFileSync(SERVER_SHORTCODES_PATH, "utf8"));
   });
 
   test("the package is a devDependency with an exact version", () => {

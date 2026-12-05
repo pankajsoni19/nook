@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { CircleDot, Copy, Hash, Link, LogIn, LogOut, Lock, MessageSquareText, Pencil, Search, Trash2, UserPlus, X } from "lucide-react";
+import { Bell, BellOff, CircleDot, Copy, Crown, Hash, Link, LogIn, LogOut, Lock, MessageSquareText, Pencil, Search, SmilePlus, Trash2, UserPlus, X } from "lucide-react";
 import { REACTIONS, type ReactionKey } from "../../shared/reactions";
 import {
   channelNameProblem, MESSAGE_LIMITS, normalizeChannelName, type AddableUser, type BrowseChannel, type ChannelMemberView, type ChannelView, type MemberRole, type MessageView
@@ -13,6 +13,7 @@ import * as messagesApi from "./api";
 import { failureText } from "./api";
 import { isTouchDevice } from "./composerModel";
 import { channelNameHint, tidyChannelName } from "./routeModel";
+import { plainMentions } from "./messageMentionsModel";
 
 /**
  * The Messages sheets and dialogs (docs/plan/MESSAGES.md §5.6): Browse channels, Create channel, the
@@ -138,10 +139,12 @@ type DetailsProps = {
   onRename: (patch: { name?: string; topic?: string }) => Promise<void>;
   onLeave: () => Promise<void>;
   onJoin: () => Promise<void>;
+  /** After you took ownership of a channel left without a live owner: your access is fetched again (D1543). */
+  onClaimed?: () => Promise<unknown>;
   askConfirm: (request: { title: string; message: string; confirmLabel: string; danger?: boolean }) => Promise<boolean>;
 };
 
-export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, askConfirm }: DetailsProps) {
+export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm }: DetailsProps) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.details}:${channel.id}` });
   const you = channel.you;
   const [members, setMembers] = useState<ChannelMemberView[] | null>(null);
@@ -187,9 +190,25 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
     try { await onLeave(); } catch (reason) { setFootError(failureText(reason, "Could not leave")); }
   };
   const dirty = normalized !== channel.name || topic.trim() !== channel.topic;
+  // D1524, D1543: a channel with no live owner; the server names the one person who may take it over.
+  const [claiming, setClaiming] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const claim = async () => {
+    setClaiming(true);
+    setClaimError(null);
+    try {
+      await messagesApi.setMemberRole(channel.id, me, "owner");
+      await onClaimed?.();
+      await loadMembers();
+    } catch (reason) { setClaimError(failureText(reason, "Could not make you the owner")); } finally { setClaiming(false); }
+  };
 
   return <ModalDialog title={`#${channel.name}`} eyebrow={channel.kind === "private" ? "Private channel" : "Public channel"} onClose={onClose} variant="sheet" className="msg-dialog msg-details">
     <div className="file-dialog-body msg-sheet-body">
+      {you.canClaimOwnership && <div className="msg-claim" role="note">
+        <p>This channel has no owner.{claimError && <span className="msg-inline-error" role="alert"> {claimError}</span>}</p>
+        <button type="button" className="msg-button msg-button-primary" disabled={claiming} onClick={() => { void claim(); }}><Crown aria-hidden="true" />{claiming ? "Saving…" : "Become owner"}</button>
+      </div>}
       <section className="msg-details-section" aria-labelledby={`${fieldId}-about`}>
         <h3 id={`${fieldId}-about`} className="msg-section-label">About</h3>
         {you.canManage ? <form className="file-dialog-form msg-form msg-about-form" onSubmit={(event) => { event.preventDefault(); void saveAbout(); }} noValidate>
@@ -295,9 +314,13 @@ type ActionSheetProps = {
   onCopyText: () => void;
   onMarkUnread: () => void;
   onDelete: () => void;
+  /** MSG-B: follow or unfollow the message's thread (a top-level message; absent elsewhere). */
+  onFollow?: (on: boolean) => void;
+  /** MSG-B: the full emoji picker for a reaction (D1542). */
+  onMoreReactions?: () => void;
 };
 
-export function ActionSheet({ message, me, canPost, canManage, inThread, viaLongPress = false, onClose, onReact, onReply, onEdit, onCopyLink, onCopyText, onMarkUnread, onDelete }: ActionSheetProps) {
+export function ActionSheet({ message, me, canPost, canManage, inThread, viaLongPress = false, onClose, onReact, onReply, onEdit, onCopyLink, onCopyText, onMarkUnread, onDelete, onFollow, onMoreReactions }: ActionSheetProps) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.action}:${message.id}${inThread ? ".t" : ""}` });
   const own = message.author?.id === me && message.kind === "user";
   // B5: a finger lifting after a long press must not close the sheet or pick an action in its first moment.
@@ -311,18 +334,58 @@ export function ActionSheet({ message, me, canPost, canManage, inThread, viaLong
   useEffect(() => { if (isTouchDevice()) markerRef.current?.closest<HTMLElement>(".msg-action-sheet")?.focus({ preventScroll: true }); }, []);
   return <ModalDialog title={message.author?.name ?? "Message"} eyebrow="Message" onClose={close} className="msg-dialog msg-action-sheet">
     {/* Which message it acts on: one line of it. */}
-    <p ref={markerRef} className="msg-sheet-preview">{message.deleted ? "Deleted message" : (message.text || message.markdown).replace(/\s+/gu, " ").trim() || "Message"}</p>
+    <p ref={markerRef} className="msg-sheet-preview">{message.deleted ? "Deleted message" : (message.text || plainMentions(message.markdown, message.mentions)).replace(/\s+/gu, " ").trim() || "Message"}</p>
     {canPost && <div className="msg-quick-reactions" role="group" aria-label="React">
       {REACTIONS.slice(0, 6).map((reaction) => <button key={reaction.key} type="button" className={message.reactions.some((item) => item.emoji === reaction.key && item.reacted) ? "pressed" : ""}
         aria-label={reaction.label} aria-pressed={message.reactions.some((item) => item.emoji === reaction.key && item.reacted)} onClick={run(() => onReact(reaction.key))}><span aria-hidden="true">{reaction.glyph}</span></button>)}
+      {onMoreReactions && <button type="button" className="msg-quick-more" aria-label="More emoji" title="More emoji" onClick={run(onMoreReactions)}><SmilePlus aria-hidden="true" /></button>}
     </div>}
     <ul className="msg-action-list">
       {canPost && !inThread && <li><button type="button" onClick={run(onReply)}><MessageSquareText aria-hidden="true" />Reply in thread</button></li>}
+      {onFollow && !inThread && message.following !== null && message.following !== undefined && <li><button type="button" onClick={run(() => onFollow(!message.following))}>{message.following ? <BellOff aria-hidden="true" /> : <Bell aria-hidden="true" />}{message.following ? "Unfollow thread" : "Follow thread"}</button></li>}
       {own && canPost && !message.blocks && <li><button type="button" onClick={run(onEdit)}><Pencil aria-hidden="true" />Edit message</button></li>}
       <li><button type="button" onClick={run(onCopyLink)}><Link aria-hidden="true" />Copy link</button></li>
       <li><button type="button" onClick={run(onCopyText)}><Copy aria-hidden="true" />Copy text</button></li>
       {canPost && !inThread && <li><button type="button" onClick={run(onMarkUnread)}><CircleDot aria-hidden="true" />Mark unread</button></li>}
       {((own && canPost) || canManage) && <li><button type="button" className="danger" onClick={run(onDelete)}><Trash2 aria-hidden="true" />Delete message…</button></li>}
     </ul>
+  </ModalDialog>;
+}
+
+// ---------------------------------------------------------------- a DM's people (D1537)
+
+/**
+ * A DM's or group DM's people: no roles, no add or remove, no leave (fixed membership); "Close
+ * conversation" hides it from your list until its next message.
+ */
+export function DmPeopleSheet({ channel, me, title, onClose, onHide }: { channel: ChannelView; me: string; title: string; onClose: () => void; onHide: () => Promise<void> }) {
+  useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.details}:${channel.id}` });
+  const [members, setMembers] = useState<ChannelMemberView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [footError, setFootError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    messagesApi.loadMembers(channel.id).then((result) => { if (live) setMembers(result.members); }, (reason) => { if (live) setError(failureText(reason, "Could not load the people")); });
+    return () => { live = false; };
+  }, [channel.id]);
+  const people = members ? [...members].sort((left, right) => Number(left.user.id === me) - Number(right.user.id === me) || left.user.name.localeCompare(right.user.name)) : null;
+  return <ModalDialog title={title} eyebrow={channel.kind === "group_dm" ? "Group conversation" : "Direct message"} onClose={onClose} variant="sheet" className="msg-dialog msg-details msg-dm-people">
+    <div className="file-dialog-body msg-sheet-body">
+      <section className="msg-details-section">
+        <h3 className="msg-section-label">People · {channel.memberCount}</h3>
+        {error ? <p className="file-dialog-error" role="alert">{error}</p> : !people ? <p className="msg-muted" role="status">Loading…</p>
+          : <ul className="msg-member-list">
+            {people.map((member) => <li key={member.user.id} className="msg-member">
+              <Avatar name={member.user.name} url={member.user.avatarUrl} integration={member.user.kind === "integration"} className="msg-avatar msg-avatar-sm" />
+              <span className="msg-member-name"><span>{member.user.name}{member.user.id === me ? " (you)" : ""}</span></span>
+            </li>)}
+          </ul>}
+        <p className="msg-muted msg-dm-fixed">The people in a direct message stay the same. To talk with someone else too, start a new conversation.</p>
+      </section>
+    </div>
+    {channel.you.canHide && <footer className="file-dialog-actions msg-details-foot">
+      {footError && <p className="file-dialog-error msg-foot-error" role="alert">{footError}</p>}
+      <button type="button" className="secondary-button" onClick={() => { setFootError(null); void onHide().catch((reason) => setFootError(failureText(reason, "Could not close the conversation"))); }}><X />Close conversation</button>
+    </footer>}
   </ModalDialog>;
 }

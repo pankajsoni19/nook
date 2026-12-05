@@ -173,3 +173,64 @@ UI is validated by looking at it: every worker that builds or changes UI runs it
 ## 6. Threat rows (T760–T859) and tests
 
 Rows are written into THREAT_MODEL.md and TEST_PLAN.md with each wave. MSG-A covers: T760 non-member reads (every route, tool, stream, reaction, permalink; 4 roles × public/private × member/non-member/removed/blocked × session/key); T761 admin reads private channels; T762 guest or integration reaches the directory or a public channel unasked; T763 stream leaks after removal or across a resume; T764 XSS through Markdown or blocks (React-only rendering, schema-validated blocks, no `dangerouslySetInnerHTML` in `src/messages`); T765 bot impersonation (BOT badge and "via key" are server-derived, never client-supplied); T766 key reach (grant ∩ membership ∩ role; named channels; event feed respects lost access); T767 prompt injection through messages read by agents (untrusted labels; non-destructive tools; documented residual); T768 read-state inference (no one else's `last_read_seq` in any payload); T769 deleted content survives (wipe body and blocks, events carry ids only); T770 flooding (post limits, stream caps, replay cap, body and block caps); T771 CSRF on writes and the stream (GET-only stream, global mutation safety).
+
+## 7. MSG-B design (2026-12-05)
+
+MSG-A shipped in v0.51.0. MSG-B makes Messages a place people are reached in: DMs, mentions, notifications, followed threads, search, any-emoji reactions; and it closes MSG-A's open items. Decisions D1534–D1543.
+
+### 7.1 First: MSG-A's open items
+
+- **Feel budgets.** Keep the three most recently used channel panes mounted (hidden panes do no layout work and take no events beyond the shared store), so a cached switch is a visibility flip, and the first mount of a long channel reserves its height so no layout-shift entry is produced (D1534). Budgets of §5.7 are re-measured; the two misses must pass.
+- **Thread pane never covers the timeline** (D1535, replaces the overlay of D1517). Ladder, by the module's content width W: (1) channels + timeline (≥ 440) + thread fit → three columns, thread `clamp(340px, 30%, 400px)`, channels 232 under 1100; (2) otherwise, while a thread is open, the channel column collapses (a header button reopens it, which closes the thread) and timeline and thread sit side by side; (3) if even those two do not fit (W < 780), the thread replaces the timeline as it does on phones, as a route, with Back. Cards and tables reflow to the timeline's width; nothing is ever painted under another pane.
+- **Sidebar badge** (D1536): the shell's sidebar gets one small, generic hook: a module may provide a badge (dot or count). Messages shows a dot for unread channels and a yellow count for unread mentions plus unread DM messages. Outside the Messages screen the count comes from `GET /api/messages/unread` (ids and counts only), polled every 60 s and on focus, as the bell does; inside it, from the live store. No app-wide stream.
+- **⌘K channels group** driven in a real browser; **ownerless channel**: `ChannelView.you.canClaimOwnership` and a one-line notice with "Become owner" in channel details (D1524).
+
+### 7.2 DMs and group DMs (D1537)
+
+- `kind = dm` (exactly two people, or one: notes to self) and `group_dm` (3–9 people), no name, no roles, fixed membership. One conversation per set of people: `channels.dm_key` = the sorted member ids, unique; opening the same set returns the existing one.
+- `POST /api/messages/dms {userIds: 0–8 others}` → the conversation. People who may be chosen: admins, members and viewers pick anyone on the team who is a person; a guest picks only people who share a channel with them; blocked people and integrations cannot be chosen (bots in DMs: MSG-D).
+- Access is the same predicate: members only; nobody else, admins included, can see that a DM exists. A DM cannot be left, renamed, joined or have people added; "Close conversation" hides it from one's own list (`channel_members.hidden`) until the next message. Converting a group DM to a channel: MSG-C.
+- The list gets a **Direct messages** section (avatar, names; group = stacked avatars and "A, B, C"); "+" opens a people picker (multi-select); DMs show an unread **count**, channels stay bold-only (Slack).
+- URLs: `/messages/dm-<shortId>`.
+
+### 7.3 Mentions (D1538)
+
+- Stored as the app's shipped syntax `@[Name](user:<uuid>)`; `@channel` is `@[channel](channel:<channelId>)`. The composer, thread composer and edit box get the shared mention list on their uncontrolled textareas (the pattern used for emoji), fed by `GET /api/messages/channels/:ref/mentionable?q=` (members first, then other people who can read a public channel; plus `@channel` when allowed).
+- On post and edit the server extracts mentions (not inside code spans or blocks; at most 50) into `message_mentions(message_id, user_id, kind user|channel)`. Only **members** are recorded and notified; a mention of a non-member renders as a name and the author is told "not in this channel" with an "Add" action where they may add.
+- `@channel`: anyone in conversations of ≤ 30 members, managers and owners above; keys and integrations cannot use it in this wave (it renders as text).
+- Rendered as chips (your own mention highlighted); a message that mentions you gets a tinted row. Names are re-read at render time from the payload's `mentions` map, so renames apply.
+
+### 7.4 Notifications (D1539)
+
+- Reasons: you are @mentioned; `@channel` in a channel you are in; any message in a DM or group DM; a reply in a thread you follow. Never your own messages; never to blocked people or integrations.
+- Delivery through the shipped `notify()`: module `messages`, topics `messages.mention`, `messages.dm`, `messages.thread`; one bell row per conversation or thread while unread (`dedupeKey`), title built from the author's name and the conversation's name only, never message text (T505 rule); `href` to the message. Push is the existing payload-less Web Push. Reading the conversation (or thread) marks its bell rows read.
+- Mail: category `messages` (on by default, in Settings → Notifications), template `messages.unread`, queued with the activity window and coalesced per conversation; at send time it is re-resolved as the recipient and skipped when already read, access is lost or the message is gone. Subject and body name the sender and conversation, with a link; no message text in MSG-B.
+- Counts: `ChannelSummary.mentionCount` = unread messages that mention you (or `@channel`) plus, for DMs, all unread messages; this drives the list badges and the sidebar badge.
+- Per-conversation levels, mute, keywords and do-not-disturb: MSG-C.
+
+### 7.5 Thread follows, Threads and Mentions views (D1540)
+
+- `thread_follows(root_id, user_id, following, last_read_seq)`: the root's author, everyone who replies and everyone mentioned in the thread follow it; anyone who can read may follow or unfollow from the thread header or the message menu.
+- `/messages/threads`: threads you follow, newest activity first, unread ones marked, each showing the root and the latest replies with a reply box. `/messages/mentions`: messages that mention you, newest first. Both sit above the channel list as rows with unread counts, are real routes (Back/Forward), and at 390 are full panes.
+
+### 7.6 Search (D1541)
+
+- `message_fts` (FTS5, `unicode61 remove_diacritics 2`, prefix 2 3) over each message's text fallback, written in the message's transaction; edits reindex; deletes remove; migration 173 backfills.
+- A search sees what the person can read: conversations they are in, plus public channels for people who may browse them. The access predicate is inside the query, before the limit; counts never include unreadable rows.
+- `GET /api/messages/search?q=&channel=&from=&cursor=` → hits with a snippet, author, conversation and link. ⌘K gets a **Messages** group (scope `messages`) under Channels; Enter on "See all results" opens `/messages/search?q=`: a results page with the conversation and person filters. Operators typed in the query (`in:`, `from:`, `has:`, dates): MSG-C.
+- Agents: `search_messages({query, channelId?, limit ≤ 50})` under `messages:read`, limited to the key's reach (conversations its owner is in ∩ the grant).
+
+### 7.7 Any emoji as a reaction (D1542)
+
+- `ReactionTarget` gains `emojiSet: "curated" | "full"`. `message` is `full`: the key is a catalog shortcode (lane EMOJI's generated catalog), validated server-side against the catalog. Every other target stays `curated`; their behaviour and the agent editor are unchanged and pinned by tests.
+- Catalog names contain digits, `+` and `-` (`100`, `+1`, `e-mail`), which the `reactions.emoji` CHECK (`[a-z_]`, ≤ 24) refuses, so migration 174 rebuilds `reactions` with the CHECK widened to `[a-z0-9_+-]`, ≤ 64, keeping every row, the primary key and index; cleanup triggers live on other tables and are untouched.
+- The message reaction picker is the shared emoji picker (search, skin tone stored as the base emoji for reactions, recents) with the curated 12 as its quick row; at most 20 distinct emoji per message.
+- Slack-style aliases (`:thumbsup:`, `:+1:` both work): added to the shared catalog as extra names for the same emoji when the catalog grows by no more than ~15% gzip; canonical names and every other composer's inserted result stay the same. The shortcode list ranks prefix matches before fuzzy ones.
+
+### 7.8 Data (migrations 173, 174)
+
+173: `channels.dm_key` (unique where not null), `channel_members.hidden`, `message_mentions`, `thread_follows`, `message_fts` + cleanup trigger + backfill. 174: the `reactions` CHECK rebuild. Both in the lane file, idempotent on the words they add.
+
+### 7.9 Threat rows added
+
+T772 DM existence or content visible to a non-member or admin (list, search, bell, mail, stream, MCP, ⌘K); T773 mention or notification reveals a private conversation's name or text to someone who cannot read it (recipients are members only; titles carry names only; mail re-resolved at send); T774 notification flooding (`@channel` limit, coalescing, bots cannot `@channel`, mail window); T775 search leaks (predicate inside the FTS query; snippets only from readable rows; deleted text leaves the index); T776 people-picker enumeration by guests (DM picker and mention list limited to people who share a channel); T777 reaction key abuse (keys validated against the catalog for `full`, curated elsewhere; 20 per message); T778 the unread summary endpoint returns counts only, for the caller only.

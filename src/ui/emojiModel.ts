@@ -95,8 +95,8 @@ export const emojiLabel = (glyph: string, catalog: EmojiCatalog | null = emojiCa
 
 /**
  * The picker's search: emoji whose name, search words, or shortcodes contain every word of `query`
- * (case-insensitive; ":tada:" counts as "tada"). An exact shortcode comes first, then names that start
- * with the query. An empty query returns nothing (the caller shows the categories).
+ * (case-insensitive; ":tada:" counts as "tada"). An exact shortcode comes first, then shortcodes that
+ * start with the query (shorter first), then names that start with it, then the rest. An empty query returns nothing (the caller shows the categories).
  */
 export function searchEmoji(query: string, catalog: EmojiCatalog): Emoji[] {
   const trimmed = query.trim();
@@ -106,16 +106,22 @@ export function searchEmoji(query: string, catalog: EmojiCatalog): Emoji[] {
     return typed ? [typed] : [];
   }
   const exact: Emoji[] = [];
+  const prefixed: Array<{ emoji: Emoji; length: number }> = [];
   const first: Emoji[] = [];
   const rest: Emoji[] = [];
   const typed = findEmoji(trimmed, catalog);
+  const single = words.length === 1 ? words[0]! : null;
   for (const emoji of catalog.all) {
     const haystack = `${emoji.name} ${emoji.keywords} ${emoji.shortcodes.join(" ")}`.toLowerCase();
     if (emoji !== typed && !words.every((word) => haystack.includes(word))) continue;
-    if (emoji === typed || (words.length === 1 && emoji.shortcodes.includes(words[0]!))) exact.push(emoji);
+    if (emoji === typed || (single !== null && emoji.shortcodes.includes(single))) { exact.push(emoji); continue; }
+    // A shortcode starting with the query ranks before fuzzy matches (`thu` → 👍, `pra` → 🙏), shorter first (D1542).
+    const code = single === null ? undefined : emoji.shortcodes.filter((item) => item.startsWith(single)).sort((a, b) => a.length - b.length)[0];
+    if (code !== undefined) prefixed.push({ emoji, length: code.length });
     else (emoji.name.toLowerCase().startsWith(words[0]!) ? first : rest).push(emoji);
   }
-  return [...exact, ...first, ...rest];
+  // Array.prototype.sort is stable: equal lengths keep catalog order.
+  return [...exact, ...prefixed.sort((a, b) => a.length - b.length).map((item) => item.emoji), ...first, ...rest];
 }
 
 export type ShortcodeMatch = { emoji: Emoji; shortcode: string };

@@ -43,29 +43,38 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (lane MESSAGES; plan in docs/plan/MESSAGES.md)
 
-- [ ] Cached channel switch p95 is 93 ms against the 50 ms budget (§5.7); keep-alive panes (keep the last few channels mounted) would remove the remount.
-- [ ] A 0.013 layout shift on the progressive first mount of a long channel (the day group grows when the rest of the rows arrive); budget is 0.
-- [ ] No unread dot on the sidebar's Messages row until the shell has a module badge hook (the yellow badge is reserved for mentions, MSG-B).
-- [ ] The ⌘K Channels group is tested in happy-dom only; not yet driven in a browser.
 - [ ] Chat's code-block Copy button is under 44 px at 390 px (shared renderer, also in Messages); intentional existing design or a fix for Chat's owner?
 - [ ] Townhall's `useLiveState` EventSource may hold a connection across reloads as Messages' stream did before its pagehide fix (not checked).
 - [ ] Any controlled `<textarea>` under the shell's `:has()` rules pays a whole-page style recalculation per key (Messages keeps its textareas uncontrolled; other composers have not been measured).
-- [ ] No UI to claim a channel with no live owner: the server supports `PATCH /api/messages/channels/:ref/members/<self> {role:"owner"}` for the longest-standing manager (else member); needs a `canClaimOwnership` flag in `ChannelView.you` and a button in details.
 - [ ] Each message write wakes every open stream, which re-queries the log (bounded by 500 streams); a per-channel wake list would cut it.
 - [ ] `list_message_events` without a cursor replays up to 7 days of events (paged by 100); consider starting at the head unless asked.
 - [ ] The web app's 30 posts a minute does not apply to keys (the per-key MCP/REST write limits and the `message_post` daily bucket do).
 - [ ] No test for the lost-wake-after-ping fix in the stream loop (a write during the ping write must not wait for the next wake).
-- [ ] MSG-A UX review: the `:thu` shortcode list ranks fuzzy matches above prefix matches (👍 should lead); that ranking is lane EMOJI's shared `src/ui/emoji*`, not changed from Messages.
 - [ ] MSG-A UX review: a code block without a language shows a "code" label; it comes from Chat's shared Markdown renderer (`src/chat/markdown/render.tsx`), left as it is for Chat's owner to decide.
 - [ ] Copy link / Copy text still confirm with a toast (the only feedback a copy has); Mark unread, channel updates and errors no longer toast in Messages. If the toaster over the composer still bothers, the shared toaster needs a bottom offset per module.
-- [ ] Opening the thread pane at 1585 narrows the timeline; a channel pinned to the bottom can end a few pixels short of it after the reflow (seen once in QA, not reproduced reliably).
 - [ ] Non-members previewing a public channel poll every 15 s instead of streaming.
-- [ ] Slack-style shortcode aliases (EMOJI D1403): the shared hook has no flag for them; enabling them means adding the `slack`/iamcal preset to `scripts/buildEmojiCatalog.ts` (GitHub first, clashes resolved) and regenerating the catalog, which changes every composer, not only Messages. Lane EMOJI's call.
-- [ ] Reactions stay the 12 curated keys (`shared/reactions.ts`; lane EMOJI did not widen them). Any emoji as a reaction would need a validated free-form key in the reactions service (all targets) and a picker in insert-like mode; next wave.
 - [ ] The inline edit has the `:` list but no emoji button (the edit row's buttons are below the text, so a picker there would cover it); add one if people ask.
-- [ ] `tests/support/messagesHarness.tsx` registers its cleanup with a module-level `afterEach`, which binds to the first test file importing it: a second DOM test file using it breaks the first one's cleanup (the emoji tests were put in `tests/messagesUi.test.tsx` for that reason). Move the cleanup into an exported `useMessagesHarness()` called per file.
-- [ ] Later waves (MSG-B to MSG-E, docs/plan/MESSAGES.md §4): channel archive and delete (Bin), pins, files and images, DMs and group DMs, @mentions, notifications (bell, push, mail), message search, webhooks.
-- [ ] At 1280 px an open thread overlays the timeline and hides the right side of wide cards and tables beneath it; reflow the timeline or collapse the channel list instead (root director's screenshot review).
+- [ ] Opening the thread pane narrows the timeline; a channel pinned to the bottom can end a few pixels short of it after the reflow (seen once in MSG-A QA, not reproduced; MSG-B's ladder screenshots ended pinned, not re-checked specifically).
+- [ ] MSG-B: the phone header's ☰ dot (`attention`) follows only the Inbox and the bell; a module badge (Messages' unread dot) shows inside the drawer but does not light the ☰ dot. Wiring it means AppFrame reading every module's badge hook outside the sidebar.
+- [ ] MSG-B: the sidebar badge polls `GET /api/messages/unread` only while its row is mounted, so on a phone it fetches when the drawer opens (the drawer's sidebar is not mounted while closed).
+- [ ] MSG-B: a channel evicted from the three kept panes and opened again with more than 120 cached rows still paints progressively (newest 30 first) and can shift its top day by the row-height estimate (40 px a row reserved); a first page (≤ 100 rows) never does. Measured load shift is 0 in the budget run.
+- [ ] MSG-B: other `:has()` costs: any element added or removed under `.app-page` re-runs `.app-page:has(> .split-layout) > :not(.split-layout)` over the whole page and lays out everything (Messages now keeps its jump pill mounted; the reconnect bar, "Loading older…" and the toolbar menus still mount and unmount). The shell's owner could scope that rule (`:has()` on a class set by JS instead).
+- [ ] Later waves (MSG-C to MSG-E, docs/plan/MESSAGES.md §4): channel archive and delete (Bin), pins, files and images, per-conversation notification levels, mute and keywords, search operators, group DM → channel, bots in DMs, webhooks.
+- [ ] MSG-B: ⌘K channel rows always show the `#` icon, also for private channels (each scope now has its own icon: `#` for Channels, a bubble for Messages); a per-row lock would need the palette's result rows to carry an icon.
+- [ ] MSG-B client: the Threads view's reply box opens the thread (no inline quick reply yet); a real reply box on each card would post from the list.
+- [ ] MSG-B client: the Threads row's count comes from the first Threads page (20 threads) and is kept live from roots seen in frames; a followed thread beyond the first page with new replies is not counted until it is seen. A server count in the bootstrap would make it exact.
+- [ ] MSG-B review: the one long task (~50–90 ms) on the first click after a popup inside Messages (the reaction picker) opened and closed is a style recalculation of the whole module (6,657 elements, the kept panes' `content-visibility: hidden` subtrees included): the popup's insertion re-runs the shell's `.app-page:has(> .split-layout)` rules in `src/appShell.css` (lines 35–36) on `main.app-page.msg-app`, which invalidates its subtree; the hidden panes pay it at the next interaction. Confirmed by deleting those two rules in the page (the task disappears; deleting the `.app-frame:has(...)` rules does not). Fix outside Messages: put `:not(.msg-app)` before `:has()` in both rules, or scope them to a class set by JS. Tried 2026-12-06: `:not(.msg-app)` before `:has()` in both rules left every screen and Messages' layout identical but did not remove the task (88 ms before, 82 ms after in `perf-b2`), so it was reverted; the remaining option is scoping the rules to a class set by JS (shell owner).
+- [ ] MSG-B QA: search hits and ⌘K rows show an agent card's text fallback as written, so markdown in it reads raw (`**12 services**`, `[CHANGELOG](https://…`); either the card's fallback is stored as plain text or the snippet is rendered without markdown marks.
+- [ ] MSG-B QA: after the reaction picker closes, focus returns to the row's Add reaction button, so that row keeps its toolbar while the pointer shows another row's toolbar: two toolbars at once on computers. Decide whether a pointer hover elsewhere should hide the focus toolbar.
+- [ ] MSG-B client: the search page's person filter lists people from `/dm-candidates` (20 at a time, searched as you type), so a person you cannot DM (a guest's view) cannot be chosen as a filter; a dedicated "authors" list would be exact.
+- [ ] MSG-B client: the Settings → Notifications Messages row was checked with the mail settings answered as configured (the QA server has no mail and production refuses the file transport); a check on a server with mail is still to do.
+- [ ] MSG-B review: `MENTION_COUNT_SQL` walks a person's mention rows per channel; it needs `channel_id`/`seq` on `message_mentions` or one grouped pass.
+- [ ] MSG-B review: the `@channel` refusal above 30 members and "Become owner" were not driven by the UX reviewer.
+- [ ] MSG-B review: inline edit of a message whose mention target has since left the channel (the `@Name` token and the save) is not checked.
+- [ ] MSG-B review: a just-opened DM goes to the top of Direct messages only until the list is loaded again (a reload sorts it by activity, then newest created); a server-side "opened at" would keep it.
+- [ ] MSG-B review: a reaction picked from the full picker before the emoji set has loaded is added once it loads (or says "Emoji couldn't load" under the message); there is no loading state while it waits (normally milliseconds).
+- [ ] MSG-B review: switching the browser's device emulation between a touch phone and a desktop remounts the whole shell, so the open channel is placed again like a new visit (at its New line); a live resize of a desktop window keeps the place across all layout steps.
+- [ ] MSG-B review: Forward after closing the phone's "More emoji" sheet with Back does not reopen it (the people sheet does reopen); "More emoji" replaces the action sheet, so Back ×3 (not ×4) returns to the list.
 
 ## Leftovers (update notice, v0.49.0)
 

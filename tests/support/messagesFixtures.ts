@@ -24,29 +24,30 @@ export function message(seq: number, overrides: Partial<MessageView> = {}): Mess
     id, seq, channelId: CHANNEL_ID, threadRootId: null, broadcast: false, kind: "user", author: PRIYA, via: null,
     markdown: `Message ${seq}`, blocks: null, text: `Message ${seq}`, system: null, clientId: null,
     createdAt: new Date(BASE_TIME + seq * 60_000).toISOString(), editedAt: null, deleted: false, replyCount: 0, lastReplyAt: null,
-    replyUsers: [], reactions: [], href: `/messages/engineering-${SHORT_ID}/m/${id}`, ...overrides
+    replyUsers: [], reactions: [], href: `/messages/engineering-${SHORT_ID}/m/${id}`,
+    mentions: { users: {}, channel: false, me: false }, following: overrides.threadRootId ? null : false, threadUnread: overrides.threadRootId ? null : 0, ...overrides
   };
 }
 
 export const ACCESS: Record<"owner" | "manager" | "member" | "nonMember" | "viewerMember" | "guestMember", ChannelYou> = {
-  owner: { level: "owner", role: "owner", canPost: true, canManage: true, canChangeRoles: true, canAddPeople: true, canJoin: false, canLeave: true, lastReadSeq: 0 },
-  manager: { level: "manage", role: "manager", canPost: true, canManage: true, canChangeRoles: false, canAddPeople: true, canJoin: false, canLeave: true, lastReadSeq: 0 },
-  member: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: true, canJoin: false, canLeave: true, lastReadSeq: 0 },
-  nonMember: { level: "read", role: null, canPost: false, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: true, canLeave: false, lastReadSeq: null },
-  viewerMember: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: false, canLeave: true, lastReadSeq: 0 },
-  guestMember: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: false, canLeave: true, lastReadSeq: 0 }
+  owner: { level: "owner", role: "owner", canPost: true, canManage: true, canChangeRoles: true, canAddPeople: true, canJoin: false, canLeave: true, canClaimOwnership: false, lastReadSeq: 0, canHide: false, canMentionChannel: true },
+  manager: { level: "manage", role: "manager", canPost: true, canManage: true, canChangeRoles: false, canAddPeople: true, canJoin: false, canLeave: true, canClaimOwnership: false, lastReadSeq: 0, canHide: false, canMentionChannel: true },
+  member: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: true, canJoin: false, canLeave: true, canClaimOwnership: false, lastReadSeq: 0, canHide: false, canMentionChannel: true },
+  nonMember: { level: "read", role: null, canPost: false, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: true, canLeave: false, canClaimOwnership: false, lastReadSeq: null, canHide: false, canMentionChannel: false },
+  viewerMember: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: false, canLeave: true, canClaimOwnership: false, lastReadSeq: 0, canHide: false, canMentionChannel: true },
+  guestMember: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: false, canLeave: true, canClaimOwnership: false, lastReadSeq: 0, canHide: false, canMentionChannel: true }
 };
 
 export function channelView(overrides: Partial<ChannelView> = {}, you: Partial<ChannelYou> = {}): ChannelView {
   return {
     id: CHANNEL_ID, shortId: SHORT_ID, kind: "public", name: "engineering", topic: "Builds and deploys", href: `/messages/engineering-${SHORT_ID}`,
-    revision: 1, memberCount: 3, createdAt: new Date(BASE_TIME).toISOString(), updatedAt: new Date(BASE_TIME).toISOString(),
+    title: "engineering", people: [], revision: 1, memberCount: 3, createdAt: new Date(BASE_TIME).toISOString(), updatedAt: new Date(BASE_TIME).toISOString(),
     you: { ...ACCESS.owner, ...you }, ...overrides
   };
 }
 
 export function summary(overrides: Partial<ChannelSummary> = {}): ChannelSummary {
-  return { id: CHANNEL_ID, shortId: SHORT_ID, kind: "public", name: "engineering", topic: "Builds and deploys", href: `/messages/engineering-${SHORT_ID}`, role: "owner", unread: false, mentionCount: 0, lastReadSeq: 0, revision: 1, ...overrides };
+  return { id: CHANNEL_ID, shortId: SHORT_ID, kind: "public", name: "engineering", topic: "Builds and deploys", href: `/messages/engineering-${SHORT_ID}`, role: "owner", unread: false, mentionCount: 0, lastReadSeq: 0, revision: 1, title: "engineering", people: [], lastSeq: 0, ...overrides };
 }
 
 export const resetFixtureCounter = () => { counter = 0; };

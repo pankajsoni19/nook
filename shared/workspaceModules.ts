@@ -68,8 +68,11 @@ export const WORKSPACE_PROPOSAL_TARGETS = [
   "form", "time_project", "time_entry", "goal", "key_result", "checkin", "checkin_round", "contact_book", "contact", "company", "deal", "townhall_session"
 ] as const;
 
-/** Email categories (Settings → Notifications), one per module; keys of `email_prefs.categories`. */
-export const WORKSPACE_MAIL_CATEGORIES = WORKSPACE_MODULE_IDS.filter((id): id is Exclude<WorkspaceModuleId, "messages"> => id !== "messages");
+/**
+ * Email categories (Settings → Notifications), one per module; keys of `email_prefs.categories`.
+ * Messages joined in MSG-B (docs/plan/MESSAGES.md §7.4, D1539: mentions, DMs and followed threads).
+ */
+export const WORKSPACE_MAIL_CATEGORIES = WORKSPACE_MODULE_IDS;
 
 /** Access levels of the generic member tables (§B.9): owner sits above manage and is not stored. */
 export const ITEM_LEVELS = ["view", "comment", "edit", "manage"] as const;

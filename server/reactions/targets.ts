@@ -2,6 +2,7 @@ import { db } from "../db";
 import { boardLevel, readableBoardPredicate, type BoardRow } from "../tasks/access";
 import { atLeast } from "../access/levels";
 import { canWriteContent } from "../team/userRole";
+import type { EmojiSet } from "../../shared/reactions";
 
 /**
  * The reaction target registry (WAVES_18-20_SMALL.md D182). A kind is a code-level registration;
@@ -20,6 +21,13 @@ export type ReactionTarget = {
   writable: (targetId: string, userId: string) => boolean;
   /** Called after a write changed the caller's reactions on a target (Messages streams it, D1507). */
   changed?: (targetId: string, userId: string) => void;
+  /**
+   * Which keys the target takes (D1542): `curated` (default), the 12 of shared/reactions.ts; `full`,
+   * any catalog emoji by shortcode (server/reactions/emojiSet.ts). Only `message` is full.
+   */
+  emojiSet?: EmojiSet;
+  /** At most this many distinct emoji on one target (a new one beyond it is 409 TOO_MANY_REACTIONS). */
+  maxDistinct?: number;
 };
 
 const targets = new Map<string, ReactionTarget>();

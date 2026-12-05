@@ -1,18 +1,25 @@
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from "react";
-import { CircleAlert, CircleDot, Copy, Link, MessageSquareText, MoreHorizontal, Pencil, RotateCcw, SmilePlus, Trash2, X } from "lucide-react";
-import { REACTIONS, type ReactionKey } from "../../shared/reactions";
-import type { MessageView } from "../../shared/messages";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
+import { Bell, BellOff, CircleAlert, CircleDot, Copy, Link, MessageSquareText, MoreHorizontal, Pencil, RotateCcw, SmilePlus, Trash2, UserPlus, X } from "lucide-react";
+import { REACTIONS } from "../../shared/reactions";
+import type { MessageAuthor, MessageView } from "../../shared/messages";
 import { Avatar } from "../ui/Avatar";
 import { ReactionPicker } from "../ui/ReactionPicker";
-import { CommentReactions } from "../tasks/CommentReactions";
-import { notifier } from "../ui/notify";
 import { MoreMenu } from "../ui/MoreMenu";
-import { Markdown, type RenderContext } from "../chat/markdown/render";
+import { useSheet } from "../ui/Listbox";
+import { EMOJI_LOAD_FAILED, emojiCatalogIfLoaded, loadEmojiCatalog } from "../ui/emojiData";
+import { LazyEmojiPickerPanel, preloadEmojiPicker } from "../ui/emojiPickerLazy";
+import type { RenderContext } from "../chat/markdown/render";
 import { BlockCard } from "./Blocks";
-import { errorCode, failureText, setMessageReaction } from "./api";
+import { failureText } from "./api";
 import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
 import { echoPainted } from "./perf";
-import { useUncontrolledEmoji } from "./useComposerEmoji";
+import { useComposerSuggest } from "./useComposerMentions";
+import { MessageMarkdown } from "./MessageText";
+import { MessageReactions } from "./MessageReactions";
+import { authorActivity, displayMentions, notInChannelText } from "./messageMentionsModel";
+import { reactionCapReached, reactionKeyForGlyph } from "./reactionModel";
+import { useMessagesState, type MessagesStore } from "./store";
+import type { PostNotice } from "./storeModel";
 import { fullTimeLabel, hasKnownBlock, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
 
 /**
@@ -41,12 +48,23 @@ export type RowActions = {
   onMarkUnread: (message: MessageView) => void;
   onCopyLink: (message: MessageView) => void;
   onCopyText: (message: MessageView) => void;
-  onReact: (message: MessageView, emoji: ReactionKey) => void;
-  onReactionsChange: (messageId: string, update: (current: MessageView["reactions"]) => MessageView["reactions"]) => void;
+  /** Toggles one reaction (a curated key or a catalog shortcode, D1542); rejects with the reason it failed. */
+  onReact: (message: MessageView, emoji: string) => Promise<void>;
   onActionSheet: (message: MessageView, viaLongPress?: boolean) => void;
   onRetry: (clientId: string) => void;
   onDiscard: (clientId: string) => void;
   onPicking: (messageId: string | null) => void;
+  /** MSG-B: follow or unfollow a top-level message's thread (D1540). */
+  onFollow: (message: MessageView, on: boolean) => void;
+  /** The store (each own row reads its post notice, D1538). */
+  store: MessagesStore;
+  /** You may add people to this conversation (a notice's "Add to channel"). */
+  canAddPeople: boolean;
+  /** "channel" or "conversation" (a DM). */
+  where: "channel" | "conversation";
+  /** You may use `@channel` here (the inline edit converts a typed one, D1545). */
+  canMentionChannel: boolean;
+  onAddFromNotice: (message: MessageView, people: MessageAuthor[]) => Promise<void>;
 };
 
 export const RowActionsContext = createContext<RowActions | null>(null);
@@ -102,12 +120,6 @@ export function swallowClicks(ms: number) {
   window.setTimeout(() => window.removeEventListener("click", stop, true), ms + 50);
 }
 
-/** A reaction chip's request; a failure in Messages' words ("The server did not answer…", not "Request failed (500)"). */
-const sendReaction = (id: string, emoji: ReactionKey, on: boolean) => setMessageReaction(id, emoji, on).catch((reason: unknown) => {
-  if (errorCode(reason) === "RATE_LIMITED") throw reason;
-  throw new Error(failureText(reason, "Could not update the reaction"));
-});
-
 function Author({ message }: { message: MessageView }) {
   const author = message.author;
   return <>
@@ -129,9 +141,12 @@ function EditForm({ message }: { message: MessageView }) {
     editDrafts.delete(message.id);
     return draft;
   });
-  const [value, setValue] = useState(kept?.markdown ?? message.markdown);
+  // The box shows mentions as @Name (D1545): the stored syntax goes back in on save.
+  const [opened] = useState(() => displayMentions(kept?.markdown ?? message.markdown, message.mentions));
+  const [value, setValue] = useState(opened.text);
   const ref = useRef<HTMLTextAreaElement>(null);
-  const initial = useRef(value);
+  const initial = useRef(opened.text);
+  const unchanged = useRef(kept ? null : opened.text);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -141,14 +156,16 @@ function EditForm({ message }: { message: MessageView }) {
     grow(element);
   }, []);
   const save = () => {
-    const text = sendableText(value);
+    const typed = sendableText(value);
+    const text = typed === null ? null : sendableText(emoji.stored(typed));
     if (text === null) return;
-    if (text === message.markdown) actions.onCancelEdit();
+    if (value === unchanged.current || text === message.markdown) actions.onCancelEdit();
     else actions.onSaveEdit(message, text);
   };
-  const emoji = useUncontrolledEmoji({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); } });
+  const emoji = useComposerSuggest({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); }, channelId: message.channelId, userId: actions.me,
+    canMentionChannel: actions.canMentionChannel, initialTokens: opened.tokens, activity: () => authorActivity(actions.store.state.caches[message.channelId]?.messages ?? []) });
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    // The `:shortcode` list first: Enter or Tab picks (never saves), Escape closes the list (not the edit).
+    // The `@` and `:shortcode` lists first: Enter or Tab picks (never saves), Escape closes the list (not the edit).
     if (emoji.keyDown(event)) return;
     if (emoji.open && event.key === "Enter") { event.preventDefault(); return; }
     const action = editKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch: isTouchDevice() });
@@ -177,18 +194,27 @@ export function grow(element: HTMLTextAreaElement, max = 320, border = 2) {
 function ThreadSummary({ message }: { message: MessageView }) {
   const actions = useRowActions();
   if (message.replyCount <= 0 || actions.inThread) return null;
-  return <button type="button" className="msg-thread-summary" onClick={() => actions.onOpenThread(message)} aria-label={`${repliesLabel(message.replyCount)}. Open thread`}>
+  const unread = message.threadUnread ?? 0;
+  return <button type="button" className={`msg-thread-summary${unread > 0 ? " msg-thread-unread" : ""}`} onClick={() => actions.onOpenThread(message)}
+    aria-label={`${repliesLabel(message.replyCount)}${unread > 0 ? `, ${unread} new` : ""}. Open thread`}>
     <span className="msg-thread-avatars" aria-hidden="true">
       {message.replyUsers.slice(0, 3).map((user) => <Avatar key={user.id} name={user.name} url={user.avatarUrl} integration={user.kind === "integration"} className="msg-avatar msg-avatar-xs" />)}
     </span>
     <span className="msg-thread-count">{repliesLabel(message.replyCount)}</span>
+    {unread > 0 && <span className="msg-thread-new" aria-hidden="true">{unread > 99 ? "99+" : unread} new</span>}
     <span className="msg-thread-last">{lastReplyLabel(message.lastReplyAt)}</span>
   </button>;
 }
 
+/** Whether the message's thread can be followed from its menu (a top-level person's message, D1540). */
+export const followable = (message: MessageView) => message.kind === "user" && !message.deleted && message.threadRootId === null && message.following !== null && message.following !== undefined;
+
 function Toolbar({ message, own, onReactOpen, reactRef }: { message: MessageView; own: boolean; onReactOpen: () => void; reactRef: React.RefObject<HTMLButtonElement | null> }) {
   const actions = useRowActions();
   const items = [
+    ...(followable(message) && !actions.inThread ? [message.following
+      ? { id: "unfollow", label: "Unfollow thread", icon: BellOff, onSelect: () => actions.onFollow(message, false) }
+      : { id: "follow", label: "Follow thread", icon: Bell, onSelect: () => actions.onFollow(message, true) }] : []),
     { id: "link", label: "Copy link", icon: Link, onSelect: () => actions.onCopyLink(message) },
     { id: "text", label: "Copy text", icon: Copy, onSelect: () => actions.onCopyText(message) },
     ...(actions.canPost && !actions.inThread ? [{ id: "unread", label: "Mark unread", icon: CircleDot, onSelect: () => actions.onMarkUnread(message) }] : []),
@@ -204,16 +230,54 @@ function Toolbar({ message, own, onReactOpen, reactRef }: { message: MessageView
 
 type MessageRowProps = { message: MessageView; compact: boolean; editing: boolean; picking: boolean; flash: boolean; focusable: boolean; rowKey: string };
 
+/** How long a reaction's inline error stays (a cap reached, a refused emoji). */
+const REACT_ERROR_MS = 6000;
+
+/** The phone's sheets ask the row showing a message to react, or to say why it could not (detail: `{ id, key?, error?, inThread }`). */
+export const ROW_REACT_EVENT = "msg:react";
+
 /** A message (or a tombstone). */
 export const MessageRow = memo(function MessageRow({ message, compact, editing, picking, flash, focusable, rowKey }: MessageRowProps) {
   const actions = useRowActions();
   const rowRef = useRef<HTMLLIElement>(null);
   const reactRef = useRef<HTMLButtonElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
   const own = message.author?.id === actions.me && message.kind === "user";
   const longPress = useLongPress(() => actions.onActionSheet(message, true),!message.deleted && !editing);
   const showCompact = compact && !editing;
   const time = <time dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{timeLabel(message.createdAt)}</time>;
   const integration = message.author?.kind === "integration";
+  // Which button opened the picker (the toolbar's, or the reactions row's +), and whether "More" swapped it for the full picker.
+  const [pickFrom, setPickFrom] = useState<"toolbar" | "row">("toolbar");
+  const [full, setFull] = useState(false);
+  const [reactError, setReactError] = useState<string | null>(null);
+  useEffect(() => { if (!picking) setFull(false); }, [picking]);
+  useEffect(() => {
+    if (!reactError) return undefined;
+    const timer = window.setTimeout(() => setReactError(null), REACT_ERROR_MS);
+    return () => window.clearTimeout(timer);
+  }, [reactError]);
+  const notice = useMessagesState(actions.store, (state) => own ? state.notices?.[message.id] ?? null : null);
+  const react = (key: string) => {
+    setReactError(null);
+    if (reactionCapReached(message.reactions, key)) { setReactError("A message can have at most 20 different emoji."); return; }
+    actions.onReact(message, key).catch((reason: unknown) => setReactError(failureText(reason, "Could not update the reaction")));
+  };
+  // The phone's action sheet and its full picker react through the row (MSG-B review): the same cap
+  // check, and a refusal said inline under the message, not in a toast.
+  const reactLatest = useRef(react);
+  reactLatest.current = react;
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; key?: string; error?: string; inThread: boolean }>).detail;
+      if (detail.id !== message.id || detail.inThread !== actions.inThread) return;
+      if (detail.key) reactLatest.current(detail.key);
+      else if (detail.error) setReactError(detail.error);
+    };
+    window.addEventListener(ROW_REACT_EVENT, listener);
+    return () => window.removeEventListener(ROW_REACT_EVENT, listener);
+  }, [message.id, actions.inThread]);
+  const pickerAnchor = pickFrom === "row" ? addRef : reactRef;
   const choices = REACTIONS.map((reaction) => ({ key: reaction.key, glyph: reaction.glyph, label: reaction.label, pressed: message.reactions.some((item) => item.emoji === reaction.key && item.reacted) }));
   const body = message.deleted
     ? <p className="msg-tombstone">This message was deleted.</p>
@@ -222,12 +286,13 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
         {message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={actions.context} />
           // A card made only of block types this client does not know (a newer schema): its text, as plain text (A9).
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
-            : <div className="msg-body"><Markdown text={message.markdown} context={actions.context} /></div>}
+            : <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? null} channelId={message.channelId} me={actions.me} context={actions.context} /></div>}
         {message.editedAt && <span className="msg-edited" title={`Edited ${fullTimeLabel(message.editedAt)}`}>(edited)</span>}
       </>;
-  return <li ref={rowRef} className={`msg-row${showCompact ? " msg-compact" : ""}${message.deleted ? " msg-deleted" : ""}${editing ? " msg-editing" : ""}${flash ? " msg-flash" : ""}${picking ? " msg-picking" : ""}`}
+  const mentionsMe = Boolean(message.mentions?.me) && !message.deleted && !own;
+  return <li ref={rowRef} className={`msg-row${showCompact ? " msg-compact" : ""}${message.deleted ? " msg-deleted" : ""}${editing ? " msg-editing" : ""}${flash ? " msg-flash" : ""}${picking ? " msg-picking" : ""}${mentionsMe ? " msg-mentions-me" : ""}`}
     data-key={rowKey} data-anchor="1" data-message-id={message.id} tabIndex={focusable ? 0 : -1}
-    aria-label={message.deleted ? "Deleted message" : `${message.author?.name ?? "Unknown"}, ${timeLabel(message.createdAt)}`}
+    aria-label={message.deleted ? "Deleted message" : `${message.author?.name ?? "Unknown"}, ${timeLabel(message.createdAt)}${mentionsMe ? ", mentions you" : ""}`}
     onContextMenu={(event) => { if (isTouchDevice() && !message.deleted) { event.preventDefault(); actions.onActionSheet(message); } }}
     {...longPress}>
     <div className="msg-gutter">
@@ -244,16 +309,61 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
         <button type="button" className="msg-broadcast-link" onClick={() => actions.onOpenThread(message)}>Replied to a thread</button>
       </p>}
       {body}
-      {!message.deleted && message.reactions.length > 0 && <div className="msg-reactions">
-        <CommentReactions commentId={message.id} reactions={message.reactions} readOnly={!actions.canPost} notify={notifier}
-          onUpdate={actions.onReactionsChange} send={sendReaction} />
-      </div>}
+      {!message.deleted && message.reactions.length > 0 && <MessageReactions reactions={message.reactions} readOnly={!actions.canPost} addRef={addRef}
+        onToggle={react} onAdd={() => { setPickFrom("row"); actions.onPicking(picking && pickFrom === "row" ? null : message.id); }} picking={picking && pickFrom === "row"} />}
+      {reactError && <p className="msg-react-error" role="alert"><CircleAlert aria-hidden="true" /><span>{reactError}</span></p>}
+      {notice && !message.deleted && <PostNoticeBar message={message} notice={notice} />}
       <ThreadSummary message={message} />
     </div>
-    {!message.deleted && !editing && <Toolbar message={message} own={own} reactRef={reactRef} onReactOpen={() => actions.onPicking(picking ? null : message.id)} />}
-    {picking && <ReactionPicker choices={choices} anchorRef={reactRef} containerRef={rowRef} onPick={(key) => actions.onReact(message, key as ReactionKey)} onClose={() => actions.onPicking(null)} />}
+    {/* B6: no hover toolbar on touch (a long press or ⋯ opens the action sheet with the same actions). */}
+    {!message.deleted && !editing && !isTouchDevice() && <Toolbar message={message} own={own} reactRef={reactRef} onReactOpen={() => { setPickFrom("toolbar"); actions.onPicking(picking && pickFrom === "toolbar" ? null : message.id); }} />}
+    {picking && !full && <ReactionPicker choices={choices} anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onClose={() => actions.onPicking(null)}
+      more={{ label: "More emoji…", onSelect: () => { preloadEmojiPicker(); setFull(true); } }} />}
+    {picking && full && <FullReactionPicker anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onFail={setReactError} onClose={() => { actions.onPicking(null); pickerAnchor.current?.focus({ preventScroll: true }); }} />}
   </li>;
 });
+
+/** The shared emoji picker as a reaction picker (search, groups, recents; a skin-toned pick reacts with the base emoji, D1542). */
+export function FullReactionPicker({ anchorRef, containerRef, onPick, onFail, onClose, sheet: forceSheet }: { anchorRef: RefObject<HTMLElement | null>; containerRef: RefObject<HTMLElement | null>; onPick: (key: string) => void; onFail?: (text: string) => void; onClose: () => void; sheet?: boolean }) {
+  const autoSheet = useSheet("auto");
+  return <LazyEmojiPickerPanel insert sheet={forceSheet ?? autoSheet} anchorRef={anchorRef} containerRef={containerRef} title="Add reaction"
+    onPick={(glyph) => { onClose(); reactionKeyWhenReady(glyph, onPick, onFail); }} onClose={onClose} returnFocus={() => anchorRef.current?.focus({ preventScroll: true })} />;
+}
+
+/**
+ * A picked glyph's reaction key, at once when the emoji set is loaded; a pick made before it finished
+ * loading (a recent from the quick row) waits for it and then reacts (MSG-B review), and a set that
+ * cannot load says so where the reaction would show.
+ */
+export function reactionKeyWhenReady(glyph: string, onPick: (key: string) => void, onFail?: (text: string) => void) {
+  const catalog = emojiCatalogIfLoaded();
+  if (catalog) { const key = reactionKeyForGlyph(glyph, catalog); if (key) onPick(key); return; }
+  void loadEmojiCatalog().then((loaded) => { const key = reactionKeyForGlyph(glyph, loaded); if (key) onPick(key); }, () => onFail?.(EMOJI_LOAD_FAILED));
+}
+
+/** Under your own message after a post or an edit (D1538): who was not notified because they are not in it, and refused `@channel`s. */
+function PostNoticeBar({ message, notice }: { message: MessageView; notice: PostNotice }) {
+  const actions = useRowActions();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const names = notice.notInChannel.map((person) => person.name);
+  return <div className="msg-post-notice" role="status">
+    <CircleAlert aria-hidden="true" />
+    <div className="msg-post-notice-text">
+      {names.length > 0 && <p>{notInChannelText(names, actions.where)} {actions.canAddPeople ? "They were not notified." : "They were not notified, and only people in it can read it."}</p>}
+      {notice.warnings.map((warning) => <p key={warning.code}>{warning.message}</p>)}
+      {error && <p className="msg-inline-error" role="alert">{error}</p>}
+    </div>
+    <div className="msg-post-notice-actions">
+      {names.length > 0 && actions.canAddPeople && <button type="button" className="msg-button msg-button-primary" disabled={busy} onClick={() => {
+        setBusy(true);
+        setError(null);
+        actions.onAddFromNotice(message, notice.notInChannel).catch((reason: unknown) => setError(failureText(reason, "Could not add them"))).finally(() => setBusy(false));
+      }}><UserPlus aria-hidden="true" />{busy ? "Adding…" : `Add to ${actions.where}`}</button>}
+      <button type="button" className="msg-button" onClick={() => actions.store.dismissNotice(message.id)}>Dismiss</button>
+    </div>
+  </div>;
+}
 
 /** An optimistic send: "Sending…" after a moment, or "Not sent" with Retry and Delete (an alert). */
 export const PendingRow = memo(function PendingRow({ pending, compact, rowKey }: { pending: PendingMessage; compact: boolean; rowKey: string }) {
@@ -267,7 +377,7 @@ export const PendingRow = memo(function PendingRow({ pending, compact, rowKey }:
     </div>
     <div className="msg-main">
       {!(compact && !failed) && <div className="msg-meta"><span className="msg-author">{pending.author.name}</span><span className="msg-time"><time dateTime={pending.createdAt}>{timeLabel(pending.createdAt)}</time></span></div>}
-      <div className="msg-body"><Markdown text={pending.markdown} context={actions.context} /></div>
+      <div className="msg-body"><MessageMarkdown markdown={pending.markdown} mentions={null} channelId={pending.channelId} me={actions.me} context={actions.context} /></div>
       {failed ? <div className="msg-failed-bar" role="alert">
         <span className="msg-failed-text"><CircleAlert aria-hidden="true" /><span>Not sent{pending.error && pending.error !== "Not sent" ? `: ${pending.error}` : "."}{pending.retryable ? " It goes again when the connection is back." : ""}</span></span>
         <span className="msg-failed-actions">

@@ -1,12 +1,15 @@
 import { registerWorkspaceModule } from "../workspaceModules";
 import { db } from "../db";
 import { registerReactionTarget } from "../reactions/targets";
-import { messagesPath } from "../../shared/messages";
+import { hitPlace, MESSAGE_LIMITS, messagesPath } from "../../shared/messages";
 import { channelLevel, channelRow, isUuid, levelAtLeast, readableChannelSql, type ChannelRow } from "./access";
 import { registerMessagesRoutes, MESSAGES_READ_ONLY_WRITES } from "./routes";
 import { messagesMcpTools, MESSAGES_AGENT_TOOLS } from "./mcp";
 import { messageRow, reactionChanged } from "./service";
 import { startEventSweeper } from "./events";
+import { messagesMailTemplates } from "./notifications";
+import { searchRetryAfter, searchRows } from "./search";
+import { searchHits } from "./reach";
 
 /**
  * Messages: the module entry (docs/plan/MESSAGES.md, D1500–D1522). Channels keep their own membership
@@ -15,6 +18,10 @@ import { startEventSweeper } from "./events";
  * `message` reaction target, the `channels` search scope (names and topics only; message search is
  * MSG-B), and the read-only writes (viewers and guests post where they are members, D1508).
  * Migration 172 (173–189 reserved), threats T760–T771.
+ *
+ * MSG-B (docs/plan/MESSAGES.md §7, D1537–D1542): the `message` target takes any catalog emoji (at most
+ * 20 per message), the `messages.unread` mail template, and the `messages` search scope (message text,
+ * with the access predicate inside the FTS query, T775). Migrations 173–174, threats T772–T778.
  */
 
 const channelOf = (message: { channel_id: string }) => db.query("SELECT * FROM channels WHERE id = ?").get(message.channel_id) as ChannelRow | null;
@@ -32,7 +39,10 @@ registerReactionTarget({
     const message = messageRow(targetId);
     return message !== null && levelAtLeast(channelLevel(channelOf(message), userId), "post");
   },
-  changed: (targetId, userId) => reactionChanged(targetId, userId)
+  changed: (targetId, userId) => reactionChanged(targetId, userId),
+  // Any emoji of the shared catalog, at most 20 different ones per message (D1542, T777).
+  emojiSet: "full",
+  maxDistinct: MESSAGE_LIMITS.reactionsPerMessage
 });
 
 registerWorkspaceModule({
@@ -44,6 +54,7 @@ registerWorkspaceModule({
     { kind: "message", anchors: (id) => { const row = isUuid(id) ? messageRow(id) : null; return row ? [{ kind: "channel", id: row.channel_id }] : null; } }
   ],
   mcpTools: messagesMcpTools,
+  mailTemplates: messagesMailTemplates,
   agentTools: MESSAGES_AGENT_TOOLS,
   searchScopes: [{
     scope: "channels", label: "Channels", module: "messages", roles: ["admin", "member", "viewer", "guest"],
@@ -55,6 +66,27 @@ registerWorkspaceModule({
       return {
         results: rows.slice(0, limit).map((row) => ({ kind: "channel" as const, id: row.id, title: `#${row.name}`, ...(row.topic ? { snippet: row.topic } : {}), href: messagesPath(row.name, row.short_id), updatedAt: row.updated_at })),
         truncated: rows.length > limit
+      };
+    }
+  }, {
+    // Message text (D1541): what the person can read, newest first; results open the message.
+    scope: "messages", label: "Messages", module: "messages", roles: ["admin", "member", "viewer", "guest"],
+    search: ({ userId, q, limit }) => {
+      // The person's search budget (T775) covers ⌘K too: over it, an empty section rather than an error.
+      if (searchRetryAfter(userId)) return { results: [], truncated: true };
+      const { rows, hasMore } = searchRows({ userId, q, limit: Math.min(limit, MESSAGE_LIMITS.searchMax) });
+      const hits = searchHits(rows, userId);
+      return {
+        results: hits.map((hit) => {
+          const author = hit.message.author?.name ?? "Someone";
+          const where = hitPlace(author, hit.channel);
+          return {
+          kind: "message" as const, id: hit.message.id,
+          title: `${author} ${where.joiner} ${where.place}`,
+          snippet: hit.snippet, href: hit.message.href, updatedAt: hit.message.editedAt ?? hit.message.createdAt
+          };
+        }),
+        truncated: hasMore
       };
     }
   }]

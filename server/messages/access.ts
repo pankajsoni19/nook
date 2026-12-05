@@ -96,8 +96,37 @@ export function channelReachableForKey(userId: string, channelId: string) {
 export function channelNameForKey(userId: string, channelId: string): string | null {
   if (!channelReachableForKey(userId, channelId)) return null;
   const row = db.query("SELECT name FROM channels WHERE id = ?").get(channelId.toLowerCase()) as { name: string | null } | null;
-  return row ? `#${row.name ?? "direct message"}` : null;
+  if (!row) return null;
+  return row.name !== null ? `#${row.name}` : dmLabel(channelId.toLowerCase(), userId);
 }
+
+/** "DM: Asha, Bo" as the holder sees one of their own DMs (the other members' names; yourself in a DM with yourself). */
+function dmLabel(channelId: string, userId: string) {
+  const names = (db.query(`SELECT u.id, u.display_name FROM channel_members m JOIN users u ON u.id = m.user_id WHERE m.channel_id = ? ORDER BY u.display_name COLLATE NOCASE, u.id`)
+    .all(channelId) as Array<{ id: string; display_name: string }>);
+  const others = names.filter((row) => row.id !== userId);
+  return `DM: ${(others.length ? others : names).map((row) => row.display_name).join(", ")}`;
+}
+
+/**
+ * The person's own DMs and group DMs for their key picker (D1537): a key reaches a DM only when its
+ * grant names it, so the picker offers them by name. Never for integrations' keys (no bots in DMs yet).
+ */
+export function memberDmsForPicker(userId: string, limit = 200) {
+  // A conversation someone else opened with you shows once it has a message (T772), as in your list.
+  const rows = db.query(`SELECT c.id FROM channels c WHERE ${memberChannelSql("c")} AND c.kind IN ('dm','group_dm')
+      AND (c.last_seq > 0 OR EXISTS (SELECT 1 FROM channel_members hm WHERE hm.channel_id = c.id AND hm.user_id = $userId AND hm.hidden = 0))
+    ORDER BY c.last_seq DESC LIMIT ${Math.max(1, Math.min(limit, 200))}`)
+    .all({ userId }) as Array<{ id: string }>;
+  return rows.map((row) => ({ id: row.id, name: dmLabel(row.id, userId) }));
+}
+
+/**
+ * Whether a key's reach covers a channel (D1537): a grant for every channel covers channels, not DMs;
+ * a DM or group DM is reached only when the grant names it. `named`: the grant's named channel ids.
+ */
+export const keyReachesKind = (kind: ChannelKind, reach: "all" | ReadonlySet<string>, channelId: string) =>
+  reach === "all" ? kind !== "dm" && kind !== "group_dm" : reach.has(channelId);
 
 /** The channels a person (or integration) is a member of, by name, for the key pickers. */
 export function memberChannelsForPicker(userId: string, limit = 500) {

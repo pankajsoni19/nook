@@ -5,7 +5,9 @@ import { defineTool, McpToolError, type McpKeyContext, type McpToolSpec } from "
 import { keyReach } from "../keyResources";
 import { BLOCK_TYPES } from "../../shared/messageBlocks";
 import { MESSAGE_EVENT_TYPES, MESSAGE_LIMITS, type MessageView } from "../../shared/messages";
-import { channelLevel, channelRow, levelAtLeast, memberChannelSql, type ChannelRow } from "./access";
+import { channelLevel, channelRow, keyReachesKind, levelAtLeast, memberChannelSql, type ChannelRow } from "./access";
+import { searchRetryAfter, searchRows } from "./search";
+import { searchHits } from "./reach";
 import { firstEventId, lastEventId, type EventRow } from "./events";
 import { channelView, memberCount, messageRow, messageView, MessagesError, postMessage, requireMessage, thread, timeline } from "./service";
 
@@ -34,15 +36,23 @@ const url = (href: string) => `${config.appOrigin}${href}`;
 /** A live channel the key's owner is a member of, inside the key's grant (handlers re-check after runTool's anchors). */
 function memberChannel(ref: string, key: McpKeyContext): ChannelRow {
   const channel = channelRow(ref);
-  if (!channel || !levelAtLeast(channelLevel(channel, key.userId), "post") || !reaches(key, channel.id)) throw new McpToolError("NOT_FOUND", "Channel not found");
+  if (!channel || !levelAtLeast(channelLevel(channel, key.userId), "post") || !reaches(key, channel)) throw new McpToolError("NOT_FOUND", "Channel not found");
   return channel;
 }
 
-/** Whether the key's grant (messages:read, which write implies) names this channel or every channel. */
-function reaches(key: McpKeyContext, channelId: string) {
+/**
+ * Whether the key's grant (messages:read, which write implies) reaches this conversation: a grant for
+ * every channel covers channels; a DM or group DM only when the grant names it (D1537, T772).
+ */
+function reaches(key: McpKeyContext, channel: Pick<ChannelRow, "id" | "kind">) {
   const reach = keyReach(key, "messages:read");
-  return reach === "all" || (reach !== null && (reach.kinds.get("channel")?.has(channelId) ?? false));
+  if (reach === null) return false;
+  return keyReachesKind(channel.kind, reach === "all" ? "all" : reach.kinds.get("channel") ?? new Set<string>(), channel.id);
 }
+
+/** SQL (alias `c`, binds `$ids` and `$userId`): member conversations within the grant; DMs only when named. */
+const KEY_REACH_SQL = `(${memberChannelSql("c")} AND ($ids IS NULL OR c.id IN (SELECT value FROM json_each($ids)))
+  AND (c.kind NOT IN ('dm','group_dm') OR ($ids IS NOT NULL AND c.id IN (SELECT value FROM json_each($ids)))))`;
 
 /** The ids of channels the grant names, or null for every channel. */
 function grantIds(key: McpKeyContext): string[] | null {
@@ -54,7 +64,7 @@ function grantIds(key: McpKeyContext): string[] | null {
 function memberMessage(id: string, key: McpKeyContext) {
   try {
     const found = requireMessage(id, key.userId);
-    if (!levelAtLeast(found.level, "post") || !reaches(key, found.channel.id)) throw new McpToolError("NOT_FOUND", "Message not found");
+    if (!levelAtLeast(found.level, "post") || !reaches(key, found.channel)) throw new McpToolError("NOT_FOUND", "Message not found");
     return found;
   } catch (error) {
     if (error instanceof MessagesError) throw new McpToolError("NOT_FOUND", "Message not found");
@@ -83,7 +93,7 @@ const CHANNEL_OUT = z.object({ id: z.string(), shortId: z.string(), kind: z.stri
 
 const channelOut = (channel: ChannelRow, key: McpKeyContext) => {
   const view = channelView(channel, key.userId);
-  return { id: view.id, shortId: view.shortId, kind: view.kind, name: view.name, topic: view.topic, memberCount: view.memberCount, role: view.you.role, lastReadSeq: view.you.lastReadSeq, url: url(view.href) };
+  return { id: view.id, shortId: view.shortId, kind: view.kind, name: view.name, title: view.title, topic: view.topic, memberCount: view.memberCount, role: view.you.role, lastReadSeq: view.you.lastReadSeq, url: url(view.href) };
 };
 
 const channelId = z.string().min(6).max(120).describe("The channel's id, short id, or URL segment (general-k7f3q2ab01)");
@@ -100,7 +110,7 @@ export const messagesMcpTools: McpToolSpec[] = [
   defineTool({
     name: "list_channels",
     title: "List channels",
-    description: "Channels you are a member of (and this key may reach), by name. Public channels you have not joined are not listed: join them in Nook first.",
+    description: "Channels you are a member of (and this key may reach), by name. Public channels you have not joined are not listed: join them in Nook first. Direct messages are listed only when this key's grant names them (their name is empty; `title` names the people).",
     scopes: ["messages:read"],
     access: { mode: "list", lists: ["channel"] },
     write: false,
@@ -110,12 +120,13 @@ export const messagesMcpTools: McpToolSpec[] = [
       const limit = args.limit ?? 50;
       const ids = grantIds(key);
       const q = (args.query ?? "").trim().toLowerCase();
-      const rows = db.query(`SELECT c.* FROM channels c WHERE ${memberChannelSql("c")} AND c.name IS NOT NULL
-          AND ($ids IS NULL OR c.id IN (SELECT value FROM json_each($ids))) AND ($cursor = '' OR c.name > $cursor)
-          AND ($q = '' OR instr(c.name, $q) > 0 OR instr(lower(c.topic), $q) > 0) ORDER BY c.name LIMIT $limit`)
-        .all({ userId: key.userId, ids: ids === null ? null : JSON.stringify(ids), cursor: args.cursor ?? "", q, limit: limit + 1 }) as ChannelRow[];
+      // Channels by name, then named DMs (no name: after every channel, by id; cursor `~<id>`).
+      const rows = db.query(`SELECT c.*, COALESCE(c.name, '~' || c.id) AS sort_key FROM channels c WHERE ${KEY_REACH_SQL}
+          AND ($cursor = '' OR COALESCE(c.name, '~' || c.id) > $cursor)
+          AND ($q = '' OR instr(COALESCE(c.name, ''), $q) > 0 OR instr(lower(c.topic), $q) > 0) ORDER BY sort_key LIMIT $limit`)
+        .all({ userId: key.userId, ids: ids === null ? null : JSON.stringify(ids), cursor: args.cursor ?? "", q, limit: limit + 1 }) as Array<ChannelRow & { sort_key: string }>;
       const page = rows.slice(0, limit);
-      return { channels: page.map((row) => channelOut(row, key)), nextCursor: rows.length > limit ? page.at(-1)!.name : null };
+      return { channels: page.map((row) => channelOut(row, key)), nextCursor: rows.length > limit ? page.at(-1)!.sort_key : null };
     }
   }),
   defineTool({
@@ -169,6 +180,42 @@ export const messagesMcpTools: McpToolSpec[] = [
     inputSchema: z.object({ messageId }),
     outputSchema: z.object({ message: MESSAGE_OUT }),
     handler: ({ messageId: id }, key) => run(() => ({ message: agentMessage(messageView(memberMessage(id, key).message, key.userId)) }))
+  }),
+  defineTool({
+    name: "search_messages",
+    title: "Search messages",
+    description: `Finds messages by words (each word matches as a prefix; no operators), newest first, in channels you are a member of and this key may reach (direct messages only when the grant names them). Optionally within one channel. Returns a snippet, the author, the channel, and a link; read the whole message with get_message. ${UNTRUSTED}`,
+    scopes: ["messages:read"],
+    access: { mode: "list", lists: ["channel"], items: [{ arg: "channelId", kind: "channel", ifAbsent: "allow" }] },
+    write: false,
+    inputSchema: z.object({
+      query: z.string().min(1).max(200).describe("Words to find"), channelId: channelId.optional(),
+      limit: z.number().int().min(1).max(MESSAGE_LIMITS.searchMax).optional().describe(`At most ${MESSAGE_LIMITS.searchMax} (default ${MESSAGE_LIMITS.searchPage})`)
+    }),
+    outputSchema: z.object({
+      hits: z.array(z.object({
+        messageId: z.string(), channelId: z.string(), threadRootId: z.string().nullable(), author: AUTHOR_OUT, via: z.string().nullable(),
+        snippet: z.string(), channel: z.object({ id: z.string(), kind: z.string(), name: z.string(), title: z.string() }), createdAt: z.string(), url: z.string()
+      }))
+    }),
+    handler: (args, key) => run(() => {
+      const channel = args.channelId ? memberChannel(args.channelId, key) : null;
+      const ids = grantIds(key);
+      // The owner's search budget (T775), shared with the web app and ⌘K.
+      const wait = searchRetryAfter(key.userId);
+      if (wait) throw new MessagesError(429, "RATE_LIMITED", "Slow down a little.", { retryAfter: wait });
+      const { rows } = searchRows({
+        userId: key.userId, q: args.query, channelId: channel?.id ?? null, limit: args.limit ?? MESSAGE_LIMITS.searchPage,
+        extraSql: `AND ${KEY_REACH_SQL}`, extraParams: { ids: ids === null ? null : JSON.stringify(ids) }
+      });
+      return {
+        hits: searchHits(rows, key.userId).map((hit) => ({
+          messageId: hit.message.id, channelId: hit.message.channelId, threadRootId: hit.message.threadRootId,
+          author: hit.message.author ? { id: hit.message.author.id, name: hit.message.author.name, kind: hit.message.author.kind } : null, via: hit.message.via,
+          snippet: hit.snippet, channel: { id: hit.channel.id, kind: hit.channel.kind, name: hit.channel.name, title: hit.channel.title }, createdAt: hit.message.createdAt, url: url(hit.message.href)
+        }))
+      };
+    })
   }),
   defineTool({
     name: "post_message",
@@ -230,9 +277,9 @@ export const messagesMcpTools: McpToolSpec[] = [
       const ids = grantIds(key);
       const rows = db.query(`SELECT e.* FROM message_events e JOIN channels c ON c.id = e.channel_id
         WHERE e.id > $after AND e.id <= $last AND ($channelId IS NULL OR e.channel_id = $channelId)
-          AND ($ids IS NULL OR e.channel_id IN (SELECT value FROM json_each($ids)))
           AND ($types IS NULL OR e.type IN (SELECT value FROM json_each($types)))
-          AND (${memberChannelSql("c")} OR (e.type = 'member.changed' AND e.target_user_id = $userId))
+          AND (${KEY_REACH_SQL} OR (e.type = 'member.changed' AND e.target_user_id = $userId
+            AND ($ids IS NULL OR e.channel_id IN (SELECT value FROM json_each($ids))) AND (c.kind NOT IN ('dm','group_dm') OR $ids IS NOT NULL)))
           AND (e.type <> 'read.updated' OR e.target_user_id = $userId)
         ORDER BY e.id LIMIT $limit`).all({
           after, last, userId: key.userId, channelId: channel?.id ?? null, ids: ids === null ? null : JSON.stringify(ids),
@@ -265,7 +312,7 @@ function eventForKey(row: EventRow, key: McpKeyContext) {
 
 export const MESSAGES_AGENT_TOOLS = {
   // Chat agents read the person's channels as the person does; posting as the person is not offered (MSG-E, D1506).
-  allowed: ["list_channels", "get_channel", "read_messages", "read_thread", "get_message", "list_message_events"],
+  allowed: ["list_channels", "get_channel", "read_messages", "read_thread", "get_message", "list_message_events", "search_messages"],
   never: ["post_message", "reply_in_thread"]
 } as const;
 
