@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { captureToasts, installDom } from "./support/dom";
-import { answer, browser, emulate, fakeServer, FakeEventSource, key, mountMessages, typeInto, wait, type FakeData } from "./support/messagesHarness";
+import { answer, browser, emulate, fakeServer, FakeEventSource, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
 import { ACCESS, BOT, CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import { resetMessagesStoreForTests } from "../src/messages/store";
 import type { ChannelYou } from "../shared/messages";
@@ -13,6 +13,7 @@ import type { ChannelYou } from "../shared/messages";
  */
 
 installDom("http://nook.test/messages");
+useMessagesHarnessCleanup();
 
 const SEGMENT = `engineering-${SHORT_ID}`;
 
@@ -344,7 +345,7 @@ describe("access follows ChannelView.you", () => {
     const own = await view.waitFor(() => rowWith("My own words"));
     expect(toolbarLabels(own)).toEqual(["Add reaction", "Reply in thread", "Edit message"]);
     expect(toolbarLabels(rowWith("Latest from Priya")!)).toEqual(["Add reaction", "Reply in thread"]);
-    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Copy link", "Copy text", "Mark unread", "Delete message…"]);
+    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Follow thread", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
     await view.click(q(".msg-members-button")!);
     await view.waitFor(() => qa(".msg-member").length === 3);
     expect(q('.msg-details input[id$="-name"]')).not.toBeNull();
@@ -368,8 +369,8 @@ describe("access follows ChannelView.you", () => {
   test("member: posts, edits and deletes only their own; no rename, no remove", async () => {
     const { view } = await openChannel(data({}, ACCESS.member));
     await view.waitFor(() => rowWith("Latest from Priya"));
-    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Copy link", "Copy text", "Mark unread"]);
-    expect(await menuLabels(view, rowWith("My own words")!)).toEqual(["Copy link", "Copy text", "Mark unread", "Delete message…"]);
+    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Follow thread", "Copy link", "Copy text", "Mark unread"]);
+    expect(await menuLabels(view, rowWith("My own words")!)).toEqual(["Follow thread", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
     await view.click(q(".msg-members-button")!);
     await view.waitFor(() => qa(".msg-member").length === 3);
     expect(q('.msg-details input[id$="-name"]')).toBeNull();
@@ -382,8 +383,8 @@ describe("access follows ChannelView.you", () => {
     const { view } = await openChannel(data({}, ACCESS.guestMember), { role: "guest" });
     await view.waitFor(() => rowWith("Latest from Priya"));
     expect(composer()).not.toBeNull();
-    expect(q(".msg-browse-button")).toBeNull();
-    expect(q(".msg-create")).toBeNull();
+    expect(view.button("Browse channels")).toBeNull();
+    expect(q('[aria-label="Create a channel"]')).toBeNull();
     await view.click(q(".msg-members-button")!);
     await view.waitFor(() => qa(".msg-member").length === 3);
     expect(view.button("Add people")).toBeNull();
@@ -395,7 +396,7 @@ describe("access follows ChannelView.you", () => {
     expect(composer()).toBeNull();
     const row = rowWith("Latest from Priya")!;
     expect(toolbarLabels(row)).toEqual([]);
-    expect(await menuLabels(view, row)).toEqual(["Copy link", "Copy text"]);
+    expect(await menuLabels(view, row)).toEqual(["Follow thread", "Copy link", "Copy text"]);
     // Reactions read-only: no Add reaction on a chip row.
     await view.click(view.button("Join channel")!);
     await view.waitFor(() => composer());
@@ -489,17 +490,17 @@ describe("threads, sheets and Back", () => {
 
   test("phone: one pane at a time; the row's ⋯ opens the action sheet; Back closes it", async () => {
     const { view } = await openChannel(data(), { phone: true, path: [] });
-    await view.waitFor(() => q(".msg-channel-row"));
+    await view.waitFor(() => q(".msg-channel-rows .msg-channel-row"));
     expect(q(".msg-app")?.getAttribute("data-pane")).toBe("list");
     // The phone stays on the list at /messages (no automatic channel).
     expect(window.location.pathname).toBe("/messages");
-    await view.click(q(".msg-channel-row")!);
+    await view.click(q(".msg-channel-rows .msg-channel-row")!);
     await view.waitFor(() => rowWith("Latest from Priya"));
     expect(q(".msg-app")?.getAttribute("data-pane")).toBe("channel");
     await view.click(rowWith("Latest from Priya")!.querySelector(".msg-row-more")!);
     const sheet = await view.waitFor(() => q(".msg-action-sheet"));
-    expect([...sheet.querySelectorAll(".msg-action-list button")].map((button) => button.textContent?.trim())).toEqual(["Reply in thread", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
-    expect(sheet.querySelectorAll(".msg-quick-reactions button")).toHaveLength(6);
+    expect([...sheet.querySelectorAll(".msg-action-list button")].map((button) => button.textContent?.trim())).toEqual(["Reply in thread", "Follow thread", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
+    expect(sheet.querySelectorAll(".msg-quick-reactions button")).toHaveLength(7);
     await wait(50);
     await browser(view, "back");
     await view.waitFor(() => !q(".msg-action-sheet"));
@@ -532,8 +533,8 @@ describe("threads, sheets and Back", () => {
 
   test("regression (QA 390 trace): Back past a closed action sheet, then Forward all the way, opens it again", async () => {
     const { view } = await openChannel(data(), { phone: true, path: [] });
-    await view.waitFor(() => q(".msg-channel-row"));
-    await view.click(q(".msg-channel-row")!);
+    await view.waitFor(() => q(".msg-channel-rows .msg-channel-row"));
+    await view.click(q(".msg-channel-rows .msg-channel-row")!);
     await view.waitFor(() => rowWith("Latest from Priya"));
     await view.click(rowWith("Latest from Priya")!.querySelector(".msg-row-more")!);
     await view.waitFor(() => q(".msg-action-sheet"));
@@ -890,7 +891,7 @@ describe("MSG-A review fixes", () => {
     await emit("reset", {}, 60);
     await view.waitFor(() => q(".msg-state")?.textContent?.includes("This channel is not available"));
     expect(rowWith("Latest from Priya")).toBeNull();
-    expect(q(".msg-channel-row")).toBeNull();
+    expect(q(".msg-channel-rows .msg-channel-row")).toBeNull();
   });
 
   test("A2/A3/A7 (store): a late page after removal is ignored; a send from a permalink window loads the newest page first; stale reaction answers are ignored", async () => {
@@ -1030,7 +1031,7 @@ describe("MSG-A review fixes", () => {
     await view.click(qa(".msg-channel-row").find((row) => row.textContent?.includes("random"))!);
     await view.waitFor(() => qa(".msg-row").some((row) => row.textContent?.includes("Random chatter")));
     await emit("message.created", { type: "message.created", channelId: CHANNEL_ID, messageId: message(5).id, message: message(5, { markdown: "Arrived while away" }) }, 7);
-    await view.waitFor(() => qa(".msg-channel-row.unread").length === 1);
+    await view.waitFor(() => qa(".msg-channel-rows .msg-channel-row.unread").length === 1);
     // The revalidation hangs: the New line must come from the cached rows.
     server.override("GET", /\/messages\/channels\/[^/]+\/messages/, () => new Promise(() => undefined));
     await view.click(qa(".msg-channel-row").find((row) => row.textContent?.includes("engineering"))!);
@@ -1130,10 +1131,12 @@ describe("MSG-A review fixes", () => {
     const row = await view.waitFor(() => rowWith("Latest from Priya"));
     server.override("PUT", /^\/reactions\/message\//, () => answer(500, {}));
     await view.click(row.querySelector(".task-reaction-chip")!);
-    await view.waitFor(() => toasts.some((toast) => toast.kind === "error"));
-    const text = toasts.find((toast) => toast.kind === "error")!.message;
+    // MSG-B: a reaction's failure is said inline under the message (no toast over the composer).
+    const error = await view.waitFor(() => rowWith("Latest from Priya")?.querySelector(".msg-react-error"));
+    const text = error.textContent ?? "";
     expect(text).not.toContain("Request failed");
     expect(text).toContain("server did not answer");
+    expect(toasts.filter((toast) => toast.kind === "error")).toHaveLength(0);
   });
 
   test("C: Mark unread (also on your own message) shows no toast: the New line is the feedback", async () => {
@@ -1253,7 +1256,7 @@ describe("MSG-B: keep-alive panes, the thread ladder, the badge, the ownership c
     const reads = server.callsTo("POST", new RegExp(`/messages/channels/${CHANNEL_ID}/read`)).length;
     // A message for the hidden channel: it turns unread, and stays so (no read mark from the hidden pane).
     await emit("message.created", { type: "message.created", channelId: CHANNEL_ID, messageId: message(9).id, message: message(9, { markdown: "While you were away" }) }, 61);
-    await view.waitFor(() => q(".msg-channel-row.unread")?.textContent?.includes("engineering"));
+    await view.waitFor(() => q(".msg-channel-rows .msg-channel-row.unread")?.textContent?.includes("engineering"));
     await wait(1300);
     expect(server.callsTo("POST", new RegExp(`/messages/channels/${CHANNEL_ID}/read`)).length).toBe(reads);
     expect(pane("engineering")!.textContent).toContain("While you were away");

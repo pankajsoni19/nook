@@ -7,9 +7,10 @@
 import { afterEach } from "bun:test";
 import { useEffect, useState } from "react";
 import MessagesApp from "../../src/messages/MessagesApp";
-import { formatMessagesPath, parseMessagesSegments } from "../../src/messages/routeModel";
+import { formatMessagesPath, parseMessagesRoute } from "../../src/messages/routeModel";
 import { resetMessagesStoreForTests } from "../../src/messages/store";
-import type { ChannelMemberView, ChannelSummary, ChannelView, MessageView } from "../../shared/messages";
+import { resetMentionableCache } from "../../src/messages/useComposerMentions";
+import type { ChannelMemberView, ChannelSummary, ChannelView, FollowedThread, MentionHit, MessageAuthor, MessageView, SearchHit } from "../../shared/messages";
 import type { Role } from "../../src/team/teamRoles";
 import { render, type Rendered } from "./dom";
 import { popStateClosedDialog, takeDialogSentinelEntry, whenHistorySettled } from "../../src/historyDialogs";
@@ -29,6 +30,16 @@ export type FakeData = {
   messages: Record<string, MessageView[]>;
   members: Record<string, ChannelMemberView[]>;
   threads: Record<string, MessageView[]>;
+  /** MSG-B routes' answers (absent: empty lists). */
+  b?: {
+    candidates?: MessageAuthor[];
+    openDm?: ChannelView;
+    mentionable?: Array<MessageAuthor & { member: boolean }>;
+    canMentionChannel?: boolean;
+    threads?: FollowedThread[];
+    mentions?: MentionHit[];
+    hits?: SearchHit[];
+  };
 };
 
 export function fakeServer(data: FakeData) {
@@ -85,8 +96,19 @@ export function fakeServer(data: FakeData) {
       return { channel: joined };
     }],
     ["POST", /^\/messages\/channels\/([^/]+)\/leave$/, () => ({ removed: true })],
-    ["PUT", /^\/reactions\/message\/([^/]+)\/([^/]+)$/, (m) => ({ reactions: [{ emoji: m[2], count: 1, reacted: true, names: [], more: 0 }] })],
-    ["DELETE", /^\/reactions\/message\/([^/]+)\/([^/]+)$/, () => ({ reactions: [] })]
+    ["PUT", /^\/reactions\/message\/([^/]+)\/([^/]+)$/, (m) => ({ reactions: [{ emoji: decodeURIComponent(m[2]!), count: 1, reacted: true, names: [], more: 0 }] })],
+    ["DELETE", /^\/reactions\/message\/([^/]+)\/([^/]+)$/, () => ({ reactions: [] })],
+    // MSG-B (docs/plan/API_CONTRACTS.md "Messages MSG-B"): empty answers unless a test sets `data.b` or an override.
+    ["GET", /^\/messages\/dm-candidates(?:\?.*)?$/, () => ({ people: data.b?.candidates ?? [] })],
+    ["POST", /^\/messages\/dms$/, () => data.b?.openDm ? { channel: data.b.openDm, created: true } : answer(400, { error: "Unknown", code: "UNKNOWN_USER" })],
+    ["POST", /^\/messages\/channels\/([^/]+)\/hide$/, () => ({ hidden: true })],
+    ["GET", /^\/messages\/channels\/([^/]+)\/mentionable(?:\?.*)?$/, () => ({ people: data.b?.mentionable ?? [], canMentionChannel: data.b?.canMentionChannel ?? false })],
+    ["PUT", /^\/messages\/messages\/([^/]+)\/follow$/, (m) => ({ threadRootId: m[1], following: true, threadUnread: 0, lastReadSeq: 0 })],
+    ["DELETE", /^\/messages\/messages\/([^/]+)\/follow$/, (m) => ({ threadRootId: m[1], following: false, threadUnread: 0, lastReadSeq: 0 })],
+    ["POST", /^\/messages\/messages\/([^/]+)\/thread\/read$/, (m, call) => ({ threadRootId: m[1], following: true, threadUnread: 0, lastReadSeq: call.body.seq })],
+    ["GET", /^\/messages\/threads(?:\?.*)?$/, () => ({ threads: data.b?.threads ?? [], nextCursor: null })],
+    ["GET", /^\/messages\/mentions(?:\?.*)?$/, () => ({ mentions: data.b?.mentions ?? [], nextCursor: null })],
+    ["GET", /^\/messages\/search(?:\?.*)?$/, () => ({ hits: data.b?.hits ?? [], nextCursor: null })]
   ];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -142,12 +164,20 @@ export class FakeEventSource {
 // ---------------------------------------------------------------- environment
 
 let restorers: Array<() => void> = [];
-afterEach(() => {
+/** Undoes everything a test set up (fetch, EventSource, matchMedia, the store, storage). Safe to run twice. */
+export function cleanupMessagesHarness() {
   for (const restore of restorers.reverse()) restore();
   restorers = [];
   resetMessagesStoreForTests();
+  resetMentionableCache();
   try { localStorage.clear(); } catch { /* none */ }
-});
+}
+/**
+ * Each test file using the harness calls this once at its top. (bun binds a hook registered while a
+ * shared module loads to the first test file that imports it, so a module-level `afterEach` here left
+ * every later file in the same run without cleanup, and one file's leftovers broke the next.)
+ */
+export function useMessagesHarnessCleanup() { afterEach(cleanupMessagesHarness); }
 
 /** Phone (≤ 760 px) and touch emulation, plus a fake EventSource and clipboard. */
 export function emulate(options: { phone?: boolean; touch?: boolean } = {}) {
@@ -171,10 +201,11 @@ export function emulate(options: { phone?: boolean; touch?: boolean } = {}) {
 // ---------------------------------------------------------------- the app
 
 /** The app at a route that follows pushState/replaceState and popstate, as App.tsx does. */
-function Harness({ role, initial }: { role: Role; initial: string[] }) {
-  const [path, setPath] = useState(initial);
+function Harness({ role, initial, initialSearch = "" }: { role: Role; initial: string[]; initialSearch?: string }) {
+  // The route as App.tsx keeps it: the module's segments and (the search page only) its query string.
+  const [route, setRoute] = useState({ path: initial, search: initialSearch });
   useEffect(() => {
-    const follow = () => setPath(parseMessagesSegments(window.location.pathname.split("/").filter(Boolean).slice(1)));
+    const follow = () => setRoute(parseMessagesRoute(window.location.pathname.split("/").filter(Boolean).slice(1), window.location.search));
     let cancel = () => undefined as void;
     const onPop = (event: PopStateEvent) => {
       cancel();
@@ -184,23 +215,24 @@ function Harness({ role, initial }: { role: Role; initial: string[] }) {
     window.addEventListener("popstate", onPop);
     return () => { cancel(); window.removeEventListener("popstate", onPop); };
   }, []);
-  return <MessagesApp route={{ app: "messages", path, search: "" }} userId={ME.id} displayName={ME.name} role={role}
-    navigate={(route, options) => {
-      const next = (route as { path: string[] }).path;
+  return <MessagesApp route={{ app: "messages", path: route.path, search: route.search }} userId={ME.id} displayName={ME.name} role={role}
+    navigate={(target, options) => {
+      const next = (target as { path: string[] }).path;
+      const search = (target as { search?: string }).search ?? "";
       // As App.tsx's writeHistory: entries carry their depth; a push from a dialog's sentinel takes its place.
       const current: unknown = window.history.state;
       const depth = readHistoryDepth(current);
-      if (options?.replace || takeDialogSentinelEntry(current)) window.history.replaceState(withHistoryDepth({}, depth), "", formatMessagesPath(next));
-      else window.history.pushState(withHistoryDepth({}, depth + 1), "", formatMessagesPath(next));
-      setPath(next);
+      if (options?.replace || takeDialogSentinelEntry(current)) window.history.replaceState(withHistoryDepth({}, depth), "", formatMessagesPath(next, search));
+      else window.history.pushState(withHistoryDepth({}, depth + 1), "", formatMessagesPath(next, search));
+      setRoute({ path: next, search: next[0] === "search" ? search : "" });
     }}
     onOpenPath={() => undefined} flash={() => undefined} onHome={() => undefined} onSettings={() => undefined} onSignOut={() => undefined} />;
 }
 
-export async function mountMessages(options: { role?: Role; path?: string[] } = {}): Promise<Rendered> {
+export async function mountMessages(options: { role?: Role; path?: string[]; search?: string } = {}): Promise<Rendered> {
   const path = options.path ?? [];
-  window.history.pushState(null, "", formatMessagesPath(path));
-  return render(<Harness role={options.role ?? "admin"} initial={path} />);
+  window.history.pushState(null, "", formatMessagesPath(path, options.search ?? ""));
+  return render(<Harness role={options.role ?? "admin"} initial={path} initialSearch={options.search ?? ""} />);
 }
 
 /** Lets timers (the 150 ms skeleton, debounces) run, inside act. */
