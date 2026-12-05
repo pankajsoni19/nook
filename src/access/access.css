@@ -20,7 +20,8 @@
 .access-radio span { display: grid; gap: 3px; }
 .access-radio strong { font-size: .9rem; }
 .access-radio small { color: #85858c; font-size: .78rem; line-height: 1.4; }
-.access-audience-row > .ui-select-root { margin-left: 34px; }
+/* QA (lane NCOMMENTS): the everyone level sits under its radio without running past the sheet's edge. */
+.access-audience-row > .ui-select-root { margin-left: 34px; max-width: calc(100% - 34px); }
 
 .access-note { margin: 0; display: flex; gap: 10px; border: 1px solid #2c2c31; border-radius: 12px; padding: 12px; color: #c9c9ce; font-size: .84rem; line-height: 1.45; }
 .access-note svg { width: 16px; height: 16px; flex: none; margin-top: 2px; color: #c9a85c; }
@@ -55,7 +56,7 @@
   .access-row > .access-remove { grid-area: remove; }
   .access-row > :is(.ui-select-root, .access-level-locked) { grid-area: level; }
   .access-level-locked { max-width: none; justify-items: start; text-align: left; }
-  .access-audience-row > .ui-select-root { margin-left: 0; }
+  .access-audience-row > .ui-select-root { margin-left: 0; max-width: 100%; }
   .access-actions button { flex: 1; }
 }
 

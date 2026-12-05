@@ -28,6 +28,8 @@ import type { Folder, NoteDetail, NoteSummary, Version } from "../types";
 import { IntegrationBadge } from "../ui/IntegrationBadge";
 import { errorText, notify } from "../ui/notify";
 import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
+import { CommentsButton, CommentsMenuEntry, CommentsPanel, SelectionCommentButton } from "./comments/CommentsPanel";
+import { useNoteComments } from "./comments/useNoteComments";
 
 /**
  * Notes (docs/plan/LEFT_NAV.md §5, phase 3): the folders pane, the note list, and the editor, moved
@@ -126,6 +128,12 @@ export function NoteDeleteConfirm({ title, onConfirm, onCancel }: { title: strin
 
 export const noteDeleteMessage = (title: string) => `Move “${title || "Untitled"}” to the Bin? You can restore it for 30 days.`;
 
+/** The panels beside a note: Version history, the Access sheet, and Comments (D1445). */
+export type NotePanel = "history" | "share" | "comments";
+
+/** A comment thread to open once its note is on screen (D1442: `?thread=` in a link, a notification). */
+export type CommentThreadRequest = { threadId: string; noteId?: string | null; shortId?: string | null; seq: number };
+
 export type NotesAppProps = {
   activeSearchHit: NoteSearchHit | null;
   activeSearchIndex: number;
@@ -174,7 +182,7 @@ export type NotesAppProps = {
   openMoveNote: (trigger: HTMLElement | null) => void;
   openNewFolder: (trigger: HTMLElement) => void;
   openSearchHit: (hit: NoteSearchHit) => void;
-  panel: "history" | "share" | null;
+  panel: NotePanel | null;
   publish: (reloadCurrent?: boolean, interactive?: boolean) => Promise<boolean>;
   /** D1302: renames one of the person's folders in place (optimistic, rolled back with a toast on failure). */
   renameFolder: (folder: Folder, name: string) => void;
@@ -198,7 +206,7 @@ export type NotesAppProps = {
   setMobileActions: Dispatch<SetStateAction<boolean>>;
   setNoteSort: (value: NoteSort) => void;
   setNoteUploads: (count: number) => void;
-  setPanel: (value: "history" | "share" | null) => void;
+  setPanel: (value: NotePanel | null) => void;
   setQuery: (value: string) => void;
   setSearchAll: Dispatch<SetStateAction<boolean>>;
   setSearchKind: (kind: "notes" | "whiteboards" | "files") => void;
@@ -213,6 +221,11 @@ export type NotesAppProps = {
   sortOpen: boolean;
   toastStatus: ReactNode;
   visibleNotes: NoteSummary[];
+  /** The signed-in person (whose comments they may edit). */
+  userId: string;
+  commentThreadRequest: CommentThreadRequest | null;
+  /** The request was taken (its note is on screen). */
+  onCommentThreadRequestTaken: () => void;
 };
 
 /**
@@ -257,8 +270,25 @@ function NotesSidebarTree({ notes, folders, selectedFolder, selectFolder, canWri
 }
 
 export function NotesApp(props: NotesAppProps) {
-  const { activeSearchHit, activeSearchIndex, askDeleteNote, binnedFiles, boardFacetAvailable, boardSearch, boardsFacet, canWrite, clearSearch, closeMoveNote, closeNewFolder, confirmedFilesRef, createFolder, createNote, deleteNote, deletingNote, discard, downloadPdf, draftBadge, draggingNoteId, dropFolderId, editorLocked, fileFacetAvailable, fileSearch, filesFacet, focusAfterDeleteConfirm, folders, hasPublishableDelta, loadNavigation, loadNote, markdown, mobileActions, mobileBack, mobilePanel, moveNote, movingNote, newFolderOpen, note, noteSort, noteUploadControl, notes, onSearchKeyDown, openContentPath, openFileHit, openMoveNote, openNewFolder, openSearchHit, panel, publish, query, renameFolder, saveState, search, searchAll, searchEnabled, searchInputRef, selectFolder, selectNote, selectedFolder, selectedNoteId, sessionEditedRef, setActiveSearchIndex, setBinnedFiles, setDeletingNote, setDraggingNoteId, setDropFolderId, setMarkdown, setMobileActions, setNoteSort, setNoteUploads, setPanel, setQuery, setSearchAll, setSearchKind, setSharingFolder, setSortOpen, sharingFolder, showMobilePanel, showingBoards, showingFacet, showingFiles, showingSearchResults, sortOpen, toastStatus, visibleNotes } = props;
+  const { activeSearchHit, activeSearchIndex, askDeleteNote, binnedFiles, boardFacetAvailable, boardSearch, boardsFacet, canWrite, clearSearch, closeMoveNote, closeNewFolder, confirmedFilesRef, createFolder, createNote, deleteNote, deletingNote, discard, downloadPdf, draftBadge, draggingNoteId, dropFolderId, editorLocked, fileFacetAvailable, fileSearch, filesFacet, focusAfterDeleteConfirm, folders, hasPublishableDelta, loadNavigation, loadNote, markdown, mobileActions, mobileBack, mobilePanel, moveNote, movingNote, newFolderOpen, note, noteSort, noteUploadControl, notes, onSearchKeyDown, openContentPath, openFileHit, openMoveNote, openNewFolder, openSearchHit, panel, publish, query, renameFolder, saveState, search, searchAll, searchEnabled, searchInputRef, selectFolder, selectNote, selectedFolder, selectedNoteId, sessionEditedRef, setActiveSearchIndex, setBinnedFiles, setDeletingNote, setDraggingNoteId, setDropFolderId, setMarkdown, setMobileActions, setNoteSort, setNoteUploads, setPanel, setQuery, setSearchAll, setSearchKind, setSharingFolder, setSortOpen, sharingFolder, showMobilePanel, showingBoards, showingFacet, showingFiles, showingSearchResults, sortOpen, toastStatus, visibleNotes, userId, commentThreadRequest, onCommentThreadRequestTaken } = props;
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  const comments = useNoteComments({
+    note: note ? { id: note.id, canComment: note.canComment, isOwner: note.isOwner, version: `${note.current_version}:${note.hasDraft ? 1 : 0}:${note.updated_at}` } : null,
+    viewerId: userId,
+    open: panel === "comments" && note !== null,
+    setOpen: (open) => setPanel(open ? "comments" : null)
+  });
+  // D1442: a `?thread=` link or a notification opens the panel on its thread once that note is open.
+  const noteShortId = note?.short_id ?? null;
+  useEffect(() => {
+    if (!commentThreadRequest || !note) return;
+    const forThisNote = commentThreadRequest.noteId ? commentThreadRequest.noteId === note.id : commentThreadRequest.shortId ? commentThreadRequest.shortId === noteShortId : true;
+    if (!forThisNote) return;
+    onCommentThreadRequestTaken();
+    void comments.focusThread(commentThreadRequest.threadId, { scrollEditor: true });
+    // The request and the note on screen decide; the controller's functions are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commentThreadRequest, note?.id, noteShortId]);
   return (
     <main className="workspace" data-mobile-panel={mobilePanel}>
       {/* Phase 3 (D1288): on a computer the folders live in the global sidebar; the pane below is the phone's Folders panel. */}
@@ -395,13 +425,14 @@ export function NotesApp(props: NotesAppProps) {
         </div>
       </section>
 
-      <section className="editor-pane">
+      <section className={`editor-pane${panel === "comments" && note ? " has-comments-panel" : ""}`}>
         {!note ? <div className="editor-empty"><div className="empty-glyph"><Sparkles /></div><h2>Select a note</h2><p>Choose one from the list or create something new.</p></div> : <>
           <header className="editor-toolbar">
             <div className="mobile-editor-nav"><button className="icon-button" onClick={() => mobileBack("notes")} aria-label="Back to notes"><ChevronLeft /></button></div>
             <div className={`save-indicator ${saveState}`}><span />{saveState === "saving" ? "Saving…" : saveState === "conflict" ? "Save conflict" : saveState === "error" ? "Not saved" : note.hasDraft ? "Draft saved" : `Version ${note.current_version}`}</div>
             {draftBadge && <span className="mcp-draft-badge" title="Written through an MCP API key. It stays a draft until you publish it."><Bot aria-hidden="true" />{draftBadge}</span>}
             <div className="toolbar-actions">
+              <CommentsButton comments={comments} onToggle={() => setPanel(panel === "comments" ? null : "comments")} />
               <button className="icon-button" onClick={() => setPanel("history")} aria-label="Version history"><History /></button>
               <button className="icon-button" onClick={downloadPdf} aria-label="Download as PDF" title="Download as PDF"><FileDown /></button>
               {note.isOwner && canWrite && <button className="icon-button" disabled={editorLocked} onClick={(event) => openMoveNote(event.currentTarget)} aria-label="Move to folder…" title="Move to folder"><FolderInput /></button>}
@@ -411,6 +442,7 @@ export function NotesApp(props: NotesAppProps) {
               <button className="icon-button mobile-more" disabled={editorLocked} onClick={() => setMobileActions((open) => !open)} aria-label="More actions"><MoreHorizontal /></button>
             </div>
             {mobileActions && <div className="mobile-actions-menu">
+              <CommentsMenuEntry comments={comments} onSelect={() => { setPanel("comments"); setMobileActions(false); }} />
               <button onClick={() => { setPanel("history"); setMobileActions(false); }}><History />Version history</button>
               <button onClick={() => { setMobileActions(false); downloadPdf(); }}><FileDown />Download as PDF</button>
               {note.isOwner && canWrite && <button disabled={editorLocked} onClick={() => openMoveNote(document.querySelector<HTMLElement>(".toolbar-actions .mobile-more"))}><FolderInput />Move to folder…</button>}
@@ -423,8 +455,10 @@ export function NotesApp(props: NotesAppProps) {
             <div className="document-meta"><span>{note.isOwner ? "Private workspace" : note.canEdit ? `Shared by ${note.owner_name} · you can edit` : `Shared by ${note.owner_name}`}</span><i /> <span>{markdown.trim().split(/\s+/).filter(Boolean).length} words</span></div>
             <NoteEditor key={note.id} markdown={markdown} editable={(note.isOwner || note.canEdit === true) && canWrite && !editorLocked} onChange={(value) => { sessionEditedRef.current = note.id; setMarkdown(value); }} folderId={note.folder_id} attachHost="note" onNotice={notify}
               onFileConfirmed={(documentId) => { const files = confirmedFilesRef.current.get(note.id) ?? new Set<string>(); files.add(documentId); confirmedFilesRef.current.set(note.id, files); }}
-              onUploadsChange={setNoteUploads} uploadControl={noteUploadControl} mentionTarget={{ kind: "note", id: note.id }} mentionNoun="note" />
+              onUploadsChange={setNoteUploads} uploadControl={noteUploadControl} mentionTarget={{ kind: "note", id: note.id }} mentionNoun="note" extraExtensions={comments.extensions} />
           </article>
+          {panel === "comments" && <CommentsPanel comments={comments} />}
+          <SelectionCommentButton comments={comments} />
         </>}
       </section>
 
@@ -464,7 +498,8 @@ export function NotesApp(props: NotesAppProps) {
         onCancel={closeNewFolder}
       />}
       {sharingFolder && <AccessSheet kind="folder" id={sharingFolder.id} title={sharingFolder.name} guardHistory onClose={() => setSharingFolder(null)} onSaved={async () => { setSharingFolder(null); await loadNavigation(); notify.success("Folder access updated"); }} />}
-      {panel && panel !== "share" && <button className="panel-scrim" onClick={() => { setPanel(null); setSharingFolder(null); }} aria-label="Close panel" />}
+      {/* Comments are docked beside the note, which stays readable and selectable: no scrim. */}
+      {panel && panel !== "share" && panel !== "comments" && <button className="panel-scrim" onClick={() => { setPanel(null); setSharingFolder(null); }} aria-label="Close panel" />}
       {toastStatus}
       <nav className="mobile-tabbar">
         <button className={mobilePanel === "folders" ? "active" : ""} onClick={() => showMobilePanel("folders")}><Menu />Folders</button>

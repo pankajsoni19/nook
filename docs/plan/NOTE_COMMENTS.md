@@ -1,6 +1,6 @@
 # Threaded comments on notes: plan (lane NCOMMENTS)
 
-Status: **server slice built** (§2–§6, migration 165, `tests/noteComments.test.ts`, `tests/noteAnchors.test.ts`); the MCP tools (§7) and the UI (§8) are next. Decisions **D1430–D1459** (§10). Threat rows **T737–T766** (§11). Migration **165** (166–169 reserved for this lane, unused unless a fix needs one).
+Status: **server slice built** (§2–§6, migration 165, `tests/noteComments.test.ts`, `tests/noteAnchors.test.ts`); **UI built** (§8, `src/notes/comments/*`, `src/editor/commentAnchors.ts`, tests `noteCommentsModel`, `noteCommentAnchors`, `noteCommentsUi`, `noteCommentsAccessSheet`); the MCP tools (§7) are next. Decisions **D1430–D1459** (§10). Threat rows **T737–T766** (§11). Migration **165** (166–169 reserved for this lane, unused unless a fix needs one).
 
 ## 1. What exists and what is reused
 
@@ -129,6 +129,15 @@ No delete and no edit over MCP. REST v1 gets the same tools by the registry, as 
 - **D1449. Live enough.** Threads reload when the panel opens, after each write, when the note reloads, and when the tab regains focus; no socket.
 - **D1450. No new dependency.** The anchoring is about 100 lines of pure code; a W3C annotation package would add a DOM-range layer we do not use.
 
+As built (decisions made while building, D1453–D1458, logged in §10):
+
+- **D1453. Docked, not over the note.** On a computer the panel is docked in the editor pane (`.note-comments-panel`, `clamp(344px, 46%, 400px)` wide) and the note's column makes room for it; there is no scrim, so the note stays readable and selectable beside it and its highlights stay clickable (D1433, D1446 need both). Between 761 and 1020 px it lies over the right of the note; at 760 px and below it is a full-screen sheet over the tab bar.
+- **D1454. Threads load with the note.** The list is read when a note opens (and when the tab regains focus), not only when the panel opens, so highlights show with the panel closed; only opening the panel marks them read. The badge's unread count comes from `/summary`.
+- **D1455. Resolve and Reopen say so, with Undo** (the shared toast), as deletes do. A resolved thread's quote is shown, not a link (it has no highlight to scroll to).
+- **D1456. One editor, one prop.** `NoteEditor` takes `extraExtensions` (read once at creation); the Notes screen passes the anchor extension, which reports the editor, the selection, located threads, and highlight clicks back to `useNoteComments`. The plain text the anchors use is `docText` in `src/notes/comments/model.ts` (textblocks joined by one space, an inline leaf as its leaf text or one space). The selection's button sits under the selection on a computer and above it on a phone; Mod+Alt+M is read by `event.code` (Alt changes the key on a Mac).
+- **D1457. ItemTimeline pieces, exported as they are.** `CommentBox`, `CommentItem`, and `CommentHandlers` are exported; `CommentItem` gains two optional props: `canEditText` (a note's owner may delete another's comment, `canEdit`, but only its author edits it, so the pencil is hidden there) and `replyOnDeleted` (a thread whose root was deleted still takes replies). Other screens pass neither and draw as before. The reply box opens from the row's Reply, as in other timelines.
+- **D1458. Links that carry `?thread=` reach the panel.** `safeNotificationPath` turned every note href with a query into `/notifications`, so a bell click on a comment would have opened the list; it now accepts exactly one `?thread=<uuid>` on a note path. The App reads the parameter from the address the page loaded on (before the route rewrites it), and from in-app paths (notifications, the Inbox), and hands the note screen a request it takes once that note is open.
+
 ## 9. Files
 
 - New: `server/migrations/165_note_comments.ts`, `server/notes/comments.ts`, `server/notes/commentRoutes.ts`, `server/notes/mcpCommentTools.ts`, `shared/noteComments.ts`, `shared/noteAnchors.ts`, `src/notes/comments/*` (panel, thread, api, css), `src/editor/commentAnchors.ts`.
@@ -136,7 +145,7 @@ No delete and no edit over MCP. REST v1 gets the same tools by the registry, as 
 
 ## 10. Decisions
 
-D1430 reuse `item_comments` · D1431 quote anchors, no marks · D1432 pure matcher · D1433 decorations · D1434 orphans stay · D1435 `comment` level for notes and folders, audience level · D1436 editors resolve · D1437 reply reopens · D1438 one 404 · D1439 Bin and purge · D1440 who is notified · D1441 through the existing topic and mail · D1442 `?thread=` links · D1443 MCP tools · D1444 button and badge · D1445 panel · D1446 selection comment · D1447 focus · D1448 history · D1449 refresh · D1450 no dependency. D1451 one-thread read route, read marker allowed for read-only roles · D1452 reopen and thread links in `addComment` for notes, `thread` on notify and mail refs. D1453–D1459 are free for decisions made while building. (Lane EMOJI has D1400–D1429, lane MESSAGES D1500+.)
+D1430 reuse `item_comments` · D1431 quote anchors, no marks · D1432 pure matcher · D1433 decorations · D1434 orphans stay · D1435 `comment` level for notes and folders, audience level · D1436 editors resolve · D1437 reply reopens · D1438 one 404 · D1439 Bin and purge · D1440 who is notified · D1441 through the existing topic and mail · D1442 `?thread=` links · D1443 MCP tools · D1444 button and badge · D1445 panel · D1446 selection comment · D1447 focus · D1448 history · D1449 refresh · D1450 no dependency. D1451 one-thread read route, read marker allowed for read-only roles · D1452 reopen and thread links in `addComment` for notes, `thread` on notify and mail refs. D1453 docked panel · D1454 threads load with the note · D1455 resolve toast with Undo · D1456 one `extraExtensions` prop, the text map · D1457 ItemTimeline exports · D1458 `?thread=` in notification paths. D1459 is free. (Lane EMOJI has D1400–D1429, lane MESSAGES D1500+.)
 
 ### Decision log
 
@@ -194,6 +203,19 @@ Each entry: what, when, who decided, context, alternatives (with pros and cons),
 - Alternatives: a `/comments` route segment (Back works natively, but every Notes route helper and the friendly-URL parser must learn it), or plain state (Back would leave the note, breaking the 2026-09-25 mobile rule). The Access sheet on the same screen already uses the guard (`guardHistory`, D18, D478), so the comments panel behaves the same way.
 - Reversible: yes.
 
+**D1453. The panel is docked beside the note on a computer, without a scrim.** 2026-12-05, UI worker.
+- Context: the plan said "the existing `side-panel` (like Version history)", which lies over the note with a scrim. Comments need the note usable beside them: selecting text to comment (D1446) and clicking a highlight (D1433) happen with the panel open.
+- Alternatives: (a) the history panel's overlay and scrim. Pro: one look. Con: the scrim blocks the note; without the scrim the panel hides the right of the text. (b) Chosen: docked in the editor pane, the note's column narrowed by the panel's width (at least 344 px, the header's need, found at 1280 px in QA). (c) A fourth grid column in `.workspace`. Con: touches the shared Notes grid.
+- Reversible: yes, CSS only (`comments.css`).
+
+**D1454. The threads load when the note opens.** 2026-12-05, UI worker. Highlights are the panel's threads; reading them only with the panel open would hide every highlight until then. One request per opened note (and on tab focus); opening the panel still marks read. Alternative: a lighter anchors-only route (not built; the list is capped at 500 threads). Reversible.
+
+**D1455. Resolve and Reopen toast with Undo.** 2026-12-05, UI worker. The thread leaves the filter on screen when resolved; the toast says where it went and puts it back in one tap. Reversible.
+
+**D1457. ItemTimeline's comment pieces are exported with two optional props.** 2026-12-05, UI worker. `canEditText` and `replyOnDeleted` are additive; the existing call sites pass neither (no change on other screens). Alternative: copying the row into the notes folder (the plan forbids it: the EMOJI lane's composer work must reach note comments). Reversible.
+
+**D1458. `safeNotificationPath` accepts `?thread=<uuid>` on note paths.** 2026-12-05, UI worker. The server's comment links (D1442) would otherwise open the notifications list from the bell. Only that one parameter, only a UUID, only on a path that passes the check without it (T68 unchanged). Reversible.
+
 **D1451. A one-thread read route, and the read marker is allowed for read-only roles.** 2026-12-05, server worker, signed off by the feature director.
 - Context: viewers and guests are stopped by the role write gate before any handler; marking comments read writes only their own marker.
 - Reasoning: the same exception as "mark own notifications read" in `ROLE_READ_ONLY_ALLOWED_WRITES`; the handler still 404s non-readers (T751).
@@ -219,7 +241,7 @@ Each entry: what, when, who decided, context, alternatives (with pros and cons),
 | T750 | MCP: a key without the scope or without reach to the note | tools absent without the scope; NOT_FOUND for a note outside the key's grants; audit rows carry `via: "mcp"` |
 | T751 | The read marker or summary leaks counts | `summary` and `read` 404 for non-readers |
 
-Client tests: the panel (filter, counts, orphan label, resolve/reopen, reply reopens), the selection button, deep link focus, history (Back closes the panel at 390), and the Access sheet offering "Can comment" for a note and a folder. T752–T766 are free for tests added while building.
+Client tests: the panel (filter, counts, orphan label, resolve/reopen, reply reopens), the selection button, deep link focus, history (Back closes the panel at 390), and the Access sheet offering "Can comment" for a note and a folder — built in `tests/noteCommentsModel.test.ts`, `tests/noteCommentAnchors.test.ts`, `tests/noteCommentsUi.test.tsx`, `tests/noteCommentsAccessSheet.test.tsx`. T752–T766 are free for tests added while building.
 
 ## 12. Not in this lane
 
