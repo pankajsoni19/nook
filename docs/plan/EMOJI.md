@@ -31,24 +31,25 @@ Emoji are stored as plain Unicode text (D1400). Nothing on the server changes.
 - **D1406 One trigger rule for both composers** (`src/ui/emojiTrigger.ts`, pure):
   - The `:` must be at the start of the text or line, or directly after whitespace, `(`, or another emoji. So `10:30`, `https://…`, `std::vector`, `key:value` never open the list.
   - The query is `[A-Za-z0-9_+-]`, 2 to 32 characters, starting with a letter, a digit, `+` or `-`. A space ends it. The list opens at two characters and only while something matches.
-  - Never inside code: a code block or inline code in the rich editor; in a textarea, inside a ``` fence or after an odd number of backticks on the line.
+  - Never inside code: a code block or inline code in the rich editor; in a textarea, inside a ``` fence or after an odd number of backticks on the line. *As built (review R6, R9):* the rich editor applies the odd-backtick rule to its textblock too (an inline code span still being typed, `` x `a :ta ``), for the list and the conversion; a textarea fence closes only with a line of its own character (``` or ~~~), at least as long.
   - Never during IME composition, never in a read-only editor.
   - Escape dismisses that `:` until a new one is typed.
-  - Ranking: exact shortcode, shortcode prefix, name-word prefix, then substring of shortcode, name, or tags. At most 8 rows (5 at phone width).
+  - Ranking: exact shortcode, shortcode prefix, name-word prefix, then substring of shortcode, name, or tags. At most 8 rows (5 at phone width). *As built (QA Q7):* among equal ranks, the person's recently used emoji come first (newest first); otherwise the order is unchanged.
+  - *As built (review R2, R4, R5, R7):* the list closes when the host changes the text (a send clears the box) or disables the field. Only one list shows: in a textarea the nearer trigger wins; in the rich editor the @mention picker stays closed while the emoji list shows, and once an emoji is in its query. In a textarea, one Escape closes both lists, and an emoji written into an open "@" query closes that query (no search for "An 🚀"). A pick, a conversion, or the insert button that would take a textarea past its `maxLength` is refused whole, with a short notice for a pick.
 - **D1407 Closing-colon conversion is typing only.** It runs when the person types the final `:` of `:name:` (same position and code rules as D1406) and `name` is an exact shortcode. Pasted text is never converted. In the rich editor it is an input rule, so Backspace right after it restores the typed text. *As built:* a one-character name converts too (`:x:` → ❌, `:o:`), since only an exact shortcode converts; the list still needs two characters.
 - **D1408 Shared pieces, not per-screen copies.** There are two composer implementations that people write prose in:
   1. the rich editor `NoteEditor` (Tiptap): notes and task card descriptions (card composer and card dialog);
   2. `MentionTextarea` (a `<textarea>`): task card comments (new and edit), workspace item comments (`ItemTimeline`'s comment box, used by every workspace item and by the notes Comments panel the NCOMMENTS lane is adding), goal check-in notes, CRM record notes, and long-text answers in question sets.
   The rich editor gets one extension (`src/editor/emoji.tsx`). Textareas get one hook (`useEmojiTextarea` in `src/ui/emojiTextarea.tsx`), used by `MentionTextarea`, so all its hosts inherit the autocomplete and the conversion. Both render the same list component and use the same model and trigger functions.
-- **D1409 Picker buttons.** The comment-box button is one component (`EmojiInsertButton`) that inserts at the textarea's caret. It is placed in the two comment composers: `ItemTimeline`'s comment box (next to Attach files) and the task card's comment composer (next to Attach). Other `MentionTextarea` hosts have the autocomplete without a button.
+- **D1409 Picker buttons.** *As built (QA Q5, Q6):* a second press on a picker's own button closes it (the popover ignores a press on its trigger as "outside"), focus goes back to the composer in the same event (Tiptap's `focus` command waits a frame, so the editor is focused directly), and the note toolbar button has `aria-expanded`. The comment-box button is one component (`EmojiInsertButton`) that inserts at the textarea's caret. It is placed in the two comment composers: `ItemTimeline`'s comment box (next to Attach files) and the task card's comment composer (next to Attach). Other `MentionTextarea` hosts have the autocomplete without a button.
   The note toolbar button sits in the Notes editor header (`.toolbar-actions`, shown only when the note can be edited) and, at phone width, as a row in that header's "More actions" menu. Card descriptions have no toolbar; there the slash item is the entry point.
 - **D1410 Not covered, on purpose.**
   - **Chat composer and the message editor** (`src/chat/ChatApp.tsx`): their own textarea, not a shared composer, and chat screens must stay exactly as they are (TODO "Watch").
   - **Reports "Ask for a change"** and other AI instruction boxes, SQL, form builders, settings fields, titles (note titles, `CardTitleField`): plain inputs. Emoji typed from the OS keyboard or pasted work there as before; no list.
   The hook is generic over a textarea, so any of these can adopt it later with one line.
-- **D1411 The picker is the existing one, extended.** `EmojiPickerPanel` keeps its layout, keyboard model, and history layer (`DropdownSurface`). Changes: it reads the generated catalog (loaded on demand), has a ninth category (Flags), a skin tone control in its head, and an insert mode (no current value, focus returns to the composer, anchor may be the caret). The **agent editor's trigger button is unchanged** in markup and style; its panel shows the larger set, limited to glyphs that fit the agent icon's 16-unit limit.
-- **D1412 Loading.** The catalog is a separate chunk loaded the first time a `:` could start a shortcode, or a picker opens. Until it arrives the list simply does not show; a conversion typed before it loads is skipped. The main chunk gains only the trigger code. *As built:* the lazy chunk is `emojiRuntime.ts` (the JSON plus the ranking, skin tone, recents, and the list component); composers load the picker panel lazily too (`emojiPickerLazy.ts`), so the main chunk carries the trigger rule, the loader, the textarea hook, the editor extension's shell, and the insert button (about 11 kB raw, 4 kB gzip).
-- **D1413 Phones.** The OS keyboard already has emoji, so the list stays small (5 rows), sits by the caret, never takes focus, opens no sheet and no history entry, and never reacts during composition. The picker at ≤ 760 px is the existing bottom sheet (targets ≥ 44 px) and closes with browser Back.
+- **D1411 The picker is the existing one, extended.** *As built (QA Q1–Q4, review R3, R8):* a section off screen gets only an estimated block size (`contain-intrinsic-block-size`; `contain-intrinsic-size` set the width too and the popover grew to about 1,400 px); a category jump measures boxes on screen (with `content-visibility` a heading's `offsetParent` is its own section) and measures again until the section stays put; the sheet's category buttons are 44 × 44 in a row that scrolls sideways; the picker's buttons are not resized by a host's `button` rules, and the card dialog's sticky comment composer is lifted over the comment avatars while its popover is open; the phone sheet's Close and scrim return focus to the composer; `/emoji` reads the caret when the popover is placed, after the slash text is gone. `EmojiPickerPanel` keeps its layout, keyboard model, and history layer (`DropdownSurface`). Changes: it reads the generated catalog (loaded on demand), has a ninth category (Flags), a skin tone control in its head, and an insert mode (no current value, focus returns to the composer, anchor may be the caret). The **agent editor's trigger button is unchanged** in markup and style; its panel shows the larger set, limited to glyphs that fit the agent icon's 16-unit limit.
+- **D1412 Loading.** *As built (review R1):* both lazy chunks are soft (`softImport` in `src/chunkReload.ts`): when one cannot load (a tab on an old build after a release, or offline), the page does not reload under the person typing and the app does not crash. The update notice is still told. The list just does not show (typing waits 10 s before asking again), the picker closes with a notice, and the next open loads again (no failed promise or failed `React.lazy` is kept). The catalog is a separate chunk loaded the first time a `:` could start a shortcode, or a picker opens. Until it arrives the list simply does not show; a conversion typed before it loads is skipped. The main chunk gains only the trigger code. *As built:* the lazy chunk is `emojiRuntime.ts` (the JSON plus the ranking, skin tone, recents, and the list component); composers load the picker panel lazily too (`emojiPickerLazy.ts`), so the main chunk carries the trigger rule, the loader, the textarea hook, the editor extension's shell, and the insert button (about 11 kB raw, 4 kB gzip).
+- **D1413 Phones.** *As built (review R10):* on Android keyboards that compose Latin words, the `:` list and the conversion may not appear, by design (nothing happens during IME composition); the keyboard's emoji key and the picker work. The OS keyboard already has emoji, so the list stays small (5 rows), sits by the caret, never takes focus, opens no sheet and no history entry, and never reacts during composition. The picker at ≤ 760 px is the existing bottom sheet (targets ≥ 44 px) and closes with browser Back.
 - **D1414 Accessibility.** The list is a `listbox` of `option`s named "name, :shortcode:" (the glyph is `aria-hidden`), with `aria-selected` on the active row; the textarea points at it with `aria-controls` / `aria-activedescendant` as the mention picker does. Picker cells keep their names. The skin tone control is a labelled radio group.
 - **D1415 Rendering.** Emoji are text in the surrounding font stack; no wrapper spans. Line boxes in notes, lists, and comments must not grow (they use a numeric or fixed `line-height`; QA measures a line with and without emoji). No font is bundled.
 - **D1416 MCP.** No new tools. Emoji are text in fields the existing tools already read and write.
@@ -61,13 +62,19 @@ New (owned by this lane):
 | --- | --- |
 | `scripts/buildEmojiCatalog.ts` | Generator: emojibase-data → `src/ui/emojiCatalog.json`. Exports the pure build function for the freshness test. |
 | `src/ui/emojiCatalog.json` | Generated catalog (checked in). |
-| `src/ui/emojiTrigger.ts` | Pure trigger rules: find `:query` at a caret, detect a completed `:name:`, code detection, insert-at-caret. |
+| `src/ui/emojiTrigger.ts` | Pure trigger rules: find `:query` at a caret, code detection, insert-at-caret. (*As built:* detecting a completed `:name:` moved to `emojiConvert.ts`, in the emoji chunk.) |
 | `src/ui/EmojiSuggestList.tsx` | The list (listbox), shared by both composers. |
 | `src/ui/emojiTextarea.tsx` | `useEmojiTextarea`: autocomplete and conversion for a `<textarea>`. |
 | `src/ui/EmojiInsertButton.tsx` | The comment-box picker button. |
 | `src/editor/emoji.tsx` | Tiptap extension: suggestion, input rule, `openEmojiPicker` command. |
 | `src/ui/emojiRuntime.ts` | The lazy chunk: imports the JSON; rows for the list, `:name:` lookup, recents (D1412). |
-| `src/ui/emojiPickerLazy.ts` | The picker panel loaded on first open, for composers. |
+| `src/ui/emojiPickerLazy.tsx` | The picker panel loaded on first open, for composers, with a local error boundary (R1). |
+| `src/ui/caretPopover.ts` | The caret's box in a textarea and where a list goes by it (shared by the @mention and emoji lists). |
+| `src/ui/EmojiTextareaList.tsx` | The textarea's list: placement by the caret, portal (emoji chunk). |
+| `src/ui/emojiConvert.ts` | A completed `:name:`, and an insert within a field's `maxLength` (emoji chunk). |
+| `src/editor/emojiEditorRules.ts` | The rich editor's match, input rule, and when the @mention picker stays closed (emoji chunk). |
+| `src/editor/emojiSuggestRender.tsx` | The rich editor's list renderer (emoji chunk). |
+| `src/editor/useEditorEmojiPicker.tsx` | The editor-side picker: extension, open at the caret or a button, toggle, insert at the selection, focus back. |
 | `src/ui/emojiSuggest.css` | The list and the comment-box button. |
 
 Changed:
@@ -76,11 +83,13 @@ Changed:
 | --- | --- |
 | `src/ui/emojiData.ts` | Replaced: types, lazy loader and hooks (the only part in the main chunk). The hand-written table is removed. |
 | `src/ui/emojiModel.ts` | Category metadata, building the catalog from the file, search, shortcode ranking, skin tone, recents. The Symbols jump icon is now 🔣 (Unicode files ❤️ under Smileys). |
-| `src/ui/Listbox.tsx` | The popup's anchor type loosened to "anything with a bounding box" (the caret), no behaviour change. |
+| `src/ui/Listbox.tsx` | The popup's anchor type loosened to "anything with a bounding box" (the caret); the sheet's Close and scrim call `onClose()` without the click event (R3). |
 | `src/ui/EmojiPicker.tsx`, `emojiPicker.css` | D1411. |
 | `src/ui/mentions/MentionTextarea.tsx` | Uses `useEmojiTextarea`; the emoji list takes the keys while it is open. |
 | `src/ui/activity/ItemTimeline.tsx`, `src/tasks/CardDialog.tsx` | The emoji button in the comment composer. |
-| `src/editor/NoteEditor.tsx` | Registers the extension, renders the picker for `/emoji` and the toolbar control. |
+| `src/editor/NoteEditor.tsx` | Uses `useEditorEmojiPicker` for `/emoji` and the toolbar control. |
+| `src/editor/mention.tsx` | The @mention picker stays closed while the emoji list shows or once an emoji is in its query (R4). |
+| `src/chunkReload.ts` | `softImport`: a chunk whose failure does not reload the page (R1). |
 | `src/editor/slash.ts` | One item: Emoji. |
 | `src/notes/NotesApp.tsx` | Toolbar button and the phone menu row. |
 | `package.json`, `bun.lock` | `emojibase-data` devDependency, exact pin. |
@@ -119,7 +128,64 @@ Changed:
 
 Test files: `tests/emojiCatalog.test.ts` (T707–T709, T714, T716, T717), `tests/emojiTrigger.test.ts` (T710–T713, T715), `tests/emojiEditor.test.tsx` (T718–T721, a Tiptap editor with this lane's extensions rendered through `@tiptap/react`, not the whole `NoteEditor`), `tests/emojiClient.test.tsx` (T722–T727, T729), `tests/emojiPicker.test.tsx` (T726 search, T727 markup, T728), `tests/emojiServer.test.ts` (T730, T731).
 
-T732–T736 are spare for review fixes.
+| T732 | Picker: a section's placeholder sets only its block size; the jump arithmetic and a rendered jump that settles; Back closes only the picker (popover and sheet); the sheet's Close and scrim return focus; a press on the trigger toggles; the sheet's 44 px jumps and the host-rule guards (CSS). |
+| T733 | Chunk failure: a soft import's failure tells the update notice but never reloads; other chunks still reload; the runtime loader keeps no failure and typing waits; no list while it cannot load; the picker closes with a notice, focus back, and loads on the next open. |
+| T734 | Textarea: the list closes when the host clears the text or disables the field; one Escape over an "@" query; no mention search after a conversion; `maxLength` (pick, conversion, button); focus back at once; the list above the caret held by its bottom; `aria-expanded`; recents first among equals; fences. |
+| T735 | Rich editor: one popover with `@ana :ta`; the open backtick rule; `/emoji` placed after the slash text is gone (through `useEditorEmojiPicker`); the real `NoteEditor` with a toolbar control (toggle, focus, pick at the selection, `/emoji`). |
+| T736 | Reuse: a plain textarea with `emoji.bind`; the caret helpers in one module. |
+
+Test files for T732–T736: `tests/emojiFixes.test.tsx` (T732–T734, T736) and `tests/emojiEditor.test.tsx` (T735). T720 presses a real Backspace; T725 uses a query with several rows.
+
+## Reusing emoji in a new composer
+
+Three pieces, each a few lines in a new host (a messaging composer, say). Emoji stay plain text, so nothing else changes.
+
+**(a) A plain `<textarea>`**: the `:` list, the `:name:` conversion, keys, `aria-*`, and the list's portal.
+
+```tsx
+import { useRef, useState } from "react";
+import { useEmojiTextarea } from "../ui/emojiTextarea";
+
+function Composer({ onSend }: { onSend: (text: string) => void }) {
+  const [value, setValue] = useState("");
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const emoji = useEmojiTextarea({ ref, value, onValueChange: setValue });
+  // bind() wraps your own handlers: onKeyDown runs only when the list did not take the key.
+  return <>
+    <textarea aria-label="Message" maxLength={4000} {...emoji.bind({ onKeyDown: (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); onSend(value); setValue(""); } } })} />
+    {emoji.list}
+  </>;
+}
+```
+
+**(b) A Tiptap editor**: the extension, `/emoji` (add `SlashCommands` too), and a toolbar button.
+
+```tsx
+import { EditorContent, useEditor } from "@tiptap/react";
+import { useEditorEmojiPicker } from "../editor/useEditorEmojiPicker";
+
+function RichComposer() {
+  const emoji = useEditorEmojiPicker();
+  const editor = useEditor({ extensions: [...myExtensions, emoji.extension] });
+  if (!editor) return null;
+  return <div>
+    <button type="button" aria-label="Insert emoji" aria-haspopup="dialog" aria-expanded={emoji.open}
+      onMouseDown={(event) => event.preventDefault()} onClick={(event) => emoji.toggle(editor, event.currentTarget)}>☺</button>
+    <EditorContent editor={editor} />
+    {emoji.element}
+  </div>;
+}
+```
+
+**(c) The insert button** next to a textarea (its caret, its focus back, its `maxLength`):
+
+```tsx
+import { EmojiInsertButton } from "../ui/EmojiInsertButton";
+
+<EmojiInsertButton textareaRef={ref} value={value} onValueChange={setValue} disabled={sending} />
+```
+
+`MentionTextarea` already has (a) built in; give it a `ref` and put (c) beside it, as `ItemTimeline` and `CardDialog` do. The caret helpers (`caretRect`, `popoverPlace`) are in `src/ui/caretPopover.ts`; the emoji list's placement (`caretPopoverPlace`, held by its bottom edge above the caret) is in `src/ui/EmojiTextareaList.tsx`, in the emoji chunk. The picker and the catalog load on first use, as soft chunks (D1412).
 
 ## 5. QA
 
