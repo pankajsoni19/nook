@@ -679,3 +679,5 @@
   .msg-mention-popover .mention-option { min-height: 44px; }
   .msg-view-row { gap: 8px; }
 }
+/* The Mentions list is all mentions of you: no tint there. */
+.msg-hit .msg-brief.msg-mentions-me { background: none; box-shadow: none; }
