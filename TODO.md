@@ -12,8 +12,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## In flight (requested 2026-12-05)
 
-- [ ] **Threaded comments on notes** (lane NCOMMENTS; plan in docs/plan/NOTE_COMMENTS.md; migrations 165–169): the team wants to comment on a note in threads: start a thread on the note or on selected text, reply, resolve and reopen, @mention, react, attach files, get notified; "Can comment" as a note sharing level; MCP tools; phone layout with Back/Forward.
-
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 
 - [ ] **Operator decision:** should the emoji skin tone follow a person across devices? It is per browser now (D1404); syncing needs a preferences column (migration 170 is reserved).
@@ -28,6 +26,21 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] **Messages module** (lane MESSAGES; research in docs/plan/research/2026-09-30-messages-module.md, reopened 2026-12-05 after the 2026-10-12 "not planned"; plan in docs/plan/MESSAGES.md, decision log in docs/plan/MESSAGES_DECISIONS.md; migrations 172–189; D1500–D1699, T760–T859): Slack-style messaging with channels, DMs, threads, @mentions and a clean UI, and authenticated agents that send structured data in and get structured data out. Built wave by wave (MSG-A…), each a runnable slice released on its own.
 
 - [ ] **README and docs refresh** (root director, after lanes NCOMMENTS, EMOJI and MESSAGES have merged): bring README.md, docs/USING.md, docs/ARCHITECTURE.md, docs/OPERATIONS.md and the docs site in line with the product as it then stands (note comments, emoji, Messages and its agent and structured-data interfaces), checked against the running app rather than the lanes' own notes.
+
+## Leftovers (lane NCOMMENTS)
+
+- [ ] Undo of a deleted note comment after its note was purged re-inserts generic `item_comments` rows (review L1; pre-existing generic behaviour).
+- [ ] The shared comment composer's placeholder says "⌘ Enter" on phones (review L5).
+- [ ] The comments panel's Open count counts the loaded threads (at most 500), while the toolbar badge counts all of them.
+- [ ] The fail-closed draft check can hide a published quote that spans numbered-list items, tables, or HTML entities.
+- [ ] At 390 px the @mention chip and Reply targets are under 44 px, and the phone ⋯ menu's entries are 42 px (shared menu).
+- [ ] The Access level menu cuts the longer hints at 1280 and 1585 px ("Write the draft and publish; …" for Can edit; older than the lane, shared menu). The Can comment hint fits.
+- [ ] A reader who is not an editor (viewer or commenter) sees "Draft saved" in the save indicator while the owner has a draft, which reveals that a draft exists. The indicator is unchanged from before the lane (seen for a viewer in the final QA).
+- [ ] The phone layout with the on-screen keyboard up, and long-press selection, were not checked on a real device.
+- [ ] Not built: comment search, a per-note Follow switch, live updates.
+- [ ] The @mention popover covers the composer's Send row while it is open.
+- [ ] The note column is about 340 px wide at 1280 px with the comments panel docked.
+- [ ] The bell popover path of a note comment notification was not clicked in the browser (sign-in rows filled the popover); it runs the same `openNotificationPath` as the Notifications page, which was.
 
 ## Leftovers (update notice, v0.49.0)
 

@@ -1,6 +1,6 @@
 # Threaded comments on notes: plan (lane NCOMMENTS)
 
-Status: **server slice built** (§2–§6, migration 165, `tests/noteComments.test.ts`, `tests/noteAnchors.test.ts`); **UI built** (§8, `src/notes/comments/*`, `src/editor/commentAnchors.ts`, tests `noteCommentsModel`, `noteCommentAnchors`, `noteCommentsUi`, `noteCommentsAccessSheet`); **MCP tools built** (§7, `server/notes/mcpCommentTools.ts`, `tests/noteCommentsMcp.test.ts`); **docs written** (USING, API contracts, site, CHANGELOG "Unreleased"). **Independent review done and its fixes built** (H1, M1–M3, L2–L4; "Review fixes" in §10). Left: final QA. Decisions **D1430–D1459** (§10). Threat rows **T737–T766** (§11). Migration **165** (166–169 reserved for this lane, unused unless a fix needs one).
+Status: **built, reviewed, QA'd, merged with main at d125ea43** (final QA fixes d1–d3 and emoji in the composer: "Final QA fixes" in §10; leftovers in TODO.md "Leftovers (lane NCOMMENTS)"). History: **server slice built** (§2–§6, migration 165, `tests/noteComments.test.ts`, `tests/noteAnchors.test.ts`); **UI built** (§8, `src/notes/comments/*`, `src/editor/commentAnchors.ts`, tests `noteCommentsModel`, `noteCommentAnchors`, `noteCommentsUi`, `noteCommentsAccessSheet`); **MCP tools built** (§7, `server/notes/mcpCommentTools.ts`, `tests/noteCommentsMcp.test.ts`); **docs written** (USING, API contracts, site, CHANGELOG "Unreleased"). **Independent review done and its fixes built** (H1, M1–M3, L2–L4; "Review fixes" in §10). Decisions **D1430–D1459** (§10). Threat rows **T737–T766** (§11). Migration **165** (166–169 reserved for this lane, unused unless a fix needs one).
 
 ## 1. What exists and what is reused
 
@@ -210,6 +210,12 @@ Each entry: what, when, who decided, context, alternatives (with pros and cons),
 - Alternatives: a path segment (`/notes/…/comments/<id>`) would need the friendly-URL parser (D771, D776) to learn a new shape; a query the client consumes and removes is the smallest change and is what `commentsPath` (D1367) already leaves alone.
 - Reversible: old links in sent mail would stop focusing the thread but still open the note.
 
+**D1442a. A notification on a note opens the note through the Notes loader (final QA d1).** 2026-12-05, integration worker (beyond the brief's minimal fix: the shape of the decision function and the inside-Notes path).
+- Context: `openNotificationPath` (the Notifications page and the bell) navigated to the note's URL and switched to Notes without selecting the note, so Notes showed "Select a note". The same happened before this lane for "mentioned you on a note" (the function is unchanged from `437373aa`); only a fresh page load worked.
+- Chosen: `inAppPathTarget` (`src/notes/comments/threadLink.ts`, pure, tested) decides: a note path (an id, or a friendly URL found in the loaded list) opens the note; a friendly URL not in the list says "Note not found"; anything else keeps its route. From another app the note opens as the Inbox's does (`openLinkedNote`); with Notes on screen through `selectNote` (the open note is saved first; on the same note only the thread request changes, and the panel moves to the thread in place). The thread request is taken first, so the panel opens on the thread and the URL is written without `?thread=`.
+- Alternatives: routing every note path through `openContentPath` (it saves and leaves Notes first, closing the panel, so on the same note the panel closes and reopens instead of moving to the thread).
+- Reversible: yes, one function.
+
 **D1443. MCP tools under `notes:read` / `notes:write-draft`; no delete or edit.** 2026-12-05, feature director.
 - Context: the standing MCP rule (2026-09-25): tools per module under its scope pair, writes are create/update only.
 - Alternative: a new `notes:comment` scope. Pro: a key could comment without being able to write drafts. Con: a new scope is a new security boundary to explain and show in the key UI; `comment_on_item` already lets a `notes:write-draft` key comment on a note today. **Pending operator** only if a comment-only key is wanted; the default follows the existing pair.
@@ -255,6 +261,14 @@ The independent review's findings and what changed (tests name the finding: `tes
 - **L3.** Overlapping list reads use only the latest one's answer; a mark-read asked by a superseded read is done by the one that replaced it; a reaction answered after switching notes leaves the new note alone.
 - **L4.** `addComment` tells a note reply's thread participants whatever the route (`comment_on_item`, the generic route, the thread route); the thread route no longer passes its own list, and `addComment` has no `alsoNotify` input any more.
 - Left as recorded leftovers (director): L1 (Undo after a purge re-inserting generic rows), L5 (the shared composer placeholder says "⌘ Enter" on phones).
+
+### Final QA fixes (2026-12-05, after the merge with main)
+
+- **d1.** D1442a above.
+- **d2.** The hidden quote's label; see the D1434 amendment ("Label").
+- **d3.** Supersedes the M3 one-line header (director's decision): in the panel a comment header is two lines at every width. Line 1: avatar, the full name (ellipsis only when the name alone does not fit), the tools at the right (never wrapping; the Add reaction button keeps its reserved room). Line 2 under the name: time · "edited", small and muted, never cut. CSS only (`comments.css`, a zero-height `::after` with `flex-basis: 100%` ends line 1), so `CommentItem`'s markup and every other screen are unchanged.
+- **Emoji.** The note comment composer is the shared `CommentBox` on `MentionTextarea`, so the EMOJI lane's `:` list and `EmojiInsertButton` arrived with the merge, with no wiring (`tests/noteCommentsUi.test.tsx`, "emoji in the note comment composer").
+- **Access hint.** The Can comment hint ("Read, comment, and react") fits the level menu at 390, 1280, and 1585 px; the cut one is Can edit's older hint (leftover).
 
 ## 11. Threat rows and tests
 
