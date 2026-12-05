@@ -2,6 +2,12 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+- **Messages (server, wave MSG-A; the app screens come next).** Public and private channels with members and roles, one-level threads with "also send to channel", edit and delete (a delete wipes the text), curated reactions, your own unread position, and a live event stream at `GET /api/messages/events` that resumes after a dropped connection. Membership decides everything: admins do not see private channels they are not in, and guests and integrations see only channels they were added to.
+- Agents: Nook keys get **Messages: read / post** (optionally limited to chosen channels you are in). New MCP and REST v1 tools `list_channels`, `get_channel`, `read_messages`, `read_thread`, `get_message`, `post_message`, `reply_in_thread`, and `list_message_events`; posts take Markdown text plus optional `nook.blocks/v1` cards. A person's key shows "via <key name>", an integration posts as itself.
+- Migration 172 adds the channel, member, message, and event-log tables. No new settings.
+
 ## v0.49.0 — 2026-11-18
 
 - **"A new version of Nook is available."** When a new build goes live while you have Nook open, a notice with **Reload** and **Later** appears at the bottom of the window, above the toasts and, on a phone, above the bottom bar. Nothing reloads by itself. Reload saves an open note first and asks before cancelling uploads or leaving unsaved settings, as switching apps does. Later hides the notice for that version for the rest of the session. ⌘K offers **Reload to update** while an update is waiting.

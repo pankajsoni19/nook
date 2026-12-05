@@ -1,0 +1,134 @@
+import type { Context } from "hono";
+import { streamSSE } from "hono/streaming";
+import type { AppEnv } from "../auth";
+import { db } from "../db";
+import { keepRequestOpen, SSE_TIMING } from "../longRequests";
+import { reactionAggregates } from "../reactions/service";
+import { MESSAGE_LIMITS, type MessageEventData } from "../../shared/messages";
+import { account } from "./access";
+import { cursorState, lastEventId, subscribeStreams, takeStreamSlot, type EventRow } from "./events";
+import { channelSummary, memberCount, memberView, messageRow, messageView, readState } from "./service";
+
+/**
+ * `GET /api/messages/events` (docs/plan/MESSAGES.md §5.4, D1507, T763, T768, T770): one
+ * `text/event-stream` per tab. The stream holds only a cursor; on every wake it reads the log rows after
+ * it that concern the person **now** (channels they are a live member of, plus a `member.changed` about
+ * themselves) and renders each frame for them when it is sent, so a removed member's next event simply
+ * is not sent and a resume after removal replays nothing of that channel. Frames: `id`, `event`, `data`.
+ * Resume: `Last-Event-ID` (EventSource) or `?after=`; a cursor the log no longer covers, or a gap of
+ * more than 1,000 events, gets `event: reset` and the client refetches.
+ */
+
+/** The rows after `after` that `userId` may receive now (membership checked in the query, at send time). */
+const DELIVERABLE = `FROM message_events e WHERE e.id > $after AND (
+    (e.channel_id IN (SELECT cm.channel_id FROM channel_members cm JOIN channels c ON c.id = cm.channel_id AND c.deleted_at IS NULL WHERE cm.user_id = $userId)
+      AND (e.type <> 'read.updated' OR e.target_user_id = $userId))
+    OR (e.type = 'member.changed' AND e.target_user_id = $userId))`;
+
+export function deliverableEvents(userId: string, after: number, limit: number): EventRow[] {
+  return db.query(`SELECT e.* ${DELIVERABLE} ORDER BY e.id LIMIT $limit`).all({ userId, after, limit }) as EventRow[];
+}
+
+const countDeliverable = (userId: string, after: number, cap: number) =>
+  (db.query(`SELECT COUNT(*) AS count FROM (SELECT 1 ${DELIVERABLE} LIMIT $cap)`).get({ userId, after, cap }) as { count: number }).count;
+
+/** One event's payload for `userId`, built now (null: nothing to send). */
+export function eventData(event: EventRow, userId: string): MessageEventData | null {
+  const isMember = db.query("SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?").get(event.channel_id, userId) !== null;
+  switch (event.type) {
+    case "message.created": case "message.updated": case "message.deleted": case "thread.updated": {
+      if (!isMember || !event.message_id) return null;
+      const row = messageRow(event.message_id);
+      const message = row && row.channel_id === event.channel_id ? messageView(row, userId) : undefined;
+      if (!message && event.type !== "message.deleted") return null;
+      return { type: event.type, channelId: event.channel_id, messageId: event.message_id, ...(message ? { message } : {}) } as MessageEventData;
+    }
+    case "reaction.changed": {
+      if (!isMember || !event.message_id) return null;
+      const row = messageRow(event.message_id);
+      if (!row || row.channel_id !== event.channel_id) return null;
+      return { type: "reaction.changed", channelId: event.channel_id, messageId: event.message_id, reactions: reactionAggregates("message", userId, [row.id]).get(row.id) ?? [] };
+    }
+    case "channel.created": case "channel.updated": {
+      const channel = channelSummary(event.channel_id, userId);
+      return channel ? { type: event.type, channelId: event.channel_id, channel } : null;
+    }
+    case "member.changed": {
+      const target = event.target_user_id!;
+      // Someone no longer in the channel learns only that they left it (T763): nothing else about it.
+      if (!isMember) return target === userId ? { type: "member.changed", channelId: event.channel_id, userId, removed: true } : null;
+      return { type: "member.changed", channelId: event.channel_id, userId: target, member: memberView(event.channel_id, target), memberCount: memberCount(event.channel_id) };
+    }
+    case "read.updated": {
+      if (event.target_user_id !== userId) return null;
+      const state = readState(event.channel_id, userId);
+      return state ? { type: "read.updated", channelId: event.channel_id, ...state } : null;
+    }
+  }
+}
+
+const frame = (id: number, type: string, data: unknown) => `id: ${id}\nevent: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+
+export function eventStream(c: Context<AppEnv>) {
+  const userId = c.get("user").id;
+  const headerCursor = c.req.header("Last-Event-ID");
+  const raw = headerCursor ?? c.req.query("after");
+  const start = raw === undefined || raw === "" ? null : /^\d{1,15}$/.test(raw) ? Number(raw) : -1;
+  const release = takeStreamSlot(userId);
+  if (!release) {
+    c.header("Retry-After", "5");
+    return c.json({ error: "Too many open message streams; close another tab", code: "TOO_MANY_STREAMS", retryAfter: 5 }, 429);
+  }
+  c.header("X-Accel-Buffering", "no");
+  keepRequestOpen(c.req.raw);
+  const response = streamSSE(c, async (stream) => {
+    let wake: (() => void) | null = null;
+    let dirty = true;
+    const unsubscribe = subscribeStreams(() => { dirty = true; wake?.(); });
+    const { pingMs, accessCheckMs } = SSE_TIMING;
+    const tick = setInterval(() => { wake?.(); }, Math.min(pingMs, accessCheckMs));
+    stream.onAbort(() => { wake?.(); });
+    let lastPing = Date.now();
+    let lastCheck = Date.now();
+    const reset = async () => {
+      cursor = lastEventId();
+      await stream.write(frame(cursor, "reset", { lastEventId: cursor }));
+    };
+    let cursor = start ?? lastEventId();
+    try {
+      await stream.write(": open\n\n");
+      if (start !== null && (cursorState(start) === "reset" || countDeliverable(userId, start, MESSAGE_LIMITS.replayMax + 1) > MESSAGE_LIMITS.replayMax)) await reset();
+      for (;;) {
+        if (stream.aborted) break;
+        if (Date.now() - lastCheck >= accessCheckMs) {
+          lastCheck = Date.now();
+          // A blocked person's stream ends (their sessions end too).
+          const user = account(userId);
+          if (!user || user.disabled_at !== null) { await stream.write("event: gone\ndata: {}\n\n"); break; }
+        }
+        if (dirty) {
+          dirty = false;
+          for (;;) {
+            const rows = deliverableEvents(userId, cursor, 200);
+            for (const row of rows) {
+              cursor = row.id;
+              const data = eventData(row, userId);
+              if (data) await stream.write(frame(row.id, row.type, data));
+            }
+            if (rows.length < 200 || stream.aborted) break;
+          }
+          continue;
+        }
+        if (Date.now() - lastPing >= pingMs) { lastPing = Date.now(); await stream.write(": ping\n\n"); }
+        await new Promise<void>((resolve) => { wake = resolve; });
+        wake = null;
+      }
+    } finally {
+      clearInterval(tick);
+      unsubscribe();
+      release();
+    }
+  }, async () => { release(); });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}

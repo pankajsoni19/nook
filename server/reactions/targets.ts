@@ -18,6 +18,8 @@ export type ReactionTarget = {
   readable: (targetId: string, userId: string) => { lockKey: string | null } | null;
   /** Whether `userId` may react to a target it can read (D185: whoever may comment). */
   writable: (targetId: string, userId: string) => boolean;
+  /** Called after a write changed the caller's reactions on a target (Messages streams it, D1507). */
+  changed?: (targetId: string, userId: string) => void;
 };
 
 const targets = new Map<string, ReactionTarget>();

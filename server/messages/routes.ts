@@ -1,0 +1,167 @@
+import type { Context } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "../auth";
+import { parseJson } from "../validation";
+import type { ModuleRouter } from "../workspaceRegistry";
+import { CREATABLE_CHANNEL_KINDS, MEMBER_ROLES, MESSAGE_LIMITS } from "../../shared/messages";
+import { memberChannelsForPicker } from "./access";
+import { eventStream } from "./stream";
+import {
+  addableUsers, addMembers, bootstrap, browseChannels, createChannel, deleteMessage, editMessage, joinChannel, leaveChannel, listMembers, markRead, markUnread,
+  MessagesError, postMessage, readChannel, readMessage, removeMember, setMemberRole, thread, timeline, updateChannel
+} from "./service";
+
+/**
+ * The Messages HTTP API (docs/plan/MESSAGES.md §5.3), behind every session, CSRF, two-factor, and role
+ * write guard. Viewers and guests post, edit and delete their own messages, react, mark read, and
+ * leave in channels they are members of; viewers may also join public channels (registered read-only
+ * writes, D1508); the service checks membership on each.
+ */
+
+type Handler = (c: Context<AppEnv>) => unknown | Promise<unknown>;
+
+export function respondError(c: Context<AppEnv>, error: unknown) {
+  if (error instanceof MessagesError) {
+    if (error.status === 404) return c.json({ error: "Not found", code: "NOT_FOUND" }, 404);
+    if (error.status === 429 && typeof error.details?.retryAfter === "number") c.header("Retry-After", String(error.details.retryAfter));
+    return c.json({ error: error.message, code: error.code, ...error.details }, error.status);
+  }
+  const coded = error as { status?: unknown; message?: string; code?: string; body?: () => Record<string, unknown> };
+  if (error instanceof Error && typeof coded.status === "number" && coded.status >= 400 && coded.status < 500 && typeof coded.body === "function") return c.json(coded.body(), coded.status as 400);
+  if (error instanceof Error && typeof coded.status === "number" && coded.status >= 400 && coded.status < 500) return c.json({ error: error.message, ...(coded.code ? { code: coded.code } : {}) }, coded.status as 400);
+  throw error;
+}
+
+const handle = (fn: Handler, status: 200 | 201 = 200) => async (c: Context<AppEnv>) => {
+  try {
+    const result = await fn(c);
+    return result instanceof Response ? result : c.json(result as Record<string, unknown>, status);
+  } catch (error) {
+    return respondError(c, error);
+  }
+};
+
+const userId = (c: Context<AppEnv>) => c.get("user").id;
+const ref = (c: Context<AppEnv>) => c.req.param("ref") ?? "";
+const seqParam = (value: string | undefined) => value !== undefined && /^\d{1,15}$/.test(value) ? Number(value) : undefined;
+
+const channelSchema = z.object({
+  name: z.string().min(1).max(MESSAGE_LIMITS.channelName),
+  kind: z.enum(CREATABLE_CHANNEL_KINDS).optional(),
+  topic: z.string().max(MESSAGE_LIMITS.topic).optional(),
+  memberIds: z.array(z.string().uuid()).max(MESSAGE_LIMITS.addAtOnce).optional()
+}).strict();
+const channelPatchSchema = z.object({
+  name: z.string().min(1).max(MESSAGE_LIMITS.channelName).optional(),
+  topic: z.string().max(MESSAGE_LIMITS.topic).optional(),
+  expectedRevision: z.number().int().min(1).optional()
+}).strict();
+const postSchema = z.object({
+  clientId: z.string().regex(/^[A-Za-z0-9_:.-]{1,64}$/).optional(),
+  markdown: z.string().min(1).max(MESSAGE_LIMITS.body),
+  threadRootId: z.string().uuid().optional(),
+  broadcast: z.boolean().optional()
+}).strict();
+const editSchema = z.object({ markdown: z.string().min(1).max(MESSAGE_LIMITS.body) }).strict();
+const seqSchema = z.object({ seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict();
+const empty = z.object({}).strict();
+
+/** Posts a minute per person in the web app (T770); keys have their own per-key limits. */
+const postWindows = new Map<string, number[]>();
+const WINDOW_MS = 60_000;
+function postRetryAfter(user: string, time = Date.now()) {
+  const since = time - WINDOW_MS;
+  if (postWindows.size > 2000) for (const [key, stamps] of postWindows) if ((stamps.at(-1) ?? 0) <= since) postWindows.delete(key);
+  const stamps = (postWindows.get(user) ?? []).filter((stamp) => stamp > since);
+  if (stamps.length >= MESSAGE_LIMITS.postsPerMinute) {
+    postWindows.set(user, stamps);
+    return Math.max(1, Math.ceil((stamps[0]! + WINDOW_MS - time) / 1000));
+  }
+  stamps.push(time);
+  postWindows.set(user, stamps);
+  return 0;
+}
+/** Tests only: forget the post windows. */
+export const resetMessagePostLimit = () => postWindows.clear();
+
+export const MESSAGES_READ_ONLY_WRITES = [
+  { method: "POST" as const, path: "/api/messages/channels/:ref/messages", why: "post in a channel they are a member of (D1508)" },
+  { method: "PATCH" as const, path: "/api/messages/messages/:id", why: "edit their own message" },
+  { method: "DELETE" as const, path: "/api/messages/messages/:id", why: "delete their own message" },
+  { method: "POST" as const, path: "/api/messages/channels/:ref/read", why: "own read position" },
+  { method: "POST" as const, path: "/api/messages/channels/:ref/unread", why: "own read position (mark unread)" },
+  { method: "POST" as const, path: "/api/messages/channels/:ref/leave", why: "leave a channel they are a member of" },
+  { method: "POST" as const, path: "/api/messages/channels/:ref/join", roles: ["viewer" as const], why: "join a public channel (viewers; guests are only added)" },
+  { method: "PUT" as const, path: "/api/reactions/message/:targetId/:emoji", why: "react in a channel they are a member of" },
+  { method: "DELETE" as const, path: "/api/reactions/message/:targetId/:emoji", why: "remove own reaction" }
+];
+
+export function registerMessagesRoutes(router: ModuleRouter) {
+  router.get("/api/messages/bootstrap", handle((c) => bootstrap(userId(c))));
+  router.get("/api/messages/events", (c) => eventStream(c));
+  // The key picker (Settings → API keys → chosen channels): only channels you are a member of (D1501).
+  router.get("/api/messages/key-resources", handle((c) => ({
+    resources: memberChannelsForPicker(userId(c)).map((row) => ({ kind: "channel", id: row.id, name: row.name, writable: true }))
+  })));
+
+  router.get("/api/messages/channels", handle((c) => browseChannels(userId(c), { q: c.req.query("q") ?? "", cursor: c.req.query("cursor") ?? null })));
+  router.post("/api/messages/channels", handle(async (c) => {
+    const body = await parseJson(c.req.raw, channelSchema);
+    return { channel: createChannel(userId(c), body) };
+  }, 201));
+  router.get("/api/messages/channels/:ref", handle((c) => ({ channel: readChannel(ref(c), userId(c)) })));
+  router.patch("/api/messages/channels/:ref", handle(async (c) => {
+    const body = await parseJson(c.req.raw, channelPatchSchema);
+    return { channel: updateChannel(ref(c), userId(c), body) };
+  }));
+  router.get("/api/messages/channels/:ref/members", handle((c) => listMembers(ref(c), userId(c))));
+  router.get("/api/messages/channels/:ref/addable", handle((c) => addableUsers(ref(c), userId(c), c.req.query("q") ?? "")));
+  router.post("/api/messages/channels/:ref/members", handle(async (c) => {
+    const body = await parseJson(c.req.raw, z.object({ userIds: z.array(z.string().uuid()).min(1).max(MESSAGE_LIMITS.addAtOnce) }).strict());
+    return addMembers(ref(c), userId(c), body.userIds);
+  }));
+  router.patch("/api/messages/channels/:ref/members/:userId", handle(async (c) => {
+    const body = await parseJson(c.req.raw, z.object({ role: z.enum(MEMBER_ROLES) }).strict());
+    return setMemberRole(ref(c), userId(c), c.req.param("userId") ?? "", body.role);
+  }));
+  router.delete("/api/messages/channels/:ref/members/:userId", handle((c) => removeMember(ref(c), userId(c), c.req.param("userId") ?? "")));
+  router.post("/api/messages/channels/:ref/join", handle(async (c) => {
+    await parseJson(c.req.raw, empty);
+    return { channel: joinChannel(ref(c), userId(c)) };
+  }));
+  router.post("/api/messages/channels/:ref/leave", handle(async (c) => {
+    await parseJson(c.req.raw, empty);
+    return leaveChannel(ref(c), userId(c));
+  }));
+
+  router.get("/api/messages/channels/:ref/messages", handle((c) => timeline(ref(c), userId(c), {
+    before: seqParam(c.req.query("before")), after: seqParam(c.req.query("after")), around: seqParam(c.req.query("around")),
+    limit: seqParam(c.req.query("limit"))
+  })));
+  router.post("/api/messages/channels/:ref/messages", handle(async (c) => {
+    const body = await parseJson(c.req.raw, postSchema);
+    const retryAfter = postRetryAfter(userId(c));
+    if (retryAfter) {
+      c.header("Retry-After", String(retryAfter));
+      return c.json({ error: "Slow down a little.", code: "RATE_LIMITED", retryAfter }, 429);
+    }
+    const { message, duplicate } = postMessage({ userId: userId(c) }, ref(c), body);
+    return c.json({ message, duplicate }, duplicate ? 200 : 201);
+  }));
+  router.post("/api/messages/channels/:ref/read", handle(async (c) => {
+    const body = await parseJson(c.req.raw, seqSchema);
+    return markRead(ref(c), userId(c), body.seq);
+  }));
+  router.post("/api/messages/channels/:ref/unread", handle(async (c) => {
+    const body = await parseJson(c.req.raw, seqSchema);
+    return markUnread(ref(c), userId(c), body.seq);
+  }));
+
+  router.get("/api/messages/messages/:id", handle((c) => readMessage(c.req.param("id") ?? "", userId(c))));
+  router.get("/api/messages/messages/:id/thread", handle((c) => thread(c.req.param("id") ?? "", userId(c), { after: seqParam(c.req.query("after")), limit: seqParam(c.req.query("limit")) })));
+  router.patch("/api/messages/messages/:id", handle(async (c) => {
+    const body = await parseJson(c.req.raw, editSchema);
+    return editMessage(userId(c), c.req.param("id") ?? "", body);
+  }));
+  router.delete("/api/messages/messages/:id", handle((c) => deleteMessage(userId(c), c.req.param("id") ?? "")));
+}

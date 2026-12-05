@@ -1,0 +1,63 @@
+import { registerWorkspaceModule } from "../workspaceModules";
+import { db } from "../db";
+import { registerReactionTarget } from "../reactions/targets";
+import { messagesPath } from "../../shared/messages";
+import { channelLevel, channelRow, isUuid, levelAtLeast, readableChannelSql, type ChannelRow } from "./access";
+import { registerMessagesRoutes, MESSAGES_READ_ONLY_WRITES } from "./routes";
+import { messagesMcpTools, MESSAGES_AGENT_TOOLS } from "./mcp";
+import { messageRow, reactionChanged } from "./service";
+import { startEventSweeper } from "./events";
+
+/**
+ * Messages: the module entry (docs/plan/MESSAGES.md, D1500–D1522). Channels keep their own membership
+ * (no access container, D1501); everything the module adds to the shared registries is here: routes,
+ * MCP tools and their chat-agent classification, the `channel` and `message` key anchors, the
+ * `message` reaction target, the `channels` search scope (names and topics only; message search is
+ * MSG-B), and the read-only writes (viewers and guests post where they are members, D1508).
+ * Migration 172 (173–189 reserved), threats T760–T771.
+ */
+
+const channelOf = (message: { channel_id: string }) => db.query("SELECT * FROM channels WHERE id = ?").get(message.channel_id) as ChannelRow | null;
+
+registerReactionTarget({
+  kind: "message",
+  // A live message (not a tombstone) in a channel the person can read now.
+  readable: (targetId, userId) => {
+    const message = messageRow(targetId);
+    if (!message || message.deleted_at !== null) return null;
+    return channelLevel(channelOf(message), userId) !== "none" ? { lockKey: `channel:${message.channel_id}` } : null;
+  },
+  // Members react, whatever their team role (D1508): the write gate lets viewers and guests through for this kind only.
+  writable: (targetId, userId) => {
+    const message = messageRow(targetId);
+    return message !== null && levelAtLeast(channelLevel(channelOf(message), userId), "post");
+  },
+  changed: (targetId, userId) => reactionChanged(targetId, userId)
+});
+
+registerWorkspaceModule({
+  id: "messages",
+  routes: registerMessagesRoutes,
+  readOnlyWrites: MESSAGES_READ_ONLY_WRITES,
+  itemKinds: [
+    { kind: "channel", anchors: (id) => { const row = channelRow(id); return row ? [{ kind: "channel", id: row.id }] : null; } },
+    { kind: "message", anchors: (id) => { const row = isUuid(id) ? messageRow(id) : null; return row ? [{ kind: "channel", id: row.channel_id }] : null; } }
+  ],
+  mcpTools: messagesMcpTools,
+  agentTools: MESSAGES_AGENT_TOOLS,
+  searchScopes: [{
+    scope: "channels", label: "Channels", module: "messages", roles: ["admin", "member", "viewer", "guest"],
+    search: ({ userId, q, limit }) => {
+      const text = q.trim().toLowerCase().slice(0, 200);
+      const rows = db.query(`SELECT c.id, c.short_id, c.name, c.topic, c.updated_at FROM channels c WHERE ${readableChannelSql("c")} AND c.name IS NOT NULL
+        AND (instr(c.name, $q) > 0 OR instr(lower(c.topic), $q) > 0) ORDER BY instr(c.name, $q) = 1 DESC, c.name LIMIT $limit`)
+        .all({ userId, q: text, limit: limit + 1 }) as Array<{ id: string; short_id: string; name: string; topic: string; updated_at: string }>;
+      return {
+        results: rows.slice(0, limit).map((row) => ({ kind: "channel" as const, id: row.id, title: `#${row.name}`, ...(row.topic ? { snippet: row.topic } : {}), href: messagesPath(row.name, row.short_id), updatedAt: row.updated_at })),
+        truncated: rows.length > limit
+      };
+    }
+  }]
+});
+
+startEventSweeper();

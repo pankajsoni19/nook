@@ -27,6 +27,7 @@ import { editableCollectionPredicate, readableCollectionPredicate } from "../col
 import { editableCalendarPredicate, readableCalendarPredicate } from "../calendar/access";
 import { readableDocumentPredicate } from "../documentAccess";
 import { whiteboardDisplayName } from "../../shared/whiteboardScene";
+import { memberChannelsForPicker } from "../messages/access";
 import type { GrantModule } from "../keyGrants";
 import { can, type Role } from "./roles";
 import { blockUser, setRole, TeamError, teamEvents, unblockUser, type TeamActor, type TeamEvent } from "./service";
@@ -364,6 +365,9 @@ export function integrationResources(id: string, module: GrantModule): Integrati
         WHERE d.purpose = 'file' AND ${readableDocumentPredicate} ORDER BY d.name COLLATE NOCASE LIMIT ${LIST_MAX}`).all(params) as Owned[];
       return rows.map((row) => ({ value: `whiteboard:${row.id}`, label: whiteboardDisplayName(row.name), description: ownerNote(row, id), writable: row.owner_id === id }));
     }
+    // Messages (D1503): the channels a manager added the integration to.
+    case "messages":
+      return memberChannelsForPicker(id, LIST_MAX).map((row) => ({ value: `channel:${row.id}`, label: `#${row.name}`, description: "Channel", writable: true }));
     default:
       return [];
   }
