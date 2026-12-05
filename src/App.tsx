@@ -1,5 +1,6 @@
 import { FriendlyLinkGate } from "./FriendlyLinkGate";
-import { NotesApp, type NoteSort, type NotesAppProps } from "./notes/NotesApp";
+import { NotesApp, type CommentThreadRequest, type NotePanel, type NoteSort, type NotesAppProps } from "./notes/NotesApp";
+import { inAppPathTarget, threadRequestFrom } from "./notes/comments/threadLink";
 import { installCanonicalizer } from "./friendlyLinks";
 import { clearRouteNames } from "./routeNames";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -404,7 +405,7 @@ function SettingsPage({ session, modules, googleResult = null, navigate, flash, 
     const recovery = String(form.get("recoveryCode") ?? "").trim();
     return recovery ? { recoveryCode: recovery } : { code: form.get("code") };
   };
-  const [appInfo, setAppInfo] = useState<{ version: string; gitSha: string; twoFactor?: boolean; passwordReset?: boolean }>({ version: "0.49.0", gitSha: "development" });
+  const [appInfo, setAppInfo] = useState<{ version: string; gitSha: string; twoFactor?: boolean; passwordReset?: boolean }>({ version: "0.50.0", gitSha: "development" });
   const [state, setState] = useState<TotpState>(session.totp);
   const [secret, setSecret] = useState("");
   const [qrCode, setQrCode] = useState("");
@@ -911,7 +912,15 @@ export function App() {
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>("folders");
   // Bumped to remount Calendar when a notification opens a Calendar URL while it is on screen.
   const [calendarKey, setCalendarKey] = useState(0);
-  const [panel, setPanel] = useState<"history" | "share" | null>(null);
+  const [panel, setPanel] = useState<NotePanel | null>(null);
+  // D1442: a note link with `?thread=` (a mail, Copy link) opens the comments on that thread. Read
+  // once from the address the page loaded on, before the route rewrites it without the parameter.
+  const [commentThreadRequest, setCommentThreadRequest] = useState<CommentThreadRequest | null>(() =>
+    typeof window === "undefined" ? null : threadRequestFrom(`${window.location.pathname}${window.location.search}`, 0));
+  const takeThreadRequest = (path: string) => {
+    const request = threadRequestFrom(path, Date.now());
+    if (request) setCommentThreadRequest(request);
+  };
   const [mobileActions, setMobileActions] = useState(false);
   const [sharingFolder, setSharingFolder] = useState<Folder | null>(null);
   // The note whose Move to the Bin is being confirmed, and the trash button that asked (focus returns to it).
@@ -1875,8 +1884,19 @@ export function App() {
   }
 
   // A notification opens its in-app path as a new entry (paths are checked by safeNotificationPath).
-  // Opening a Calendar path while Calendar is on screen remounts it on the new URL.
+  // Opening a Calendar path while Calendar is on screen remounts it on the new URL. A note opens
+  // through the Notes loader, as the Inbox's does (final QA d1: navigating alone left Notes on
+  // "Select a note"); inside Notes through selectNote, which saves the open note first, and on the
+  // same note only the thread request (which opens the comments panel on its thread) changes.
   function openNotificationPath(path: string) {
+    takeThreadRequest(path);
+    const target = inAppPathTarget(path, notes, activeApp);
+    if (target.kind === "note") {
+      if (target.within) void selectNote(target.noteId, "all");
+      else openLinkedNote(target.noteId);
+      return;
+    }
+    if (target.kind === "missing-note") { notify.warning("Note not found"); return; }
     const route = parseRoute(path);
     if (route.app === "calendar") setCalendarKey((value) => value + 1);
     navigate(route);
@@ -1894,6 +1914,7 @@ export function App() {
 
   // The Inbox opens a proposal's target as a new entry: a note through the Notes loader, anything else by its route.
   function openInboxPath(path: string) {
+    takeThreadRequest(path);
     const route = parseRoute(path);
     // A friendly note URL this tab has not named yet (D773) is found in the loaded list by its short id.
     const pendingNote = route.app === "notes" && route.pending?.kind === "note" ? route.pending.ref : null;
@@ -2404,7 +2425,8 @@ export function App() {
   // Viewers and guests read notes; create, edit, share, and delete controls are hidden (Wave 15).
   const canWrite = canWriteContent(session.user.role);
   // Phase 3 (LEFT_NAV.md §5): Notes renders in src/notes/NotesApp.tsx; its state and moves stay here.
-  const notesApp: NotesAppProps = { activeSearchHit, activeSearchIndex, askDeleteNote, binnedFiles, boardFacetAvailable, boardSearch, boardsFacet, canWrite, clearSearch, closeMoveNote, closeNewFolder, confirmedFilesRef, createFolder, createNote, deleteNote, deletingNote, discard, downloadPdf, draftBadge, draggingNoteId, dropFolderId, editorLocked, fileFacetAvailable, fileSearch, filesFacet, focusAfterDeleteConfirm, folders, hasPublishableDelta, loadNavigation, loadNote, markdown, mobileActions, mobileBack, mobilePanel, moveNote, movingNote, newFolderOpen, note, noteSort, noteUploadControl, notes, onSearchKeyDown, openContentPath, openFileHit, openMoveNote, openNewFolder, openSearchHit, panel, publish, query, renameFolder, saveState, search, searchAll, searchEnabled, searchInputRef, selectFolder, selectNote, selectedFolder, selectedNoteId, sessionEditedRef, setActiveSearchIndex, setBinnedFiles, setDeletingNote, setDraggingNoteId, setDropFolderId, setMarkdown, setMobileActions, setNoteSort, setNoteUploads, setPanel, setQuery, setSearchAll, setSearchKind, setSharingFolder, setSortOpen, sharingFolder, showMobilePanel, showingBoards, showingFacet, showingFiles, showingSearchResults, sortOpen, toastStatus, visibleNotes };
+  const notesApp: NotesAppProps = { activeSearchHit, activeSearchIndex, askDeleteNote, binnedFiles, boardFacetAvailable, boardSearch, boardsFacet, canWrite, clearSearch, closeMoveNote, closeNewFolder, confirmedFilesRef, createFolder, createNote, deleteNote, deletingNote, discard, downloadPdf, draftBadge, draggingNoteId, dropFolderId, editorLocked, fileFacetAvailable, fileSearch, filesFacet, focusAfterDeleteConfirm, folders, hasPublishableDelta, loadNavigation, loadNote, markdown, mobileActions, mobileBack, mobilePanel, moveNote, movingNote, newFolderOpen, note, noteSort, noteUploadControl, notes, onSearchKeyDown, openContentPath, openFileHit, openMoveNote, openNewFolder, openSearchHit, panel, publish, query, renameFolder, saveState, search, searchAll, searchEnabled, searchInputRef, selectFolder, selectNote, selectedFolder, selectedNoteId, sessionEditedRef, setActiveSearchIndex, setBinnedFiles, setDeletingNote, setDraggingNoteId, setDropFolderId, setMarkdown, setMobileActions, setNoteSort, setNoteUploads, setPanel, setQuery, setSearchAll, setSearchKind, setSharingFolder, setSortOpen, sharingFolder, showMobilePanel, showingBoards, showingFacet, showingFiles, showingSearchResults, sortOpen, toastStatus, visibleNotes,
+    userId: session.user.id, commentThreadRequest, onCommentThreadRequestTaken: () => setCommentThreadRequest(null) };
   return (
     <ModulesContext.Provider value={disabledModules}>
     <RoleContext.Provider value={session.user.role}>

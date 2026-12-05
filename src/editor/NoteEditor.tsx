@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import type { ChainedCommands, Editor } from "@tiptap/core";
+import type { AnyExtension, ChainedCommands, Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -93,6 +93,11 @@ type Props = {
   mentionTarget?: MentionTarget | null;
   /** The item's kind word for people who cannot read it ("Can't see this card"). */
   mentionNoun?: string;
+  /**
+   * Extensions a host adds to this editor only (Notes: the comment anchor highlights,
+   * src/editor/commentAnchors.ts). Read once, when the editor is created.
+   */
+  extraExtensions?: readonly AnyExtension[];
   /** Filled with the editor's emoji control, so a toolbar button can open the picker (docs/plan/EMOJI.md D1409). */
   emojiControl?: { current: NoteEmojiControl | null };
   /** Whether the emoji picker is open, whenever that changes (the toolbar button's `aria-expanded`). */
@@ -108,7 +113,7 @@ export type NoteUploadControl = { count: () => number; cancelAll: () => void };
  */
 export type NoteEmojiControl = { open: (anchor: HTMLElement | null) => void; toggle: (anchor: HTMLElement | null) => void };
 
-export function NoteEditor({ markdown, editable, onChange, folderId = null, onNotice, uploadImage, attachHost, onFileConfirmed, label = "Note content", placeholder = "Start writing… Type / for commands", autoFocus = false, onUploadsChange, uploadControl, mentionTarget = null, mentionNoun = "item", emojiControl, onEmojiPickerChange }: Props) {
+export function NoteEditor({ markdown, editable, onChange, folderId = null, onNotice, uploadImage, attachHost, onFileConfirmed, label = "Note content", placeholder = "Start writing… Type / for commands", autoFocus = false, onUploadsChange, uploadControl, mentionTarget = null, mentionNoun = "item", emojiControl, onEmojiPickerChange, extraExtensions }: Props) {
   // The editor is created once, so the upload handler reads the latest props through a ref.
   const latest = useRef({ folderId, onNotice, uploadImage, attachHost, onFileConfirmed, onUploadsChange });
   latest.current = { folderId, onNotice, uploadImage, attachHost, onFileConfirmed, onUploadsChange };
@@ -310,7 +315,8 @@ export function NoteEditor({ markdown, editable, onChange, folderId = null, onNo
       SlashCommands,
       emoji.extension,
       // The editor is created once: the target it starts with is the one it keeps.
-      MentionSuggestion.configure({ target: mentionTarget, noun: mentionNoun })
+      MentionSuggestion.configure({ target: mentionTarget, noun: mentionNoun }),
+      ...(extraExtensions ?? [])
     ],
     content: markdown,
     contentType: "markdown",

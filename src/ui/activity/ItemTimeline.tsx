@@ -74,7 +74,8 @@ function ActivityLine({ entry, renderers }: { entry: ItemActivityEntry; renderer
 
 type PendingFile = { key: string; name: string; documentId: string | null };
 
-function CommentBox({ initial = "", label, submitLabel, onSubmit, onCancel, autoFocus = false, target, files: allowFiles = false }: { initial?: string; label: string; submitLabel: string; onSubmit: (body: string, attachmentIds: string[]) => Promise<void>; onCancel?: () => void; autoFocus?: boolean; target: MentionTarget; files?: boolean }) {
+/** The comment composer (exported for the note comments panel, docs/plan/NOTE_COMMENTS.md D1445). */
+export function CommentBox({ initial = "", label, submitLabel, onSubmit, onCancel, autoFocus = false, target, files: allowFiles = false }: { initial?: string; label: string; submitLabel: string; onSubmit: (body: string, attachmentIds: string[]) => Promise<void>; onCancel?: () => void; autoFocus?: boolean; target: MentionTarget; files?: boolean }) {
   const [body, setBody] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,7 +133,7 @@ function CommentBox({ initial = "", label, submitLabel, onSubmit, onCancel, auto
   </div>;
 }
 
-type CommentHandlers = {
+export type CommentHandlers = {
   onEdit: (comment: ItemComment, body: string) => Promise<void>;
   onDelete: (comment: ItemComment) => Promise<void>;
   onReactions: (commentId: string, update: (current: ReactionAggregate[]) => ReactionAggregate[]) => void;
@@ -140,10 +141,16 @@ type CommentHandlers = {
   onRemoveFile: (comment: ItemComment, documentId: string) => void;
 };
 
-function CommentItem({ comment, replies, canComment, onReply, handlers, target }: { comment: ItemComment; replies: readonly ItemComment[]; canComment: boolean; onReply?: (body: string, attachmentIds: string[]) => Promise<void>; handlers: CommentHandlers; target: MentionTarget }) {
+/**
+ * One comment with its replies (exported for the note comments panel). `canEditText` narrows the
+ * Edit button where `canEdit` also means "may delete" (a note's owner deletes others' comments but
+ * edits only their own); `replyOnDeleted` keeps Reply on a deleted root that still holds replies.
+ */
+export function CommentItem({ comment, replies, canComment, onReply, handlers, target, canEditText, replyOnDeleted = false }: { comment: ItemComment; replies: readonly ItemComment[]; canComment: boolean; onReply?: (body: string, attachmentIds: string[]) => Promise<void>; handlers: CommentHandlers; target: MentionTarget; canEditText?: (comment: ItemComment) => boolean; replyOnDeleted?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [replying, setReplying] = useState(false);
   const attachments = comment.attachments ?? [];
+  const mayEditText = canEditText ? canEditText(comment) : comment.canEdit;
   return <li className="ui-comment">
     <header>
       <Avatar className="ui-person-avatar" name={comment.authorName} url={comment.authorAvatarUrl ?? null} />
@@ -151,7 +158,7 @@ function CommentItem({ comment, replies, canComment, onReply, handlers, target }
       <time dateTime={comment.createdAt}>{relativeTime(comment.createdAt)}</time>
       {comment.updatedAt !== comment.createdAt && !comment.deleted && <span className="ui-comment-edited">edited</span>}
       {comment.canEdit && !comment.deleted && !editing && <span className="ui-comment-tools">
-        <button type="button" className="icon-button" onClick={() => setEditing(true)} aria-label="Edit comment" title="Edit"><Pencil /></button>
+        {mayEditText && <button type="button" className="icon-button" onClick={() => setEditing(true)} aria-label="Edit comment" title="Edit"><Pencil /></button>}
         <button type="button" className="icon-button" onClick={() => { void handlers.onDelete(comment); }} aria-label="Delete comment" title="Delete"><Trash2 /></button>
       </span>}
     </header>
@@ -165,9 +172,9 @@ function CommentItem({ comment, replies, canComment, onReply, handlers, target }
       onRemove={(file) => handlers.onRemoveFile(comment, file.documentId)} />}
     {!comment.deleted && <CommentReactions commentId={comment.id} reactions={comment.reactions ?? []} readOnly={!canComment} onUpdate={handlers.onReactions} notify={notifier} send={setItemCommentReaction} />}
     {replies.length > 0 && <ol className="ui-comment-replies" aria-label="Replies">
-      {replies.map((reply) => <CommentItem key={reply.id} comment={reply} replies={[]} canComment={canComment} handlers={handlers} target={target} />)}
+      {replies.map((reply) => <CommentItem key={reply.id} comment={reply} replies={[]} canComment={canComment} handlers={handlers} target={target} canEditText={canEditText} />)}
     </ol>}
-    {onReply && canComment && !comment.deleted && (replying
+    {onReply && canComment && (!comment.deleted || replyOnDeleted) && (replying
       ? <CommentBox target={target} label="Reply" submitLabel="Reply" autoFocus files onCancel={() => setReplying(false)} onSubmit={async (body, files) => { await onReply(body, files); setReplying(false); }} />
       : <button type="button" className="ui-text-button" onClick={() => setReplying(true)}>Reply</button>)}
   </li>;

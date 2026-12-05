@@ -14,6 +14,7 @@ import { sidebarPreferencesMigration } from "../122_sidebar_preferences";
 import { cardPriorityMigration } from "../123_card_priority";
 import { moduleShareLogMigration } from "../155_module_share_log";
 import { publicTownhallSettingMigration } from "../160_public_townhall_setting";
+import { noteCommentsMigration } from "../165_note_comments";
 import { messagesMigrations } from "./messages";
 
 /**
@@ -44,6 +45,9 @@ export const workspaceMigrations: Migration[] = [
   moduleShareLogMigration,
   // 160 (D1382: team_settings key public_townhall, seeded from public_forms) needs 025 and 085; 160–164 are the bake3 block.
   publicTownhallSettingMigration,
+  // 165 (threaded note comments, D1430–D1439: note_comment_threads, note_comment_reads, the notes purge trigger,
+  // the `comment` share level for notes and folders, notes/folders.share_role) needs 001, 002, 029, and 086. 166–169 are reserved.
+  noteCommentsMigration,
   // 172–189 (lane MESSAGES, docs/plan/MESSAGES.md): channels, members, messages, and the event log; last so the ids ascend.
   ...messagesMigrations
 ];

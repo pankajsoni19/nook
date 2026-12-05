@@ -81,6 +81,8 @@ export type NoteRow = {
   title: string;
   visibility: "private" | "selected" | "all_users";
   sharing_override: number;
+  /** The `all_users` audience level (migration 165, D1435): `view` or `comment`. */
+  share_role?: "view" | "comment";
   current_version: number;
   draft_revision: number | null;
   draft_checksum: string | null;

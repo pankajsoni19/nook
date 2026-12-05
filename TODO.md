@@ -5,15 +5,15 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - Plans of record: `DEVELOPMENT_PLAN.md`, `docs/plan/research/`, [reports plan](docs/plan/WAVES_45-48_REPORTS.md), [report theme](docs/plan/REPORT_THEME.md), [workspace modules](docs/plan/WORKSPACE_MODULES.md).
 - Contracts: [API](docs/plan/API_CONTRACTS.md) · [Threat model](docs/plan/THREAT_MODEL.md) · [Test plan](docs/plan/TEST_PLAN.md).
 
-**Current state (2026-11-17).**
-- **v0.49.0** (2026-11-18): the new-version notice. Before it, **v0.48.1** (fixes) on **v0.48.0**: PRs #3–#12 (workspace modules, left sidebar, ⌘K search everywhere, @mentions, Tasks keys/timeline/priority, friendly URLs). Every merged PR from now on gets a GitHub release.
-- Migrations: **001–123, 155, 160** are released and immutable (v0.48.0); earlier: **001–078** (045, 054, 067, 070, 071, 072, 075 unused; 054 reserved for Messages). New ids continue after 160; parallel lanes take id blocks (160–164 is one), so check `server/migrations/` and `server/migrations/workspace/index.ts` before picking one.
+**Current state (2026-12-05).**
+- **v0.50.0** (2026-12-05): emoji while you write and threaded comments on notes. Before it, **v0.49.0** (2026-11-18): the new-version notice; **v0.48.1** (fixes) on **v0.48.0**: PRs #3–#12 (workspace modules, left sidebar, ⌘K search everywhere, @mentions, Tasks keys/timeline/priority, friendly URLs). Every merged PR from now on gets a GitHub release.
+- Migrations: **001–123, 155, 160, 165** are released and immutable (165 in v0.50.0; the rest by v0.48.0); earlier: **001–078** (045, 054, 067, 070, 071, 072, 075 unused; 054 reserved for Messages). **166–171** are unused or reserved (170 for an emoji skin-tone preference), and the Messages lane holds **172–189**. Parallel lanes take id blocks, so check `server/migrations/` and `server/migrations/workspace/index.ts` before picking one.
 - Development lands on `main` through pull requests, each after its gates pass.
 
 ## In flight (requested 2026-12-05)
 
-- [ ] **Threaded comments on notes** (lane NCOMMENTS; plan in docs/plan/NOTE_COMMENTS.md; migrations 165–169): the team wants to comment on a note in threads: start a thread on the note or on selected text, reply, resolve and reopen, @mention, react, attach files, get notified; "Can comment" as a note sharing level; MCP tools; phone layout with Back/Forward.
 - [ ] **Messages module** (lane MESSAGES; research in docs/plan/research/2026-09-30-messages-module.md, reopened 2026-12-05 after the 2026-10-12 "not planned"; plan in docs/plan/MESSAGES.md, decision log in docs/plan/MESSAGES_DECISIONS.md; migrations 172–189; D1500–D1699, T760–T859): Slack-style messaging with channels, DMs, threads, @mentions and a clean UI, and authenticated agents that send structured data in and get structured data out. Built wave by wave (MSG-A…), each a runnable slice released on its own.
+
 - [ ] **README and docs refresh** (root director, after lanes NCOMMENTS, EMOJI and MESSAGES have merged): bring README.md, docs/USING.md, docs/ARCHITECTURE.md, docs/OPERATIONS.md and the docs site in line with the product as it then stands (note comments, emoji, Messages and its agent and structured-data interfaces), checked against the running app rather than the lanes' own notes.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
@@ -25,7 +25,22 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] On a fresh page the `:` list can appear one key late while the emoji chunk loads; a textarea has no native undo after a `:name:` conversion; Android keyboards that compose words may never show the list (not tested on a device).
 - [ ] Raise the Unicode cap above Emoji 15.0 when systems draw the newer ones (D1402); Slack-style aliases if Messages wants them (D1403).
 - [ ] Not from this lane: in the card dialog, comment avatars (`z-index: 3`) paint over the sticky comment composer when a comment scrolls under it.
-- [ ] `scripts/buttonMetrics.ts` was not run for this lane (no shared button style changed; before/after screenshots of Home and Tasks were compared). Run it in the release QA.
+- [ ] The button lint (`scripts/buttonMetrics.ts lint`) reports 111 padding findings on a fresh instance, the same on v0.49.0 and v0.50.0 (sidebar account, Search and Back buttons, the timer, Today's Start timer): allowlist them or fix the side padding. The v0.50.0 release diff against v0.49.0 changed no button.
+
+## Leftovers (lane NCOMMENTS)
+
+- [ ] Undo of a deleted note comment after its note was purged re-inserts generic `item_comments` rows (review L1; pre-existing generic behaviour).
+- [ ] The shared comment composer's placeholder says "⌘ Enter" on phones (review L5).
+- [ ] The comments panel's Open count counts the loaded threads (at most 500), while the toolbar badge counts all of them.
+- [ ] The fail-closed draft check can hide a published quote that spans numbered-list items, tables, or HTML entities.
+- [ ] At 390 px the @mention chip and Reply targets are under 44 px, and the phone ⋯ menu's entries are 42 px (shared menu).
+- [ ] The Access level menu cuts the longer hints at 1280 and 1585 px ("Write the draft and publish; …" for Can edit; older than the lane, shared menu). The Can comment hint fits.
+- [ ] A reader who is not an editor (viewer or commenter) sees "Draft saved" in the save indicator while the owner has a draft, which reveals that a draft exists. The indicator is unchanged from before the lane (seen for a viewer in the final QA).
+- [ ] The phone layout with the on-screen keyboard up, and long-press selection, were not checked on a real device.
+- [ ] Not built: comment search, a per-note Follow switch, live updates.
+- [ ] The @mention popover covers the composer's Send row while it is open.
+- [ ] The note column is about 340 px wide at 1280 px with the comments panel docked.
+- [ ] The bell popover path of a note comment notification was not clicked in the browser (sign-in rows filled the popover); it runs the same `openNotificationPath` as the Notifications page, which was.
 
 ## Leftovers (lane MESSAGES; plan in docs/plan/MESSAGES.md)
 

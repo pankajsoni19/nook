@@ -4,11 +4,6 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 ## Unreleased
 
-- **Emoji while you write.** Type `:` and two letters (`:ta`) in a note, a card description, or a comment box and a short list of matching emoji appears by the cursor; ↑ ↓ and Enter or Tab add one, Esc closes it. GitHub's names work (`:tada:`, `:+1:`, `:rocket:`), plus emojibase's names for emoji GitHub has none for, and typing the closing colon of a whole name (`:tada:`) turns it into the emoji. Nothing opens inside code or in text like `10:30` or `https://…`, and pasted text is never changed. On Android keyboards that suggest words as you type, the list and the conversion may not appear; the keyboard's own emoji and the picker always work. See [Emoji](docs/USING.md#emoji).
-- **An emoji picker in notes and comments.** `/emoji` and the new **Insert emoji** button in the note toolbar (⋯ on a phone) open the picker at the cursor; comment boxes on cards and workspace items have a smiley button next to the paperclip. The picker now has about 1,870 emoji (up to Emoji 15.0) including a **Flags** category, search by name, keyword, or `:name:`, and a **skin tone** choice. Near the bottom of the window it opens above the button or cursor. Skin tone and Recently used are kept in this browser.
-- The agent editor's emoji picker uses the same, larger set (only emoji that fit an agent icon).
-- If the emoji list or picker cannot load (a tab left open across an update, or offline), Nook shows a short notice instead of reloading the page; the next try loads it.
-- Emoji stay plain text: no migration, no new settings, no server change.
 - **Messages (wave MSG-A).** Public and private channels with members and roles, one-level threads with "also send to channel", edit and delete (a delete wipes the text), curated reactions, your own unread position, and a live event stream at `GET /api/messages/events` that resumes after a dropped connection. Membership decides everything: admins do not see private channels they are not in, and guests and integrations see only channels they were added to.
 - Agents: Nook keys get **Messages: read / post** (optionally limited to chosen channels you are in). New MCP and REST v1 tools `list_channels`, `get_channel`, `read_messages`, `read_thread`, `get_message`, `post_message`, `reply_in_thread`, and `list_message_events`; posts take Markdown text plus optional `nook.blocks/v1` cards. A person's key shows "via <key name>", an integration posts as itself.
 - Migration 172 adds the channel, member, message, and event-log tables. No new settings.
@@ -17,6 +12,35 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - Messages and emoji: the message box, the thread box, and the edit box have the `:` list and the `:name:` conversion (while the list is open, Enter and Tab add the emoji and never send or save; Esc closes the list before the edit or the thread), and the smiley opens the emoji picker above the message box instead of over your text and Send (a sheet on a phone). Reactions stay the twelve of task comments.
 - Messages fixes: with the thread over the timeline in a narrow window, "Jump to recent" and the day label are centred on the part of the timeline you can see; on a phone the channel's topic shows under its name. An integration's key in Team → Integrations no longer shows an admin the name of a private channel they are not in.
 - Messages review fixes: drafts and the last channel are kept per person, so someone else signing in on the same browser never sees your unsent words. Being removed from a channel (even while offline) clears it from the page, its threads included, and says it is not available; your own role change updates the controls at once. Sending from an older part of a channel jumps to the newest messages first. Coming back to a channel with new messages opens it at the "New" line, and "Jump to recent" shows whenever you are not at the bottom. The edit box opens whole above the message box, reaction chips no longer change places, a thread that fails to load offers Retry, and a long press on a phone keeps its menu open (it now also names the message and offers Mark unread on your own messages). Messages that failed because Nook could not be reached are sent again when it is back. Fewer toasts: errors show next to what failed, and Mark unread needs none.
+
+## v0.50.0 — 2026-12-05
+
+Threaded comments on notes, and emoji as you write.
+
+**Emoji**
+
+- **Emoji while you write.** Type `:` and two letters (`:ta`) in a note, a card description, or a comment box and a short list of matching emoji appears by the cursor; ↑ ↓ and Enter or Tab add one, Esc closes it. GitHub's names work (`:tada:`, `:+1:`, `:rocket:`), plus emojibase's names for emoji GitHub has none for, and typing the closing colon of a whole name (`:tada:`) turns it into the emoji. Nothing opens inside code or in text like `10:30` or `https://…`, and pasted text is never changed. On Android keyboards that suggest words as you type, the list and the conversion may not appear; the keyboard's own emoji and the picker always work. See [Emoji](docs/USING.md#emoji).
+- **An emoji picker in notes and comments.** `/emoji` and the new **Insert emoji** button in the note toolbar (⋯ on a phone) open the picker at the cursor; comment boxes on cards and workspace items have a smiley button next to the paperclip. The picker now has about 1,870 emoji (up to Emoji 15.0) including a **Flags** category, search by name, keyword, or `:name:`, and a **skin tone** choice. Near the bottom of the window it opens above the button or cursor. Skin tone and Recently used are kept in this browser.
+- The agent editor's emoji picker uses the same, larger set (only emoji that fit an agent icon).
+- If the emoji list or picker cannot load (a tab left open across an update, or offline), Nook shows a short notice instead of reloading the page; the next try loads it.
+- Emoji stay plain text: no migration, no new settings, no server change.
+
+**Comments on notes**
+
+- **Comment on a note in threads.** **Comments** in the note's toolbar opens a panel beside the note (full screen on a phone) with **Open** and **Resolved** threads and a count of open ones. Comment on the whole note, or select text and press **Comment** (or `Ctrl+Alt+M`, `⌘⌥M` on a Mac) to start a thread on that text, which is highlighted in the note. Clicking a highlight opens its thread.
+- Reply, @mention people, react, attach files, and add emoji (the `:` list and the smiley button), as on other comments. **Resolve** and **Reopen** come with **Undo**, and a reply reopens a resolved thread. **Copy link** gives a link that opens the note on that thread. Deleting a comment can be undone.
+- **Can comment** is a new sharing level for notes and folders, for people, groups, and **Everyone signed in**: those readers can comment but not edit. The thread's author, editors, and the owner can resolve threads. Viewer and guest roles still only read.
+- If the quoted text is removed or rewritten, the thread stays and says "Original text removed"; if the text comes back, so does the highlight. To people who read the published note (and to MCP keys), a thread whose text is not in the published note (only in the draft, or removed since) says "On text that isn't in the published note", without the text, until that text is published. Comments are not part of versions, so publishing or restoring a version leaves them alone.
+- The note's owner hears about new threads, and everyone in a thread hears about replies, in the bell and in the **Comments on your cards and items** email. Notifications and email never contain the comment. Comments are hidden while a note is in the Bin and come back when it is restored.
+- **MCP and REST:** `list_note_comment_threads` and `get_note_comment_thread` (Read notes), `comment_on_note` and `resolve_note_comment_thread` (Write drafts). They work only on notes the key reaches and where you may comment. No key can edit or delete a comment.
+- Migration 165 adds the comment thread and read-marker tables, the Can comment level, and the "everyone signed in" level for notes and folders. No new settings.
+
+**Upgrading**
+
+- Back up first (`./scripts/backup.sh --force`). Migration 165 (`note_comments`) runs once on the first boot and is quick; it can only be undone by restoring that backup.
+- **Can comment** is a new level: every existing note and folder share stays at the level it had (view stays view), and "everyone signed in" starts at view. People who can only view a note can't comment on it until its owner raises them to Can comment.
+- No new settings. The new devDependency `emojibase-data` (pinned) is used only to build the emoji catalog that ships with the app; nothing new runs on the server.
+- Pull, rebuild with `APP_VERSION=0.50.0`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0500).
 
 ## v0.49.0 — 2026-11-18
 

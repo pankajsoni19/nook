@@ -165,7 +165,10 @@ describe("migration 047 legacy attachments", () => {
     expect(systemFolder(db, "eve")).toMatchObject({ id: "eve_sys" });
     expect(systemFolder(db, "stranger")).toBeNull();
     expect(systemFolder(db, "grouped")).toBeNull();
-    expect((db.query("SELECT * FROM folders WHERE system_kind IS NULL OR id = 'eve_sys' ORDER BY id").all() as Array<Record<string, unknown>>)).toEqual(folderRows as Array<Record<string, unknown>>);
+    // Later migrations add columns (165: share_role, default 'view'); the rows 047 found are otherwise unchanged.
+    const folderNow = (db.query("SELECT * FROM folders WHERE system_kind IS NULL OR id = 'eve_sys' ORDER BY id").all() as Array<Record<string, unknown>>)
+      .map(({ share_role: shareRole, ...row }) => { expect(shareRole).toBe("view"); return row; });
+    expect(folderNow).toEqual(folderRows as Array<Record<string, unknown>>);
     const placed = Object.fromEntries((db.query("SELECT d.id, f.owner_id, f.system_kind, d.sharing_override, d.visibility FROM documents d LEFT JOIN folders f ON f.id = d.folder_id ORDER BY d.id").all() as Array<{ id: string; owner_id: string; system_kind: string | null; sharing_override: number; visibility: string }>)
       .map(({ id, ...rest }) => [id, rest]));
     for (const id of LEGACY) expect(placed[id]).toMatchObject({ system_kind: "attachments", sharing_override: 0, visibility: "private" });

@@ -6,6 +6,7 @@ import { mountWorkspaceModuleRoutes, registerWorkspaceModule, registeredWorkspac
 import { registerWorkspaceAccessRoutes } from "./access/workspaceItems";
 import { registerWorkLinkRoutes } from "./links/routes";
 import { registerItemActivityRoutes } from "./activity/routes";
+import { registerNoteCommentRoutes } from "./notes/commentRoutes";
 import { registerPeopleRoutes } from "./people/routes";
 import { registerDatasetRoutes } from "./datasets/routes";
 import { registerUndoRoutes } from "./undo";
@@ -52,6 +53,7 @@ export function mountWorkspaceModules(app: Hono<AppEnv>) {
   registerWorkspaceAccessRoutes(app);
   registerWorkLinkRoutes(app);
   registerItemActivityRoutes(app);
+  registerNoteCommentRoutes(app);
   registerPeopleRoutes(app);
   registerDatasetRoutes(app);
   registerUndoRoutes(app);
