@@ -1,6 +1,7 @@
 import { slugSegment } from "./friendlyUrls";
 import type { ReactionAggregate } from "./reactions";
 import type { MessageBlock } from "./messageBlocks";
+import { MENTION_PATTERN } from "./itemActivity";
 
 /**
  * Messages (docs/plan/MESSAGES.md, decisions D1500–D1522): the vocabulary the server, the client, and
@@ -45,7 +46,26 @@ export const MESSAGE_LIMITS = {
   /** How long the event log keeps a row (D1505). */
   eventRetentionDays: 7,
   /** Events list_message_events returns at most. */
-  eventPageMax: 100
+  eventPageMax: 100,
+  /** Other people in a DM or group DM (D1537: 1–9 people including yourself). */
+  dmOthersMax: 8,
+  /** Mentions read from one message (D1538). */
+  mentionsMax: 50,
+  /** `@channel` is open to every member up to this many members; above it, managers and owners only (D1538). */
+  channelMentionOpenMax: 30,
+  /** Distinct emoji on one message (D1542). */
+  reactionsPerMessage: 20,
+  /** Search hits a page (default and most), and the per-person search rate (D1541, T775). */
+  searchPage: 20,
+  searchMax: 50,
+  searchPerWindow: 20,
+  searchWindowMs: 10_000,
+  /** Threads and Mentions views (D1540). */
+  threadsPage: 20,
+  mentionsPage: 30,
+  latestReplies: 3,
+  /** People and mention pickers (D1537, D1538). */
+  pickerMax: 20
 } as const;
 
 /** Lower-case letters, digits, `-` and `_`, 1–80 (Slack's rule, without the 21-character limit). */
@@ -64,10 +84,84 @@ export function channelNameProblem(value: string): string | null {
   return null;
 }
 
-/** The friendly paths (D1515): the short id is authoritative, the name only cosmetic. */
-export const messagesPath = (name: string | null, shortId: string) => `/messages/${slugSegment(name, shortId)}`;
+/**
+ * The friendly paths (D1515): the short id is authoritative, the name only cosmetic. A DM or group DM
+ * (no name, D1537) is `/messages/dm-<shortId>`; the server's ref parser reads the short id after the
+ * last dash either way.
+ */
+export const messagesPath = (name: string | null, shortId: string) => name === null ? `/messages/dm-${shortId}` : `/messages/${slugSegment(name, shortId)}`;
+export const isDmKind = (kind: ChannelKind) => kind === "dm" || kind === "group_dm";
 export const threadPath = (name: string | null, shortId: string, messageId: string) => `${messagesPath(name, shortId)}/t/${messageId}`;
 export const messagePath = (name: string | null, shortId: string, messageId: string) => `${messagesPath(name, shortId)}/m/${messageId}`;
+
+// ---------------------------------------------------------------- mentions (D1538)
+
+/** `@channel` as stored: `@[channel](channel:<this conversation's id>)`. */
+export const CHANNEL_MENTION_PATTERN = /@\[([^\]\n]{1,120})\]\(channel:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
+export const channelMentionMarkdown = (channelId: string) => `@[channel](channel:${channelId})`;
+
+/**
+ * The Markdown with fenced code blocks and inline code spans blanked out (same length, spaces), so
+ * nothing written as code counts as a mention. Linear on any input: fences are found line by line, and
+ * each backtick run is matched to the next run of the same length with a pointer that only moves on.
+ */
+export function blankCode(markdown: string): string {
+  const chars = markdown.split("");
+  const blank = (from: number, to: number) => { for (let index = from; index < to; index += 1) if (chars[index] !== "\n") chars[index] = " "; };
+  // Fenced blocks (``` or ~~~, up to three spaces of indent); an unclosed fence runs to the end.
+  let offset = 0;
+  let fence: { marker: string; start: number } | null = null;
+  for (const line of markdown.split("\n")) {
+    const match = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (match && match[1]![0] === fence.marker[0] && match[1]!.length >= fence.marker.length && line.trim() === match[1]) {
+        blank(fence.start, offset + line.length);
+        fence = null;
+      }
+    } else if (match) {
+      fence = { marker: match[1]!, start: offset };
+    }
+    offset += line.length + 1;
+  }
+  if (fence) blank(fence.start, markdown.length);
+  // Inline code: runs of backticks outside the blanked blocks.
+  const text = chars.join("");
+  const runs: Array<{ at: number; length: number }> = [];
+  for (let index = 0; index < text.length;) {
+    if (text[index] !== "`") { index += 1; continue; }
+    let end = index;
+    while (end < text.length && text[end] === "`") end += 1;
+    runs.push({ at: index, length: end - index });
+    index = end;
+  }
+  const byLength = new Map<number, number[]>();
+  runs.forEach((run, index) => { const list = byLength.get(run.length) ?? []; list.push(index); byLength.set(run.length, list); });
+  const pointer = new Map<number, number>();
+  for (let index = 0; index < runs.length; index += 1) {
+    const run = runs[index]!;
+    const list = byLength.get(run.length)!;
+    let next = pointer.get(run.length) ?? 0;
+    while (next < list.length && list[next]! <= index) next += 1;
+    pointer.set(run.length, next);
+    if (next >= list.length) continue;
+    const closer = runs[list[next]!]!;
+    blank(run.at, closer.at + closer.length);
+    pointer.set(run.length, next + 1);
+    index = list[next]!;
+  }
+  return chars.join("");
+}
+
+/**
+ * The people and `@channel` targets a message's Markdown mentions outside code (D1538): user ids in
+ * order, at most 50, lower case; `channelIds` the conversations named by `@[channel](channel:<id>)`.
+ */
+export function extractMentions(markdown: string): { userIds: string[]; channelIds: string[] } {
+  const text = blankCode(markdown);
+  const userIds = [...new Set([...text.matchAll(MENTION_PATTERN)].map((match) => match[2]!.toLowerCase()))].slice(0, MESSAGE_LIMITS.mentionsMax);
+  const channelIds = [...new Set([...text.matchAll(CHANNEL_MENTION_PATTERN)].map((match) => match[2]!.toLowerCase()))];
+  return { userIds, channelIds };
+}
 
 export type AuthorKind = "person" | "integration";
 export type MessageAuthor = { id: string; name: string; avatarUrl: string | null; kind: AuthorKind };
@@ -106,9 +200,38 @@ export type MessageView = {
   replyCount: number;
   lastReplyAt: string | null;
   replyUsers: MessageAuthor[];
-  reactions: ReactionAggregate[];
+  /**
+   * Reactions: `emoji` is the stored key, a curated key (`thumbs_up`, shared/reactions.ts) or, for
+   * messages only (D1542), a catalog shortcode (its canonical name: `+1`, `sparkles`); the client
+   * resolves the glyph from the curated table first, then the emoji catalog.
+   */
+  reactions: ReactionAggregate<string>[];
   href: string;
+  /**
+   * Who the message mentions (D1538), re-read when it is read: `users` maps each mentioned person's id
+   * to their current name (people who no longer exist are left out, so the stored label shows);
+   * `channel`: an allowed `@channel`; `me`: it mentions the reader, directly or by `@channel`.
+   */
+  mentions: MessageMentions;
+  /** The reader's own thread state on a top-level message (D1540, T768); null on replies and system rows. */
+  following: boolean | null;
+  /** Replies by others after the reader's thread read position (0 when not following); null on replies and system rows. */
+  threadUnread: number | null;
 };
+
+export type MessageMentions = { users: Record<string, string>; channel: boolean; me: boolean };
+
+/** A message as a search hit carries it (no body: the snippet is the text shown, T775). */
+export type MessageBrief = {
+  id: string; seq: number; channelId: string; threadRootId: string | null; author: MessageAuthor | null; via: string | null;
+  createdAt: string; editedAt: string | null; href: string;
+};
+
+/**
+ * A conversation as lists outside the channel list name it (Threads, Mentions, search hits): for a DM
+ * or group DM, `name` is "" and `title` the other people's names; for a channel `title` is its name.
+ */
+export type ChannelBrief = { id: string; shortId: string; kind: ChannelKind; name: string; title: string; href: string; people: MessageAuthor[] };
 
 export type ChannelYou = {
   level: ChannelLevel;
@@ -126,6 +249,10 @@ export type ChannelYou = {
   canClaimOwnership: boolean;
   /** Your own read position (null when you are not a member). Nobody else's is ever sent (T768). */
   lastReadSeq: number | null;
+  /** A DM or group DM you are in: "Close conversation" hides it until the next message (D1537). */
+  canHide: boolean;
+  /** You may use `@channel` here (D1538: up to 30 members anyone, above that managers and owners). */
+  canMentionChannel: boolean;
 };
 
 export type ChannelView = {
@@ -133,6 +260,10 @@ export type ChannelView = {
   shortId: string;
   kind: ChannelKind;
   name: string;
+  /** What to show as the conversation's name: the channel name, or a DM's people ("Asha, Bo"). */
+  title: string;
+  /** A DM's or group DM's other members (yourself only in a DM with yourself); [] for channels. */
+  people: MessageAuthor[];
   topic: string;
   href: string;
   revision: number;
@@ -152,10 +283,18 @@ export type ChannelSummary = {
   href: string;
   role: MemberRole;
   unread: boolean;
-  /** Always 0 until mentions arrive (MSG-B). */
+  /**
+   * Unread messages that mention you (directly or by `@channel`; thread replies counted against your
+   * thread read position) plus, in a DM or group DM, every unread message from someone else (D1539).
+   */
   mentionCount: number;
   lastReadSeq: number;
   revision: number;
+  /** As in ChannelView. */
+  title: string;
+  people: MessageAuthor[];
+  /** The conversation's newest timeline sequence (to sort DMs by recent activity). */
+  lastSeq: number;
 };
 
 /** A public channel in Browse. */
@@ -174,6 +313,29 @@ export type BootstrapResponse = { channels: ChannelSummary[]; lastEventId: numbe
  */
 export type UnreadCounts = { unreadChannels: number; mentions: number };
 export type TimelinePage = { messages: MessageView[]; hasMoreBefore: boolean; hasMoreAfter: boolean };
+
+/** `POST …/messages` and `PATCH /messages/:id` (D1538): what the author should know about the mentions. */
+export type PostWarning = { code: "CHANNEL_MENTION_NOT_ALLOWED"; message: string };
+export type PostResult = {
+  message: MessageView;
+  /** People the message mentions who are not in the conversation (only people the author may see); nobody was notified. */
+  notInChannel: MessageAuthor[];
+  warnings: PostWarning[];
+};
+
+/** `GET /channels/:ref/mentionable` (D1538): members first, then (public channels, non-guests) people who could read it. */
+export type MentionablePerson = MessageAuthor & { member: boolean };
+export type MentionableResponse = { people: MentionablePerson[]; canMentionChannel: boolean };
+
+/** `GET /threads` (D1540). */
+export type FollowedThread = { root: MessageView; latestReplies: MessageView[]; unread: number; channel: ChannelBrief };
+export type ThreadsPage = { threads: FollowedThread[]; nextCursor: string | null };
+/** `GET /mentions` (D1540). */
+export type MentionHit = { message: MessageView; channel: ChannelBrief };
+export type MentionsPage = { mentions: MentionHit[]; nextCursor: string | null };
+/** `GET /search` (D1541). */
+export type SearchHit = { message: MessageBrief; snippet: string; channel: ChannelBrief };
+export type SearchPage = { hits: SearchHit[]; nextCursor: string | null };
 export type ThreadPage = { root: MessageView; replies: MessageView[]; hasMore: boolean };
 
 export const MESSAGE_EVENT_TYPES = [
@@ -190,7 +352,19 @@ export type MessageEventData =
   | { type: "message.created" | "message.updated"; channelId: string; messageId: string; message?: MessageView }
   | { type: "message.deleted"; channelId: string; messageId: string; message?: MessageView }
   | { type: "thread.updated"; channelId: string; messageId: string; message?: MessageView }
-  | { type: "reaction.changed"; channelId: string; messageId: string; reactions?: ReactionAggregate[] }
+  | { type: "reaction.changed"; channelId: string; messageId: string; reactions?: ReactionAggregate<string>[] }
   | { type: "channel.created" | "channel.updated"; channelId: string; channel?: ChannelSummary }
   | { type: "member.changed"; channelId: string; userId: string; member?: ChannelMemberView | null; removed?: true; memberCount?: number; channel?: ChannelSummary }
-  | { type: "read.updated"; channelId: string; lastReadSeq: number; unread: boolean };
+  | ReadUpdatedData;
+
+/**
+ * Your own state in one conversation changed (own devices only, T768): you read it, someone mentioned
+ * you or wrote in your DM (badges move live, D1539), it was hidden or un-hidden, or (with
+ * `threadRootId`) your read position or follow in one of its threads changed. `channel` is your
+ * summary of it, absent while it is hidden.
+ */
+export type ReadUpdatedData = {
+  type: "read.updated"; channelId: string; lastReadSeq: number; unread: boolean; mentionCount: number; hidden: boolean;
+  channel?: ChannelSummary;
+  threadRootId?: string; following?: boolean; threadUnread?: number;
+};

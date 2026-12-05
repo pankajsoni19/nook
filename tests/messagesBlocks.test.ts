@@ -68,6 +68,6 @@ describe("shared helpers", () => {
     expect(channelNameProblem("x".repeat(81))).not.toBeNull();
     expect(messagesPath("general", "0abcdefghi")).toBe("/messages/general-0abcdefghi");
     expect(threadPath("general", "0abcdefghi", "m1")).toBe("/messages/general-0abcdefghi/t/m1");
-    expect(messagePath(null, "0abcdefghi", "m1")).toBe("/messages/untitled-0abcdefghi/m/m1");
+    expect(messagePath(null, "0abcdefghi", "m1")).toBe("/messages/dm-0abcdefghi/m/m1");
   });
 });

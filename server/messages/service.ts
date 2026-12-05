@@ -5,15 +5,18 @@ import { readPolicies } from "../team/policies";
 import { reactionAggregates } from "../reactions/service";
 import { parseMessageBlocks, blocksToText, type MessageBlock } from "../../shared/messageBlocks";
 import {
-  CHANNEL_NAME, MESSAGE_LIMITS, messagePath, messagesPath, threadPath,
-  type AddableUser, type BootstrapResponse, type UnreadCounts, type BrowseChannel, type ChannelKind, type ChannelLevel, type ChannelMemberView, type ChannelSummary, type ChannelView,
-  type MemberRole, type MessageAuthor, type MessageView, type SystemEventType, type SystemMessage, type ThreadPage, type TimelinePage
+  CHANNEL_NAME, MESSAGE_LIMITS, extractMentions, isDmKind, messagePath, messagesPath, threadPath,
+  type AddableUser, type BootstrapResponse, type UnreadCounts, type BrowseChannel, type ChannelBrief, type ChannelKind, type ChannelLevel, type ChannelMemberView, type ChannelSummary, type ChannelView,
+  type MemberRole, type MessageAuthor, type MessageView, type PostResult, type PostWarning, type ReadUpdatedData, type SystemEventType, type SystemMessage, type ThreadPage, type TimelinePage
 } from "../../shared/messages";
 import {
   account, channelLevel, channelRow, isUuid, levelAtLeast, mayBrowse, memberRow, readableChannelSql,
   type ChannelRow, type MemberRow
 } from "./access";
 import { appendEvent, lastEventId, wakeStreams, type EventInput } from "./events";
+import { pickablePeople } from "./people";
+import { bellKey, clearBell, notifyMessage } from "./notifications";
+import { indexMessage, unindexMessage } from "./search";
 
 /**
  * The Messages service (docs/plan/MESSAGES.md §5, D1500–D1522). Every write runs in one transaction
@@ -29,13 +32,13 @@ export class MessagesError extends Error {
 
 /** Missing, unreadable, and malformed all look the same (T5, T760). */
 export const notFound = () => new MessagesError(404, "NOT_FOUND", "Not found");
-const invalid = (message: string, code = "INVALID", details?: Record<string, unknown>) => new MessagesError(400, code, message, details);
+export const invalid = (message: string, code = "INVALID", details?: Record<string, unknown>) => new MessagesError(400, code, message, details);
 const readOnly = () => new MessagesError(403, "READ_ONLY", "Your team role is read-only");
 
 /** Who acts: a person in the web app, or a key (MCP / REST v1) acting as its owner. */
 export type Actor = { userId: string; keyId?: string | null };
 
-type MessageRow = {
+export type MessageRow = {
   id: string; seq: number; channel_id: string; thread_root_id: string | null; broadcast: number; author_kind: "user" | "system"; author_user_id: string | null;
   via_key_id: string | null; client_id: string | null; body_md: string; blocks_json: string | null; text_fallback: string; system_json: string | null;
   reply_count: number; last_reply_at: string | null; reply_user_ids: string; created_at: string; edited_at: string | null; deleted_at: string | null;
@@ -73,9 +76,9 @@ export function requireMessage(id: string, userId: string): { message: MessageRo
 
 // ---------------------------------------------------------------- views
 
-type UserBits = { id: string; display_name: string; kind: "person" | "service"; avatar_id: string | null };
+export type UserBits = { id: string; display_name: string; kind: "person" | "service"; avatar_id: string | null };
 
-function usersById(ids: Iterable<string>): Map<string, MessageAuthor> {
+export function usersById(ids: Iterable<string>): Map<string, MessageAuthor> {
   const list = [...new Set([...ids].filter(Boolean))];
   const result = new Map<string, MessageAuthor>();
   if (!list.length) return result;
@@ -85,11 +88,11 @@ function usersById(ids: Iterable<string>): Map<string, MessageAuthor> {
 }
 
 /** Author kind is the account's own (`users.kind`), never input (T765). Integrations get no picture. */
-const authorOf = (row: UserBits): MessageAuthor => ({
+export const authorOf = (row: UserBits): MessageAuthor => ({
   id: row.id, name: row.display_name, kind: row.kind === "service" ? "integration" : "person", avatarUrl: row.kind === "service" ? null : avatarUrlFor(row.id, row.avatar_id)
 });
 
-function keyNames(ids: Iterable<string>): Map<string, string> {
+export function keyNames(ids: Iterable<string>): Map<string, string> {
   const list = [...new Set([...ids].filter(Boolean))];
   if (!list.length) return new Map();
   const rows = db.query("SELECT id, name FROM mcp_api_keys WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(list)) as Array<{ id: string; name: string }>;
@@ -107,7 +110,7 @@ const parseBlocks = (value: string | null): MessageBlock[] | null => {
   try { const parsed = parseMessageBlocks(JSON.parse(value)); return parsed.ok ? parsed.blocks : null; } catch { return null; }
 };
 
-const channelHref = (channel: Pick<ChannelRow, "name" | "short_id">) => messagesPath(channel.name, channel.short_id);
+export const channelHref = (channel: Pick<ChannelRow, "name" | "short_id">) => messagesPath(channel.name, channel.short_id);
 
 /** Message views for one reader, built in a few queries (authors, keys, reactions). */
 export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelRow, "name" | "short_id">, viewerId: string): MessageView[] {
@@ -121,9 +124,17 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
     if (system?.actorId) userIds.add(system.actorId);
     for (const id of system?.userIds ?? []) userIds.add(id);
   }
+  // Mentioned people's current names (D1538: renames apply), read from the Markdown outside code.
+  const mentioned = new Map(rows.map((row) => [row.id, row.deleted_at === null && row.author_kind === "user" ? extractMentions(row.body_md).userIds : []]));
+  for (const ids of mentioned.values()) for (const id of ids) userIds.add(id);
   const users = usersById(userIds);
   const keys = keyNames(rows.flatMap((row) => row.via_key_id ? [row.via_key_id] : []));
   const reactions = reactionAggregates("message", viewerId, rows.filter((row) => row.deleted_at === null).map((row) => row.id));
+  const ids = JSON.stringify(rows.map((row) => row.id));
+  // The reader's own mention rows, and which messages carry an allowed @channel (never anyone else's state, T768).
+  const mine = new Set((db.query("SELECT message_id FROM message_mentions WHERE user_id = ? AND message_id IN (SELECT value FROM json_each(?))").all(viewerId, ids) as Array<{ message_id: string }>).map((item) => item.message_id));
+  const channelWide = new Set((db.query("SELECT value AS id FROM json_each(?) WHERE EXISTS (SELECT 1 FROM message_mentions mm WHERE mm.message_id = value AND mm.kind = 'channel')").all(ids) as Array<{ id: string }>).map((item) => item.id));
+  const follows = threadStates(viewerId, rows.filter((row) => row.thread_root_id === null && row.author_kind === "user").map((row) => row.id));
   return rows.map((row) => {
     const author = row.author_user_id ? users.get(row.author_user_id) ?? null : null;
     const stored = systems.get(row.id);
@@ -141,9 +152,25 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
       createdAt: row.created_at, editedAt: row.edited_at, deleted: row.deleted_at !== null,
       replyCount: row.reply_count, lastReplyAt: row.last_reply_at, replyUsers: parseJsonArray(row.reply_user_ids).flatMap((id) => users.get(id) ?? []),
       reactions: reactions.get(row.id) ?? [],
-      href: row.thread_root_id ? threadPath(channel.name, channel.short_id, row.thread_root_id) : messagePath(channel.name, channel.short_id, row.id)
+      href: row.thread_root_id ? threadPath(channel.name, channel.short_id, row.thread_root_id) : messagePath(channel.name, channel.short_id, row.id),
+      mentions: {
+        users: Object.fromEntries((mentioned.get(row.id) ?? []).flatMap((id) => { const user = users.get(id); return user ? [[id, user.name]] : []; })),
+        channel: channelWide.has(row.id), me: mine.has(row.id)
+      },
+      following: row.thread_root_id === null && row.author_kind === "user" ? follows.get(row.id)?.following ?? false : null,
+      threadUnread: row.thread_root_id === null && row.author_kind === "user" ? follows.get(row.id)?.unread ?? 0 : null
     } satisfies MessageView;
   });
+}
+
+/** The reader's follow and unread count for each of these thread roots (their own rows only, T768). */
+export function threadStates(userId: string, rootIds: readonly string[]): Map<string, { following: boolean; unread: number; lastReadSeq: number }> {
+  if (!rootIds.length) return new Map();
+  const rows = db.query(`SELECT tf.root_id, tf.following, tf.last_read_seq,
+      CASE WHEN tf.following = 1 THEN (SELECT COUNT(*) FROM messages r WHERE r.thread_root_id = tf.root_id AND r.seq > tf.last_read_seq AND r.deleted_at IS NULL
+        AND r.author_kind = 'user' AND r.author_user_id IS NOT tf.user_id) ELSE 0 END AS unread
+    FROM thread_follows tf WHERE tf.user_id = ? AND tf.root_id IN (SELECT value FROM json_each(?))`).all(userId, JSON.stringify(rootIds)) as Array<{ root_id: string; following: number; last_read_seq: number; unread: number }>;
+  return new Map(rows.map((row) => [row.root_id, { following: row.following === 1, unread: row.unread, lastReadSeq: row.last_read_seq }]));
 }
 
 export function messageView(row: MessageRow, viewerId: string): MessageView {
@@ -158,53 +185,120 @@ export const memberCount = (channelId: string) => (memberCountQuery.get(channelI
 const UNREAD_SQL = `EXISTS (SELECT 1 FROM messages um WHERE um.channel_id = c.id AND um.seq > cm.last_read_seq AND (um.thread_root_id IS NULL OR um.broadcast = 1)
   AND um.author_kind = 'user' AND (um.author_user_id IS NULL OR um.author_user_id <> cm.user_id) AND um.deleted_at IS NULL)`;
 
+/**
+ * The person's badge count for a conversation (D1539; alias `c`, member row `cm`): unread messages that
+ * mention them (directly or by @channel; a reply kept in its thread counts against their thread read
+ * position, else the channel's) plus, in a DM or group DM, every unread timeline message from others.
+ */
+const MENTION_COUNT_SQL = `((CASE WHEN c.kind IN ('dm','group_dm') THEN (SELECT COUNT(*) FROM messages dm WHERE dm.channel_id = c.id AND dm.seq > cm.last_read_seq
+      AND (dm.thread_root_id IS NULL OR dm.broadcast = 1) AND dm.author_kind = 'user' AND dm.author_user_id IS NOT cm.user_id AND dm.deleted_at IS NULL) ELSE 0 END)
+  + (SELECT COUNT(*) FROM message_mentions mm JOIN messages mu ON mu.id = mm.message_id
+      WHERE mm.user_id = cm.user_id AND mu.channel_id = c.id AND mu.deleted_at IS NULL AND mu.author_user_id IS NOT cm.user_id
+        AND (c.kind NOT IN ('dm','group_dm') OR (mu.thread_root_id IS NOT NULL AND mu.broadcast = 0))
+        AND mu.seq > CASE WHEN mu.thread_root_id IS NULL OR mu.broadcast = 1 THEN cm.last_read_seq
+          ELSE COALESCE((SELECT tf.last_read_seq FROM thread_follows tf WHERE tf.root_id = mu.thread_root_id AND tf.user_id = cm.user_id), cm.last_read_seq) END))`;
+
+/**
+ * A DM's or group DM's people as `viewerId` sees them: the other members by name (blocked ones too:
+ * the conversation was with them), or the viewer alone in a DM with themselves. [] for channels.
+ */
+export function conversationPeople(channels: ReadonlyArray<Pick<ChannelRow, "id" | "kind">>, viewerId: string): Map<string, MessageAuthor[]> {
+  const result = new Map<string, MessageAuthor[]>();
+  const dms = channels.filter((channel) => isDmKind(channel.kind)).map((channel) => channel.id);
+  if (!dms.length) return result;
+  const rows = db.query(`SELECT m.channel_id, u.id, u.display_name, u.kind, u.avatar_id FROM channel_members m JOIN users u ON u.id = m.user_id
+    WHERE m.channel_id IN (SELECT value FROM json_each(?)) ORDER BY u.display_name COLLATE NOCASE, u.id`).all(JSON.stringify(dms)) as Array<UserBits & { channel_id: string }>;
+  for (const id of dms) {
+    const members = rows.filter((row) => row.channel_id === id);
+    const others = members.filter((row) => row.id !== viewerId);
+    result.set(id, (others.length ? others : members).map(authorOf));
+  }
+  return result;
+}
+
+const titleOf = (channel: Pick<ChannelRow, "kind" | "name">, people: readonly MessageAuthor[]) =>
+  isDmKind(channel.kind) ? people.map((person) => person.name).join(", ") : channel.name ?? "";
+
+/** How lists outside the channel list name a conversation (Threads, Mentions, search, D1540, D1541). */
+export function channelBriefs(channels: readonly ChannelRow[], viewerId: string): Map<string, ChannelBrief> {
+  const people = conversationPeople(channels, viewerId);
+  return new Map(channels.map((channel) => {
+    const list = people.get(channel.id) ?? [];
+    return [channel.id, { id: channel.id, shortId: channel.short_id, kind: channel.kind, name: channel.name ?? "", title: titleOf(channel, list), href: channelHref(channel), people: list }];
+  }));
+}
+
+/** Whether `userId` may use @channel here (D1538): a person posting in the web app; ≤ 30 members anyone, above managers and owners. */
+export function mayMentionChannel(channel: ChannelRow, userId: string, level: ChannelLevel, viaKey: boolean) {
+  const person = account(userId);
+  if (viaKey || !person || person.kind !== "person" || !levelAtLeast(level, "post")) return false;
+  return memberCount(channel.id) <= MESSAGE_LIMITS.channelMentionOpenMax || levelAtLeast(level, "manage");
+}
+
 export function channelView(channel: ChannelRow, userId: string, level = channelLevel(channel, userId)): ChannelView {
   const member = memberRow(channel.id, userId);
   const writer = canWriteContent(userId);
+  const dm = isDmKind(channel.kind);
+  const people = conversationPeople([channel], userId).get(channel.id) ?? [];
   return {
-    id: channel.id, shortId: channel.short_id, kind: channel.kind, name: channel.name ?? "", topic: channel.topic, href: channelHref(channel), revision: channel.revision,
+    id: channel.id, shortId: channel.short_id, kind: channel.kind, name: channel.name ?? "", title: titleOf(channel, people), people, topic: channel.topic, href: channelHref(channel), revision: channel.revision,
     memberCount: memberCount(channel.id), createdAt: channel.created_at, updatedAt: channel.updated_at,
     you: {
-      level, role: member?.role ?? null,
+      level, role: dm ? null : member?.role ?? null,
       canPost: levelAtLeast(level, "post"),
-      canManage: writer && levelAtLeast(level, "manage"),
-      canChangeRoles: writer && level === "owner",
-      canAddPeople: writer && (channel.kind === "public" ? levelAtLeast(level, "post") : levelAtLeast(level, "manage")),
-      canJoin: level === "read",
-      canLeave: levelAtLeast(level, "post"),
-      canClaimOwnership: member !== null && member.role !== "owner" && otherLiveOwners(channel.id, null) === 0 && ownershipClaimant(channel.id) === userId,
-      lastReadSeq: member?.last_read_seq ?? null
+      // A DM has no name, topic, roles, or membership changes (D1537).
+      canManage: !dm && writer && levelAtLeast(level, "manage"),
+      canChangeRoles: !dm && writer && level === "owner",
+      canAddPeople: !dm && writer && (channel.kind === "public" ? levelAtLeast(level, "post") : levelAtLeast(level, "manage")),
+      canJoin: !dm && level === "read",
+      canLeave: !dm && levelAtLeast(level, "post"),
+      canClaimOwnership: !dm && member !== null && member.role !== "owner" && otherLiveOwners(channel.id, null) === 0 && ownershipClaimant(channel.id) === userId,
+      lastReadSeq: member?.last_read_seq ?? null,
+      canHide: dm && member !== null,
+      canMentionChannel: mayMentionChannel(channel, userId, level, false)
     }
   };
 }
 
-type SummaryRow = ChannelRow & { role: MemberRole; last_read_seq: number; unread: number };
+type SummaryRow = ChannelRow & { role: MemberRole; last_read_seq: number; unread: number; mention_count: number; hidden: number };
 
-const summaryOf = (row: SummaryRow): ChannelSummary => ({
-  id: row.id, shortId: row.short_id, kind: row.kind, name: row.name ?? "", topic: row.topic, href: channelHref(row), role: row.role, unread: row.unread === 1,
-  mentionCount: 0, lastReadSeq: row.last_read_seq, revision: row.revision
-});
+const SUMMARY_COLUMNS = `c.*, cm.role, cm.last_read_seq, cm.hidden, ${UNREAD_SQL} AS unread, ${MENTION_COUNT_SQL} AS mention_count`;
 
-/** One of the person's channels as the bootstrap lists it, or null when they are not a member. */
-export function channelSummary(channelId: string, userId: string): ChannelSummary | null {
-  const row = db.query(`SELECT c.*, cm.role, cm.last_read_seq, ${UNREAD_SQL} AS unread FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
+const summariesOf = (rows: readonly SummaryRow[], userId: string): ChannelSummary[] => {
+  const people = conversationPeople(rows, userId);
+  return rows.map((row) => {
+    const list = people.get(row.id) ?? [];
+    return {
+      id: row.id, shortId: row.short_id, kind: row.kind, name: row.name ?? "", topic: row.topic, href: channelHref(row), role: row.role, unread: row.unread === 1,
+      mentionCount: row.mention_count, lastReadSeq: row.last_read_seq, revision: row.revision, title: titleOf(row, list), people: list, lastSeq: row.last_seq
+    };
+  });
+};
+
+/**
+ * One of the person's conversations as the bootstrap lists it, or null when they are not a member (or,
+ * unless `includeHidden`, when they closed this DM).
+ */
+export function channelSummary(channelId: string, userId: string, options: { includeHidden?: boolean } = {}): ChannelSummary | null {
+  const row = db.query(`SELECT ${SUMMARY_COLUMNS} FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
     JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.id = $channelId AND c.deleted_at IS NULL`).get({ userId, channelId }) as SummaryRow | null;
-  return row ? summaryOf(row) : null;
+  if (!row || (row.hidden === 1 && !options.includeHidden)) return null;
+  return summariesOf([row], userId)[0]!;
 }
 
-/** The web app's start: my channels (with my unread flag) and the event id to stream after. */
+/** The web app's start: my conversations (channels and DMs I have not closed, with my unread flag and count) and the event id to stream after. */
 export function bootstrap(userId: string): BootstrapResponse {
   // Read first, so an event written while the list is built is streamed rather than lost.
   const after = lastEventId();
-  const rows = db.query(`SELECT c.*, cm.role, cm.last_read_seq, ${UNREAD_SQL} AS unread FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
-    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL ORDER BY c.name, c.id`).all({ userId }) as SummaryRow[];
-  return { channels: rows.map(summaryOf), lastEventId: after };
+  const rows = db.query(`SELECT ${SUMMARY_COLUMNS} FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
+    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL AND cm.hidden = 0 ORDER BY c.name, c.id`).all({ userId }) as SummaryRow[];
+  return { channels: summariesOf(rows, userId), lastEventId: after };
 }
 
 /**
  * The sidebar badge's counts (D1536): the caller's own, counts only (T778). Built from the same list
  * as the bootstrap, so the badge and the channel list never disagree; mentions are the sum of each
- * channel's `mentionCount`, which the mentions work fills in.
+ * conversation's `mentionCount` (D1539).
  */
 export function unreadCounts(userId: string): UnreadCounts {
   const { channels } = bootstrap(userId);
@@ -214,7 +308,7 @@ export function unreadCounts(userId: string): UnreadCounts {
 // ---------------------------------------------------------------- writes: plumbing
 
 /** Runs a write in one transaction, then wakes the streams. */
-function write<T>(operation: (events: EventInput[]) => T): T {
+export function write<T>(operation: (events: EventInput[]) => T): T {
   const events: EventInput[] = [];
   const result = db.transaction(() => {
     const value = operation(events);
@@ -241,6 +335,18 @@ function systemMessage(channelId: string, system: StoredSystem, events: EventInp
 }
 
 const isUniqueViolation = (error: unknown) => error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
+
+/**
+ * DMs and group DMs have no name, topic or roles and fixed membership (D1537): a member asking for
+ * any of that gets 403 with a clear code; anyone else still gets 404 from the usual check after this.
+ */
+function refuseDm(ref: string, userId: string, code: "DM_NO_NAME" | "DM_FIXED_MEMBERSHIP" | "DM_CANNOT_LEAVE") {
+  const channel = channelRow(ref);
+  if (!channel || !isDmKind(channel.kind) || channelLevel(channel, userId) === "none") return;
+  const message = code === "DM_NO_NAME" ? "Direct messages have no name or topic"
+    : code === "DM_CANNOT_LEAVE" ? "You cannot leave a direct message; close the conversation instead" : "The people in a direct message cannot change; start a new one";
+  throw new MessagesError(403, code, message);
+}
 
 // ---------------------------------------------------------------- channels
 
@@ -285,6 +391,7 @@ export function readChannel(ref: string, userId: string): ChannelView {
 }
 
 export function updateChannel(ref: string, userId: string, patch: { name?: string; topic?: string; expectedRevision?: number }): ChannelView {
+  refuseDm(ref, userId, "DM_NO_NAME");
   const { channel } = requireChannel(ref, userId, "manage");
   if (!canWriteContent(userId)) throw readOnly();
   if (patch.name !== undefined) checkName(patch.name);
@@ -355,6 +462,7 @@ const mayAddPeople = (channel: ChannelRow, level: ChannelLevel, userId: string) 
 
 /** People (and, for managers, guests and integrations) the person may add who are not members yet. */
 export function addableUsers(ref: string, userId: string, q: string): { users: AddableUser[] } {
+  refuseDm(ref, userId, "DM_FIXED_MEMBERSHIP");
   const { channel, level } = requireChannel(ref, userId);
   if (!mayAddPeople(channel, level, userId)) throw new MessagesError(403, channel.kind === "public" ? "READ_ONLY" : "NOT_MANAGER", "You cannot add people to this channel");
   const manager = levelAtLeast(level, "manage");
@@ -389,6 +497,7 @@ function insertMembers(channel: ChannelRow, actorId: string, level: ChannelLevel
 }
 
 export function addMembers(ref: string, actorId: string, userIds: readonly string[]): { added: ChannelMemberView[] } {
+  refuseDm(ref, actorId, "DM_FIXED_MEMBERSHIP");
   const { channel, level } = requireChannel(ref, actorId, "post");
   if (!mayAddPeople(channel, level, actorId)) {
     if (!canWriteContent(actorId)) throw readOnly();
@@ -442,6 +551,7 @@ function claimOwnership(channel: ChannelRow, actorId: string): { member: Channel
 }
 
 export function removeMember(ref: string, actorId: string, targetId: string): { removed: true } {
+  refuseDm(ref, actorId, targetId.toLowerCase() === actorId ? "DM_CANNOT_LEAVE" : "DM_FIXED_MEMBERSHIP");
   if (targetId.toLowerCase() === actorId) return leaveChannel(ref, actorId);
   const { channel, level } = requireChannel(ref, actorId, "manage");
   if (!canWriteContent(actorId)) throw readOnly();
@@ -459,6 +569,7 @@ export function removeMember(ref: string, actorId: string, targetId: string): { 
 }
 
 export function setMemberRole(ref: string, actorId: string, targetId: string, role: MemberRole): { member: ChannelMemberView } {
+  refuseDm(ref, actorId, "DM_FIXED_MEMBERSHIP");
   if (role === "owner" && targetId.toLowerCase() === actorId) {
     // A member taking ownership of a channel left without a live owner (members only: no admin bypass).
     const { channel, level } = requireChannel(ref, actorId, "post");
@@ -485,6 +596,7 @@ export function setMemberRole(ref: string, actorId: string, targetId: string, ro
 }
 
 export function joinChannel(ref: string, userId: string): ChannelView {
+  refuseDm(ref, userId, "DM_FIXED_MEMBERSHIP");
   const { channel, level } = requireChannel(ref, userId);
   if (level === "read") {
     write((events) => {
@@ -501,6 +613,7 @@ export function joinChannel(ref: string, userId: string): ChannelView {
 }
 
 export function leaveChannel(ref: string, userId: string): { removed: true } {
+  refuseDm(ref, userId, "DM_CANNOT_LEAVE");
   const { channel } = requireChannel(ref, userId, "post");
   write((events) => {
     const member = memberRow(channel.id, userId);
@@ -543,9 +656,9 @@ function fallbackText(markdown: string, blocks: readonly MessageBlock[] | null) 
 
 const CLIENT_ID = /^[A-Za-z0-9_:.-]{1,64}$/;
 
-/** Posts a message or a thread reply (D1510, D1522). Returns the stored message and whether it was a retry. */
-export function postMessage(actor: Actor, ref: string, input: PostInput): { message: MessageView; duplicate: boolean } {
-  const { channel } = requireChannel(ref, actor.userId, "post");
+/** Posts a message or a thread reply (D1510, D1522). Returns the stored message, whether it was a retry, and what the author should know about its mentions (D1538). */
+export function postMessage(actor: Actor, ref: string, input: PostInput): PostResult & { duplicate: boolean } {
+  const { channel, level } = requireChannel(ref, actor.userId, "post");
   const markdown = trimBody(input.markdown);
   if (!markdown.trim()) throw invalid("Write a message first", "EMPTY");
   if (markdown.length > MESSAGE_LIMITS.body) throw invalid(`Messages are at most ${MESSAGE_LIMITS.body} characters`, "TOO_LONG");
@@ -562,7 +675,7 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): { mess
   // or one key): another key or the web app naming the same id gets CLIENT_ID_REUSED, never that message.
   const repeat = (row: MessageRow) => {
     if (row.channel_id !== channel.id || row.via_key_id !== (actor.keyId ?? null)) throw new MessagesError(409, "CLIENT_ID_REUSED", "This clientId was used for another message");
-    return { message: messageView(row, actor.userId), duplicate: true };
+    return { message: messageView(row, actor.userId), duplicate: true, notInChannel: [], warnings: [] };
   };
   const before = existing();
   if (before) return repeat(before);
@@ -577,26 +690,49 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): { mess
   }
   const broadcast = Boolean(root && input.broadcast);
   const id = Bun.randomUUIDv7();
+  let outcome: MentionOutcome = { added: [], direct: [], notInChannel: [], warnings: [] };
   try {
     write((events) => {
       const seq = nextSeq();
       const at = now();
+      const text = fallbackText(markdown, blocks);
       db.query(`INSERT INTO messages (id, seq, channel_id, thread_root_id, broadcast, author_kind, author_user_id, via_key_id, client_id, body_md, blocks_json, text_fallback, created_at)
         VALUES (?, ?, ?, ?, ?, 'user', ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, seq, channel.id, root?.id ?? null, broadcast ? 1 : 0, actor.userId, actor.keyId ?? null, clientId, markdown, blocks ? JSON.stringify(blocks) : null, fallbackText(markdown, blocks), at);
+        .run(id, seq, channel.id, root?.id ?? null, broadcast ? 1 : 0, actor.userId, actor.keyId ?? null, clientId, markdown, blocks ? JSON.stringify(blocks) : null, text, at);
+      indexMessage(id, text);
       events.push({ channelId: channel.id, type: "message.created", messageId: id, actorId: actor.userId });
+      outcome = storeMentions(channel, id, actor, level, markdown);
       if (root) {
         const current = db.query("SELECT reply_user_ids FROM messages WHERE id = ?").get(root.id) as { reply_user_ids: string };
         const repliers = [actor.userId, ...parseJsonArray(current.reply_user_ids).filter((user) => user !== actor.userId)].slice(0, MESSAGE_LIMITS.replyUsers);
         db.query("UPDATE messages SET reply_count = reply_count + 1, last_reply_at = ?, reply_user_ids = ? WHERE id = ?").run(at, JSON.stringify(repliers), root.id);
         events.push({ channelId: channel.id, type: "thread.updated", messageId: root.id, actorId: actor.userId });
+        // D1540: the root's author and every replier follow the thread; the replier has read it up to here.
+        if (root.author_user_id) db.query("INSERT OR IGNORE INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 1, 0)").run(root.id, root.author_user_id);
+        db.query(`INSERT INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 1, ?)
+          ON CONFLICT (root_id, user_id) DO UPDATE SET following = 1, last_read_seq = MAX(last_read_seq, excluded.last_read_seq)`).run(root.id, actor.userId, seq);
       }
+      followMentioned(root?.id ?? id, outcome.direct);
       if (!root || broadcast) {
         db.query("UPDATE channels SET last_seq = ? WHERE id = ?").run(seq, channel.id);
         // Posting reads the channel up to here (Slack), on every device.
         if (db.query("UPDATE channel_members SET last_read_seq = ? WHERE channel_id = ? AND user_id = ? AND last_read_seq < ?").run(seq, channel.id, actor.userId, seq).changes) {
           events.push({ channelId: channel.id, type: "read.updated", actorId: actor.userId, targetUserId: actor.userId });
         }
+      }
+      const posted = { id, seq, channel_id: channel.id, thread_root_id: root?.id ?? null, broadcast: broadcast ? 1 : 0 };
+      // Posting reads the conversation (or thread) for the author: their bell rows for it go (D1539).
+      clearBell(actor.userId, root ? [`messages:t:${root.id}`, ...(broadcast ? [`messages:c:${channel.id}`] : [])] : [bellKey(posted)]);
+      // A new message opens a closed DM again for everyone in it (D1537).
+      const reopened = isDmKind(channel.kind)
+        ? (db.query("UPDATE channel_members SET hidden = 0 WHERE channel_id = ? AND hidden = 1 RETURNING user_id").all(channel.id) as Array<{ user_id: string }>).map((row) => row.user_id)
+        : [];
+      notifyMessage({ channel, row: posted, authorId: actor.userId, mentions: outcome.added, fresh: true });
+      // Badges move live (D1539): each person whose count or list changed gets their own summary.
+      const others = isDmKind(channel.kind) ? (db.query("SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id <> ?").all(channel.id, actor.userId) as Array<{ user_id: string }>).map((row) => row.user_id) : [];
+      for (const userId of new Set([...outcome.added.map((item) => item.userId), ...others, ...reopened])) {
+        if (userId === actor.userId && !reopened.includes(userId)) continue;
+        events.push({ channelId: channel.id, type: "read.updated", actorId: actor.userId, targetUserId: userId });
       }
       if (actor.keyId) audit(actor.userId, null, "messages.message_posted", { channelId: channel.id, messageId: id, ...(root ? { threadRootId: root.id } : {}) });
     });
@@ -606,24 +742,78 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): { mess
     if (raced) return repeat(raced);
     throw error;
   }
-  return { message: messageView(messageRow(id)!, actor.userId), duplicate: false };
+  return { message: messageView(messageRow(id)!, actor.userId), duplicate: false, notInChannel: pickablePeople(actor.userId, outcome.notInChannel), warnings: outcome.warnings };
 }
 
-/** Edits your own message (D1511): its Markdown or text; blocks stay as posted. */
-export function editMessage(userId: string, messageId: string, input: { markdown: string }): { message: MessageView } {
-  const { message, level } = requireMessage(messageId, userId);
+type MentionOutcome = {
+  /** Mention rows this write added (who to notify). */
+  added: Array<{ userId: string; kind: "user" | "channel" }>;
+  /** Members mentioned by name (they follow the thread, D1540). */
+  direct: string[];
+  /** Mentioned people who are not members (filtered to people the author may see before it is returned). */
+  notInChannel: string[];
+  warnings: PostWarning[];
+};
+
+/**
+ * Stores a message's mentions (D1538; call inside the write): members only, the author never; an
+ * allowed `@channel` of this conversation adds every other live member as `channel`. On an edit the
+ * rows follow the new text (removed mentions go, so counts drop) and `added` holds only the people
+ * who were not mentioned before.
+ */
+function storeMentions(channel: ChannelRow, messageId: string, actor: Actor, level: ChannelLevel, markdown: string): MentionOutcome {
+  const { userIds, channelIds } = extractMentions(markdown);
+  const members = new Set((db.query("SELECT m.user_id FROM channel_members m JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL WHERE m.channel_id = ?").all(channel.id) as Array<{ user_id: string }>).map((row) => row.user_id));
+  const direct = userIds.filter((id) => id !== actor.userId && members.has(id));
+  const notInChannel = userIds.filter((id) => id !== actor.userId && !members.has(id));
+  const warnings: PostWarning[] = [];
+  const next = new Map<string, "user" | "channel">(direct.map((id) => [id, "user"]));
+  if (channelIds.includes(channel.id)) {
+    if (mayMentionChannel(channel, actor.userId, level, Boolean(actor.keyId))) {
+      for (const id of members) if (id !== actor.userId && !next.has(id)) next.set(id, "channel");
+    } else {
+      warnings.push({ code: "CHANNEL_MENTION_NOT_ALLOWED", message: actor.keyId ? "Keys and integrations cannot use @channel; it was left as text" : `Only managers can use @channel in conversations of more than ${MESSAGE_LIMITS.channelMentionOpenMax} people; it was left as text` });
+    }
+  }
+  const before = new Map((db.query("SELECT user_id, kind FROM message_mentions WHERE message_id = ?").all(messageId) as Array<{ user_id: string; kind: "user" | "channel" }>).map((row) => [row.user_id, row.kind]));
+  for (const id of before.keys()) if (!next.has(id)) db.query("DELETE FROM message_mentions WHERE message_id = ? AND user_id = ?").run(messageId, id);
+  const added: MentionOutcome["added"] = [];
+  for (const [id, kind] of next) {
+    if (before.get(id) === kind) continue;
+    db.query("INSERT INTO message_mentions (message_id, user_id, kind) VALUES (?, ?, ?) ON CONFLICT (message_id, user_id) DO UPDATE SET kind = excluded.kind").run(messageId, id, kind);
+    if (!before.has(id)) added.push({ userId: id, kind });
+  }
+  return { added, direct, notInChannel, warnings };
+}
+
+/** People mentioned by name follow the thread the mention is in (D1540); an earlier unfollow stands. */
+function followMentioned(rootId: string, userIds: readonly string[]) {
+  for (const id of userIds) db.query("INSERT OR IGNORE INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 1, 0)").run(rootId, id);
+}
+
+/** Edits your own message (D1511): its Markdown or text; blocks stay as posted. Mentions follow the new text; only new ones notify (D1538). */
+export function editMessage(userId: string, messageId: string, input: { markdown: string }): PostResult {
+  const { message, level, channel } = requireMessage(messageId, userId);
   if (!levelAtLeast(level, "post")) throw new MessagesError(403, "NOT_A_MEMBER", "Join the channel first");
   if (message.author_kind !== "user" || message.author_user_id !== userId || message.deleted_at !== null) throw new MessagesError(403, "NOT_AUTHOR", "You can edit only your own messages");
   const markdown = trimBody(input.markdown);
   if (!markdown.trim()) throw invalid("Write a message first, or delete it", "EMPTY");
   if (markdown.length > MESSAGE_LIMITS.body) throw invalid(`Messages are at most ${MESSAGE_LIMITS.body} characters`, "TOO_LONG");
+  let outcome: MentionOutcome = { added: [], direct: [], notInChannel: [], warnings: [] };
   if (markdown !== message.body_md) {
     write((events) => {
-      db.query("UPDATE messages SET body_md = ?, text_fallback = ?, edited_at = ? WHERE id = ?").run(markdown, fallbackText(markdown, parseBlocks(message.blocks_json)), now(), message.id);
+      const text = fallbackText(markdown, parseBlocks(message.blocks_json));
+      db.query("UPDATE messages SET body_md = ?, text_fallback = ?, edited_at = ? WHERE id = ?").run(markdown, text, now(), message.id);
+      indexMessage(message.id, text);
       events.push({ channelId: message.channel_id, type: "message.updated", messageId: message.id, actorId: userId });
+      // Edits come from the person in the web app (keys cannot edit), so the person's @channel rule applies.
+      outcome = storeMentions(channel, message.id, { userId }, level, markdown);
+      followMentioned(message.thread_root_id ?? message.id, outcome.added.filter((item) => item.kind === "user").map((item) => item.userId));
+      notifyMessage({ channel, row: message, authorId: userId, mentions: outcome.added, fresh: false });
+      for (const item of outcome.added) events.push({ channelId: message.channel_id, type: "read.updated", actorId: userId, targetUserId: item.userId });
     });
   }
-  return { message: messageView(messageRow(message.id)!, userId) };
+  return { message: messageView(messageRow(message.id)!, userId), notInChannel: pickablePeople(userId, outcome.notInChannel), warnings: outcome.warnings };
 }
 
 /** Recounts a thread's summary from its remaining replies. */
@@ -640,7 +830,7 @@ function recountThread(rootId: string) {
  * goes is removed too.
  */
 export function deleteMessage(userId: string, messageId: string): { deleted: true } {
-  const { message, level } = requireMessage(messageId, userId);
+  const { message, level, channel } = requireMessage(messageId, userId);
   if (message.deleted_at !== null) throw notFound();
   const own = message.author_kind === "user" && message.author_user_id === userId;
   if (own ? !levelAtLeast(level, "post") : !(levelAtLeast(level, "manage") && canWriteContent(userId))) {
@@ -649,6 +839,11 @@ export function deleteMessage(userId: string, messageId: string): { deleted: tru
   }
   write((events) => {
     const channelId = message.channel_id;
+    // Its mentions go with its text (badges drop, D1539), and so does its search entry (T775).
+    const mentioned = (db.query("DELETE FROM message_mentions WHERE message_id = ? RETURNING user_id").all(message.id) as Array<{ user_id: string }>).map((row) => row.user_id);
+    unindexMessage(message.id);
+    const dmOthers = isDmKind(channel.kind) ? (db.query("SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id <> ?").all(channelId, userId) as Array<{ user_id: string }>).map((row) => row.user_id) : [];
+    for (const target of new Set([...mentioned, ...dmOthers])) events.push({ channelId, type: "read.updated", actorId: userId, targetUserId: target });
     if (message.reply_count > 0) {
       db.query("UPDATE messages SET body_md = '', blocks_json = NULL, text_fallback = '', system_json = CASE WHEN author_kind = 'system' THEN system_json ELSE NULL END, deleted_at = ? WHERE id = ?").run(now(), message.id);
       db.query("DELETE FROM reactions WHERE target_kind = 'message' AND target_id = ?").run(message.id);
@@ -723,12 +918,28 @@ export function thread(messageId: string, userId: string, input: { after?: numbe
 
 // ---------------------------------------------------------------- read state (the person's own, T768)
 
-function readState(channelId: string, userId: string) {
-  const row = db.query(`SELECT cm.last_read_seq, ${UNREAD_SQL} AS unread FROM channel_members cm JOIN channels c ON c.id = cm.channel_id WHERE cm.channel_id = ? AND cm.user_id = ?`)
-    .get(channelId, userId) as { last_read_seq: number; unread: number } | null;
-  return row ? { lastReadSeq: row.last_read_seq, unread: row.unread === 1 } : null;
+function readState(channelId: string, userId: string): Omit<ReadUpdatedData, "type" | "channelId" | "channel"> | null {
+  const row = db.query(`SELECT cm.last_read_seq, cm.hidden, ${UNREAD_SQL} AS unread, ${MENTION_COUNT_SQL} AS mention_count FROM channel_members cm JOIN channels c ON c.id = cm.channel_id
+    WHERE cm.channel_id = ? AND cm.user_id = ?`).get(channelId, userId) as { last_read_seq: number; hidden: number; unread: number; mention_count: number } | null;
+  return row ? { lastReadSeq: row.last_read_seq, unread: row.unread === 1, mentionCount: row.mention_count, hidden: row.hidden === 1 } : null;
 }
 export { readState };
+
+/**
+ * A `read.updated` frame's data for the person it is sent to (own state only, T768): their read
+ * position, unread flag and badge count here, whether they closed it, their summary (absent while
+ * closed) and, for a thread event, their follow and unread count in that thread.
+ */
+export function readUpdate(channelId: string, userId: string, rootId: string | null): ReadUpdatedData | null {
+  const state = readState(channelId, userId);
+  if (!state) return null;
+  const channel = state.hidden ? null : channelSummary(channelId, userId);
+  const thread = rootId ? threadStates(userId, [rootId]).get(rootId) ?? { following: false, unread: 0, lastReadSeq: 0 } : null;
+  return {
+    type: "read.updated", channelId, ...state, ...(channel ? { channel } : {}),
+    ...(rootId && thread ? { threadRootId: rootId, following: thread.following, threadUnread: thread.unread } : {})
+  };
+}
 
 function moveReadPosition(ref: string, userId: string, next: (current: number, max: number) => number) {
   const { channel } = requireChannel(ref, userId, "post");
@@ -738,6 +949,8 @@ function moveReadPosition(ref: string, userId: string, next: (current: number, m
     const value = Math.max(0, Math.min(next(member.last_read_seq, max), max));
     if (value === member.last_read_seq) return;
     db.query("UPDATE channel_members SET last_read_seq = ? WHERE channel_id = ? AND user_id = ?").run(value, channel.id, userId);
+    // Reading the conversation reads its bell row (D1539).
+    if (value > member.last_read_seq) clearBell(userId, [`messages:c:${channel.id}`]);
     events.push({ channelId: channel.id, type: "read.updated", actorId: userId, targetUserId: userId });
   });
   return readState(channel.id, userId)!;

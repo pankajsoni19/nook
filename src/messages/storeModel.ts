@@ -93,7 +93,7 @@ export const sameView = (left: MessageView, right: MessageView) => left === righ
  * one is added at the end, so a chip never moves under the pointer when a count changes. Returns
  * `next` itself when its order already matches.
  */
-export function stableReactions(previous: readonly ReactionAggregate[], next: ReactionAggregate[]): ReactionAggregate[] {
+export function stableReactions<T extends ReactionAggregate<string>>(previous: readonly T[], next: T[]): T[] {
   if (!previous.length || next.length < 2) return next;
   const place = new Map(previous.map((item, index) => [item.emoji as string, index]));
   const ordered = next.map((item, index) => ({ item, index, at: place.get(item.emoji) }))
@@ -226,7 +226,7 @@ export function findCachedMessage(state: MessagesState, messageId: string): Mess
 /** The message as the server sent it, everywhere it is cached (its reaction chips keep their places). */
 export const replaceMessage = (state: MessagesState, message: MessageView) => patchMessage(state, message.id, (known) => keepReactionOrder(known, message));
 
-export const setReactions = (state: MessagesState, messageId: string, reactions: ReactionAggregate[]) => patchMessage(state, messageId, (message) => ({ ...message, reactions: stableReactions(message.reactions, reactions) }));
+export const setReactions = (state: MessagesState, messageId: string, reactions: MessageView["reactions"]) => patchMessage(state, messageId, (message) => ({ ...message, reactions: stableReactions(message.reactions, reactions) }));
 
 function removeMessage(state: MessagesState, channelId: string, messageId: string): MessagesState {
   let next = withCache(state, channelId, (cache) => cache.messages.some((item) => item.id === messageId) ? { ...cache, messages: cache.messages.filter((item) => item.id !== messageId) } : cache);

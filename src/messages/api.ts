@@ -1,10 +1,11 @@
 import { api, ApiError } from "../api";
-import type { ReactionAggregate, ReactionKey } from "../../shared/reactions";
+import type { ReactionAggregate } from "../../shared/reactions";
 import type {
-  AddableUser, BootstrapResponse, BrowseChannel, ChannelMemberView, ChannelView, MemberRole, MessageView, ThreadPage, TimelinePage
+  AddableUser, BootstrapResponse, BrowseChannel, ChannelMemberView, ChannelView, MemberRole, MessageView, ReadUpdatedData, ThreadPage, TimelinePage
 } from "../../shared/messages";
 
 /** The Messages API (docs/plan/MESSAGES.md §5.3), base `/api/messages`. */
+type ReadState = Omit<ReadUpdatedData, "type" | "channelId" | "channel">;
 
 const base = "/messages";
 const json = (method: string, body: unknown = {}): RequestInit => ({ method, body: JSON.stringify(body) });
@@ -31,14 +32,14 @@ export function loadTimeline(channel: string, query: PageQuery = {}) {
 }
 export const postMessage = (channel: string, input: { markdown: string; clientId: string; threadRootId?: string; broadcast?: boolean }) =>
   api<{ message: MessageView; duplicate: boolean }>(`${base}/channels/${ref(channel)}/messages`, json("POST", input));
-export const markRead = (channel: string, seq: number) => api<{ lastReadSeq: number; unread: boolean }>(`${base}/channels/${ref(channel)}/read`, json("POST", { seq }));
-export const markUnread = (channel: string, seq: number) => api<{ lastReadSeq: number; unread: boolean }>(`${base}/channels/${ref(channel)}/unread`, json("POST", { seq }));
+export const markRead = (channel: string, seq: number) => api<ReadState>(`${base}/channels/${ref(channel)}/read`, json("POST", { seq }));
+export const markUnread = (channel: string, seq: number) => api<ReadState>(`${base}/channels/${ref(channel)}/unread`, json("POST", { seq }));
 export const loadMessage = (id: string) => api<{ message: MessageView }>(`${base}/messages/${ref(id)}`);
 export const loadThread = (id: string, after?: number) => api<ThreadPage>(`${base}/messages/${ref(id)}/thread${after !== undefined ? `?after=${after}` : ""}`);
 export const editMessage = (id: string, markdown: string) => api<{ message: MessageView }>(`${base}/messages/${ref(id)}`, json("PATCH", { markdown }));
 export const deleteMessage = (id: string) => api<{ deleted: true }>(`${base}/messages/${ref(id)}`, { method: "DELETE" });
-export const setMessageReaction = (id: string, emoji: ReactionKey, on: boolean) =>
-  api<{ reactions: ReactionAggregate[] }>(`/reactions/message/${ref(id)}/${ref(emoji)}`, { method: on ? "PUT" : "DELETE" });
+export const setMessageReaction = (id: string, emoji: string, on: boolean) =>
+  api<{ reactions: ReactionAggregate<string>[] }>(`/reactions/message/${ref(id)}/${ref(emoji)}`, { method: on ? "PUT" : "DELETE" });
 
 /** The stream's URL (EventSource; resumes with Last-Event-ID after a drop). */
 export const eventsUrl = (after: number) => `/api${base}/events?after=${after}`;

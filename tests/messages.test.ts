@@ -65,7 +65,7 @@ beforeAll(async () => {
 describe("migration 172", () => {
   test("is registered and its tables refuse bad rows", () => {
     expect(registeredMigrationIds).toContain(172);
-    expect(registeredMigrationIds.at(-1)).toBe(172);
+    expect(registeredMigrationIds.at(-1)).toBe(174);
     for (const table of ["channels", "channel_members", "message_seq", "messages", "message_events"]) {
       expect(db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)).not.toBeNull();
     }
@@ -374,9 +374,9 @@ describe("unread (T768)", () => {
     const summary = async (session: Session) => (await api(session, "GET", "/messages/bootstrap")).body.channels.find((entry: Json) => entry.id === channel.id);
     expect(await summary(member)).toMatchObject({ unread: true, mentionCount: 0 });
     expect(await summary(owner)).toMatchObject({ unread: false, lastReadSeq: second.seq });
-    expect((await api(member, "POST", `/messages/channels/${channel.id}/read`, { seq: second.seq })).body).toEqual({ lastReadSeq: second.seq, unread: false });
+    expect((await api(member, "POST", `/messages/channels/${channel.id}/read`, { seq: second.seq })).body).toEqual({ lastReadSeq: second.seq, unread: false, mentionCount: 0, hidden: false });
     expect((await api(member, "POST", `/messages/channels/${channel.id}/read`, { seq: first.seq })).body.lastReadSeq).toBe(second.seq);
-    expect((await api(member, "POST", `/messages/channels/${channel.id}/unread`, { seq: second.seq })).body).toEqual({ lastReadSeq: second.seq - 1, unread: true });
+    expect((await api(member, "POST", `/messages/channels/${channel.id}/unread`, { seq: second.seq })).body).toEqual({ lastReadSeq: second.seq - 1, unread: true, mentionCount: 0, hidden: false });
     // Every payload the owner can get about the channel is free of the member's read position.
     const ownerPayloads = [
       await api(owner, "GET", `/messages/channels/${channel.id}`), await api(owner, "GET", `/messages/channels/${channel.id}/members`),
@@ -484,7 +484,7 @@ describe("event stream (D1507, T763, T770)", () => {
       // The owner gets the message but never the member's read position.
       expect(ownerStream.frames.some((frame) => frame.event === "message.created" && frame.data.messageId === message.id)).toBe(true);
       // Posting read the channel for the owner (one frame, their own); the member's read is never sent to them.
-      expect(ownerStream.frames.filter((frame) => frame.event === "read.updated" && frame.data.channelId === channel.id).map((frame) => frame.data)).toEqual([{ type: "read.updated", channelId: channel.id, lastReadSeq: message.seq, unread: false }]);
+      expect(ownerStream.frames.filter((frame) => frame.event === "read.updated" && frame.data.channelId === channel.id).map((frame) => frame.data)).toEqual([{ type: "read.updated", channelId: channel.id, lastReadSeq: message.seq, unread: false, mentionCount: 0, hidden: false, channel: expect.objectContaining({ id: channel.id, lastReadSeq: message.seq, unread: false, mentionCount: 0 }) }]);
     } finally {
       await memberStream.close();
       await adminStream.close();

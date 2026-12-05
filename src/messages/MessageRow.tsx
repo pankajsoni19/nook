@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from "react";
 import { CircleAlert, CircleDot, Copy, Link, MessageSquareText, MoreHorizontal, Pencil, RotateCcw, SmilePlus, Trash2, X } from "lucide-react";
-import { REACTIONS, type ReactionKey } from "../../shared/reactions";
+import { isReactionKey, REACTIONS, type ReactionAggregate, type ReactionKey } from "../../shared/reactions";
 import type { MessageView } from "../../shared/messages";
 import { Avatar } from "../ui/Avatar";
 import { ReactionPicker } from "../ui/ReactionPicker";
@@ -103,10 +103,19 @@ export function swallowClicks(ms: number) {
 }
 
 /** A reaction chip's request; a failure in Messages' words ("The server did not answer…", not "Request failed (500)"). */
-const sendReaction = (id: string, emoji: ReactionKey, on: boolean) => setMessageReaction(id, emoji, on).catch((reason: unknown) => {
+const sendReaction = (id: string, emoji: ReactionKey, on: boolean) => setMessageReaction(id, emoji, on).then(({ reactions }) => ({ reactions: reactions.filter(isCurated) })).catch((reason: unknown) => {
   if (errorCode(reason) === "RATE_LIMITED") throw reason;
   throw new Error(failureText(reason, "Could not update the reaction"));
 });
+
+/**
+ * MSG-B (D1542): a message's reactions may be any catalog emoji (`emoji` is then a shortcode). These
+ * chips still draw the curated ones only; the full-set chips are the client wave's work, and they keep
+ * the other keys untouched meanwhile.
+ */
+const isCurated = (item: ReactionAggregate<string>): item is ReactionAggregate => isReactionKey(item.emoji);
+const curatedUpdate = (update: (current: ReactionAggregate[]) => ReactionAggregate[]) => (current: ReactionAggregate<string>[]) =>
+  [...update(current.filter(isCurated)), ...current.filter((item) => !isCurated(item))];
 
 function Author({ message }: { message: MessageView }) {
   const author = message.author;
@@ -245,8 +254,8 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
       </p>}
       {body}
       {!message.deleted && message.reactions.length > 0 && <div className="msg-reactions">
-        <CommentReactions commentId={message.id} reactions={message.reactions} readOnly={!actions.canPost} notify={notifier}
-          onUpdate={actions.onReactionsChange} send={sendReaction} />
+        <CommentReactions commentId={message.id} reactions={message.reactions.filter(isCurated)} readOnly={!actions.canPost} notify={notifier}
+          onUpdate={(id, update) => actions.onReactionsChange(id, curatedUpdate(update))} send={sendReaction} />
       </div>}
       <ThreadSummary message={message} />
     </div>

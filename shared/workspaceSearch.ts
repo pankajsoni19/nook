@@ -9,8 +9,8 @@ import type { WorkKind } from "./workRefs";
 
 /** One result of a registered module scope. Titles and snippets are plain text with optional highlight ranges. */
 export type ModuleSearchResult = {
-  /** A work kind, or `channel` (Messages: channels are not linkable work items, D1501). */
-  kind: WorkKind | "channel";
+  /** A work kind, or `channel` / `message` (Messages: neither is a linkable work item, D1501; message hits come from MSG-B, D1541). */
+  kind: WorkKind | "channel" | "message";
   id: string;
   title: string;
   snippet?: string;

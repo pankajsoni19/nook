@@ -1,0 +1,154 @@
+import { db, now } from "../db";
+import { notify } from "../notify";
+import { WINDOW_MS } from "../mail/outbox";
+import { layout, paragraph } from "../mail/layout";
+import { defineTemplate } from "../mail/templates/types";
+import { activityFooter, personName } from "../mail/templates/common";
+import { appLink } from "../mail/links";
+import type { RegisteredMailTemplate } from "../mail/registry";
+import { isDmKind, messagePath, threadPath } from "../../shared/messages";
+import { channelLevel, type ChannelRow } from "./access";
+
+/**
+ * Messages notifications (docs/plan/MESSAGES.md §7.4, D1539, T773, T774): bell, push and mail through
+ * the shipped `notify()`, called inside the message's own transaction.
+ *
+ * Reasons: a direct @mention, an allowed `@channel`, any message in a DM or group DM (to the other
+ * members), a reply in a thread one follows (followers not already told by a mention). Never the
+ * author, blocked people or integrations (`notify` skips them), and only people who can read the
+ * conversation now (mentions are stored for members only, followers are checked here).
+ *
+ * One unread bell row per conversation (`messages:c:<channelId>`) or thread (`messages:t:<rootId>`):
+ * a new message updates it instead of adding another (T774). Titles hold the author's name and the
+ * conversation's name only, never message text (T505, T773). Reading the conversation or thread, or
+ * posting in it, marks its rows read (`clearBell`).
+ *
+ * Mail (`messages.unread`, category `messages`, on by default): queued with the activity window and
+ * coalesced per recipient and conversation or thread; the payload holds ids only and is re-resolved as
+ * the recipient when it is sent: skipped when already read, when the message is gone, or when they can
+ * no longer read the conversation. No message text in mail in MSG-B.
+ */
+
+export const MESSAGES_MAIL_TEMPLATE = "messages.unread";
+export type MessagesNotifyReason = "mention" | "channel" | "dm" | "thread";
+
+type PostedRow = { id: string; seq: number; channel_id: string; thread_root_id: string | null; broadcast: number };
+
+/** `#general`, or "a direct message" / "a group conversation" (never the people's names in a title). */
+export const conversationWords = (channel: Pick<ChannelRow, "kind" | "name">) =>
+  channel.kind === "dm" ? "a direct message" : channel.kind === "group_dm" ? "a group conversation" : `#${channel.name ?? ""}`;
+
+const isThreadReply = (row: Pick<PostedRow, "thread_root_id" | "broadcast">) => row.thread_root_id !== null && row.broadcast === 0;
+
+/** The bell row key a message's notifications share (one per conversation, or per thread for a reply kept in it). */
+export const bellKey = (row: Pick<PostedRow, "channel_id" | "thread_root_id" | "broadcast">) =>
+  isThreadReply(row) ? `messages:t:${row.thread_root_id}` : `messages:c:${row.channel_id}`;
+
+const hrefOf = (channel: Pick<ChannelRow, "name" | "short_id">, row: Pick<PostedRow, "id" | "thread_root_id">) =>
+  row.thread_root_id ? threadPath(channel.name, channel.short_id, row.thread_root_id) : messagePath(channel.name, channel.short_id, row.id);
+
+const titleFor = (reason: MessagesNotifyReason, author: string, channel: Pick<ChannelRow, "kind" | "name">) => {
+  const where = conversationWords(channel);
+  switch (reason) {
+    case "mention": return `${author} mentioned you in ${where}`;
+    case "channel": return `${author} mentioned @channel in ${where}`;
+    case "dm": return `${author} sent you a message`;
+    case "thread": return `${author} replied in a thread in ${where}`;
+  }
+};
+
+const TOPICS: Record<MessagesNotifyReason, string> = { mention: "messages.mention", channel: "messages.mention", dm: "messages.dm", thread: "messages.thread" };
+
+/**
+ * Notifies for a posted (or edited) message; call inside its transaction. `mentions`: the mention rows
+ * just added (members only). `fresh`: a new message (DMs and followed threads notify only then; an edit
+ * notifies newly added mentions only). Returns who was notified.
+ */
+export function notifyMessage(input: { channel: ChannelRow; row: PostedRow; authorId: string; mentions: Array<{ userId: string; kind: "user" | "channel" }>; fresh: boolean }): string[] {
+  const { channel, row, authorId } = input;
+  const author = (db.query("SELECT display_name FROM users WHERE id = ?").get(authorId) as { display_name: string } | null)?.display_name ?? "Someone";
+  const notified = new Set<string>([authorId]);
+  const dedupeKey = bellKey(row);
+  const href = hrefOf(channel, row);
+  const send = (reason: MessagesNotifyReason, userIds: string[]) => {
+    const fresh = userIds.filter((id) => !notified.has(id));
+    for (const id of fresh) notified.add(id);
+    if (!fresh.length) return;
+    notify({
+      userIds: fresh, module: "messages", topic: TOPICS[reason], title: titleFor(reason, author, channel), href, actor: authorId, dedupeKey, push: true,
+      email: {
+        template: MESSAGES_MAIL_TEMPLATE, payload: { channelId: channel.id, messageId: row.id, actorId: authorId, reason },
+        coalesceKey: `messages.unread:${dedupeKey.slice("messages:".length)}`, windowMs: WINDOW_MS.activity
+      }
+    });
+  };
+  send("mention", input.mentions.filter((item) => item.kind === "user").map((item) => item.userId));
+  send("channel", input.mentions.filter((item) => item.kind === "channel").map((item) => item.userId));
+  if (input.fresh && isDmKind(channel.kind)) {
+    const others = (db.query("SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id <> ?").all(channel.id, authorId) as Array<{ user_id: string }>).map((item) => item.user_id);
+    send("dm", others);
+  }
+  if (input.fresh && row.thread_root_id) {
+    const followers = (db.query("SELECT user_id FROM thread_follows WHERE root_id = ? AND following = 1 AND user_id <> ?").all(row.thread_root_id, authorId) as Array<{ user_id: string }>)
+      .map((item) => item.user_id).filter((id) => !notified.has(id) && channelLevel(channel, id) !== "none");
+    send("thread", followers);
+  }
+  notified.delete(authorId);
+  return [...notified];
+}
+
+/** Marks the person's unread Messages bell rows with these keys read (reading or posting in the conversation or thread). */
+export function clearBell(userId: string, keys: readonly string[]) {
+  if (!keys.length) return 0;
+  return db.query("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND module = 'messages' AND dedupe_key IN (SELECT value FROM json_each(?))")
+    .run(now(), userId, JSON.stringify(keys)).changes;
+}
+
+// ---------------------------------------------------------------- mail
+
+type UnreadMail = { actor: string; reason: MessagesNotifyReason; where: string; href: string };
+
+const VERB: Record<MessagesNotifyReason, (where: string) => string> = {
+  mention: (where) => `mentioned you in ${where}`,
+  channel: (where) => `mentioned @channel in ${where}`,
+  dm: () => "sent you a message",
+  thread: (where) => `replied in a thread in ${where}`
+};
+
+const unreadTemplate = defineTemplate<UnreadMail>({
+  name: MESSAGES_MAIL_TEMPLATE,
+  class: "activity",
+  category: "messages",
+  render: (data, context) => {
+    const line = `${personName(data.actor)} ${VERB[data.reason](data.where)}`;
+    return layout({
+      instanceName: context.instanceName, subject: line, preheader: "Open Nook to read it.", eyebrow: "Messages", title: line,
+      lead: `${line}.`, blocks: [paragraph("You have not read it yet. Messages are only shown in Nook.")],
+      action: { label: "Open the conversation", href: data.href },
+      footer: activityFooter("messages", "You got this because someone mentioned you, wrote to you, or replied in a thread you follow.", context)
+    });
+  },
+  fixture: () => ({ actor: "Asha Rao", reason: "mention", where: "#general", href: "https://nook.example/messages/general-0abc123def/m/0190c3d2-7b1e-7000-8000-000000000001" })
+});
+
+const REASONS = new Set<MessagesNotifyReason>(["mention", "channel", "dm", "thread"]);
+
+/** Re-reads the message as the recipient at send time: gone, unreadable, or already read sends nothing (T773). */
+function resolveUnread(payload: Record<string, unknown>, recipient: { id: string }) {
+  const messageId = typeof payload.messageId === "string" ? payload.messageId : "";
+  const row = db.query("SELECT id, seq, channel_id, thread_root_id, broadcast, deleted_at FROM messages WHERE id = ?").get(messageId) as (PostedRow & { deleted_at: string | null }) | null;
+  if (!row || row.deleted_at !== null) return { skip: "empty" as const };
+  const channel = db.query("SELECT * FROM channels WHERE id = ?").get(row.channel_id) as ChannelRow | null;
+  if (!channel || channelLevel(channel, recipient.id) === "none") return { skip: "access_lost" as const };
+  const member = db.query("SELECT last_read_seq FROM channel_members WHERE channel_id = ? AND user_id = ?").get(channel.id, recipient.id) as { last_read_seq: number } | null;
+  const follow = row.thread_root_id ? db.query("SELECT last_read_seq FROM thread_follows WHERE root_id = ? AND user_id = ?").get(row.thread_root_id, recipient.id) as { last_read_seq: number } | null : null;
+  const readUpTo = isThreadReply(row) ? Math.max(follow?.last_read_seq ?? 0, 0) : member?.last_read_seq ?? 0;
+  if (readUpTo >= row.seq) return { skip: "empty" as const };
+  const actor = typeof payload.actorId === "string" ? (db.query("SELECT display_name FROM users WHERE id = ?").get(payload.actorId) as { display_name: string } | null)?.display_name ?? "Someone" : "Someone";
+  const reason = REASONS.has(payload.reason as MessagesNotifyReason) ? payload.reason as MessagesNotifyReason : "mention";
+  return { data: { actor, reason, where: conversationWords(channel), href: appLink(hrefOf(channel, row)) } satisfies UnreadMail };
+}
+
+export const messagesMailTemplates: Record<string, RegisteredMailTemplate<never>> = {
+  [MESSAGES_MAIL_TEMPLATE]: { ...unreadTemplate, resolve: resolveUnread } as unknown as RegisteredMailTemplate<never>
+};

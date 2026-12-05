@@ -7,7 +7,7 @@ import { reactionAggregates } from "../reactions/service";
 import { MESSAGE_LIMITS, type MessageEventData } from "../../shared/messages";
 import { account } from "./access";
 import { cursorState, lastEventId, subscribeStreams, takeStreamSlot, type EventRow } from "./events";
-import { channelSummary, memberCount, memberView, messageRow, messageView, readState } from "./service";
+import { channelSummary, memberCount, memberView, messageRow, messageView, readUpdate } from "./service";
 
 /**
  * `GET /api/messages/events` (docs/plan/MESSAGES.md §5.4, D1507, T763, T768, T770): one
@@ -75,8 +75,7 @@ export function eventData(event: EventRow, userId: string): MessageEventData | n
     }
     case "read.updated": {
       if (event.target_user_id !== userId) return null;
-      const state = readState(event.channel_id, userId);
-      return state ? { type: "read.updated", channelId: event.channel_id, ...state } : null;
+      return readUpdate(event.channel_id, userId, event.message_id);
     }
   }
 }
