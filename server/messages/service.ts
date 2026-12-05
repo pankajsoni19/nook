@@ -6,7 +6,7 @@ import { reactionAggregates } from "../reactions/service";
 import { parseMessageBlocks, blocksToText, type MessageBlock } from "../../shared/messageBlocks";
 import {
   CHANNEL_NAME, MESSAGE_LIMITS, messagePath, messagesPath, threadPath,
-  type AddableUser, type BootstrapResponse, type BrowseChannel, type ChannelKind, type ChannelLevel, type ChannelMemberView, type ChannelSummary, type ChannelView,
+  type AddableUser, type BootstrapResponse, type UnreadCounts, type BrowseChannel, type ChannelKind, type ChannelLevel, type ChannelMemberView, type ChannelSummary, type ChannelView,
   type MemberRole, type MessageAuthor, type MessageView, type SystemEventType, type SystemMessage, type ThreadPage, type TimelinePage
 } from "../../shared/messages";
 import {
@@ -172,6 +172,7 @@ export function channelView(channel: ChannelRow, userId: string, level = channel
       canAddPeople: writer && (channel.kind === "public" ? levelAtLeast(level, "post") : levelAtLeast(level, "manage")),
       canJoin: level === "read",
       canLeave: levelAtLeast(level, "post"),
+      canClaimOwnership: member !== null && member.role !== "owner" && otherLiveOwners(channel.id, null) === 0 && ownershipClaimant(channel.id) === userId,
       lastReadSeq: member?.last_read_seq ?? null
     }
   };
@@ -198,6 +199,16 @@ export function bootstrap(userId: string): BootstrapResponse {
   const rows = db.query(`SELECT c.*, cm.role, cm.last_read_seq, ${UNREAD_SQL} AS unread FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
     JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL ORDER BY c.name, c.id`).all({ userId }) as SummaryRow[];
   return { channels: rows.map(summaryOf), lastEventId: after };
+}
+
+/**
+ * The sidebar badge's counts (D1536): the caller's own, counts only (T778). Built from the same list
+ * as the bootstrap, so the badge and the channel list never disagree; mentions are the sum of each
+ * channel's `mentionCount`, which the mentions work fills in.
+ */
+export function unreadCounts(userId: string): UnreadCounts {
+  const { channels } = bootstrap(userId);
+  return { unreadChannels: channels.filter((item) => item.unread).length, mentions: channels.reduce((sum, item) => sum + item.mentionCount, 0) };
 }
 
 // ---------------------------------------------------------------- writes: plumbing

@@ -29,12 +29,12 @@ export function message(seq: number, overrides: Partial<MessageView> = {}): Mess
 }
 
 export const ACCESS: Record<"owner" | "manager" | "member" | "nonMember" | "viewerMember" | "guestMember", ChannelYou> = {
-  owner: { level: "owner", role: "owner", canPost: true, canManage: true, canChangeRoles: true, canAddPeople: true, canJoin: false, canLeave: true, lastReadSeq: 0 },
-  manager: { level: "manage", role: "manager", canPost: true, canManage: true, canChangeRoles: false, canAddPeople: true, canJoin: false, canLeave: true, lastReadSeq: 0 },
-  member: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: true, canJoin: false, canLeave: true, lastReadSeq: 0 },
-  nonMember: { level: "read", role: null, canPost: false, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: true, canLeave: false, lastReadSeq: null },
-  viewerMember: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: false, canLeave: true, lastReadSeq: 0 },
-  guestMember: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: false, canLeave: true, lastReadSeq: 0 }
+  owner: { level: "owner", role: "owner", canPost: true, canManage: true, canChangeRoles: true, canAddPeople: true, canJoin: false, canLeave: true, canClaimOwnership: false, lastReadSeq: 0 },
+  manager: { level: "manage", role: "manager", canPost: true, canManage: true, canChangeRoles: false, canAddPeople: true, canJoin: false, canLeave: true, canClaimOwnership: false, lastReadSeq: 0 },
+  member: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: true, canJoin: false, canLeave: true, canClaimOwnership: false, lastReadSeq: 0 },
+  nonMember: { level: "read", role: null, canPost: false, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: true, canLeave: false, canClaimOwnership: false, lastReadSeq: null },
+  viewerMember: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: false, canLeave: true, canClaimOwnership: false, lastReadSeq: 0 },
+  guestMember: { level: "post", role: "member", canPost: true, canManage: false, canChangeRoles: false, canAddPeople: false, canJoin: false, canLeave: true, canClaimOwnership: false, lastReadSeq: 0 }
 };
 
 export function channelView(overrides: Partial<ChannelView> = {}, you: Partial<ChannelYou> = {}): ChannelView {

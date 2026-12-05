@@ -119,6 +119,11 @@ export type ChannelYou = {
   canAddPeople: boolean;
   canJoin: boolean;
   canLeave: boolean;
+  /**
+   * The channel has no live owner and you are the one person who may take ownership (D1524, D1543):
+   * the longest-standing live manager, else member, with the team role admin or member.
+   */
+  canClaimOwnership: boolean;
   /** Your own read position (null when you are not a member). Nobody else's is ever sent (T768). */
   lastReadSeq: number | null;
 };
@@ -162,6 +167,12 @@ export type ChannelMemberView = { user: MessageAuthor; role: MemberRole; joinedA
 export type AddableUser = MessageAuthor & { role: "admin" | "member" | "viewer" | "guest" };
 
 export type BootstrapResponse = { channels: ChannelSummary[]; lastEventId: number };
+/**
+ * `GET /api/messages/unread` (D1536): the caller's own counts only, for the sidebar badge outside the
+ * Messages screen. `unreadChannels`: your channels with unread messages; `mentions`: the sum of your
+ * channels' `mentionCount` (0 until mentions ship).
+ */
+export type UnreadCounts = { unreadChannels: number; mentions: number };
 export type TimelinePage = { messages: MessageView[]; hasMoreBefore: boolean; hasMoreAfter: boolean };
 export type ThreadPage = { root: MessageView; replies: MessageView[]; hasMore: boolean };
 

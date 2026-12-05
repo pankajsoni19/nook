@@ -7,7 +7,7 @@ import { CREATABLE_CHANNEL_KINDS, MEMBER_ROLES, MESSAGE_LIMITS } from "../../sha
 import { memberChannelsForPicker } from "./access";
 import { eventStream } from "./stream";
 import {
-  addableUsers, addMembers, bootstrap, browseChannels, createChannel, deleteMessage, editMessage, joinChannel, leaveChannel, listMembers, markRead, markUnread,
+  addableUsers, addMembers, bootstrap, unreadCounts, browseChannels, createChannel, deleteMessage, editMessage, joinChannel, leaveChannel, listMembers, markRead, markUnread,
   MessagesError, postMessage, readChannel, readMessage, removeMember, setMemberRole, thread, timeline, updateChannel
 } from "./service";
 
@@ -107,6 +107,8 @@ export const MESSAGES_READ_ONLY_WRITES = [
 export function registerMessagesRoutes(router: ModuleRouter) {
   router.get("/api/messages/bootstrap", handle((c) => bootstrap(userId(c))));
   router.get("/api/messages/events", (c) => eventStream(c));
+  // The sidebar badge outside Messages (D1536): your own counts, polled like the bell.
+  router.get("/api/messages/unread", handle((c) => unreadCounts(userId(c))));
   // The key picker (Settings → API keys → chosen channels): only channels you are a member of (D1501).
   router.get("/api/messages/key-resources", handle((c) => ({
     resources: memberChannelsForPicker(userId(c)).map((row) => ({ kind: "channel", id: row.id, name: row.name, writable: true }))
