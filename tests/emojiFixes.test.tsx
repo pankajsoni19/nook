@@ -590,3 +590,55 @@ describe("T736 the pieces a new composer reuses", () => {
     expect(plan).toContain("## Reusing emoji in a new composer");
   });
 });
+
+const { placePopover, POPUP_MAX_HEIGHT, POPUP_GAP } = await import("../src/ui/popoverPosition");
+
+describe("T737 the second browser QA: the desktop picker's width and side", () => {
+  test("placement: a list stays below with 160 px of room; the picker (minRoom = the popup's full height) flips above", () => {
+    const viewport = { width: 1280, height: 800 };
+    // The agent editor's trigger at 1280 × 800: 193 px below it, 539 above.
+    const trigger = { top: 551, left: 288, width: 44, height: 44 };
+    const list = placePopover(trigger, { width: 343, height: 9000 }, viewport);
+    expect(list).toMatchObject({ side: "below", maxHeight: 193 });
+    const picker = placePopover(trigger, { width: 343, height: 9000 }, viewport, POPUP_MAX_HEIGHT);
+    expect(picker).toMatchObject({ side: "above", maxHeight: POPUP_MAX_HEIGHT, top: 551 - POPUP_GAP - POPUP_MAX_HEIGHT });
+    // Room for all of it below: it stays below; little room either way: the roomier side.
+    expect(placePopover({ ...trigger, top: 100 }, { width: 343, height: 9000 }, viewport, POPUP_MAX_HEIGHT).side).toBe("below");
+    // 154 px below, 228 above: neither holds it, above has more.
+    expect(placePopover({ ...trigger, top: 240 }, { width: 343, height: 9000 }, { width: 1280, height: 450 }, POPUP_MAX_HEIGHT)).toMatchObject({ side: "above", maxHeight: 228 });
+  });
+
+  test("the picker's popover asks for its full height: near the bottom it opens above its trigger", async () => {
+    const height = window.innerHeight;
+    const scrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+    const rect = HTMLButtonElement.prototype.getBoundingClientRect;
+    (window as unknown as { innerHeight: number }).innerHeight = 800;
+    // The anchor 193 px above the viewport's bottom gutter; the popup's content taller than any room.
+    HTMLButtonElement.prototype.getBoundingClientRect = function (this: HTMLButtonElement) {
+      return this.textContent === "Anchor" ? new DOMRect(288, 551, 44, 44) : rect.call(this);
+    };
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("ui-popup") ? 9000 : 0; } });
+    try {
+      const view = await render(<Panel onClose={() => undefined} />);
+      const popup = await view.waitFor(() => document.querySelector<HTMLElement>(".ui-popup[data-side]"));
+      expect(popup.dataset.side).toBe("above");
+      expect(popup.style.maxHeight).toBe(`${POPUP_MAX_HEIGHT}px`);
+      await view.rerender(<div />);
+    } finally {
+      HTMLButtonElement.prototype.getBoundingClientRect = rect;
+      if (scrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", scrollHeight);
+      else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+      (window as unknown as { innerHeight: number }).innerHeight = height;
+    }
+  });
+
+  test("styles: the popover's size does not wait for the emoji: the grid's width with the scrollbar's room kept, and the popup's full height", () => {
+    const picker = readFileSync(join(repo, "src/ui/emojiPicker.css"), "utf8");
+    expect(picker).toContain(`.ui-popup:has(> .ui-popup-body > .emoji-picker-body) { height: ${POPUP_MAX_HEIGHT}px; }`);
+    expect(picker).toContain(".ui-popup .emoji-picker-body { width: calc(8 * 38px + 7 * 2px); }");
+    expect(picker).toContain(".ui-popup .ui-popup-body:has(> .emoji-picker-body) { scrollbar-gutter: stable; }");
+    // The same 8 columns of 38 px with 2 px gaps as the grid itself; the sheet keeps its flexible columns.
+    expect(picker).toContain(".emoji-picker-grid { display: grid; grid-template-columns: repeat(8, 38px); gap: 2px; }");
+    expect(picker).toContain(".ui-sheet .emoji-picker-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }");
+  });
+});

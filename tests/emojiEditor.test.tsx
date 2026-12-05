@@ -343,3 +343,58 @@ describe("T735 the rich editor's fixes", () => {
     expect(editor.state.doc.childCount).toBe(2);
   });
 });
+
+describe("T737 text inserted several characters at once (EMOJI QA2)", () => {
+  /** One input carrying several characters, as dictation, a text expander, or a burst of keys the browser reports at once. */
+  async function insertAtOnce(editor: Editor, chunk: string) {
+    await act(async () => {
+      const { view } = editor;
+      const { from, to } = view.state.selection;
+      const handled = view.someProp("handleTextInput", (handler) => handler(view, from, to, chunk, () => view.state.tr.insertText(chunk, from, to)));
+      if (!handled) view.dispatch(view.state.tr.insertText(chunk, from, to));
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  }
+
+  test("' :tada:' arriving as one input is kept as typed, in its paragraph, with nothing written elsewhere", async () => {
+    const { editor } = await mount("first\n\nInline here");
+    await act(async () => { editor.commands.setTextSelection(1 + "first".length); });
+    await insertAtOnce(editor, " :tada:");
+    // Before the fix the rule wrote at an inverted range: the paragraph split and the typed text was lost.
+    expect(editor.state.doc.childCount).toBe(2);
+    expect(editor.state.doc.child(0).textContent).toBe("first :tada:");
+    expect(editor.state.doc.child(1).textContent).toBe("Inline here");
+    // ":tada:" as one input, with nothing before it in the insert, is not converted either (as a paste).
+    await insertAtOnce(editor, ":tada:");
+    expect(editor.state.doc.child(0).textContent).toBe("first :tada::tada:");
+    // A closing colon typed on its own still converts.
+    await type(editor, " :rocket:");
+    expect(editor.state.doc.child(0).textContent).toBe("first :tada::tada: 🚀");
+  });
+
+  test("the list's layer is out of the flow before it is first measured (its first placement was at the viewport's left edge)", async () => {
+    const appended: string[] = [];
+    const append = document.body.appendChild;
+    document.body.appendChild = function <T extends Node>(this: HTMLElement, node: T): T {
+      if (node instanceof HTMLElement && node.classList.contains("emoji-suggest-popover-host")) appended.push(node.style.position);
+      return append.call(this, node) as T;
+    };
+    try {
+      const { view, editor } = await mount();
+      await act(async () => { editor.commands.focus("end"); });
+      await type(editor, "go :ta");
+      await view.waitFor(() => list());
+      expect(appended).toEqual(["absolute"]);
+    } finally {
+      document.body.appendChild = append;
+    }
+  });
+
+  test("typing the closing colon over a selection still converts and replaces the selection", async () => {
+    const { editor } = await mount("go :tadaX");
+    const end = editor.state.doc.content.size - 1;
+    await act(async () => { editor.commands.setTextSelection({ from: end - 1, to: end }); });
+    await type(editor, ":");
+    expect(text(editor)).toBe("go 🎉");
+  });
+});
