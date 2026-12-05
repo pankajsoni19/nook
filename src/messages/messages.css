@@ -37,7 +37,7 @@
 /* ---------------------------------------------------------------- the channel list */
 
 .msg-channels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.msg-browse-button { width: 100%; height: 30px; display: flex; align-items: center; gap: 9px; border: 0; border-radius: 8px; padding: 0 12px 0 10px; background: transparent; color: #b4b4ba; font-size: .86rem; font-weight: 550; text-align: left; cursor: pointer; }
+.msg-browse-button { width: 100%; height: 30px; display: flex; align-items: center; gap: 9px; border: 0; border-radius: 8px; padding: 0 12px; background: transparent; color: #b4b4ba; font-size: .86rem; font-weight: 550; text-align: left; cursor: pointer; }
 .msg-browse-button:hover { background: var(--panel-hover); color: #fff; }
 .msg-browse-button svg { width: 16px; height: 16px; flex: none; color: #8f8f96; }
 .msg-channels-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 12px 0 2px; padding: 0 4px 0 10px; }
