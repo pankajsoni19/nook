@@ -3,7 +3,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { NoteCommentThread } from "../../shared/noteComments";
-import { docText, locateThreads, type DocText, type LocatedAnchor } from "../notes/comments/model";
+import { docText, locateAnchoredThreads, type DocText, type LocatedAnchor } from "../notes/comments/model";
 
 /**
  * Comment anchor highlights (docs/plan/NOTE_COMMENTS.md D1433): a ProseMirror plugin that finds each
@@ -27,7 +27,11 @@ export type CommentAnchorsHost = {
   onAnchorClick?: (threadId: string) => void;
   /** The selection changed (editable or read-only). */
   onSelection?: (editor: Editor) => void;
-  /** The located threads changed (after an edit, or new threads): the ids found, and the text map. */
+  /**
+   * The located threads changed (after an edit, or new threads): the ids of the anchored threads whose
+   * quote is in the text (resolved ones too), and the text map. Called for every new result; the host
+   * keeps what it needs (review M1: it sets state only when the id set changes).
+   */
   onLocated?: (ids: ReadonlySet<string>, map: DocText) => void;
 };
 
@@ -36,6 +40,9 @@ type AnchorState = {
   active: string | null;
   flash: string | null;
   map: DocText;
+  /** Every anchored thread whose quote is in the text, resolved ones included. */
+  found: Array<LocatedAnchor & { resolved: boolean }>;
+  /** The highlighted ones: open and found. */
   located: LocatedAnchor[];
   decorations: DecorationSet;
 };
@@ -56,8 +63,11 @@ export function anchorDecorations(doc: ProseMirrorNode, located: readonly Locate
 
 function compute(doc: ProseMirrorNode, threads: readonly AnchorThread[], active: string | null, flash: string | null, previous?: AnchorState, docChanged = true): AnchorState {
   const map = docChanged || !previous ? docText(doc) : previous.map;
-  const located = docChanged || !previous || previous.threads !== threads ? locateThreads(map, threads) : previous.located;
-  return { threads, active, flash, map, located, decorations: anchorDecorations(doc, located, active, flash) };
+  // The text is collapsed once per document version and every quote is matched in it (review M1).
+  const relocate = docChanged || !previous || previous.threads !== threads;
+  const found = relocate ? locateAnchoredThreads(map, threads) : previous.found;
+  const located = relocate ? found.filter((item) => !item.resolved) : previous.located;
+  return { threads, active, flash, map, found, located, decorations: anchorDecorations(doc, located, active, flash) };
 }
 
 export function commentAnchorsPlugin(host: CommentAnchorsHost) {
@@ -81,9 +91,9 @@ export function commentAnchorsPlugin(host: CommentAnchorsHost) {
       let reported: LocatedAnchor[] | null = null;
       const report = (state: EditorState) => {
         const current = commentAnchorsKey.getState(state);
-        if (!current || current.located === reported) return;
-        reported = current.located;
-        host.onLocated?.(new Set(current.located.map((item) => item.id)), current.map);
+        if (!current || current.found === reported) return;
+        reported = current.found;
+        host.onLocated?.(new Set(current.found.map((item) => item.id)), current.map);
       };
       // A native listener: it works the same in read-only editors (viewers), whose clicks ProseMirror leaves alone.
       const onClick = (event: MouseEvent) => {

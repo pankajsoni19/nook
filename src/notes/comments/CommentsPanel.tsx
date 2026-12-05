@@ -8,7 +8,7 @@ import { AttachmentPreview } from "../../ui/attachments";
 import { focusFromScript } from "../../ui/scriptFocus";
 import type { MentionTarget } from "../../ui/mentions/mentionsApi";
 import type { NoteCommentThread } from "../../../shared/noteComments";
-import { anchorState, canEditText, filterThreads, threadUnread } from "./model";
+import { anchorStateOf, canEditText, filterThreads, threadUnread } from "./model";
 import type { NoteCommentsController } from "./useNoteComments";
 import "./comments.css";
 
@@ -44,7 +44,7 @@ export function CommentsMenuEntry({ comments, onSelect }: { comments: Pick<NoteC
 export function SelectionCommentButton({ comments }: { comments: Pick<NoteCommentsController, "prompt" | "commentOnSelection"> }) {
   const { prompt, commentOnSelection } = comments;
   if (!prompt || typeof document === "undefined") return null;
-  const act = () => commentOnSelection(prompt.anchor);
+  const act = () => commentOnSelection({ from: prompt.from, to: prompt.to });
   // Pressing it must not take the selection away first (that would hide the button before the click).
   return createPortal(<button type="button" className={`note-comment-selection-button${prompt.above ? " is-above" : ""}`} style={{ top: prompt.top, left: prompt.left }}
     onPointerDown={(event) => { event.preventDefault(); act(); }}
@@ -56,9 +56,12 @@ export function SelectionCommentButton({ comments }: { comments: Pick<NoteCommen
 }
 
 function Quote({ thread, comments }: { thread: NoteCommentThread; comments: NoteCommentsController }) {
+  // The ids the editor located: the panel never matches quotes itself (review M1).
+  const state = anchorStateOf(comments.located, thread);
+  // A quote on text this reader may not see (draft only): the server sent no quote (review M2).
+  if (state === "hidden") return <div className="note-comment-quote is-hidden"><span className="note-comment-orphan">On text that isn't published yet</span></div>;
   const anchor = thread.anchor;
   if (!anchor) return null;
-  const state = anchorState(comments.textMap, thread);
   if (state === "orphan") return <div className="note-comment-quote is-orphan">
     <blockquote>{anchor.quote}</blockquote>
     <span className="note-comment-orphan">Original text removed</span>
@@ -82,7 +85,7 @@ function Thread({ thread, comments, target }: { thread: NoteCommentThread; comme
   return <li className={`note-comment-thread${active ? " is-active" : ""}${unread ? " is-unread" : ""}${thread.resolved ? " is-resolved" : ""}`} data-thread-id={thread.id}
     onClick={() => { if (!active) comments.setActiveId(thread.id); }}>
     <div className="note-comment-thread-top">
-      {thread.anchor ? <Quote thread={thread} comments={comments} /> : <span className="note-comment-scope">On the note</span>}
+      {thread.anchor || thread.anchorHidden ? <Quote thread={thread} comments={comments} /> : <span className="note-comment-scope">On the note</span>}
       {unread && <span className="note-comment-unread" title="New">New</span>}
       <ReportOverflowMenu compact className="note-comment-thread-menu" label="Thread actions" items={items} />
     </div>
@@ -149,6 +152,7 @@ export function CommentsPanel({ comments }: { comments: NoteCommentsController }
           : <ol className="note-comments-threads" aria-label={filter === "open" ? "Open threads" : "Resolved threads"}>
             {shown.map((thread) => <Thread key={thread.id} thread={thread} comments={comments} target={target} />)}
           </ol>}
+      {threads !== null && comments.truncated && <p className="note-comments-truncated">Only the newest threads are shown here. Older ones still open from their links.</p>}
     </div>
     <footer className="note-comments-footer">
       {canComment

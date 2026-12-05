@@ -43,6 +43,10 @@ button.note-comment-quote:focus-visible { outline: 2px solid var(--yellow); outl
 .note-comment-quote.is-static blockquote { border-left-color: #3f3f46; color: #9f9fa6; }
 .note-comment-quote.is-orphan blockquote { border-left-color: #3f3f46; color: #8b8b92; text-decoration: line-through; text-decoration-color: #52525b; }
 .note-comment-orphan { color: #a1a1a8; font-size: .74rem; font-weight: 600; }
+/* A thread on text this reader may not see yet (review M2): a muted line where the quote would be. */
+.note-comment-quote.is-hidden { align-self: center; border-left: 3px solid #3f3f46; border-radius: 2px; padding: 3px 0 3px 9px; }
+.note-comment-quote.is-hidden .note-comment-orphan { color: #8b8b92; font-weight: 500; font-style: italic; }
+.note-comments-truncated { margin: 12px 4px 0; color: var(--muted); font-size: .78rem; line-height: 1.45; }
 .note-comment-resolved { display: flex; align-items: center; gap: 6px; margin: 0; color: #86c99a; font-size: .76rem; }
 .note-comment-resolved svg { width: 14px; height: 14px; flex: none; }
 .note-comment-thread-comments > .ui-comment { border: 0; padding: 0; background: transparent; }
@@ -96,12 +100,21 @@ button.note-comment-quote:focus-visible { outline: 2px solid var(--yellow); outl
   .note-prose .note-comment-anchor { border: 0; background: none; }
 }
 
-/* A narrow panel (1280 px) must not break a name or a time over several lines, nor cut a name short:
-   the header wraps as a whole, so the time (and the tools) move under the name when there is no room. */
-.note-comment-thread .ui-comment header { min-width: 0; flex-wrap: wrap; row-gap: 0; }
-.note-comment-thread .ui-comment header strong { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.note-comment-thread .ui-comment header time, .note-comment-thread .ui-comment-edited { flex: none; white-space: nowrap; }
+/* A narrow panel (1280 px) must not break a name or a time over several lines, and the edit and delete
+   tools stay on the name's row at every width (review M3a: wrapped, they took a row of their own and
+   floated away from the name). One line: the time gives way first (it ellipsizes), then the name. */
+.note-comment-thread .ui-comment header { min-width: 0; flex-wrap: nowrap; }
+.note-comment-thread .ui-comment header strong { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-comment-thread .ui-comment header time { flex: 0 1000 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-comment-thread .ui-comment-edited { flex: none; white-space: nowrap; }
 .note-comment-thread .ui-comment header .ui-person-avatar, .note-comment-thread .ui-comment-tools { flex: none; }
+/* Review M3b: the hover Add reaction button of a comment without reactions waits at the end of the
+   name's row, in the room the header keeps for it (workspace.css), never over the edit and delete tools.
+   The thread's first comment has no padding here, so the button sits at its very edge and top. */
+@media (min-width: 761px) {
+  .note-comment-thread-comments > .ui-comment > .task-reactions.empty { top: 0; right: 0; }
+  .note-comment-thread .ui-comment-replies .ui-comment > .task-reactions.empty { top: 4px; right: 0; }
+}
 
 /* QA (1280 px): the header must fit a 330 px panel; the heading gives way, the close button never leaves it. */
 .note-comments-header { padding-left: 14px; padding-right: 6px; gap: 6px; }

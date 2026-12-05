@@ -15,5 +15,5 @@ export function comment(over: Partial<ItemComment> = {}): ItemComment {
 export function thread(over: Partial<NoteCommentThread> & { rootOver?: Partial<ItemComment> } = {}): NoteCommentThread {
   const { rootOver, ...rest } = over;
   const root = comment(rootOver);
-  return { id: root.id, noteId: root.itemId, anchor: null, resolved: false, resolvedAt: null, resolvedByName: null, canResolve: false, root, replies: [], lastActivityAt: root.createdAt, ...rest };
+  return { id: root.id, noteId: root.itemId, anchor: null, anchorHidden: false, resolved: false, resolvedAt: null, resolvedByName: null, canResolve: false, root, replies: [], lastActivityAt: root.createdAt, ...rest };
 }

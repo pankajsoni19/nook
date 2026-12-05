@@ -16,37 +16,52 @@ export const ANCHOR_CONTEXT_MAX = 64;
 export type NoteAnchor = { quote: string; prefix: string; suffix: string };
 export type AnchorRange = { start: number; end: number };
 
-const WHITESPACE = /\s/;
+/** Exactly the code units JavaScript's `\s` matches. */
+function isWhitespace(code: number) {
+  if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+  if (code < 0xa0) return false;
+  return code === 0xa0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200a) || code === 0x2028 || code === 0x2029
+    || code === 0x202f || code === 0x205f || code === 0x3000 || code === 0xfeff;
+}
 
-type Collapsed = {
+/**
+ * A text with every whitespace run as one space, and the maps between its offsets and the original's.
+ * Made once per text (collapseText) and reused by every anchor located in it (review M1): a note's
+ * anchors are matched on each edit, so this is linear and builds no string one character at a time.
+ */
+export type CollapsedText = {
   /** The text with every whitespace run as one space. */
   text: string;
   /** For each character of `text`, its offset in the original. */
-  toOriginal: number[];
+  toOriginal: Int32Array;
   /** For each original offset (0…length), the collapsed offset where that character would start. */
-  fromOriginal: number[];
+  fromOriginal: Int32Array;
 };
 
-function collapse(text: string): Collapsed {
-  let out = "";
-  const toOriginal: number[] = [];
-  const fromOriginal: number[] = new Array(text.length + 1);
+export function collapseText(text: string): CollapsedText {
+  const parts: string[] = [];
+  const toOriginal = new Int32Array(text.length);
+  const fromOriginal = new Int32Array(text.length + 1);
+  let length = 0;
+  let runStart = 0;
   let inSpace = false;
   for (let index = 0; index < text.length; index += 1) {
-    fromOriginal[index] = out.length;
-    const char = text[index]!;
-    if (WHITESPACE.test(char)) {
+    fromOriginal[index] = length;
+    if (isWhitespace(text.charCodeAt(index))) {
       if (inSpace) continue;
+      if (index > runStart) parts.push(text.slice(runStart, index));
+      parts.push(" ");
       inSpace = true;
-      out += " ";
-    } else {
+    } else if (inSpace) {
       inSpace = false;
-      out += char;
+      runStart = index;
     }
-    toOriginal.push(index);
+    toOriginal[length] = index;
+    length += 1;
   }
-  fromOriginal[text.length] = out.length;
-  return { text: out, toOriginal, fromOriginal };
+  if (!inSpace && text.length > runStart) parts.push(text.slice(runStart));
+  fromOriginal[text.length] = length;
+  return { text: parts.join(""), toOriginal: toOriginal.subarray(0, length), fromOriginal };
 }
 
 /** Whitespace runs as one space (no trim): how prefixes and suffixes are compared. */
@@ -104,9 +119,13 @@ function commonHead(a: string, b: string) {
  * suffix (from its start) agree with the text around it; the best score wins, ties go to the first.
  */
 export function locateAnchor(text: string, anchor: { quote: string; prefix?: string | null; suffix?: string | null }): AnchorRange | null {
+  return locateAnchorIn(collapseText(text), anchor);
+}
+
+/** locateAnchor over a text collapsed once (collapseText), for locating many anchors in one text. */
+export function locateAnchorIn(collapsed: CollapsedText, anchor: { quote: string; prefix?: string | null; suffix?: string | null }): AnchorRange | null {
   const normal = normalizeAnchor(anchor);
   if (!normal) return null;
-  const collapsed = collapse(text);
   const haystack = collapsed.text;
   let best: { at: number; score: number } | null = null;
   for (let at = haystack.indexOf(normal.quote); at !== -1; at = haystack.indexOf(normal.quote, at + 1)) {
@@ -125,9 +144,14 @@ export function locateAnchor(text: string, anchor: { quote: string; prefix?: str
  * on each side. Null when the selection holds no text.
  */
 export function buildAnchor(text: string, start: number, end: number): NoteAnchor | null {
-  const from = Math.max(0, Math.min(start, end, text.length));
-  const to = Math.min(text.length, Math.max(start, end, 0));
-  const collapsed = collapse(text);
+  return buildAnchorIn(collapseText(text), start, end);
+}
+
+/** buildAnchor over a text collapsed once (collapseText). `start`/`end` are offsets in the original text. */
+export function buildAnchorIn(collapsed: CollapsedText, start: number, end: number): NoteAnchor | null {
+  const length = collapsed.fromOriginal.length - 1;
+  const from = Math.max(0, Math.min(start, end, length));
+  const to = Math.min(length, Math.max(start, end, 0));
   let cs = collapsed.fromOriginal[from]!;
   let ce = collapsed.fromOriginal[to]!;
   while (cs < ce && collapsed.text[cs] === " ") cs += 1;

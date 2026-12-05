@@ -452,9 +452,20 @@ describe("QA regressions in the styles", () => {
     expect(css).toMatch(/\.note-comments-header h2 \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/);
     expect(css).toMatch(/\.note-comments-filter \{ flex: none; \}/);
   });
-  test("names and times do not break over lines in a narrow panel; the header wraps instead", () => {
-    expect(css).toMatch(/\.note-comment-thread \.ui-comment header \{ min-width: 0; flex-wrap: wrap;/);
-    expect(css).toMatch(/\.note-comment-thread \.ui-comment header time, \.note-comment-thread \.ui-comment-edited \{ flex: none; white-space: nowrap; \}/);
+  test("review M3a: names and times do not break over lines, and the tools never wrap off the name's row (the time ellipsizes first)", () => {
+    expect(css).toMatch(/\.note-comment-thread \.ui-comment header \{ min-width: 0; flex-wrap: nowrap; \}/);
+    expect(css).toMatch(/\.note-comment-thread \.ui-comment header strong \{ flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
+    expect(css).toMatch(/\.note-comment-thread \.ui-comment header time \{ flex: 0 1000 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
+    expect(css).toMatch(/\.note-comment-thread \.ui-comment header \.ui-person-avatar, \.note-comment-thread \.ui-comment-tools \{ flex: none; \}/);
+    expect(css).not.toMatch(/\.note-comment-thread \.ui-comment header \{[^}]*flex-wrap: wrap/);
+  });
+  test("review M3b: the hover Add reaction button sits in the header's reserved room at the comment's edge, not over the tools", () => {
+    const desktop = css.slice(css.indexOf("Review M3b"));
+    expect(desktop).toContain(".note-comment-thread-comments > .ui-comment > .task-reactions.empty { top: 0; right: 0; }");
+    expect(desktop).toContain(".note-comment-thread .ui-comment-replies .ui-comment > .task-reactions.empty { top: 4px; right: 0; }");
+    // The room it waits in is the shared rule's (workspace.css), unchanged for other screens.
+    const shared = readFileSync(new URL("../src/ui/workspace.css", import.meta.url), "utf8");
+    expect(shared).toContain(".ui-comment:has(> .task-reactions.empty) > header { padding-right: 34px; min-height: 30px; }");
   });
   test("the Access sheet's everyone level stays inside the sheet", () => {
     const access = readFileSync(new URL("../src/access/access.css", import.meta.url), "utf8");
@@ -465,5 +476,99 @@ describe("QA regressions in the styles", () => {
     expect(phone).toContain(".note-comments-panel { position: fixed; z-index: 40; inset: 0; width: 100%;");
     expect(phone).toContain(".note-comments-close { width: 44px; height: 44px; }");
     expect(phone).toContain(".toolbar-actions .note-comments-button.has-threads { display: grid; width: 44px; height: 44px; }");
+  });
+});
+
+describe("review fixes", () => {
+  test("review M2: a thread on text the reader may not see says so, with no quote", async () => {
+    const hidden = thread({ anchor: null, anchorHidden: true, rootOver: { body: "About the draft" } });
+    api({ threads: [hidden, thread()], canComment: true, canResolveAny: false, lastReadAt: null });
+    const view = await render(<Harness canComment editorMarkdown={"Published text only.\n"} />);
+    await openPanel(view);
+    const item = await view.waitFor(() => document.querySelector(`.note-comment-thread[data-thread-id="${hidden.id}"]`));
+    expect(item.querySelector(".note-comment-quote.is-hidden")?.textContent).toBe("On text that isn't published yet");
+    expect(item.querySelector("blockquote")).toBeNull();
+    expect(item.querySelector("button.note-comment-quote")).toBeNull();
+    expect(item.querySelector(".note-comment-scope")).toBeNull();
+    // A thread on the whole note still says so.
+    expect(document.querySelectorAll(".note-comment-scope")).toHaveLength(1);
+  });
+
+  test("review H1: a cut list says only the newest threads are shown; a whole list says nothing", async () => {
+    api({ threads: [thread()], canComment: true, canResolveAny: false, lastReadAt: null, truncated: true } as Data);
+    const view = await render(<Harness canComment />);
+    await openPanel(view);
+    expect(document.querySelector(".note-comments-truncated")?.textContent).toBe("Only the newest threads are shown here. Older ones still open from their links.");
+  });
+
+  test("review H1: a whole list has no such line", async () => {
+    api({ threads: [thread()], canComment: true, canResolveAny: false, lastReadAt: null, truncated: false } as Data);
+    const again = await render(<Harness canComment />);
+    await openPanel(again);
+    expect(document.querySelector(".note-comments-truncated")).toBeNull();
+  });
+
+  test("review L2: opening the panel marks read up to the newest comment it was shown, not up to now", async () => {
+    const older = thread({ rootOver: { createdAt: "2026-12-01T09:00:00.000Z", updatedAt: "2026-12-01T09:00:00.000Z" } });
+    const newer = thread({ rootOver: { createdAt: "2026-12-01T09:05:00.000Z", updatedAt: "2026-12-01T09:05:00.000Z" } });
+    newer.replies = [comment({ parentId: newer.id, createdAt: "2026-12-01T09:30:00.000Z", updatedAt: "2026-12-01T09:30:00.000Z" })];
+    const calls = api({ threads: [older, newer], canComment: true, canResolveAny: false, lastReadAt: null });
+    const view = await render(<Harness canComment />);
+    await openPanel(view);
+    const read = await view.waitFor(() => calls.calls.find((call) => call.method === "POST" && call.path === "/notes/n1/comment-threads/read"));
+    expect(read.body).toEqual({ upTo: "2026-12-01T09:30:00.000Z" });
+  });
+
+  test("review L2: with no comments shown, opening the panel marks nothing read", async () => {
+    const calls = api({ threads: [], canComment: true, canResolveAny: false, lastReadAt: null });
+    const view = await render(<Harness canComment />);
+    await openPanel(view);
+    await Bun.sleep(30);
+    expect(calls.calls.some((call) => call.path.endsWith("/read"))).toBe(false);
+  });
+
+  test("review L3: an older list answered after a newer one is ignored, and the mark-read it asked for is done by the newer one", async () => {
+    const stale = thread({ rootOver: { body: "Stale list" } });
+    const fresh = thread({ rootOver: { body: "Fresh list" } });
+    let release: (() => void) | null = null;
+    let lists = 0;
+    const calls = mockApi({
+      "GET /notes/n1/comment-threads/summary": () => ({ open: 1, unread: 1 }),
+      "GET /notes/n1/comment-threads": async () => {
+        lists += 1;
+        if (lists === 1) return { threads: [], canComment: true, canResolveAny: false, lastReadAt: null, truncated: false };
+        if (lists === 2) {
+          // The panel's read (it marks read): held back until a newer read has answered.
+          await new Promise<void>((resolve) => { release = resolve; });
+          return { threads: [stale], canComment: true, canResolveAny: false, lastReadAt: null, truncated: false };
+        }
+        return { threads: [fresh], canComment: true, canResolveAny: false, lastReadAt: null, truncated: false };
+      },
+      "POST /notes/n1/comment-threads/read": () => ({ lastReadAt: "2026-12-05T00:00:00.000Z" })
+    });
+    const view = await render(<Harness canComment />);
+    await view.waitFor(() => lists === 1 && latest?.threads !== null);
+    await view.click(button(view));
+    await view.waitFor(() => lists === 2 && release !== null);
+    // A newer read (as after a write) answers first.
+    await act(async () => { await latest!.reload(); });
+    await view.waitFor(() => latest?.threads?.[0]?.root.body === "Fresh list");
+    await view.waitFor(() => calls.calls.some((call) => call.path.endsWith("/read")));
+    await act(async () => { release!(); await Bun.sleep(20); });
+    expect(latest!.threads!.map((item) => item.root.body)).toEqual(["Fresh list"]);
+    expect(document.querySelector(".note-comment-thread .ui-comment-body")?.textContent).toBe("Fresh list");
+  });
+
+  test("review M1: the panel shows located and orphaned quotes from the editor's located ids, and they follow the text", async () => {
+    const one = anchored();
+    api({ threads: [one], canComment: false, canResolveAny: false, lastReadAt: null });
+    const view = await render(<Harness canComment={false} editorMarkdown={"The budget line for travel is closed.\n"} />);
+    await openPanel(view);
+    await view.waitFor(() => latest?.located?.has(one.id));
+    expect(document.querySelector(`[data-thread-id="${one.id}"] button.note-comment-quote`)).not.toBeNull();
+    const before = latest!.located;
+    // Same ids after another render: the same set object (no state change, no re-render of the screen).
+    await view.rerender(<Harness canComment={false} editorMarkdown={"The budget line for travel is closed.\n"} />);
+    expect(latest!.located).toBe(before);
   });
 });

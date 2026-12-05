@@ -26,4 +26,6 @@ export const replyToNoteThread = (noteId: string, threadId: string, body: string
 export const setNoteThreadResolved = (noteId: string, threadId: string, resolved: boolean) =>
   api<{ thread: NoteCommentThread }>(threadPath(noteId, threadId), { method: "PATCH", body: JSON.stringify({ resolved }) });
 
-export const markNoteCommentsRead = (noteId: string) => api<{ lastReadAt: string }>(`${base(noteId)}/read`, { method: "POST", body: "{}" });
+/** Marks read up to `upTo` (the newest comment the panel showed, review L2), or up to now without it. */
+export const markNoteCommentsRead = (noteId: string, upTo?: string | null) =>
+  api<{ lastReadAt: string }>(`${base(noteId)}/read`, { method: "POST", body: JSON.stringify(upTo ? { upTo } : {}) });

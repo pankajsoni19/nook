@@ -14,7 +14,7 @@ import type { NoteAnchor } from "../../../shared/noteAnchors";
 import { noteThreadHref, type NoteCommentThread, type NoteCommentThreadsResponse } from "../../../shared/noteComments";
 import type { ReactionAggregate } from "../../../shared/reactions";
 import { getNoteThread, listNoteThreads, markNoteCommentsRead, noteThreadSummary, replyToNoteThread, setNoteThreadResolved, startNoteThread } from "./commentsApi";
-import { selectionAnchor, threadCounts, threadFilterOf, upsertThread, type DocText, type ThreadFilter } from "./model";
+import { docRangeToText, newestCommentAt, sameIds, selectionAnchor, threadCounts, threadFilterOf, upsertThread, type ThreadFilter } from "./model";
 
 /**
  * The comments controller for the open note (docs/plan/NOTE_COMMENTS.md §8): the button's counts, the
@@ -26,8 +26,11 @@ import { selectionAnchor, threadCounts, threadFilterOf, upsertThread, type DocTe
 /** `version` changes when the note is loaded again (a publish, a restore, a discard): the threads are read again (D1449). */
 export type CommentsNote = { id: string; canComment?: boolean; isOwner: boolean; version?: string };
 
-/** Where the selection's floating Comment button goes (viewport pixels), and the quote it would comment on. */
-export type SelectionPrompt = { anchor: NoteAnchor; top: number; left: number; above: boolean };
+/**
+ * Where the selection's floating Comment button goes (viewport pixels), and the selection (document
+ * positions) it would comment on; its quote is built only when the button is used (review M1).
+ */
+export type SelectionPrompt = { from: number; to: number; top: number; left: number; above: boolean };
 
 type Loaded = NoteCommentThreadsResponse & { noteId: string };
 
@@ -55,7 +58,9 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
   const [pendingAnchor, setPendingAnchor] = useState<NoteAnchor | null>(null);
   // Bumped to focus the composer again (a second selection comment while it is open).
   const [composerKey, setComposerKey] = useState(0);
-  const [located, setLocated] = useState<{ ids: ReadonlySet<string>; map: DocText } | null>(null);
+  // The anchored threads whose quote is in the text (set only when the ids change, review M1).
+  const [located, setLocated] = useState<ReadonlySet<string> | null>(null);
+  const locatedRef = useRef<ReadonlySet<string> | null>(null);
   const [prompt, setPrompt] = useState<SelectionPrompt | null>(null);
   // The read marker as it was when the panel loaded: comments newer than it keep their accent while it is open.
   const [readMarker, setReadMarker] = useState<string | null>(null);
@@ -76,24 +81,33 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
     noteThreadSummary(id).then((body) => { if (noteIdRef.current === id) setSummary({ noteId: id, ...body }); }, () => undefined);
   }, []);
 
+  // Reads overlap (a write's reload, focus, the panel opening): only the latest one's answer is used
+  // (review L3), and a mark-read asked of a superseded read is done by the one that replaces it.
+  const loadSeq = useRef(0);
+  const markReadWanted = useRef<string | null>(null);
   const loadThreads = useCallback(async (options: { markRead?: boolean } = {}) => {
     const id = noteIdRef.current;
     if (!id) return null;
+    const seq = ++loadSeq.current;
+    if (options.markRead) markReadWanted.current = id;
     setError(null);
     try {
       const body = await listNoteThreads(id);
-      if (noteIdRef.current !== id) return null;
+      if (noteIdRef.current !== id || seq !== loadSeq.current) return null;
       setLoaded({ ...body, noteId: id });
       const counts = threadCounts(body.threads);
-      if (options.markRead) {
+      if (markReadWanted.current === id) {
+        markReadWanted.current = null;
         setReadMarker(body.lastReadAt);
-        // Opening the panel marks the note's comments read (D1447); the badge's accent goes at once.
+        // Opening the panel marks the note's comments read (D1447), up to the newest comment it was
+        // shown (review L2: one posted while the list loaded stays unread); the badge's accent goes at once.
         setSummary({ noteId: id, open: counts.open, unread: 0 });
-        markNoteCommentsRead(id).catch(() => undefined);
+        const upTo = newestCommentAt(body.threads);
+        if (upTo) markNoteCommentsRead(id, upTo).catch(() => undefined);
       } else setSummary((current) => ({ noteId: id, open: counts.open, unread: current?.noteId === id ? current.unread : 0 }));
       return body;
     } catch (reason) {
-      if (noteIdRef.current === id) setError(errorText(reason, "Could not load comments"));
+      if (noteIdRef.current === id && seq === loadSeq.current) setError(errorText(reason, "Could not load comments"));
       return null;
     }
   }, []);
@@ -107,6 +121,8 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
     setPrompt(null);
     setFilter("open");
     setLocated(null);
+    locatedRef.current = null;
+    markReadWanted.current = null;
     setReadMarker(null);
     if (!noteId) return;
     loadSummary();
@@ -141,6 +157,8 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
   }, [loadThreads, loadSummary]);
 
   // ------------------------------------------------------------ the editor (D1433, D1446)
+  // Runs on every selection change and scroll frame: it only checks that the selection holds some
+  // text and places the button; the quote is built when the button is used (review M1).
   const updatePrompt = useCallback(() => {
     const editor = editorRef.current;
     if (!editor || editor.isDestroyed || !canCommentRef.current) { setPrompt(null); return; }
@@ -148,8 +166,8 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
     const domSelection = editor.view.dom.ownerDocument.getSelection?.();
     const inEditor = domSelection && !domSelection.isCollapsed && domSelection.anchorNode && editor.view.dom.contains(domSelection.anchorNode);
     const map = commentAnchorsState(editor.state)?.map;
-    const anchor = !empty && inEditor && map ? selectionAnchor(map, from, to) : null;
-    if (!anchor) { setPrompt(null); return; }
+    const range = !empty && inEditor && map ? docRangeToText(map, from, to) : null;
+    if (!range || !/\S/.test(map!.text.slice(range.start, range.end))) { setPrompt(null); return; }
     try {
       const start = editor.view.coordsAtPos(from);
       const end = editor.view.coordsAtPos(to);
@@ -157,7 +175,7 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
       // On a phone the button sits above the selection (the system's handles and menu are below and on it).
       const top = phone ? Math.max(8, start.top - 52) : end.bottom + 8;
       const left = Math.min(Math.max(8, phone ? start.left : end.left - 20), window.innerWidth - 140);
-      setPrompt({ anchor, top, left, above: phone });
+      setPrompt((current) => current && current.from === from && current.to === to && current.top === top && current.left === left && current.above === phone ? current : { from, to, top, left, above: phone });
     } catch {
       setPrompt(null);
     }
@@ -180,8 +198,12 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
   };
   host.current.onAnchorClick = (threadId) => focusRef.current(threadId, { scrollEditor: false });
   host.current.onSelection = () => updatePrompt();
-  host.current.onLocated = (ids, map) => {
-    setLocated({ ids, map });
+  host.current.onLocated = (ids) => {
+    // Every edit locates again; the panel and the screen re-render only when the set of ids changes (review M1).
+    if (!sameIds(locatedRef.current, ids)) {
+      locatedRef.current = ids;
+      setLocated(ids);
+    }
     if (scrollTarget.current && ids.has(scrollTarget.current)) window.requestAnimationFrame(scrollToTarget);
   };
   const extensions = useMemo<AnyExtension[]>(() => noteId ? [createCommentAnchors({
@@ -219,10 +241,19 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
   const openPanel = useCallback(() => setOpen(true), [setOpen]);
   const closePanel = useCallback(() => setOpen(false), [setOpen]);
 
+  /** The quote of a selection (document positions) in the editor's current text, or null. */
+  const anchorOf = (range: { from: number; to: number } | null) => {
+    const editor = editorRef.current;
+    const map = editor && !editor.isDestroyed ? commentAnchorsState(editor.state)?.map : null;
+    return range && map && range.to > range.from ? selectionAnchor(map, range.from, range.to) : null;
+  };
+  const anchorOfRef = useRef(anchorOf);
+  anchorOfRef.current = anchorOf;
+
   /** Comment on the selection (the floating button, Mod+Alt+M): the panel with a new thread on its quote. */
-  const commentOnSelection = useCallback((anchor?: NoteAnchor | null) => {
+  const commentOnSelection = useCallback((range?: { from: number; to: number } | null) => {
     if (!canCommentRef.current) return;
-    const quote = anchor ?? prompt?.anchor ?? null;
+    const quote = anchorOfRef.current(range ?? (prompt ? { from: prompt.from, to: prompt.to } : null));
     setPendingAnchor(quote);
     setComposerKey((key) => key + 1);
     setFilter("open");
@@ -237,10 +268,8 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
       if (!(event.altKey && (event.metaKey || event.ctrlKey) && event.code === "KeyM")) return;
       if (!canCommentRef.current) return;
       event.preventDefault();
-      const editor = editorRef.current;
-      const map = editor ? commentAnchorsState(editor.state)?.map : null;
-      const selection = editor?.state.selection;
-      commentOnSelection(editor && map && selection && !selection.empty ? selectionAnchor(map, selection.from, selection.to) : null);
+      const selection = editorRef.current?.state.selection;
+      commentOnSelection(selection && !selection.empty ? { from: selection.from, to: selection.to } : null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -357,8 +386,9 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
         notify.error(errorText(reason, "Could not delete the comment"));
       }
     },
+    // Only on the note it was made for (review L3): a reaction answered after switching notes changes nothing.
     onReactions: (commentId: string, update: (current: ReactionAggregate[]) => ReactionAggregate[]) =>
-      setLoaded((current) => current ? { ...current, threads: updateComment(current.threads, commentId, (comment) => ({ ...comment, reactions: update(comment.reactions ?? []) })) } : current),
+      setLoaded((current) => current && current.noteId === noteId ? { ...current, threads: updateComment(current.threads, commentId, (comment) => ({ ...comment, reactions: update(comment.reactions ?? []) })) } : current),
     onOpenFile: (file: { documentId: string; name: string }) => setPreview(file),
     onRemoveFile: (comment: ItemComment, documentId: string) => {
       unlinkFromHost("item_comment", comment.id, documentId).then(() => { void loadThreads(); }, (reason) => notify.error(errorText(reason, "Could not remove the file")));
@@ -377,8 +407,9 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
 
   return {
     noteId, open, threads, error, canComment, canResolveAny: loaded?.noteId === noteId ? loaded.canResolveAny : false,
+    truncated: loaded?.noteId === noteId ? loaded.truncated === true : false,
     filter, setFilter, activeId, setActiveId, pendingAnchor, setPendingAnchor, composerKey,
-    located: located ? located.ids : null, textMap: located?.map ?? null,
+    located,
     prompt, counts, openCount, unread, readMarker, viewerId,
     extensions, editorRef,
     openPanel, closePanel, commentOnSelection, focusThread, showInNote, reload: loadThreads,

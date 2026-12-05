@@ -1,6 +1,6 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { ItemComment } from "../../../shared/itemActivity";
-import { buildAnchor, locateAnchor, type NoteAnchor } from "../../../shared/noteAnchors";
+import { buildAnchorIn, collapseText, locateAnchorIn, type CollapsedText, type NoteAnchor } from "../../../shared/noteAnchors";
 import type { NoteCommentThread } from "../../../shared/noteComments";
 
 /**
@@ -42,6 +42,13 @@ export const threadUnread = (thread: NoteCommentThread, viewerId: string, lastRe
 export const unreadCount = (threads: readonly NoteCommentThread[], viewerId: string, lastReadAt: string | null) =>
   threads.reduce((sum, thread) => sum + threadComments(thread).filter((comment) => isUnread(comment, viewerId, lastReadAt)).length, 0);
 
+/** The newest comment time in the threads (what the panel showed, review L2), or null when there is none. */
+export function newestCommentAt(threads: readonly Pick<NoteCommentThread, "root" | "replies">[]): string | null {
+  let newest: string | null = null;
+  for (const thread of threads) for (const comment of threadComments(thread)) if (newest === null || comment.createdAt > newest) newest = comment.createdAt;
+  return newest;
+}
+
 /** The list with `thread` in place of the one with its id, or added at the end. */
 export function upsertThread(threads: readonly NoteCommentThread[], thread: NoteCommentThread): NoteCommentThread[] {
   const index = threads.findIndex((item) => item.id === thread.id);
@@ -71,14 +78,15 @@ export type DocText = { text: string; from: number[]; to: number[] };
 type LeafSpec = { leafText?: (node: ProseMirrorNode) => string };
 
 export function docText(doc: ProseMirrorNode): DocText {
-  let text = "";
+  // Pieces joined once at the end: one string per text node, not one per character (review M1).
+  const parts: string[] = [];
   const from: number[] = [];
   const to: number[] = [];
   let blocks = 0;
   let lastEnd = 0;
   /** Text: one position per character. */
   const pushText = (chars: string, start: number) => {
-    text += chars;
+    parts.push(chars);
     for (let index = 0; index < chars.length; index += 1) {
       from.push(start + index);
       to.push(start + index + 1);
@@ -86,7 +94,7 @@ export function docText(doc: ProseMirrorNode): DocText {
   };
   /** A leaf or a separator: every character covers the whole range. */
   const pushSpan = (chars: string, start: number, end: number) => {
-    text += chars;
+    parts.push(chars);
     for (let index = 0; index < chars.length; index += 1) {
       from.push(start);
       to.push(end);
@@ -105,7 +113,19 @@ export function docText(doc: ProseMirrorNode): DocText {
     lastEnd = contentStart + node.content.size;
     return false;
   });
-  return { text, from, to };
+  return { text: parts.join(""), from, to };
+}
+
+const collapsedTexts = new WeakMap<DocText, CollapsedText>();
+
+/** The map's text collapsed (collapseText), made once per map, that is once per document version (review M1). */
+export function collapsedOf(map: DocText): CollapsedText {
+  let collapsed = collapsedTexts.get(map);
+  if (!collapsed) {
+    collapsed = collapseText(map.text);
+    collapsedTexts.set(map, collapsed);
+  }
+  return collapsed;
 }
 
 /** The document range of text offsets `[start, end)`, or null when it holds no character. */
@@ -139,32 +159,52 @@ export function docRangeToText(map: DocText, from: number, to: number): { start:
 /** The anchor to store for a selection (`buildAnchor` over the document's text), or null for no text. */
 export function selectionAnchor(map: DocText, from: number, to: number): NoteAnchor | null {
   const range = docRangeToText(map, from, to);
-  return range ? buildAnchor(map.text, range.start, range.end) : null;
+  return range ? buildAnchorIn(collapsedOf(map), range.start, range.end) : null;
 }
 
 export type LocatedAnchor = { id: string; from: number; to: number };
 
 /**
- * Where each open, anchored thread's quote sits in the document (D1433); resolved threads are not
- * highlighted, and a quote that is not in the text is left out (an orphan, D1434).
+ * Where each anchored thread's quote sits in the document (D1433), resolved ones included (the panel
+ * needs to know whether their text is still there); a quote that is not in the text is left out (an
+ * orphan, D1434). The text is collapsed once for all of them (review M1).
  */
-export function locateThreads(map: DocText, threads: readonly Pick<NoteCommentThread, "id" | "anchor" | "resolved">[]): LocatedAnchor[] {
-  const located: LocatedAnchor[] = [];
+export function locateAnchoredThreads(map: DocText, threads: readonly Pick<NoteCommentThread, "id" | "anchor" | "resolved">[]): Array<LocatedAnchor & { resolved: boolean }> {
+  const located: Array<LocatedAnchor & { resolved: boolean }> = [];
+  const collapsed = threads.some((thread) => thread.anchor) ? collapsedOf(map) : null;
   for (const thread of threads) {
-    if (!thread.anchor || thread.resolved) continue;
-    const range = locateAnchor(map.text, thread.anchor);
+    if (!thread.anchor || !collapsed) continue;
+    const range = locateAnchorIn(collapsed, thread.anchor);
     const doc = range && textRangeToDoc(map, range.start, range.end);
-    if (doc) located.push({ id: thread.id, ...doc });
+    if (doc) located.push({ id: thread.id, ...doc, resolved: thread.resolved });
   }
   return located;
 }
 
+/** The highlighted threads: open and located (resolved threads are not highlighted, D1433). */
+export function locateThreads(map: DocText, threads: readonly Pick<NoteCommentThread, "id" | "anchor" | "resolved">[]): LocatedAnchor[] {
+  return locateAnchoredThreads(map, threads.filter((thread) => !thread.resolved)).map(({ id, from, to }) => ({ id, from, to }));
+}
+
+type AnchorShown = "none" | "located" | "orphan" | "unknown" | "hidden";
+
 /**
  * Whether a thread's quote is in the text the reader is shown: "none" for a thread on the whole note,
- * "orphan" when its quote is gone ("Original text removed").
+ * "orphan" when its quote is gone ("Original text removed"), "hidden" when the server sent no quote
+ * because it is on text this reader may not see (review M2).
  */
-export function anchorState(map: DocText | null, thread: Pick<NoteCommentThread, "anchor">): "none" | "located" | "orphan" | "unknown" {
-  if (!thread.anchor) return "none";
+export function anchorState(map: DocText | null, thread: Pick<NoteCommentThread, "anchor"> & { anchorHidden?: boolean }): AnchorShown {
+  if (!thread.anchor) return thread.anchorHidden ? "hidden" : "none";
   if (!map) return "unknown";
-  return locateAnchor(map.text, thread.anchor) ? "located" : "orphan";
+  return locateAnchorIn(collapsedOf(map), thread.anchor) ? "located" : "orphan";
 }
+
+/** anchorState from the ids the editor located (no matching again on each render, review M1). */
+export function anchorStateOf(located: ReadonlySet<string> | null, thread: Pick<NoteCommentThread, "id" | "anchor"> & { anchorHidden?: boolean }): AnchorShown {
+  if (!thread.anchor) return thread.anchorHidden ? "hidden" : "none";
+  if (!located) return "unknown";
+  return located.has(thread.id) ? "located" : "orphan";
+}
+
+/** Whether two id sets hold the same ids. */
+export const sameIds = (a: ReadonlySet<string> | null, b: ReadonlySet<string> | null) => a === b || (a !== null && b !== null && a.size === b.size && [...a].every((id) => b.has(id)));
