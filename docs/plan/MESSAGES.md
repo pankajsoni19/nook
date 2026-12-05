@@ -234,3 +234,44 @@ MSG-A shipped in v0.51.0. MSG-B makes Messages a place people are reached in: DM
 ### 7.9 Threat rows added
 
 T772 DM existence or content visible to a non-member or admin (list, search, bell, mail, stream, MCP, ⌘K); T773 mention or notification reveals a private conversation's name or text to someone who cannot read it (recipients are members only; titles carry names only; mail re-resolved at send); T774 notification flooding (`@channel` limit, coalescing, bots cannot `@channel`, mail window); T775 search leaks (predicate inside the FTS query; snippets only from readable rows; deleted text leaves the index); T776 people-picker enumeration by guests (DM picker and mention list limited to people who share a channel); T777 reaction key abuse (keys validated against the catalog for `full`, curated elsewhere; 20 per message); T778 the unread summary endpoint returns counts only, for the caller only.
+
+## 8. MSG-C design (2026-12-06)
+
+MSG-B shipped in v0.52.0. MSG-C adds what people do daily around a conversation: share files and images, pin, forward, tune notifications, star, tidy up (archive, delete, convert), search precisely, format. Decisions D1552–D1562. Migrations from 175.
+
+### 8.1 The cut (D1552)
+
+In: files and images; pins; archive and delete (Bin); forward (one message); per-conversation notification level and mute; star; conversions (group DM → private channel, public ↔ private); search operators; a formatting toolbar; six MSG-B leftovers (lock icon for private channels in ⌘K, card snippets without raw Markdown, a loading state for the reaction catalog, one hover toolbar at a time, a just-opened empty DM keeping its place after reload, Forward reopening the "More emoji" sheet). Deferred: forwarding a whole thread, keywords, do-not-disturb and quiet hours for push, scheduled send, bookmarks, custom sidebar sections (parity table rows 18, 22, 30). The shell `:has()` long task is fixed only if a diff proves no other screen changes (D1550).
+
+### 8.2 Files and images (D1553)
+
+- A file on a message is an **attachment link** to a document in the uploader's Files, through the shared attachment hosts (`server/attachments/hosts.ts`) with a new host kind `message`: the same storage, quota, MIME sniffing, size limits and download headers as everywhere else. Up to 10 files per message; a message may be files only.
+- **Who can read it:** whoever can read the message now. The file's bytes are served by the existing document routes, which ask the host; access ends when the person leaves or is removed, the message is deleted (its links go with it), the conversation is binned, or the uploader removes the document (the message then shows "File removed"). The uploader still sees the file in their own Files; nobody else finds it in Files, search, MCP file tools or by URL unless they can read the message.
+- **Who can attach:** people whose role allows uploading (`files.upload`: admins and members). Viewers and guests can read and download attachments in conversations they are in but not upload (role ceiling, D71).
+- **Composer:** attach button (upload or "From Files"), paste an image or file, drag and drop onto the conversation; chips with name, size, progress, remove and retry before sending; sending waits for uploads; drafts keep text only.
+- **Timeline:** images render as previews in a box sized from stored width and height (max 360 × 280; 240 wide on phones) so nothing shifts when bytes arrive; a grid for several; click opens the app's existing viewer; other files are rows with icon, name, size, Download. Dimensions are read on the server at link time from the stored bytes, never trusted from the client.
+- **Agents:** read tools return `files: [{id, name, mime, size, width?, height?, url}]`; `post_message` and `reply_in_thread` accept `fileIds` (documents the key's owner owns, under the key's existing Files permission). `has:file` in search.
+
+### 8.3 Pins (D1555), forward (D1554)
+
+- **Pins:** any member who can post pins or unpins a message (up to 100 per conversation); a pin icon and "Pinned by …" on the row, a Pins panel from the header, a system line when something is pinned. Not in archived conversations.
+- **Forward:** "Forward" on a message opens a picker of conversations you can post in (up to 5) with an optional comment. The result is a new message from you carrying a **snapshot**: the original author's name, time, text and card; the source's name only when it is a public channel (otherwise "a private conversation" / "a direct message"); a link back that works only for people who can read the source. Files travel only when you uploaded them; others show "File not shared". System messages, tombstones and forwards of forwards are flattened or refused.
+
+### 8.4 Archive, delete, convert (D1556, D1559)
+
+- **Archive** (managers and owners): the conversation becomes read-only (no posts, edits, reactions, pins, joins, member changes), stays readable, searchable and linkable, leaves members' lists (reachable from Browse → Archived), and can be unarchived. **Delete** (owners): to the Bin for 30 days (type `channel`), restorable by an owner; while binned it is 404 for everyone and its files are unreadable through it; purge removes messages, links, pins, reactions, events and index rows. DMs cannot be archived or deleted.
+- **Convert:** a group DM becomes a private channel in place (any member; a name is required; history and members kept; the person converting becomes owner; cannot be undone). Public → private and private → public: owners only, with a confirmation that says who gains or loses access to the full history; audited; a system line records it. A 1:1 DM never converts.
+
+### 8.5 Notifications per conversation, mute, star (D1557, D1558)
+
+- Level per person per conversation: **All new messages**, **Mentions** (default for channels), **Nothing**; DMs default to All. **Mute** greys the row, removes bold and badges and stops notifications, except a direct @mention still badges (Slack). Set from the header's bell menu and the row menu. `@channel` respects Nothing and Mute.
+- **Star:** a Starred section at the top of the list; star from the header or row menu.
+
+### 8.6 Search operators (D1560), formatting (D1561)
+
+- Operators in the query: `in:#channel`, `in:@person` (your DM with them), `from:@person` / `from:me`, `has:file|link|pin|reaction`, `before:`, `after:`, `on:` (dates as `YYYY-MM-DD`, `today`, `yesterday`), `is:thread`. Parsed on the server; unknown operators are plain words; an operator naming something you cannot read matches nothing (no error that confirms it exists). The search field suggests operators and channel/person values; the two filter pickers write operators.
+- **Formatting toolbar:** an "Aa" toggle shows bold, italic, strikethrough, code, link, bulleted list, numbered list, quote, code block; each wraps or prefixes the selection with Markdown in the plain textarea; Ctrl/⌘+B, I, Shift+X, Shift+C, K, Shift+7/8/9 as in Slack. The stored format stays Markdown.
+
+### 8.7 Threat rows added
+
+T779 a file attached in a private conversation or DM read by a non-member (document routes, thumbnails, Files lists, search, MCP file tools, direct URL, after leaving, after delete, while binned); T780 forward leaks a private source (name, link, files not owned, later edits); T781 pins, stars and levels reveal or change another person's state; T782 archive or Bin bypass (writes to an archived conversation; reads of a binned one; private names in the Bin shown to non-owners); T783 conversion exposes history without consent (owner-only, confirmation, audit); T784 upload abuse (size, count, quota, type sniffing, image dimensions from bytes, decompression bombs bounded); T785 search operators used to probe unreadable conversations or people; T786 mute or "Nothing" bypassed by `@channel`, edits or keys.
