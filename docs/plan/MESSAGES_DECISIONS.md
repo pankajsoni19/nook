@@ -319,3 +319,99 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives / reasoning:** each is the simpler or safer of two obvious options; none adds a surface.
 - **Fit:** details under D1503, D1507, D1508 and D1511.
 - **Status:** reversible, each one.
+
+---
+
+*Wave MSG-B (2026-12-05). MSG-A was merged to main and released as v0.51.0.*
+
+## D1534: Keep the three most recent channel panes mounted to meet the switch and layout-shift budgets
+
+- **Date:** 2026-12-05. **Decided by:** feature director (the approach was the client implementer's and the UX reviewer's recommendation in MSG-A).
+- **Context:** D1532 shipped MSG-A with cached switch p95 77 ms (target 50) and a 0.013 layout-shift entry on first mount; the cost is remounting and laying out a long channel on every switch.
+- **Alternatives:** virtualize the timeline: removes most layout cost, but scroll anchoring, sticky day bands and find-in-page all get harder, and it is the riskiest change to the best part of the screen; lower the budget: the numbers are not visible to a person, but the operator set them; keep panes alive (chosen): a cached switch becomes a visibility flip; costs memory (three timelines of at most 400 rows) and care that hidden panes neither mark channels read nor steal keys.
+- **Reasoning:** smallest change that removes the measured cause. Hidden panes are inert (no read marking, no observers, no key handlers) and are dropped when access is lost.
+- **Fit:** resolves D1532; serves D1518.
+- **Status:** reversible; the budgets are re-measured in this wave.
+
+## D1535: The thread pane never covers the timeline: it reflows, collapsing the channel column when needed
+
+- **Date:** 2026-12-05. **Decided by:** root director raised it from the MSG-A screenshots; feature director decided.
+- **Context:** D1517 chose an overlay at 1280 so the timeline would not reflow; in practice the overlay hides the right side of wide cards and tables ("CHANG…", a table's last column), which reads as clipped.
+- **Alternatives:** keep the overlay and justify it: no screenshot can show a covered card as not cut; squeeze all three columns below their minimums: unreadable timeline; reflow with a ladder (chosen): three columns when they fit (thread 340–400 px), else collapse the channel column while a thread is open, else the thread replaces the timeline as a route, as on phones.
+- **Reasoning:** Slack reflows; content that is fully visible at a narrower width beats content that keeps its width and is half hidden. At 1280 with the sidebar expanded (content 1040 px) all three columns fit with the thread at 340–360 px, so the common case keeps the channel list.
+- **Fit:** supersedes the overlay part of D1517 and MESSAGES.md §5.6 "Panes"; the reading position is kept across the reflow (the MSG-A reviewer measured that at 1585).
+- **Status:** final for MSG-B.
+
+## D1536: The sidebar gets a generic module-badge hook; Messages feeds it from a counts-only endpoint polled like the bell
+
+- **Date:** 2026-12-05. **Decided by:** feature director (root director asked for the badge).
+- **Context:** the shell had no way for a module to show unread state on its sidebar row, so MSG-A shipped without it.
+- **Alternatives:** open the Messages stream app-wide: live everywhere, but one more long-lived connection per tab on every screen (HTTP/1.1 allows six per origin) and the store loaded outside the module; hard-code Messages in the sidebar: not reusable; a small optional `badge` provider on the client module type, rendered by the sidebar with its existing badge class, with Messages polling `GET /api/messages/unread` every 60 s and on focus outside the module and using the live store inside it (chosen).
+- **Reasoning:** matches how the bell works today; the endpoint returns counts for the caller only (T778). A dot means unread channels; the yellow count is unread mentions plus unread DM messages.
+- **Fit:** additive edit to the shell (`src/shell`, `src/workspaceModules/types.ts`); other modules render exactly as before (`scripts/buttonMetrics.ts` diff).
+- **Status:** reversible.
+
+## D1537: DMs and group DMs are channels of kind `dm` / `group_dm`: one per set of people, fixed membership, hidden rather than left
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** research D301 and D303; rank 5 in the Slack parity table.
+- **Alternatives:** a separate conversations table: two timelines, two predicates, two searches; group DMs with editable membership: then history leaks to people added later, which is why Slack makes a new conversation; one table, fixed membership, a unique key over the sorted member ids (chosen), with "Close conversation" hiding it from one's own list until the next message.
+- **Reasoning:** one predicate and one timeline for everything; fixed membership means nobody ever gains old DM history.
+- **Decision detail:** 1–9 people including yourself (a DM with yourself is a notes-to-self space); admins, members and viewers may pick any person on the team; a guest only people who share a channel with them (T776); integrations and blocked people cannot be picked (bots in DMs: MSG-D). No admin can see that a DM exists (T772). Conversion to a private channel: MSG-C.
+- **Fit:** confirms D301 (one conversation per set also for groups, which the research left to the pair only), D308's "hidden, not left"; D1509 put both kinds in the CHECK already; adds `dm_key` and `hidden` in migration 173.
+- **Status:** final once released.
+
+## D1538: Mentions use the app's shipped syntax; only members are notified; `@channel` is limited
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** the research's Markdown-link mention syntax (D316) predates the shipped `@[Name](user:<uuid>)` format, `MentionTextarea` and its helpers in `shared/itemActivity.ts`.
+- **Alternatives:** the research's syntax: a second mention format in one product; add `channel` to the work kinds and reuse `notifyMentions` as is: it is built around item adapters and readers of an item, while a channel's audience is its members; reuse the syntax, the list UI and the extraction helpers, with a Messages-side recipient rule (chosen).
+- **Decision detail:** `@channel` is `@[channel](channel:<id>)`; allowed for anyone in conversations of up to 30 members and for managers above that; keys and integrations cannot use it in this wave. A mention of someone outside the conversation shows their name, notifies nobody, and offers the author "Add" where they may add people. Mentions inside code are ignored; at most 50 per message.
+- **Reasoning:** notifying a non-member would tell them about a conversation they cannot open (T773); Slack does the same and offers to invite.
+- **Fit:** supersedes D316–D317's syntax, keeps their limits (30 members, bots off); follows docs/plan/MENTIONS.md.
+- **Status:** final (stored format).
+
+## D1539: Notifications go through `notify()` with one coalesced bell row per conversation or thread; titles never carry message text; mail is re-checked at send
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Context:** the research planned its own `message_notices` table (D320) because the bell could not take module rows then; `notify()` with modules, topics, dedupe keys, push and mail now exists.
+- **Alternatives:** own notices table: full control over coalescing counts, but a third bell source and duplicated push and mail plumbing; `notify()` (chosen).
+- **Decision detail:** reasons are a mention, `@channel`, any DM message, a reply in a followed thread. Mail uses a new `messages` category and the activity window; at send it is resolved as the recipient and skipped if read, gone or no longer readable. No message text in bell, push or mail in this wave.
+- **Reasoning:** one notification system for the product; the T505 rule (names and kind words only) already answers the leak question.
+- **Fit:** supersedes D320; confirms D319's defaults (channels: mentions; DMs: everything) with levels, mute, keywords and do-not-disturb moved to MSG-C; D321–D322 reduced to what `notify()` and the mail outbox already do.
+- **Status:** reversible.
+
+## D1540: Thread follows are automatic for the author, repliers and people mentioned; Threads and Mentions are views above the channel list
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Alternatives:** notify every channel member of every reply: noise; no follows, only mentions: people miss answers to their own questions.
+- **Reasoning:** Slack's rule, and the one people expect; anyone who can read a thread may follow or unfollow it.
+- **Fit:** confirms D306's follow rule (deferred from MSG-A by D1510); the views are rank 17 in the parity table.
+- **Status:** reversible.
+
+## D1541: Message search is FTS5 with the access predicate inside the query; it covers what you can read, including public channels you have not joined
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Alternatives:** search only joined conversations: simpler, but Slack searches public channels and that is how people find them; filter after the query: counts and paging would leak and break.
+- **Decision detail:** the indexed text is each message's plain-text fallback (cards included). ⌘K gets a Messages group and a results page with conversation and person filters; typed operators are MSG-C. Keys search only their reach.
+- **Fit:** confirms D318 minus the operators; follows the `100_checkins_fts.ts` pattern and SEARCH_EVERYWHERE.md.
+- **Status:** reversible (the index can be rebuilt).
+
+## D1542: Messages take any emoji as a reaction; other modules stay on the curated 12; Slack-style aliases join the shared catalog
+
+- **Date:** 2026-12-05. **Decided by:** feature director (lane EMOJI is closed; the root director handed its files to this lane for this purpose).
+- **Context:** D1513 and D1529 left full reactions and aliases with lane EMOJI's owner. The `reactions.emoji` CHECK allows only `[a-z_]` up to 24 characters; catalog names include digits, `+` and `-`.
+- **Alternatives for the key:** the research's own frozen registry of `[a-z_]` keys (D324): a second naming scheme beside the catalog; store the glyph itself: needs the same rebuild and loses stable names; store the catalog shortcode and widen the CHECK once (chosen, migration 174).
+- **Alternatives for scope:** widen every target: changes other modules' pickers without anyone asking; a per-target `emojiSet` with `message = full` (chosen).
+- **Aliases:** `:thumbsup:` and `:+1:` are what Slack users type; added as extra names for the same emoji provided the catalog grows no more than about 15% gzip; otherwise a small alias table for the most used names. Canonical names do not change, so what other composers insert is unchanged; they only accept more spellings.
+- **Reasoning:** one emoji vocabulary for composer and reactions; the rebuild is a one-time cost on a small table.
+- **Fit:** carries out D1513; rejects D324–D325 again; amends lane EMOJI's D1403 (aliases added on top of GitHub names).
+- **Status:** the CHECK rebuild is final once released; the alias set is reversible.
+
+## D1543: The UI for claiming an ownerless channel is a notice in channel details
+
+- **Date:** 2026-12-05. **Decided by:** feature director.
+- **Alternatives:** a banner in the timeline for the eligible person: more visible, but an ownerless channel is rare and not urgent.
+- **Reasoning:** small; the server decides eligibility (`you.canClaimOwnership`).
+- **Fit:** completes D1524.
+- **Status:** reversible.
