@@ -425,3 +425,63 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Reasoning:** the operator's call; 1 and 2 complete the "structured data in and out" requirement for tools that cannot hold a Nook key or cannot poll.
 - **Fit:** amends D1506; MSG-D follows research D327 and D329–D331 with the changes the product needs now (routes under `/api/public/`, the mail-outbox pattern, `server/agents/egress.ts`).
 - **Status:** final for 1 and 2; 3 and 4 remain pending operator.
+
+---
+
+*Entries below were made while building and reviewing MSG-B (2026-12-05 and 2026-12-06).*
+
+## D1545: Text boxes show `@Name`; the stored mention syntax is produced on send
+
+- **Date:** 2026-12-06. **Decided by:** worker (UX reviewer) raised it as a blocker; feature director decided.
+- **Context:** the first MSG-B build inserted the stored form into the composer, so people saw `@[Daniel Kim](user:4d90d161-…)` while typing. Every other mention textarea in Nook shows the stored form too, but none is used as often as this one.
+- **Alternatives:** keep the stored form (consistent with the rest of the app; unacceptable on the main screen); a rich-text composer with real chips (Tiptap: rejected by D1514 for weight and typing cost); plain `@Name` in the uncontrolled textarea plus a token map of the picks made in that box, converted by a pure function on send and when a draft is saved, and converted back when an edit opens (chosen).
+- **Decision detail:** a token whose text the person edits stops being a mention; a typed exact `@channel` converts when the person may use it; a typed exact member name converts only if the list had resolved it for this conversation; code spans are untouched; no id is ever visible in a text box.
+- **Reasoning:** what Slack users expect, at no cost to typing speed (D1530).
+- **Fit:** refines D1538 (the stored format is unchanged); departs from `MentionTextarea`'s behaviour elsewhere, which could adopt the same model later (TODO).
+- **Status:** reversible.
+
+## D1546: Outside Messages the sidebar badge polls every 15 s while the tab is visible (amends D1536)
+
+- **Date:** 2026-12-06. **Decided by:** feature director, after the UX review measured 58.9 s.
+- **Alternatives:** an app-wide stream: instant, but a long-lived connection on every screen (rejected in D1536 for the six-connection limit); keep 60 s: a DM badge a minute late reads as broken; 15 s while visible, paused while hidden, backing off after an error or 429, with tabs of one person sharing the latest counts so only one polls (chosen).
+- **Reasoning:** measured delay is now 11.2 s on another screen and 3–37 ms inside Messages; the endpoint is a single cheap query limited to 30 a minute per person.
+- **Fit:** amends D1536; Web Push (already sent for mentions and DMs) covers the closed-tab case.
+- **Status:** reversible (one constant).
+
+## D1547: The message index is keyed by `seq`; search ignores one-letter words, checks a bounded number of candidates, and shares one limit across the page, ⌘K and agents
+
+- **Date:** 2026-12-06. **Decided by:** worker (security reviewer) found it; feature director decided.
+- **Context:** the first index stored the message id as an unindexed column, so every post, edit and delete scanned the whole index (purging a 1,000-message channel took 18.5 s at 100k messages), and short prefix queries took up to 2 s on SQLite's single thread, unlimited from ⌘K and MCP.
+- **Alternatives:** an external-content FTS table: same cost profile, more triggers; a separate search service: out of proportion; rowid = `seq` with deletes by rowid, words under 2 characters ignored, 2-character words matched exactly, 3 or more as prefixes, at most 8 words, newest-first by rowid with the access check inside the query, at most 2,000 candidates checked per page, one per-person limit of 20 searches per 10 s on every surface (chosen).
+- **Decision detail:** migration 173 was changed before release (it was never on main); it detects and replaces the early shape, so development databases repair themselves. A page may return fewer hits than asked, even none, with a cursor; clients keep paging.
+- **Reasoning:** measured after: a delete about 1 ms, the purge 27 ms, the worst query about 25 ms of CPU at 50k messages.
+- **Fit:** refines D1541; T775.
+- **Status:** final once 173 is released.
+
+## D1548: A mention is real only if the server recorded it: names are resolved and chips drawn for recorded mentions and current members only
+
+- **Date:** 2026-12-06. **Decided by:** workers (both reviewers) found it; feature director decided.
+- **Context:** the first build resolved a display name for any user id written in a message (so anyone, including a guest, could look up any account's name), and drew a chip with the real person's avatar for any `user:` link (so a message could show a chip saying anything, or fake the "you were mentioned" highlight).
+- **Alternatives:** resolve names for anyone the viewer may pick: a per-viewer check on every message; only recorded mentions plus current members (chosen): anything else renders as the text the author typed, with no avatar, profile link or highlight.
+- **Reasoning:** one rule on both sides; a mention's meaning (who was notified) and its look cannot diverge.
+- **Fit:** tightens D1538; T773, T776.
+- **Status:** final.
+
+## D1549: Smaller MSG-B rules settled while building
+
+- **Date:** 2026-12-05/06. **Decided by:** workers (server and client implementers) + director sign-off.
+- **Context:** details §7 left open.
+- **Decision detail:**
+  - A new DM is hidden from the other people until its first message, and opening one tells only the opener (Slack does the same; T772). Opening is limited to 20 new conversations a minute.
+  - A key granted "all channels" does not reach its owner's DMs; a DM must be named in the grant.
+  - The twelve curated reactions keep their existing keys on messages (👍 stays `thumbs_up` whether picked from the quick row, the picker, `:+1:` or `:thumbsup:`), so old and new reactions are one chip and no data was rewritten.
+  - Slack aliases: 583 extra names from the same pinned dataset; the catalog grew 5.9% gzip, under the 15% bar of D1542, so they are in the shared catalog. Emoji search ranks shortcode-prefix matches first in every composer, not only Messages.
+  - An explicit unfollow is remembered (a later mention does not re-follow; replying does); reading a thread records a read position even for someone not following, so thread mentions clear.
+  - Live badge changes reuse the `read.updated` event with more fields; a new event type would have needed the released `message_events` CHECK changed.
+  - Threads, Mentions and search return a brief of the conversation, since a public channel's reader need not be a member.
+  - `/` (outside text fields) and Ctrl/⌘+Shift+F open message search; Ctrl/⌘+F stays the browser's find.
+  - DMs sort by latest activity, channels alphabetically; the `@` list puts yourself last.
+  - The inline edit and the Threads cards have no quick reply box or emoji button; "Reply" opens the thread.
+- **Alternatives / reasoning:** each is the Slack-like or the safer of two obvious options.
+- **Fit:** details under D1537–D1542.
+- **Status:** reversible, each one.
