@@ -32,6 +32,18 @@
 @container msg-app (max-width: 1099px) {
   .msg-thread-pane { position: absolute; z-index: 20; top: 0; right: 0; bottom: 0; width: min(400px, 100%); box-shadow: -24px 0 60px rgb(0 0 0 / 55%); animation: msg-slide .16s ease-out; }
 }
+/*
+ * The overlay covers the timeline's right 400 px: the jump pill and the sticky day pill are centred on
+ * the part still visible (QA 1280: centred on the full width they showed as "Jump t…", "Tod…"). Not on
+ * phones, where the thread covers the whole channel.
+ */
+@media (min-width: 761px) {
+  @container msg-app (max-width: 1099px) {
+    .msg-thread-open .msg-channel-pane > .msg-timeline-wrap .msg-jump { left: max(50% - 200px, 0px); }
+    .msg-thread-open .msg-channel-pane > .msg-timeline-wrap .msg-day { padding-right: 400px; }
+    .msg-thread-open .msg-channel-pane > .msg-timeline-wrap .msg-day::before { right: 420px; }
+  }
+}
 @keyframes msg-slide { from { transform: translateX(24px); opacity: .6; } }
 
 /* ---------------------------------------------------------------- the channel list */
@@ -360,7 +372,8 @@
   .msg-icon-button { width: 44px; height: 44px; }
   .msg-channel-header { height: 56px; gap: 4px; padding: 0 8px 0 4px; }
   .msg-channel-title { flex-direction: column; align-items: stretch; gap: 0; }
-  .msg-topic { border-left: 0; padding-left: 0; font-size: .78rem; }
+  /* One ellipsised line under the name, inside the 56 px header (QA 390: `flex: 1 1 0` in a column gave it no height). */
+  .msg-topic { flex: none; border-left: 0; padding-left: 0; font-size: .78rem; line-height: 1.3; }
   .msg-members-button { min-height: 44px; min-width: 64px; justify-content: center; }
   .msg-row { grid-template-columns: 46px minmax(0, 1fr); padding: 8px 12px 4px 10px; }
   .msg-row.msg-compact { padding-top: 2px; padding-bottom: 2px; }
