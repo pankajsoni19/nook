@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ArrowDown, Hash, Lock } from "lucide-react";
 import type { ChannelView, MessageView } from "../../shared/messages";
 import type { ChannelCache } from "./storeModel";
-import { dayGroups, timelineItems, type TimelineItem } from "./timelineModel";
+import { dayGroups, FIRST_FRAME_ROWS, tailItems, timelineItems, type TimelineItem } from "./timelineModel";
 import { MessageRow, PendingRow, SystemRow } from "./MessageRow";
 import {
   bottomVisible, captureAnchor, farFromBottom, isPinned, jumpPill, openTarget, READ_AFTER_MS, readTarget, restoreScrollTop, rowOpenScrollTop,
@@ -67,10 +67,24 @@ export function Timeline(props: TimelineProps) {
   const lastAnnounced = useRef({ at: 0, seq: messages.at(-1)?.seq ?? 0 });
   const propsRef = useRef(props);
   propsRef.current = props;
+  const partialRef = useRef(false);
 
   const items = useMemo(() => timelineItems(messages, pending, { newLineSeq }), [messages, pending, newLineSeq]);
-  const visibleItems = useMemo(() => props.days === false ? items.filter((item) => item.type !== "day") : items, [items, props.days]);
+  const allItems = useMemo(() => props.days === false ? items.filter((item) => item.type !== "day") : items, [items, props.days]);
+  // A visit that opens at the bottom draws the newest rows first and the rest right after that frame
+  // painted (anchored, so nothing moves): a cached channel switch stays within budget (D1518).
+  const [full, setFull] = useState(() => (savedPositions.get(scrollKey) ?? "bottom") !== "bottom");
+  // Opening at a permalink or at the first unread needs every row (the target may be anywhere).
+  const partial = !full && props.permalinkId === null && newLineSeq === null && allItems.length > FIRST_FRAME_ROWS;
+  const visibleItems = useMemo(() => partial ? tailItems(allItems, FIRST_FRAME_ROWS) : allItems, [allItems, partial]);
   const groups = useMemo(() => dayGroups(visibleItems), [visibleItems]);
+  useEffect(() => {
+    if (full || !loaded) return undefined;
+    let timer: number | null = null;
+    const frame = requestAnimationFrame(() => { timer = window.setTimeout(() => setFull(true), 0); });
+    return () => { cancelAnimationFrame(frame); if (timer !== null) window.clearTimeout(timer); };
+  }, [full, loaded]);
+  partialRef.current = partial;
   const lastKey = [...visibleItems].reverse().find((item) => item.type !== "day" && item.type !== "new")?.key ?? null;
   const rovingKey = focusKey && visibleItems.some((item) => item.key === focusKey) ? focusKey : lastKey;
 
@@ -252,7 +266,7 @@ export function Timeline(props: TimelineProps) {
       const now = metrics();
       const current = propsRef.current;
       if (pinned.current) { seenSeq.current = current.messages.at(-1)?.seq ?? seenSeq.current; if (newBelow) setNewBelow(0); }
-      if (current.onLoadOlder && shouldLoadOlder(now, current.hasMoreBefore, false)) current.onLoadOlder();
+      if (current.onLoadOlder && shouldLoadOlder(now, current.hasMoreBefore, false) && !partialRef.current) current.onLoadOlder();
       if (current.onLoadNewer && shouldLoadNewer(now, current.hasMoreAfter, false)) current.onLoadNewer();
       updatePill();
       checkRead();
@@ -285,7 +299,7 @@ export function Timeline(props: TimelineProps) {
   return <div className="msg-timeline">
     <div ref={scrollerRef} className="msg-scroller" onScroll={onScroll}>
       {!loaded ? (skeleton ? <Skeleton /> : null) : <>
-        {!hasMoreBefore ? props.head : <div className="msg-older" role="status">Loading older messages…</div>}
+        {partial ? null : !hasMoreBefore ? props.head : <div className="msg-older" role="status">Loading older messages…</div>}
         <div ref={listRef} className="msg-list" role="region" aria-label={props.label} onKeyDown={onKeyDown}
           onFocus={(event) => { const target = event.target as HTMLElement; if (target.dataset?.anchor === "1" && target.dataset.key) setFocusKey(target.dataset.key); }}>
           {groups.map((group) => <section key={group.key} className="msg-day-group" aria-label={group.label ?? undefined}>

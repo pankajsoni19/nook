@@ -30,7 +30,8 @@ type ComposerProps = {
 const DRAFT_SAVE_MS = 250;
 
 export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false }: ComposerProps) {
-  const [value, setValue] = useState(() => readDraft(scope));
+  const [initial] = useState(() => readDraft(scope));
+  const [value, setValue] = useState(initial);
   const [broadcast, setBroadcast] = useState(false);
   const [picking, setPicking] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -48,7 +49,9 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   useEffect(() => {
     if (loadedScope.current === scopeKey) return;
     loadedScope.current = scopeKey;
-    setValue(readDraft(scope));
+    const draft = readDraft(scope);
+    if (textRef.current) textRef.current.value = draft;
+    setValue(draft);
     setBroadcast(false);
   }, [scopeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -77,6 +80,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     if (text === null) return;
     beginSend();
     onSend(text, { broadcast: Boolean(broadcastTo) && broadcast });
+    if (textRef.current) textRef.current.value = "";
     setValue("");
     valueRef.current = "";
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
@@ -103,6 +107,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const insertEmoji = (glyph: string) => {
     const element = textRef.current;
     const { value: next, caret } = insertAt(value, element?.selectionStart ?? value.length, element?.selectionEnd ?? value.length, glyph);
+    if (element) element.value = next;
     change(next);
     requestAnimationFrame(() => { element?.focus(); element?.setSelectionRange(caret, caret); });
   };
@@ -110,7 +115,12 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const sendable = sendableText(value) !== null;
   return <div className="msg-composer">
     <div className="msg-composer-box">
-      <textarea ref={textRef} className="msg-composer-input" value={value} rows={1} aria-label={label} placeholder={placeholder}
+      {/*
+        Uncontrolled on purpose: React keeps a controlled textarea's defaultValue (its child text) in step
+        with every keystroke, and a text node changing under the shell's :has() rules restyled the whole
+        page on each key (40-70 ms with 450 rows mounted; QA trace). The state mirrors the box for Send and the hint.
+      */}
+      <textarea ref={textRef} className="msg-composer-input" defaultValue={initial} rows={1} aria-label={label} placeholder={placeholder}
         enterKeyHint={touch ? "enter" : "send"} onChange={(event) => change(event.target.value)} onKeyDown={onKeyDown} />
       <div ref={pickerRoot} className="msg-composer-tools">
         <button ref={emojiRef} type="button" className="msg-composer-tool" aria-label="Insert emoji" title="Insert emoji" aria-haspopup="dialog" aria-expanded={picking} onClick={() => setPicking((open) => !open)}><SmilePlus /></button>

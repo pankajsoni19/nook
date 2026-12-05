@@ -87,6 +87,15 @@ describe("states", () => {
     expect(qa(".msg-day").length).toBe(1);
   });
 
+  test("a long channel draws its newest rows first, then all of them (and its intro)", async () => {
+    const many = Array.from({ length: 120 }, (_, index) => message(index + 1));
+    const { view } = await openChannel(data({ messages: { [CHANNEL_ID]: many } }));
+    await view.waitFor(() => rowWith("Message 120"));
+    await view.waitFor(() => qa(".msg-channel-pane .msg-rows > .msg-row").length === 50);
+    // The fake server's newest page is 50 (all it sent): every one mounted, the intro back above them.
+    expect(q(".msg-older")?.textContent ?? "").not.toContain("Loading newer");
+  });
+
   test("empty channel: the intro doubles as the empty state and invites the first message", async () => {
     const { view } = await openChannel(data({ messages: { [CHANNEL_ID]: [] } }));
     await view.waitFor(() => q(".msg-intro")?.textContent?.includes("Welcome to #engineering"));
@@ -291,6 +300,21 @@ describe("the composer", () => {
     // Cancelled: the message is as the server has it.
     await key(reopened, { key: "Escape" });
     expect(rowWith("My own words")).not.toBeNull();
+  });
+
+  test("regression (QA trace): typing never rewrites the textarea's child text (a whole-page restyle per key)", async () => {
+    const { view } = await openChannel();
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    await typeInto(composer(), "Hello there");
+    expect(composer().value).toBe("Hello there");
+    expect(composer().textContent).toBe("");
+    expect((q(".msg-send") as HTMLButtonElement).disabled).toBe(false);
+    await typeInto(composer(), "");
+    await key(composer(), { key: "ArrowUp" });
+    const edit = await view.waitFor(() => q(".msg-edit-input") as HTMLTextAreaElement);
+    const before = edit.textContent;
+    await typeInto(edit, "Changed words");
+    expect(edit.textContent).toBe(before);
   });
 
   test("drafts stay per channel on this device", async () => {

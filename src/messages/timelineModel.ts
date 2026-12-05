@@ -49,14 +49,28 @@ export function dayLabel(iso: string, now = new Date(), locale?: string): string
   yesterday.setDate(now.getDate() - 1);
   if (key === dayKey(yesterday.toISOString())) return "Yesterday";
   const date = new Date(iso);
-  return date.toLocaleDateString(locale, { weekday: "long", month: "long", day: "numeric", ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+  return formatterFor(locale, { weekday: "long", month: "long", day: "numeric", ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) }).format(date);
 }
 
+/**
+ * One Intl formatter per locale and pattern: `toLocaleTimeString` builds a new one on every call, which
+ * was a fifth of a channel switch's script time (three labels on every row; QA profile).
+ */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+export function formatterFor(locale: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locale ?? ""}|${JSON.stringify(options)}`;
+  let formatter = formatters.get(key);
+  if (!formatter) { formatter = new Intl.DateTimeFormat(locale, options); formatters.set(key, formatter); }
+  return formatter;
+}
+const TIME: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const FULL: Intl.DateTimeFormatOptions = { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" };
+
 /** "3:04 PM" in the reader's locale. */
-export const timeLabel = (iso: string, locale?: string) => new Date(iso).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+export const timeLabel = (iso: string, locale?: string) => formatterFor(locale, TIME).format(new Date(iso));
 
 /** The full date and time, for a time's tooltip. */
-export const fullTimeLabel = (iso: string, locale?: string) => new Date(iso).toLocaleString(locale, { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
+export const fullTimeLabel = (iso: string, locale?: string) => formatterFor(locale, FULL).format(new Date(iso));
 
 /** Who wrote it, as an identity: the same person through a key is a different identity ("via"). */
 const identity = (author: MessageAuthor | null, via: string | null) => author ? `${author.kind}:${author.id}:${via ?? ""}` : "";
@@ -150,6 +164,22 @@ export function dayGroups(items: readonly TimelineItem[]): Array<{ key: string; 
     groups.at(-1)!.items.push(item);
   }
   return groups;
+}
+
+/** Rows a channel opening at its bottom draws in its first frame; the rest follow right after it painted (D1518: a switch within 50 ms). */
+export const FIRST_FRAME_ROWS = 30;
+
+/**
+ * The newest `count` rows, starting with the day they fall in (so the top one keeps its day band).
+ * Everything when there are not more.
+ */
+export function tailItems(items: readonly TimelineItem[], count: number): readonly TimelineItem[] {
+  if (items.length <= count) return items;
+  const start = items.length - count;
+  const tail = items.slice(start);
+  if (tail[0]!.type === "day") return tail;
+  for (let index = start - 1; index >= 0; index -= 1) if (items[index]!.type === "day") return [items[index]!, ...tail];
+  return tail;
 }
 
 const names = (people: readonly MessageAuthor[]) => {

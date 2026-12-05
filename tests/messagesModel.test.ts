@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ApiError } from "../src/api";
 import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseMessagesSegments, phonePane, routeSegments } from "../src/messages/routeModel";
-import { dayGroups, dayLabel, firstUnreadSeq, GROUP_WINDOW_MS, lastReplyLabel, repliesLabel, systemText, timelineItems, type PendingMessage } from "../src/messages/timelineModel";
+import { dayGroups, dayLabel, FIRST_FRAME_ROWS, firstUnreadSeq, formatterFor, fullTimeLabel, timeLabel, GROUP_WINDOW_MS, tailItems, lastReplyLabel, repliesLabel, systemText, timelineItems, type PendingMessage } from "../src/messages/timelineModel";
 import {
   addPending, adjacentChannel, applyChannelView, applyEvent, applyTimelinePage, applyThreadPage, channelIdForShortId, emptyThread, failPending, findPending, initialState,
   insertMessage, lastOwnEditable, mergeMessages, newClientId, nextUnreadChannel, receiveMessage, removePending, renamePending, retryPending, trimCache, upsertSummary, type MessagesState
@@ -114,6 +114,29 @@ describe("timeline rows", () => {
     const pending = (clientId: string, status: PendingMessage["status"]): PendingMessage => ({ clientId, channelId: CHANNEL_ID, threadRootId: null, broadcast: false, markdown: "hi", status, error: null, createdAt: new Date(BASE_TIME + 3 * 60_000).toISOString(), author: ME });
     const rows = timelineItems([message(2, { author: ME })], [pending("c1", "sending"), pending("c2", "failed"), pending("c3", "sending")], { now });
     expect(rows.filter((row) => row.type === "pending").map((row) => [row.key, row.type === "pending" && row.compact])).toEqual([["c1", true], ["c2", false], ["c3", false]]);
+  });
+
+  test("the first frame of a switch: the newest rows, starting with their day (perf budget, D1518)", () => {
+    const yesterday = (seq: number) => message(seq, { createdAt: new Date(BASE_TIME - 24 * 3600_000 + seq * 1000).toISOString() });
+    const rows = timelineItems([...Array.from({ length: 30 }, (_, index) => yesterday(index + 1)), ...Array.from({ length: 30 }, (_, index) => message(index + 31))], [], { now });
+    const tail = tailItems(rows, FIRST_FRAME_ROWS);
+    expect(tail[0]!.type).toBe("day");
+    expect(tail.at(-1)).toBe(rows.at(-1)!);
+    expect(tail.length).toBeLessThanOrEqual(FIRST_FRAME_ROWS + 1);
+    expect(tail.length).toBeGreaterThanOrEqual(FIRST_FRAME_ROWS);
+    // Today's band starts the tail when the cut lands inside today.
+    const today = timelineItems(Array.from({ length: 60 }, (_, index) => message(index + 1)), [], { now });
+    const cut = tailItems(today, 10);
+    expect(cut.map((item) => item.type)).toEqual(["day", ...Array(10).fill("message")]);
+    expect(tailItems(today, 500)).toBe(today);
+  });
+
+  test("time labels reuse one Intl formatter per locale and pattern (QA profile: a fifth of a switch)", () => {
+    expect(formatterFor("en-US", { hour: "numeric" })).toBe(formatterFor("en-US", { hour: "numeric" }));
+    expect(formatterFor("en-US", { hour: "numeric" })).not.toBe(formatterFor("de-DE", { hour: "numeric" }));
+    const iso = "2026-12-05T15:04:00.000Z";
+    expect(timeLabel(iso, "en-US")).toBe(new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
+    expect(fullTimeLabel(iso, "en-US")).toBe(new Date(iso).toLocaleString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }));
   });
 
   test("system sentences, reply labels", () => {

@@ -95,6 +95,7 @@ function EditForm({ message }: { message: MessageView }) {
     return kept ?? message.markdown;
   });
   const ref = useRef<HTMLTextAreaElement>(null);
+  const initial = useRef(value);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -114,7 +115,8 @@ function EditForm({ message }: { message: MessageView }) {
     if (action === "save") { event.preventDefault(); save(); }
   };
   return <form className="msg-edit" noValidate onSubmit={(event) => { event.preventDefault(); save(); }}>
-    <textarea ref={ref} className="msg-edit-input" value={value} rows={1} aria-label="Edit message" onChange={(event) => { setValue(event.target.value); grow(event.target); }} onKeyDown={onKeyDown} />
+    {/* Uncontrolled (see Composer): a stable defaultValue, so typing never rewrites the textarea's child text. */}
+    <textarea ref={ref} className="msg-edit-input" defaultValue={initial.current} rows={1} aria-label="Edit message" onChange={(event) => { setValue(event.target.value); grow(event.target); }} onKeyDown={onKeyDown} />
     <div className="msg-edit-actions">
       <span className="msg-edit-hint">Escape to cancel · Enter to save</span>
       <button type="button" className="msg-button" onClick={actions.onCancelEdit}>Cancel</button>
