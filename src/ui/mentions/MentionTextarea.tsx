@@ -4,6 +4,7 @@ import type { MentionCandidate } from "../../../shared/itemActivity";
 import { closesOnSpace, findMentionTrigger, firstSelectable, insertMention, mentionKeyAction, moveSelection, type MentionTrigger } from "./mentionModel";
 import { mentionablePeople, type MentionTarget } from "./mentionsApi";
 import { MentionList, mentionOptionId } from "./Mentions";
+import { caretRect, popoverPlace } from "../caretPopover";
 import { useEmojiTextarea } from "../emojiTextarea";
 
 /**
@@ -24,37 +25,8 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChan
   noun?: string;
 };
 
-const POPOVER_WIDTH = 280;
-
-/** The caret's box in viewport coordinates, measured with a hidden copy of the textarea (no library). */
-export function caretRect(textarea: HTMLTextAreaElement, position: number) {
-  const style = window.getComputedStyle(textarea);
-  const mirror = document.createElement("div");
-  for (const name of ["boxSizing", "width", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "textTransform", "textIndent", "tabSize"] as const) {
-    mirror.style[name] = style[name];
-  }
-  Object.assign(mirror.style, { position: "fixed", visibility: "hidden", top: "0", left: "-9999px", whiteSpace: "pre-wrap", overflowWrap: "break-word", overflow: "hidden" });
-  mirror.textContent = textarea.value.slice(0, position);
-  const marker = document.createElement("span");
-  marker.textContent = "​";
-  mirror.append(marker);
-  document.body.append(mirror);
-  const box = textarea.getBoundingClientRect();
-  const lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.4 || 18;
-  const left = box.left + marker.offsetLeft - textarea.scrollLeft;
-  const top = box.top + marker.offsetTop - textarea.scrollTop;
-  mirror.remove();
-  return { left: Math.min(Math.max(left, box.left), box.right), top: Math.min(Math.max(top, box.top), box.bottom - lineHeight), height: lineHeight };
-}
-
-/** Where the list goes: under the caret line, or above it when there is no room below; inside the viewport. */
-export function popoverPlace(caret: { left: number; top: number; height: number }, viewport: { width: number; height: number }, listHeight: number) {
-  const width = Math.min(POPOVER_WIDTH, viewport.width - 24);
-  const left = Math.max(12, Math.min(caret.left - 12, viewport.width - width - 12));
-  const below = caret.top + caret.height + 6;
-  const top = below + listHeight > viewport.height - 12 && caret.top - listHeight - 6 >= 12 ? caret.top - listHeight - 6 : below;
-  return { left, top, width };
-}
+// The caret helpers live in ../caretPopover (shared with the emoji list); re-exported for older imports.
+export { caretRect, popoverPlace } from "../caretPopover";
 
 export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function MentionTextarea({ value, onValueChange, target, noun = "item", onKeyDown, onSelect, onBlur, ...rest }, forwarded) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
@@ -70,7 +42,13 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const mentionTrigger = target !== null && trigger !== null;
-  const emoji = useEmojiTextarea({ ref, value, onValueChange, competingStart: mentionTrigger ? trigger.start : null });
+  /** The open "@" query stays closed (until a new "@"): after an emoji went in, or Escape on the emoji list over it (review R5). */
+  const dismissMention = () => {
+    if (trigger === null) return;
+    dismissed.current = trigger.start;
+    setTrigger(null);
+  };
+  const emoji = useEmojiTextarea({ ref, value, onValueChange, competingStart: mentionTrigger ? trigger.start : null, onDone: dismissMention });
   const open = mentionTrigger && !emoji.open;
 
   const readTrigger = useCallback((text: string) => {
@@ -128,8 +106,8 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     requestAnimationFrame(() => { element.focus(); element.setSelectionRange(next.caret, next.caret); });
   };
 
+  // Runs when the emoji list did not take the key (emoji.bind).
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (emoji.keyDown(event)) return;
     if (open && !event.nativeEvent.isComposing) {
       const action = mentionKeyAction(event.key, { shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey });
       const handled = action === "close" || action === "down" || action === "up" || (action === "pick" && active >= 0);
@@ -146,15 +124,17 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     onKeyDown?.(event);
   };
 
+  const bound = emoji.bind({
+    onChange: (text) => readTrigger(text),
+    onSelect: (event) => { readTrigger(event.currentTarget.value); onSelect?.(event); },
+    onKeyDown: keyDown,
+    onBlur: (event) => { setTrigger(null); onBlur?.(event); }
+  });
   return <>
-    <textarea {...rest} ref={ref} value={value}
-      aria-autocomplete="list"
+    <textarea {...rest} {...bound}
       aria-controls={emoji.open ? emoji.listId : open ? listId : undefined}
       aria-activedescendant={emoji.open ? emoji.activeId : open && active >= 0 ? mentionOptionId(listId, active) : undefined}
-      onChange={(event) => { const text = emoji.change(event); onValueChange(text); readTrigger(text); }}
-      onSelect={(event) => { readTrigger(event.currentTarget.value); emoji.read(event.currentTarget.value); onSelect?.(event); }}
-      onKeyDown={keyDown}
-      onBlur={(event) => { setTrigger(null); emoji.close(); onBlur?.(event); }} />
+      aria-expanded={emoji.open || open ? true : undefined} />
     {emoji.list}
     {open && createPortal(<div ref={listRef} className="mention-popover" style={place ? { left: place.left, top: place.top, width: place.width } : { visibility: "hidden" }}>
       <MentionList id={listId} people={people} active={active} loading={loading} noun={noun} onPick={pick} onActive={setActive} />

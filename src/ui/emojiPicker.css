@@ -38,8 +38,14 @@
 .emoji-picker-footer .secondary-button { min-height: 34px; display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 0 10px; }
 .emoji-picker-footer .secondary-button svg { width: 15px; height: 15px; }
 
-.ui-sheet .emoji-picker-jump { padding: 0 12px 4px; }
-.ui-sheet .emoji-picker-jump button { height: 40px; }
+/* A host's broad button rule (the card composer's `.task-composer-actions button { min-height: 40px }`)
+   must not resize the picker's buttons: the popover renders inside that host (EMOJI QA Q3). */
+.emoji-picker-head .emoji-picker-jump button, .emoji-picker-head .emoji-picker-tones button, .emoji-picker-grid .emoji-picker-cell { min-height: 0; margin: 0; }
+
+/* Phone sheet: 44 × 44 category targets in a row that scrolls sideways when it is wider than the sheet (QA Q4). */
+.ui-sheet .emoji-picker-jump { gap: 0; padding: 0 12px 4px; scrollbar-width: none; }
+.ui-sheet .emoji-picker-jump::-webkit-scrollbar { display: none; }
+.ui-sheet .emoji-picker-head .emoji-picker-jump button { width: 44px; height: 44px; min-width: 44px; flex: 1 0 44px; font-size: 20px; }
 .ui-sheet .emoji-picker-tones { padding: 0 12px 6px; gap: 0; }
 .ui-sheet .emoji-picker-tones button { width: 44px; height: 44px; font-size: 20px; }
 .ui-sheet .emoji-picker-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }

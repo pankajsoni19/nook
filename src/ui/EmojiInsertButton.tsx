@@ -1,14 +1,16 @@
-import { Suspense, useRef, useState, type FocusEvent, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { Smile } from "lucide-react";
 import { LazyEmojiPickerPanel, preloadEmojiPicker } from "./emojiPickerLazy";
-import { insertAtCaret } from "./emojiTrigger";
+import { emojiRuntimeIfLoaded } from "./emojiData";
 import { useSheet } from "./Listbox";
 import "./emojiSuggest.css";
 
 /**
  * A comment box's emoji button (docs/plan/EMOJI.md D1409): opens the picker in insert mode and puts
  * the pick at the textarea's caret (replacing a selection), then gives the textarea its focus and caret
- * back. Closing without a pick restores the caret where it was.
+ * back. Closing without a pick restores the caret where it was. Focus goes back at once, in the same
+ * event, so a key typed right after lands in the textarea (EMOJI QA Q6). A pick that would take the
+ * text past the textarea's `maxLength` is refused (review R7).
  */
 export function EmojiInsertButton({ textareaRef, value, onValueChange, disabled = false, className = "icon-button" }: {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -24,19 +26,27 @@ export function EmojiInsertButton({ textareaRef, value, onValueChange, disabled 
   const containerRef = useRef<HTMLSpanElement>(null);
   // The textarea's selection when the picker opened (focus moves into the picker).
   const selection = useRef({ start: 0, end: 0 });
+  // The caret to set once React has written the value a pick produced.
+  const caretAfter = useRef<number | null>(null);
 
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (caretAfter.current === null || !textarea) return;
+    const caret = caretAfter.current;
+    caretAfter.current = null;
+    textarea.setSelectionRange(caret, caret);
+  }, [value, textareaRef]);
+
+  /** Focus back in the textarea now; its caret where it was, or (after a pick) once the new value is written. */
   const restore = (caret?: number) => {
-    // After React writes the new value.
-    requestAnimationFrame(() => {
-      const textarea = textareaRef.current;
-      if (!textarea) return;
-      textarea.focus();
-      if (caret === undefined) textarea.setSelectionRange(selection.current.start, selection.current.end);
-      else textarea.setSelectionRange(caret, caret);
-    });
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.focus();
+    if (caret === undefined) textarea.setSelectionRange(selection.current.start, selection.current.end);
+    else caretAfter.current = caret;
   };
   const toggle = () => {
-    if (open) { setOpen(false); return; }
+    if (open) { setOpen(false); restore(); return; }
     const textarea = textareaRef.current;
     const end = value.length;
     selection.current = textarea ? { start: Math.min(textarea.selectionStart, end), end: Math.min(textarea.selectionEnd, end) } : { start: end, end };
@@ -44,7 +54,9 @@ export function EmojiInsertButton({ textareaRef, value, onValueChange, disabled 
     setOpen(true);
   };
   const insert = (glyph: string) => {
-    const next = insertAtCaret(value, selection.current.start, selection.current.end, glyph);
+    // A pick comes from the loaded catalog, so the emoji chunk is here (review R7: refused whole past maxLength).
+    const next = emojiRuntimeIfLoaded()?.insertWithin(value, selection.current.start, selection.current.end, glyph, textareaRef.current?.maxLength);
+    if (!next) { restore(); return; }
     onValueChange(next.text);
     restore(next.caret);
   };
@@ -59,7 +71,7 @@ export function EmojiInsertButton({ textareaRef, value, onValueChange, disabled 
       aria-haspopup="dialog" aria-expanded={open} aria-label="Insert emoji" title="Insert emoji" onClick={toggle}>
       <Smile aria-hidden="true" />
     </button>
-    {open && <Suspense fallback={null}><LazyEmojiPickerPanel insert sheet={sheet} anchorRef={buttonRef} containerRef={containerRef} title="Insert emoji"
-      onPick={insert} onClose={() => setOpen(false)} returnFocus={() => restore()} /></Suspense>}
+    {open && <LazyEmojiPickerPanel insert sheet={sheet} anchorRef={buttonRef} containerRef={containerRef} title="Insert emoji"
+      onPick={insert} onClose={() => setOpen(false)} returnFocus={() => restore()} />}
   </span>;
 }

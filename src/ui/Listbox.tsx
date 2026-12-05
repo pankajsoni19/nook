@@ -204,7 +204,7 @@ function DropdownSheet({ title, onClose, search, footer, children }: SurfaceProp
   // (the chat thread header) would be sized by that host and clip the options. Inline without a
   // document (server rendering in tests), where React events still reach the host through the tree.
   const layer = <div className="ui-sheet-layer">
-    <button type="button" className="ui-sheet-scrim" aria-label="Close" tabIndex={-1} onClick={onClose} />
+    <button type="button" className="ui-sheet-scrim" aria-label="Close" tabIndex={-1} onClick={() => onClose()} />
     <div className="ui-sheet" role="dialog" aria-modal="true" aria-label={title}
       onKeyDown={(event) => {
         if (event.key !== "Tab") return;
@@ -214,7 +214,7 @@ function DropdownSheet({ title, onClose, search, footer, children }: SurfaceProp
       }}>
       <header className="ui-sheet-header">
         <strong>{title}</strong>
-        <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X /></button>
+        <button type="button" className="icon-button" onClick={() => onClose()} aria-label="Close"><X /></button>
       </header>
       {search}
       <div className="ui-sheet-body">{children}</div>

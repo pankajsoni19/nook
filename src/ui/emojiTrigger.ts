@@ -46,29 +46,26 @@ export function findEmojiTrigger(text: string, caret: number, min = EMOJI_QUERY_
   return null;
 }
 
-/**
- * A `:name:` whose closing colon is the character before `caret`, when `name` is a known shortcode
- * (D1407): the range to replace. The opening colon follows the same position rule as the list. A
- * one-character name counts here (`:x:`), since only an exact shortcode converts.
- */
-export function findCompletedShortcode(text: string, caret: number, isShortcode: (name: string) => boolean): { start: number; end: number; shortcode: string } | null {
-  if (caret < 3 || text[caret - 1] !== ":") return null;
-  const trigger = findEmojiTrigger(text, caret - 1, 1);
-  if (!trigger || !isShortcode(trigger.query.toLowerCase())) return null;
-  return { start: trigger.start, end: caret, shortcode: trigger.query.toLowerCase() };
-}
+/** Whether `text` has an odd number of backticks: an inline code span is open at its end. */
+export const oddBackticks = (text: string) => (text.match(/`/g)?.length ?? 0) % 2 === 1;
 
 /**
- * Whether `position` in a textarea's text is inside Markdown code: within a ``` fence (an odd number of
- * fence lines above it), or after an odd number of backticks on its own line.
+ * Whether `position` in a textarea's text is inside Markdown code: within a fence (opened by a line of
+ * three or more backticks or tildes and closed only by a line of the same character, at least as long:
+ * review R9), or after an odd number of backticks on its own line.
  */
 export function insideTextareaCode(text: string, position: number) {
-  const before = text.slice(0, position);
-  const lines = before.split("\n");
+  const lines = text.slice(0, position).split("\n");
   const current = lines.pop() ?? "";
-  const fences = lines.filter((line) => /^\s*(```|~~~)/.test(line)).length;
-  if (fences % 2 === 1) return true;
-  return (current.match(/`/g)?.length ?? 0) % 2 === 1;
+  let fence: { char: string; length: number } | null = null;
+  for (const line of lines) {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (!marker) continue;
+    if (!fence) fence = { char: marker[0]!, length: marker.length };
+    else if (marker[0] === fence.char && marker.length >= fence.length && line.trim() === marker) fence = null;
+  }
+  if (fence) return true;
+  return oddBackticks(current);
 }
 
 /** The DOM id of the list's row `index` (EmojiSuggestList), for `aria-activedescendant`. */

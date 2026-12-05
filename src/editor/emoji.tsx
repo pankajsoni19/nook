@@ -2,12 +2,9 @@ import { Extension, InputRule, type Editor } from "@tiptap/core";
 import type { ResolvedPos } from "@tiptap/pm/model";
 import { PluginKey } from "@tiptap/pm/state";
 import Suggestion, { type SuggestionKeyDownProps, type SuggestionMatch, type SuggestionProps } from "@tiptap/suggestion";
-import { ReactRenderer } from "@tiptap/react";
-import { useState } from "react";
-import { emojiRuntimeIfLoaded, loadEmojiRuntime } from "../ui/emojiData";
-import { findCompletedShortcode, findEmojiTrigger } from "../ui/emojiTrigger";
+import { emojiRuntimeIfLoaded, loadEmojiRuntime, type EmojiRuntime } from "../ui/emojiData";
+import { findEmojiTrigger } from "../ui/emojiTrigger";
 import type { EmojiSuggestRow } from "../ui/EmojiSuggestList";
-import { mentionKeyAction } from "../ui/mentions/mentionModel";
 
 /**
  * Emoji in the rich editor (docs/plan/EMOJI.md D1400, D1406, D1407, D1412): the `:shortcode` list, the
@@ -44,29 +41,22 @@ function textBefore($position: ResolvedPos) {
   return $position.parent.textBetween(Math.max(0, $position.parentOffset - 40), $position.parentOffset, undefined, (node) => node.type.name === "hardBreak" ? "\n" : "￼");
 }
 
-/** The suggestion match for the shared rule (D1406), or null. A ":" that could start a shortcode loads the catalog (D1412). */
+/**
+ * The suggestion match for the shared rule (D1406), or null. A ":" that could start a shortcode loads
+ * the catalog (D1412); the rest of the rule (an inline code span still open, the query) is in the emoji
+ * chunk (emojiEditorRules.ts), since nothing can show before it is here.
+ */
 export function emojiSuggestionMatch($position: ResolvedPos): SuggestionMatch {
   if (inCode($position)) return null;
   const text = textBefore($position);
   if (!findEmojiTrigger(text, text.length, 0)) return null;
-  loadEmojiRuntime().catch(() => undefined);
-  const trigger = findEmojiTrigger(text, text.length);
-  if (!trigger) return null;
-  const from = $position.pos - (text.length - trigger.start);
-  return { range: { from, to: $position.pos }, query: trigger.query, text: `:${trigger.query}` };
+  const runtime = emojiRuntimeIfLoaded();
+  if (!runtime) loadEmojiRuntime({ passive: true }).catch(() => undefined);
+  return runtime ? runtime.editorSuggestionMatch($position, text) : null;
 }
 
-const rowsFor = (query: string): EmojiSuggestRow[] => emojiRuntimeIfLoaded()?.suggestRows(query, isPhone()) ?? [];
-
-type ListProps = { rows: EmojiSuggestRow[]; active: number; onPick: (row: EmojiSuggestRow) => void; onActive: (index: number) => void };
-
-/** The list as a component ReactRenderer can update. */
-function EmojiPopover(props: ListProps) {
-  const [id] = useState(() => `emoji-list-${Math.random().toString(36).slice(2, 9)}`);
-  // Shown only once the chunk is here (the plugin opens only while something matches).
-  const List = emojiRuntimeIfLoaded()?.EmojiSuggestList;
-  return <div className="emoji-suggest-popover-editor">{List && <List id={id} {...props} />}</div>;
-}
+/** The list's rows for `query` (none before the emoji chunk is here). */
+export const rowsFor = (query: string): EmojiSuggestRow[] => emojiRuntimeIfLoaded()?.suggestRows(query, isPhone()) ?? [];
 
 export const EmojiSuggestion = Extension.create<{ onOpen: ((editor: Editor) => void) | null }>({
   name: "emojiSuggestion",
@@ -86,19 +76,16 @@ export const EmojiSuggestion = Extension.create<{ onOpen: ((editor: Editor) => v
   addInputRules() {
     return [new InputRule({
       // D1407: the closing colon of a known `:name:`, typed (input rules never run on paste, in code, or during composition).
+      // Not inside an inline code span still being typed (review R6). Both halves are in the emoji chunk.
       find: (text) => {
         const runtime = emojiRuntimeIfLoaded();
-        if (!runtime) return null;
-        const done = findCompletedShortcode(text, text.length, runtime.isShortcode);
-        const glyph = done && runtime.shortcodeGlyph(done.shortcode);
-        if (!done || !glyph) return null;
-        return { index: done.start, text: text.slice(done.start), data: { glyph } };
+        return runtime ? runtime.shortcodeRuleMatch(text, runtime.isShortcode, runtime.shortcodeGlyph) : null;
       },
       handler: ({ state, range, match }) => {
         const glyph = (match.data as { glyph?: string } | undefined)?.glyph;
-        if (!glyph) return null;
-        state.tr.insertText(glyph, range.from, range.to);
-        emojiRuntimeIfLoaded()?.rememberEmoji(glyph);
+        const runtime = emojiRuntimeIfLoaded();
+        if (!runtime?.applyShortcodeRule(state, range, glyph)) return null;
+        runtime.rememberEmoji(glyph!);
       }
     })];
   },
@@ -119,62 +106,20 @@ export const EmojiSuggestion = Extension.create<{ onOpen: ((editor: Editor) => v
           editor.chain().focus().insertContentAt(range, { type: "text", text: props.glyph }).run();
           emojiRuntimeIfLoaded()?.rememberEmoji(props.glyph);
         },
+        // The list itself is in the emoji chunk (emojiSuggestRender.tsx): it starts only while rows
+        // match, which needs that chunk, so the main chunk keeps just this hand-off.
         render: () => {
-          let renderer: ReactRenderer<unknown, ListProps> | null = null;
-          let unmount: (() => void) | null = null;
-          let current: SuggestionProps<EmojiSuggestRow> | null = null;
-          let active = 0;
-          const props = (): ListProps => ({
-            rows: current?.items ?? [], active,
-            onPick: (row) => current?.command(row),
-            onActive: (index) => { active = index; renderer?.updateProps(props()); }
-          });
+          let inner: ReturnType<EmojiRuntime["emojiSuggestRenderer"]> | null = null;
           return {
             onStart(next: SuggestionProps<EmojiSuggestRow>) {
-              current = next;
-              active = 0;
-              renderer = new ReactRenderer(EmojiPopover, { props: props(), editor: next.editor });
-              const element = renderer.element as HTMLElement;
-              // Above the card dialog and the app frame (the plugin positions it, absolutely, in <body>).
-              element.classList.add("emoji-suggest-popover-host");
-              unmount = next.mount(element, {
-                // Kept 12 px inside the viewport's sides (a phone's caret near the left edge).
-                onPosition: ({ x, y, strategy }) => {
-                  const scrollX = strategy === "absolute" ? window.scrollX : 0;
-                  const max = scrollX + window.innerWidth - element.offsetWidth - 12;
-                  Object.assign(element.style, { position: strategy, left: `${Math.max(scrollX + 12, Math.min(x, max))}px`, top: `${y}px` });
-                }
-              });
+              inner = emojiRuntimeIfLoaded()?.emojiSuggestRenderer() ?? null;
+              inner?.onStart(next);
             },
-            onUpdate(next: SuggestionProps<EmojiSuggestRow>) {
-              if (next.query !== current?.query) active = 0;
-              current = next;
-              active = Math.min(active, Math.max(0, next.items.length - 1));
-              renderer?.updateProps(props());
-            },
-            onKeyDown({ event }: SuggestionKeyDownProps) {
-              const rows = current?.items ?? [];
-              // Escape: the plugin closes the list and keeps this ":" closed until a new one is typed.
-              if (event.key === "Escape" || !rows.length) return false;
-              const action = mentionKeyAction(event.key, { shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey });
-              if (action === "down" || action === "up") {
-                active = (active + (action === "down" ? 1 : -1) + rows.length) % rows.length;
-                renderer?.updateProps(props());
-                return true;
-              }
-              if (action === "pick") {
-                current?.command(rows[active] ?? rows[0]!);
-                return true;
-              }
-              return false;
-            },
+            onUpdate: (next: SuggestionProps<EmojiSuggestRow>) => inner?.onUpdate(next),
+            onKeyDown: (props: SuggestionKeyDownProps) => inner?.onKeyDown(props) ?? false,
             onExit() {
-              unmount?.();
-              renderer?.destroy();
-              renderer = null;
-              unmount = null;
-              current = null;
-              active = 0;
+              inner?.onExit();
+              inner = null;
             }
           };
         }

@@ -22,6 +22,9 @@
 /* Card comments: an icon-only secondary button as tall as Attach. */
 .task-composer-actions .emoji-insert-button { min-width: 40px; justify-content: center; padding: 0 10px; }
 .task-composer-actions .emoji-insert-button svg { width: 16px; }
+/* The card dialog's sticky comment composer is its own layer (z-index 1), under the comment avatars
+   (z-index 3): while its emoji popover is open it sits above them (EMOJI QA Q3). */
+.task-card-modal .task-comment-composer:has(.emoji-insert .ui-popup) { z-index: 4; }
 @media (max-width: 760px) {
   .ui-comment-actions .emoji-insert-button { width: 44px; height: 44px; }
   .task-composer-actions .emoji-insert-button { min-width: 44px; }

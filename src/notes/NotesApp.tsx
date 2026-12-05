@@ -261,6 +261,7 @@ export function NotesApp(props: NotesAppProps) {
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   // The toolbar's Insert emoji opens the editor's picker (docs/plan/EMOJI.md D1409).
   const emojiControl = useRef<NoteEmojiControl | null>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const noteEditable = note !== null && (note.isOwner || note.canEdit === true) && canWrite && !editorLocked;
   return (
     <main className="workspace" data-mobile-panel={mobilePanel}>
@@ -405,7 +406,7 @@ export function NotesApp(props: NotesAppProps) {
             <div className={`save-indicator ${saveState}`}><span />{saveState === "saving" ? "Saving…" : saveState === "conflict" ? "Save conflict" : saveState === "error" ? "Not saved" : note.hasDraft ? "Draft saved" : `Version ${note.current_version}`}</div>
             {draftBadge && <span className="mcp-draft-badge" title="Written through an MCP API key. It stays a draft until you publish it."><Bot aria-hidden="true" />{draftBadge}</span>}
             <div className="toolbar-actions">
-              {noteEditable && <button className="icon-button" onMouseDown={(event) => event.preventDefault()} onClick={(event) => emojiControl.current?.open(event.currentTarget)} aria-label="Insert emoji" title="Insert emoji" aria-haspopup="dialog"><Smile /></button>}
+              {noteEditable && <button className="icon-button" onMouseDown={(event) => event.preventDefault()} onClick={(event) => emojiControl.current?.toggle(event.currentTarget)} aria-label="Insert emoji" title="Insert emoji" aria-haspopup="dialog" aria-expanded={emojiOpen}><Smile /></button>}
               <button className="icon-button" onClick={() => setPanel("history")} aria-label="Version history"><History /></button>
               <button className="icon-button" onClick={downloadPdf} aria-label="Download as PDF" title="Download as PDF"><FileDown /></button>
               {note.isOwner && canWrite && <button className="icon-button" disabled={editorLocked} onClick={(event) => openMoveNote(event.currentTarget)} aria-label="Move to folder…" title="Move to folder"><FolderInput /></button>}
@@ -428,7 +429,7 @@ export function NotesApp(props: NotesAppProps) {
             <div className="document-meta"><span>{note.isOwner ? "Private workspace" : note.canEdit ? `Shared by ${note.owner_name} · you can edit` : `Shared by ${note.owner_name}`}</span><i /> <span>{markdown.trim().split(/\s+/).filter(Boolean).length} words</span></div>
             <NoteEditor key={note.id} markdown={markdown} editable={(note.isOwner || note.canEdit === true) && canWrite && !editorLocked} onChange={(value) => { sessionEditedRef.current = note.id; setMarkdown(value); }} folderId={note.folder_id} attachHost="note" onNotice={notify}
               onFileConfirmed={(documentId) => { const files = confirmedFilesRef.current.get(note.id) ?? new Set<string>(); files.add(documentId); confirmedFilesRef.current.set(note.id, files); }}
-              onUploadsChange={setNoteUploads} uploadControl={noteUploadControl} mentionTarget={{ kind: "note", id: note.id }} mentionNoun="note" emojiControl={emojiControl} />
+              onUploadsChange={setNoteUploads} uploadControl={noteUploadControl} mentionTarget={{ kind: "note", id: note.id }} mentionNoun="note" emojiControl={emojiControl} onEmojiPickerChange={setEmojiOpen} />
           </article>
         </>}
       </section>

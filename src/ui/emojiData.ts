@@ -4,6 +4,7 @@
 // first time a ":" could start a shortcode or a picker opens, never at page load. Until it arrives,
 // callers get null and simply show nothing. This file is all of it that the main chunk carries.
 import { useEffect, useSyncExternalStore } from "react";
+import { softImport } from "../chunkReload";
 
 export type EmojiCategoryId = "smileys" | "people" | "nature" | "food" | "activities" | "travel" | "objects" | "symbols" | "flags";
 
@@ -36,17 +37,40 @@ export type EmojiRuntime = typeof import("./emojiRuntime");
 
 let loaded: EmojiRuntime | null = null;
 let pending: Promise<EmojiRuntime> | null = null;
+let failedAt = 0;
 const listeners = new Set<() => void>();
+/** After a failed load, typing (a `passive` load) waits this long before asking again; a picker asks at once. */
+export const EMOJI_RETRY_MS = 10_000;
+/** The notice when the emoji chunk could not be loaded (an old tab after a release, or offline). */
+export const EMOJI_LOAD_FAILED = "Emoji couldn't load. Try again in a moment.";
 
-/** Loads the catalog chunk once; every caller gets the same promise. A failed load (offline) may be retried. */
-export function loadEmojiRuntime(): Promise<EmojiRuntime> {
+const importRuntime = () => import("./emojiRuntime");
+let runtimeImport: () => Promise<EmojiRuntime> = importRuntime;
+/** Test hook: the import used for the chunk (null restores it), and the loader's state reset. */
+export function setEmojiRuntimeImportForTests(load: (() => Promise<EmojiRuntime>) | null) {
+  runtimeImport = load ?? importRuntime;
+  loaded = null;
+  pending = null;
+  failedAt = 0;
+}
+
+/**
+ * Loads the catalog chunk once; every caller gets the same promise. It is a soft chunk (chunkReload's
+ * `softImport`): a failure never reloads the page, and is not kept, so the next attempt loads again.
+ * A `passive` load (a ":" typed) is refused for EMOJI_RETRY_MS after a failure, so a person typing
+ * offline does not ask on every key.
+ */
+export function loadEmojiRuntime({ passive = false }: { passive?: boolean } = {}): Promise<EmojiRuntime> {
   if (loaded) return Promise.resolve(loaded);
-  pending ??= import("./emojiRuntime").then((module) => {
+  if (!pending && passive && failedAt && Date.now() - failedAt < EMOJI_RETRY_MS) return Promise.reject(new Error("retry"));
+  pending ??= softImport("emoji", runtimeImport).then((module) => {
     loaded = module;
+    failedAt = 0;
     for (const listener of listeners) listener();
     return module;
   }, (reason: unknown) => {
     pending = null;
+    failedAt = Date.now();
     throw reason;
   });
   return pending;

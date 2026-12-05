@@ -125,9 +125,12 @@ export type ShortcodeMatch = { emoji: Emoji; shortcode: string };
  * starting with the query, then the query anywhere in a shortcode, the name, or the search words. Ties
  * keep the shorter shortcode, then catalog order. Each row names the shortcode that matched best.
  */
-export function rankShortcodes(query: string, catalog: EmojiCatalog, limit: number = EMOJI_SUGGEST_LIMIT.desktop): ShortcodeMatch[] {
+export function rankShortcodes(query: string, catalog: EmojiCatalog, limit: number = EMOJI_SUGGEST_LIMIT.desktop, recent: readonly string[] = []): ShortcodeMatch[] {
   const needle = query.toLowerCase();
   if (!needle || limit <= 0) return [];
+  // Among equal ranks, the person's recently used emoji come first (newest first).
+  const recentOrder = new Map(recent.map((glyph, index) => [glyph, index] as const));
+  const recency = (emoji: Emoji) => recentOrder.get(emoji.glyph) ?? Infinity;
   const scored: Array<{ rank: number; order: number; match: ShortcodeMatch }> = [];
   catalog.all.forEach((emoji, order) => {
     if (!emoji.shortcodes.length) return;
@@ -144,7 +147,12 @@ export function rankShortcodes(query: string, catalog: EmojiCatalog, limit: numb
     }
     if (rank < 4) scored.push({ rank, order, match: { emoji, shortcode } });
   });
-  scored.sort((a, b) => a.rank - b.rank || (a.rank <= 1 ? a.match.shortcode.length - b.match.shortcode.length : 0) || a.order - b.order);
+  const byRecency = (a: { match: ShortcodeMatch }, b: { match: ShortcodeMatch }) => {
+    const x = recency(a.match.emoji);
+    const y = recency(b.match.emoji);
+    return x === y ? 0 : x < y ? -1 : 1;
+  };
+  scored.sort((a, b) => a.rank - b.rank || byRecency(a, b) || (a.rank <= 1 ? a.match.shortcode.length - b.match.shortcode.length : 0) || a.order - b.order);
   return scored.slice(0, limit).map((item) => item.match);
 }
 
@@ -222,6 +230,30 @@ export function emojiSections(query: string, recent: readonly string[], catalog:
     ...(recentEmoji.length > 0 ? [{ id: "recent", label: "Recently used", emoji: [...new Set(recentEmoji)] }] : []),
     ...catalog.categories.map((category) => ({ id: category.id, label: category.label, emoji: category.emoji.filter(fits) }))
   ];
+}
+
+/** A grid row's height with its gap (emojiPicker.css), and a section heading's, for the placeholder size of a section off screen. */
+export const EMOJI_ROW_HEIGHT = { popup: 40, sheet: 52 } as const;
+export const EMOJI_SECTION_HEAD = 26;
+
+/**
+ * The inline style of a picker section: its estimated height while `content-visibility` skips it.
+ * Only the block size (EMOJI QA Q1): `contain-intrinsic-size: auto <N>px` sets the width too, and the
+ * shrink-to-fit popup then took a skipped section's height as its width (about 1,400 px).
+ */
+export function emojiSectionStyle(count: number, columns: number, rowHeight: number) {
+  return { containIntrinsicBlockSize: `auto ${EMOJI_SECTION_HEAD + Math.ceil(count / Math.max(1, columns)) * rowHeight}px` };
+}
+
+/**
+ * The scroll position that puts a section's top at the top of the picker's scrolling body (a category
+ * jump, EMOJI QA Q2), from boxes measured on screen: with `content-visibility` a heading's
+ * `offsetParent` is its own section, so offsets cannot be used. Clamped to what the body can scroll.
+ */
+export function emojiJumpScrollTop(body: { scrollTop: number; top: number; clientTop?: number; scrollHeight?: number; clientHeight?: number }, sectionTop: number) {
+  const target = Math.round(body.scrollTop + sectionTop - body.top - (body.clientTop ?? 0));
+  const max = body.scrollHeight !== undefined && body.clientHeight !== undefined ? Math.max(0, body.scrollHeight - body.clientHeight) : Infinity;
+  return Math.max(0, Math.min(target, max));
 }
 
 /**

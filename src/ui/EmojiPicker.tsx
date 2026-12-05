@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type RefObject } from "react";
 import { SmilePlus, X } from "lucide-react";
-import { useEmojiCatalog, type Emoji } from "./emojiData";
-import { displayGlyph, EMOJI_CATEGORY_META, EMOJI_MAX_LENGTH, emojiGridMove, emojiLabel, emojiSections, findEmoji, readRecentEmoji, readSkinTone, rememberRecentEmoji, SKIN_TONES, toneGlyph, writeSkinTone, type EmojiSection, type SkinTone } from "./emojiModel";
+import { EMOJI_LOAD_FAILED, loadEmojiCatalog, useEmojiCatalog, type Emoji } from "./emojiData";
+import { displayGlyph, EMOJI_CATEGORY_META, EMOJI_MAX_LENGTH, EMOJI_ROW_HEIGHT, emojiGridMove, emojiJumpScrollTop, emojiLabel, emojiSectionStyle, emojiSections, findEmoji, readRecentEmoji, readSkinTone, rememberRecentEmoji, SKIN_TONES, toneGlyph, writeSkinTone, type EmojiSection, type SkinTone } from "./emojiModel";
+import { notify } from "./notify";
 import { DropdownSurface, useOutsideClose, useSheet, type PopupAnchor, type Presentation } from "./Listbox";
 import "./emojiPicker.css";
 
@@ -12,9 +13,6 @@ import "./emojiPicker.css";
 // docs/plan/EMOJI.md D1411), loaded when the picker first opens.
 
 export const EMOJI_COLUMNS = { popup: 8, sheet: 7 } as const;
-/** A grid row's height with its gap (emojiPicker.css), for each section's placeholder size while off screen. */
-const ROW_HEIGHT = { popup: 40, sheet: 52 } as const;
-const SECTION_HEAD = 26;
 
 type EmojiPickerProps = {
   value: string;
@@ -102,7 +100,26 @@ export function EmojiPickerPanel({ value: rawValue = "", insert = false, returnF
     if (!insert) (anchorRef.current as HTMLElement | null)?.focus?.();
     else if (!picked) returnRef.current?.();
   }).current;
-  useOutsideClose(!sheet, containerRef, onClose);
+  // A press outside closes the popover; a press on its own trigger does not (that trigger's click
+  // toggles it, and focus goes back to the composer: the note toolbar's Insert emoji, EMOJI QA Q5).
+  const insideRef = useRef({
+    contains: (node: Node) => Boolean(containerRef.current?.contains(node) || (anchorRef.current instanceof Node && anchorRef.current.contains(node)))
+  });
+  useOutsideClose(!sheet, insideRef as unknown as RefObject<HTMLElement | null>, onClose);
+  // The catalog chunk could not load (an old tab after a release, or offline): close with a notice;
+  // the next open tries again (EMOJI review R1).
+  useEffect(() => {
+    if (catalog) return undefined;
+    let live = true;
+    loadEmojiCatalog().catch(() => {
+      if (!live) return;
+      notify.warning(EMOJI_LOAD_FAILED, { id: "emoji-load-failed" });
+      close();
+    });
+    return () => { live = false; };
+    // Once, when the picker opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // The current emoji is the grid's tab stop once the catalog is here.
   useEffect(() => {
     if (!catalog) return;
@@ -188,13 +205,24 @@ export function EmojiPickerPanel({ value: rawValue = "", insert = false, returnF
     chooseTone(next);
     (event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=radio]")[next])?.focus();
   };
+  // A category jump puts that section's heading at the top of the scrolling body (EMOJI QA Q2). Off-screen
+  // sections have estimated heights (content-visibility) until drawn, so it measures again after each
+  // scroll until the section stays put.
   const jumpTo = (sectionId: string) => {
     setQuery("");
-    setTimeout(() => {
-      const heading = document.getElementById(`${bodyId}-${sectionId}`);
-      const body = heading?.closest<HTMLElement>(".ui-popup-body, .ui-sheet-body");
-      if (heading && body) body.scrollTop = heading.offsetTop - body.offsetTop;
-    }, 0);
+    let tries = 0;
+    const step = () => {
+      const section = document.getElementById(`${bodyId}-${sectionId}`)?.closest<HTMLElement>(".emoji-picker-section");
+      const body = section?.closest<HTMLElement>(".ui-popup-body, .ui-sheet-body");
+      if (!section || !body) return;
+      const box = body.getBoundingClientRect();
+      const target = emojiJumpScrollTop({ scrollTop: body.scrollTop, top: box.top, clientTop: body.clientTop, scrollHeight: body.scrollHeight, clientHeight: body.clientHeight }, section.getBoundingClientRect().top);
+      if (Math.abs(target - body.scrollTop) < 1) return;
+      body.scrollTop = target;
+      tries += 1;
+      if (tries < 6) setTimeout(step, 32);
+    };
+    setTimeout(step, 0);
   };
 
   const search = <div className="emoji-picker-head" onKeyDown={(event) => { onEscape(event); }}>
@@ -221,7 +249,7 @@ export function EmojiPickerPanel({ value: rawValue = "", insert = false, returnF
   </div> : undefined;
 
   let start = 0;
-  return <DropdownSurface sheet={sheet} anchorRef={anchorRef} title={title} onClose={close} search={search} footer={footer}>
+  return <DropdownSurface sheet={sheet} anchorRef={anchorRef} title={title} onClose={() => close()} search={search} footer={footer}>
     <div id={bodyId} className="emoji-picker-body" onKeyDown={onGridKey}>
       {!catalog && <p className="emoji-picker-empty" role="status">Loading emoji…</p>}
       {catalog && flat.length === 0 && <p className="emoji-picker-empty" role="status">No emoji match “{query.trim()}”.</p>}
@@ -230,7 +258,7 @@ export function EmojiPickerPanel({ value: rawValue = "", insert = false, returnF
         start += section.emoji.length;
         return <EmojiGridSection key={section.id} section={section} headingId={`${bodyId}-${section.id}`} start={from}
           active={active >= from && active < start ? active : -1} tone={tone} maxLength={maxLength} pressed={pressed} trackPressed={!insert}
-          rowHeight={sheet ? ROW_HEIGHT.sheet : ROW_HEIGHT.popup} columns={columns} cells={cells} onFocusCell={onFocusCell} onPickCell={onPickCell} />;
+          rowHeight={sheet ? EMOJI_ROW_HEIGHT.sheet : EMOJI_ROW_HEIGHT.popup} columns={columns} cells={cells} onFocusCell={onFocusCell} onPickCell={onPickCell} />;
       })}
     </div>
   </DropdownSurface>;
@@ -260,8 +288,7 @@ type SectionProps = {
  * with a placeholder size from their row count so the scrollbar and the category jumps stay true.
  */
 const EmojiGridSection = memo(function EmojiGridSection({ section, headingId, start, active, tone, maxLength, pressed, trackPressed, rowHeight, columns, cells, onFocusCell, onPickCell }: SectionProps) {
-  const height = SECTION_HEAD + Math.ceil(section.emoji.length / columns) * rowHeight;
-  return <section className="emoji-picker-section" aria-labelledby={headingId} style={{ containIntrinsicSize: `auto ${height}px` }}>
+  return <section className="emoji-picker-section" aria-labelledby={headingId} style={emojiSectionStyle(section.emoji.length, columns, rowHeight)}>
     <h5 id={headingId}>{section.label}</h5>
     <div className="emoji-picker-grid" role="group" aria-label={section.label}>
       {section.emoji.map((emoji, offset) => {
