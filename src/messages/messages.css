@@ -681,3 +681,8 @@
 }
 /* The Mentions list is all mentions of you: no tint there. */
 .msg-hit .msg-brief.msg-mentions-me { background: none; box-shadow: none; }
+/* buttonMetrics lint (side padding ≥ 12 px on text buttons), visual place kept with negative margins. */
+.msg-dm-title { margin-left: -12px; padding: 4px 12px; }
+.msg-dm-self { margin-right: -12px; padding: 0 12px; }
+.msg-follow-button { padding: 0 12px; }
+.msg-search-button { padding: 0 12px; }
