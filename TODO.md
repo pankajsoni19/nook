@@ -88,7 +88,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Waiting on the operator
 
-- [ ] **Messages: four new security boundaries (D1506)** — incoming webhook URLs, signed outgoing webhooks, Nook chat agents as @mentionable channel participants, link unfurl. Not built until the operator answers; the Messages director recommends approving the two webhook kinds for wave MSG-D with an admin on/off policy each.
+- [ ] **Messages: two remaining security boundaries (D1506)** — Nook chat agents as @mentionable channel participants, and link unfurl. Not built until the operator answers; to be decided after wave MSG-D. (The operator approved the other two on 2026-12-05: Slack-compatible incoming webhook URLs and signed outgoing webhooks, each behind an admin on/off policy, for wave MSG-D.)
 
 - [ ] **Real-model check of chat agents on data sources** (lane AGENTSQL, D592): only the scripted provider has called the data tools. On a host with a working model, give an agent a data source (Settings → Report data sources → Chat agents may use this data source) and check that it searches before it queries, aggregates in SQL rather than paging raw rows, and summarizes instead of repeating the table.
 
