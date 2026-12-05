@@ -113,7 +113,10 @@ function dmLabel(channelId: string, userId: string) {
  * grant names it, so the picker offers them by name. Never for integrations' keys (no bots in DMs yet).
  */
 export function memberDmsForPicker(userId: string, limit = 200) {
-  const rows = db.query(`SELECT c.id FROM channels c WHERE ${memberChannelSql("c")} AND c.kind IN ('dm','group_dm') ORDER BY c.last_seq DESC LIMIT ${Math.max(1, Math.min(limit, 200))}`)
+  // A conversation someone else opened with you shows once it has a message (T772), as in your list.
+  const rows = db.query(`SELECT c.id FROM channels c WHERE ${memberChannelSql("c")} AND c.kind IN ('dm','group_dm')
+      AND (c.last_seq > 0 OR EXISTS (SELECT 1 FROM channel_members hm WHERE hm.channel_id = c.id AND hm.user_id = $userId AND hm.hidden = 0))
+    ORDER BY c.last_seq DESC LIMIT ${Math.max(1, Math.min(limit, 200))}`)
     .all({ userId }) as Array<{ id: string }>;
   return rows.map((row) => ({ id: row.id, name: dmLabel(row.id, userId) }));
 }

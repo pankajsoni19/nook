@@ -124,8 +124,11 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
     if (system?.actorId) userIds.add(system.actorId);
     for (const id of system?.userIds ?? []) userIds.add(id);
   }
-  // Mentioned people's current names (D1538: renames apply), read from the Markdown outside code.
-  const mentioned = new Map(rows.map((row) => [row.id, row.deleted_at === null && row.author_kind === "user" ? extractMentions(row.body_md).userIds : []]));
+  // Mentioned people's current names (D1538: renames apply), read from the Markdown outside code; only
+  // for people the message's mention rows record or who are in the conversation now (T776): any other
+  // id someone typed stays unnamed, so a mention cannot look up an account's name.
+  const written = new Map(rows.map((row) => [row.id, row.deleted_at === null && row.author_kind === "user" ? extractMentions(row.body_md).userIds : []]));
+  const mentioned = namedMentions(rows, written);
   for (const ids of mentioned.values()) for (const id of ids) userIds.add(id);
   const users = usersById(userIds);
   const keys = keyNames(rows.flatMap((row) => row.via_key_id ? [row.via_key_id] : []));
@@ -161,6 +164,17 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
       threadUnread: row.thread_root_id === null && row.author_kind === "user" ? follows.get(row.id)?.unread ?? 0 : null
     } satisfies MessageView;
   });
+}
+
+/** Of the ids written in each message's mentions, those it may name (T776): its mention rows, and members of its conversation now. */
+function namedMentions(rows: readonly MessageRow[], written: ReadonlyMap<string, readonly string[]>): Map<string, string[]> {
+  const ids = [...new Set([...written.values()].flat())];
+  if (!ids.length) return new Map(rows.map((row) => [row.id, []]));
+  const recorded = new Set((db.query(`SELECT message_id || ' ' || user_id AS pair FROM message_mentions
+    WHERE message_id IN (SELECT value FROM json_each(?)) AND user_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(rows.map((row) => row.id)), JSON.stringify(ids)) as Array<{ pair: string }>).map((item) => item.pair));
+  const members = new Set((db.query(`SELECT channel_id || ' ' || user_id AS pair FROM channel_members
+    WHERE channel_id IN (SELECT value FROM json_each(?)) AND user_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...new Set(rows.map((row) => row.channel_id))]), JSON.stringify(ids)) as Array<{ pair: string }>).map((item) => item.pair));
+  return new Map(rows.map((row) => [row.id, (written.get(row.id) ?? []).filter((id) => recorded.has(`${row.id} ${id}`) || members.has(`${row.channel_id} ${id}`))]));
 }
 
 /** The reader's follow and unread count for each of these thread roots (their own rows only, T768). */
@@ -296,13 +310,15 @@ export function bootstrap(userId: string): BootstrapResponse {
 }
 
 /**
- * The sidebar badge's counts (D1536): the caller's own, counts only (T778). Built from the same list
- * as the bootstrap, so the badge and the channel list never disagree; mentions are the sum of each
- * conversation's `mentionCount` (D1539).
+ * The sidebar badge's counts (D1536): the caller's own, counts only (T778). The bootstrap's rows and
+ * expressions summed in SQL (no summaries built per poll), so the badge and the channel list never
+ * disagree; mentions are the sum of each conversation's `mentionCount` (D1539).
  */
 export function unreadCounts(userId: string): UnreadCounts {
-  const { channels } = bootstrap(userId);
-  return { unreadChannels: channels.filter((item) => item.unread).length, mentions: channels.reduce((sum, item) => sum + item.mentionCount, 0) };
+  const row = db.query(`SELECT COALESCE(SUM(${UNREAD_SQL}), 0) AS unread, COALESCE(SUM(${MENTION_COUNT_SQL}), 0) AS mentions
+    FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
+    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL AND cm.hidden = 0`).get({ userId }) as { unread: number; mentions: number };
+  return { unreadChannels: row.unread, mentions: row.mentions };
 }
 
 // ---------------------------------------------------------------- writes: plumbing
@@ -699,7 +715,7 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
       db.query(`INSERT INTO messages (id, seq, channel_id, thread_root_id, broadcast, author_kind, author_user_id, via_key_id, client_id, body_md, blocks_json, text_fallback, created_at)
         VALUES (?, ?, ?, ?, ?, 'user', ?, ?, ?, ?, ?, ?, ?)`)
         .run(id, seq, channel.id, root?.id ?? null, broadcast ? 1 : 0, actor.userId, actor.keyId ?? null, clientId, markdown, blocks ? JSON.stringify(blocks) : null, text, at);
-      indexMessage(id, text);
+      indexMessage(seq, text, true);
       events.push({ channelId: channel.id, type: "message.created", messageId: id, actorId: actor.userId });
       outcome = storeMentions(channel, id, actor, level, markdown);
       if (root) {
@@ -708,9 +724,9 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
         db.query("UPDATE messages SET reply_count = reply_count + 1, last_reply_at = ?, reply_user_ids = ? WHERE id = ?").run(at, JSON.stringify(repliers), root.id);
         events.push({ channelId: channel.id, type: "thread.updated", messageId: root.id, actorId: actor.userId });
         // D1540: the root's author and every replier follow the thread; the replier has read it up to here.
-        if (root.author_user_id) db.query("INSERT OR IGNORE INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 1, 0)").run(root.id, root.author_user_id);
+        if (root.author_user_id) followUnlessUnfollowed(root.id, root.author_user_id);
         db.query(`INSERT INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 1, ?)
-          ON CONFLICT (root_id, user_id) DO UPDATE SET following = 1, last_read_seq = MAX(last_read_seq, excluded.last_read_seq)`).run(root.id, actor.userId, seq);
+          ON CONFLICT (root_id, user_id) DO UPDATE SET following = 1, unfollowed = 0, last_read_seq = MAX(last_read_seq, excluded.last_read_seq)`).run(root.id, actor.userId, seq);
       }
       followMentioned(root?.id ?? id, outcome.direct);
       if (!root || broadcast) {
@@ -786,9 +802,19 @@ function storeMentions(channel: ChannelRow, messageId: string, actor: Actor, lev
   return { added, direct, notInChannel, warnings };
 }
 
+/**
+ * Follows a thread for someone (D1540) unless they unfollowed it: a row left by reading the thread
+ * without following it (reach.ts `markThreadRead`) becomes a follow, keeping its read position.
+ */
+const followQuery = db.query(`INSERT INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 1, 0)
+  ON CONFLICT (root_id, user_id) DO UPDATE SET following = 1 WHERE following = 0 AND unfollowed = 0`);
+function followUnlessUnfollowed(rootId: string, userId: string) {
+  followQuery.run(rootId, userId);
+}
+
 /** People mentioned by name follow the thread the mention is in (D1540); an earlier unfollow stands. */
 function followMentioned(rootId: string, userIds: readonly string[]) {
-  for (const id of userIds) db.query("INSERT OR IGNORE INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 1, 0)").run(rootId, id);
+  for (const id of userIds) followUnlessUnfollowed(rootId, id);
 }
 
 /** Edits your own message (D1511): its Markdown or text; blocks stay as posted. Mentions follow the new text; only new ones notify (D1538). */
@@ -804,7 +830,7 @@ export function editMessage(userId: string, messageId: string, input: { markdown
     write((events) => {
       const text = fallbackText(markdown, parseBlocks(message.blocks_json));
       db.query("UPDATE messages SET body_md = ?, text_fallback = ?, edited_at = ? WHERE id = ?").run(markdown, text, now(), message.id);
-      indexMessage(message.id, text);
+      indexMessage(message.seq, text);
       events.push({ channelId: message.channel_id, type: "message.updated", messageId: message.id, actorId: userId });
       // Edits come from the person in the web app (keys cannot edit), so the person's @channel rule applies.
       outcome = storeMentions(channel, message.id, { userId }, level, markdown);
@@ -841,7 +867,7 @@ export function deleteMessage(userId: string, messageId: string): { deleted: tru
     const channelId = message.channel_id;
     // Its mentions go with its text (badges drop, D1539), and so does its search entry (T775).
     const mentioned = (db.query("DELETE FROM message_mentions WHERE message_id = ? RETURNING user_id").all(message.id) as Array<{ user_id: string }>).map((row) => row.user_id);
-    unindexMessage(message.id);
+    unindexMessage(message.seq);
     const dmOthers = isDmKind(channel.kind) ? (db.query("SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id <> ?").all(channelId, userId) as Array<{ user_id: string }>).map((row) => row.user_id) : [];
     for (const target of new Set([...mentioned, ...dmOthers])) events.push({ channelId, type: "read.updated", actorId: userId, targetUserId: target });
     if (message.reply_count > 0) {

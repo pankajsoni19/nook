@@ -106,9 +106,12 @@ export async function setReaction(userId: string, kind: string, targetId: string
     // Re-check under the lock: a board unshared or a card binned meanwhile is 404 (T151).
     if (!target.readable(targetId, userId)) throw notFound();
     if (on && target.maxDistinct !== undefined) {
-      const distinct = db.query("SELECT COUNT(DISTINCT emoji) AS count, MAX(emoji = ?) AS present FROM reactions WHERE target_kind = ? AND target_id = ?")
-        .get(emoji, kind, targetId) as { count: number; present: number | null };
-      if (distinct.present !== 1 && distinct.count >= target.maxDistinct) {
+      // Counts what the chips show (reactionAggregates): live accounts' reactions with a shown key, so a
+      // blocked account's reactions, or keys dropped from the set, never use up the cap.
+      const shown = target.emojiSet === "full" ? isFullSetKey : isReactionKey;
+      const visible = (db.query(`SELECT DISTINCT r.emoji FROM reactions r JOIN users u ON u.id = r.user_id AND u.disabled_at IS NULL
+        WHERE r.target_kind = ? AND r.target_id = ?`).all(kind, targetId) as Array<{ emoji: string }>).map((row) => row.emoji).filter(shown);
+      if (!visible.includes(emoji) && visible.length >= target.maxDistinct) {
         throw new ReactionError(409, `At most ${target.maxDistinct} different emoji on one message`, "TOO_MANY_REACTIONS");
       }
     }

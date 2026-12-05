@@ -6,7 +6,7 @@ import { keyReach } from "../keyResources";
 import { BLOCK_TYPES } from "../../shared/messageBlocks";
 import { MESSAGE_EVENT_TYPES, MESSAGE_LIMITS, type MessageView } from "../../shared/messages";
 import { channelLevel, channelRow, keyReachesKind, levelAtLeast, memberChannelSql, type ChannelRow } from "./access";
-import { searchRows } from "./search";
+import { searchRetryAfter, searchRows } from "./search";
 import { searchHits } from "./reach";
 import { firstEventId, lastEventId, type EventRow } from "./events";
 import { channelView, memberCount, messageRow, messageView, MessagesError, postMessage, requireMessage, thread, timeline } from "./service";
@@ -201,6 +201,9 @@ export const messagesMcpTools: McpToolSpec[] = [
     handler: (args, key) => run(() => {
       const channel = args.channelId ? memberChannel(args.channelId, key) : null;
       const ids = grantIds(key);
+      // The owner's search budget (T775), shared with the web app and ⌘K.
+      const wait = searchRetryAfter(key.userId);
+      if (wait) throw new MessagesError(429, "RATE_LIMITED", "Slow down a little.", { retryAfter: wait });
       const { rows } = searchRows({
         userId: key.userId, q: args.query, channelId: channel?.id ?? null, limit: args.limit ?? MESSAGE_LIMITS.searchPage,
         extraSql: `AND ${KEY_REACH_SQL}`, extraParams: { ids: ids === null ? null : JSON.stringify(ids) }

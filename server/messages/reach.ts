@@ -1,7 +1,7 @@
 import { audit, db, now } from "../db";
 import {
   MESSAGE_LIMITS, isDmKind,
-  type ChannelBrief, type ChannelView, type FollowedThread, type MentionHit, type MentionableResponse, type MentionablePerson, type MentionsPage, type MessageBrief,
+  type ChannelBrief, type ChannelView, type FollowedThread, type MentionHit, type MentionableResponse, type MentionablePerson, type MentionsPage, type MessageBrief, type MessageView,
   type SearchHit, type SearchPage, type ThreadsPage
 } from "../../shared/messages";
 import { account, channelRow, isUuid, levelAtLeast, mayBrowse, readableChannelSql, type ChannelRow } from "./access";
@@ -21,6 +21,25 @@ import {
  */
 
 // ---------------------------------------------------------------- DMs and group DMs (D1537)
+
+/** New DMs and group DMs a person may start per minute (T772). */
+export const DM_CREATES_PER_MINUTE = 20;
+const dmCreates = new Map<string, number[]>();
+/** Charges one new conversation to `userId`; Retry-After seconds when over the limit, else 0. */
+function dmCreateRetryAfter(userId: string, time = Date.now()) {
+  const since = time - 60_000;
+  if (dmCreates.size > 2000) for (const [key, stamps] of dmCreates) if ((stamps.at(-1) ?? 0) <= since) dmCreates.delete(key);
+  const stamps = (dmCreates.get(userId) ?? []).filter((stamp) => stamp > since);
+  if (stamps.length >= DM_CREATES_PER_MINUTE) {
+    dmCreates.set(userId, stamps);
+    return Math.max(1, Math.ceil((stamps[0]! + 60_000 - time) / 1000));
+  }
+  stamps.push(time);
+  dmCreates.set(userId, stamps);
+  return 0;
+}
+/** Tests only. */
+export const resetDmCreateLimit = () => { dmCreates.clear(); };
 
 /**
  * Opens the conversation of the caller and `userIds` (0–8 others): the existing one for that exact set
@@ -46,13 +65,17 @@ export function openDm(userId: string, userIds: readonly string[]): { channel: C
       }
       return existing.id;
     }
+    // New conversations only (re-opening one is never limited): each notifies nobody yet, but costs rows.
+    const wait = dmCreateRetryAfter(me.id);
+    if (wait) throw new MessagesError(429, "RATE_LIMITED", "Slow down a little.", { retryAfter: wait });
     const id = Bun.randomUUIDv7();
     const at = now();
     db.query("INSERT INTO channels (id, kind, name, topic, created_by, dm_key, created_at, updated_at) VALUES (?, ?, NULL, '', ?, ?, ?, ?)")
       .run(id, members.length <= 2 ? "dm" : "group_dm", me.id, key, at, at);
     const insert = db.query("INSERT INTO channel_members (channel_id, user_id, role, last_read_seq, added_by, joined_at, hidden) VALUES (?, ?, 'member', 0, ?, ?, ?)");
     for (const member of members) insert.run(id, member, me.id, at, member === me.id ? 0 : 1);
-    events.push({ channelId: id, type: "member.changed", actorId: me.id, targetUserId: me.id });
+    // The opener's own frame only (it carries their summary): nobody else hears of it before a message (T772).
+    events.push({ channelId: id, type: "read.updated", actorId: me.id, targetUserId: me.id });
     // Ids only; who is in it stays in the conversation (D1526's "ids only" rule).
     audit(me.id, null, "messages.dm_opened", { channelId: id, people: members.length });
     created = true;
@@ -137,20 +160,27 @@ export function setFollow(messageId: string, userId: string, on: boolean): Threa
   write((events) => {
     const latest = latestReplySeq(root.id, root.seq);
     // An unfollow is remembered (following = 0), so a later mention does not quietly follow again.
-    db.query(`INSERT INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, ?, ?)
-      ON CONFLICT (root_id, user_id) DO UPDATE SET following = excluded.following, last_read_seq = CASE WHEN excluded.following = 1 THEN MAX(last_read_seq, excluded.last_read_seq) ELSE last_read_seq END`)
-      .run(root.id, userId, on ? 1 : 0, latest);
+    db.query(`INSERT INTO thread_follows (root_id, user_id, following, unfollowed, last_read_seq) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (root_id, user_id) DO UPDATE SET following = excluded.following, unfollowed = excluded.unfollowed,
+        last_read_seq = CASE WHEN excluded.following = 1 THEN MAX(last_read_seq, excluded.last_read_seq) ELSE last_read_seq END`)
+      .run(root.id, userId, on ? 1 : 0, on ? 0 : 1, latest);
     if (levelAtLeast(level, "post")) events.push({ channelId: channel.id, type: "read.updated", messageId: root.id, actorId: userId, targetUserId: userId });
   });
   return threadState(root.id, userId);
 }
 
-/** `POST /messages/:id/thread/read {seq}`: the caller's thread read position, forward only; reading a thread reads its bell row. */
+/**
+ * `POST /messages/:id/thread/read {seq}`: the caller's thread read position, forward only; reading a
+ * thread reads its bell row. Someone who does not follow the thread gets a row too (`following = 0`)
+ * holding the position, so a mention in a reply (an @channel, or an edit adding them) stops counting
+ * and its mail resolves to skipped once they read the thread.
+ */
 export function markThreadRead(messageId: string, userId: string, seq: number): ThreadState {
   const { root, channel, level } = threadRoot(messageId, userId);
   write((events) => {
     const value = Math.min(seq, latestReplySeq(root.id, root.seq));
-    const changed = db.query("UPDATE thread_follows SET last_read_seq = ? WHERE root_id = ? AND user_id = ? AND last_read_seq < ?").run(value, root.id, userId, value).changes;
+    const changed = db.query(`INSERT INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 0, ?)
+      ON CONFLICT (root_id, user_id) DO UPDATE SET last_read_seq = excluded.last_read_seq WHERE last_read_seq < excluded.last_read_seq`).run(root.id, userId, value).changes;
     clearBell(userId, [`messages:t:${root.id}`]);
     if (changed && levelAtLeast(level, "post")) events.push({ channelId: channel.id, type: "read.updated", messageId: root.id, actorId: userId, targetUserId: userId });
   });
@@ -181,11 +211,21 @@ export function followedThreads(userId: string, cursor: string | null): ThreadsP
     ORDER BY activity DESC, r.id DESC LIMIT $limit`).all({ userId, at: parsed?.[1] ?? "", id: parsed?.[2] ?? "", limit: limit + 1 }) as Array<MessageRow & { activity: string }>;
   const page = rows.slice(0, limit);
   const { channels, briefs } = briefsFor(page, userId);
+  // Every thread's latest replies in one query, and the views built once per conversation (no query per thread).
+  const replies = page.length ? db.query(`SELECT * FROM (SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.thread_root_id ORDER BY m.seq DESC) AS rank
+      FROM messages m WHERE m.thread_root_id IN (SELECT value FROM json_each(?))) WHERE rank <= ? ORDER BY seq`)
+    .all(JSON.stringify(page.map((root) => root.id)), MESSAGE_LIMITS.latestReplies) as Array<MessageRow & { rank: number }> : [];
+  const views = new Map<string, MessageView>();
+  for (const channel of channels.values()) {
+    const own = [...page, ...replies].filter((row) => row.channel_id === channel.id);
+    for (const view of messageViews(own, channel, userId)) views.set(view.id, view);
+  }
   const threads: FollowedThread[] = page.map((root) => {
-    const channel = channels.get(root.channel_id)!;
-    const replies = (db.query("SELECT * FROM messages WHERE thread_root_id = ? ORDER BY seq DESC LIMIT ?").all(root.id, MESSAGE_LIMITS.latestReplies) as MessageRow[]).reverse();
-    const views = messageViews([root, ...replies], channel, userId);
-    return { root: views[0]!, latestReplies: views.slice(1), unread: views[0]!.threadUnread ?? 0, channel: briefs.get(channel.id)! };
+    const view = views.get(root.id)!;
+    return {
+      root: view, latestReplies: replies.filter((reply) => reply.thread_root_id === root.id).map((reply) => views.get(reply.id)!),
+      unread: view.threadUnread ?? 0, channel: briefs.get(root.channel_id)!
+    };
   });
   const last = page.at(-1);
   return { threads, nextCursor: rows.length > limit && last ? `${last.activity}~${last.id}` : null };
@@ -234,9 +274,10 @@ export function searchMessages(userId: string, input: { q: string; channel?: str
   if (q.length > 200) throw invalid("Search for at most 200 characters", "INVALID");
   if (input.cursor && !/^\d{1,15}$/.test(input.cursor)) throw invalid("Invalid cursor", "INVALID_CURSOR");
   const channel = input.channel ? requireChannel(input.channel, userId).channel : null;
-  const { rows, hasMore } = searchRows({
+  const { rows, next } = searchRows({
     userId, q, channelId: channel?.id ?? null, fromUserId: input.from ?? null, before: input.cursor ? Number(input.cursor) : null,
     limit: Math.max(1, Math.min(input.limit ?? MESSAGE_LIMITS.searchPage, MESSAGE_LIMITS.searchMax))
   });
-  return { hits: searchHits(rows, userId), nextCursor: hasMore ? String(rows.at(-1)!.seq) : null };
+  // A page may hold fewer hits than asked and still have a cursor (search.ts: the candidates ran out first).
+  return { hits: searchHits(rows, userId), nextCursor: next === null ? null : String(next) };
 }

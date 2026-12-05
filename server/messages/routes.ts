@@ -8,7 +8,7 @@ import { memberChannelsForPicker, memberDmsForPicker } from "./access";
 import { mentionLookupRetryAfter } from "../people/mentions";
 import { dmCandidates } from "./people";
 import { searchRetryAfter } from "./search";
-import { followedThreads, hideConversation, markThreadRead, mentionable, mentionsOf, openDm, searchMessages, setFollow } from "./reach";
+import { followedThreads, hideConversation, markThreadRead, mentionable, mentionsOf, openDm, resetDmCreateLimit, searchMessages, setFollow } from "./reach";
 import { eventStream } from "./stream";
 import {
   addableUsers, addMembers, bootstrap, unreadCounts, browseChannels, createChannel, deleteMessage, editMessage, joinChannel, leaveChannel, listMembers, markRead, markUnread,
@@ -72,16 +72,19 @@ const empty = z.object({}).strict();
 
 /**
  * Posts, and separately edits, a minute per person in the web app (T770); keys have their own per-key
- * limits. Edits are limited like posts: each one re-renders the message for every open stream.
+ * limits. Edits are limited like posts: each one re-renders the message for every open stream. The
+ * sidebar badge's poll (`GET /unread`, every 60 s, on focus and on a visible tab) gets a light limit.
  */
 const postWindows = new Map<string, number[]>();
 const editWindows = new Map<string, number[]>();
+const unreadWindows = new Map<string, number[]>();
+export const UNREAD_POLLS_PER_MINUTE = 30;
 const WINDOW_MS = 60_000;
-function retryAfter(windows: Map<string, number[]>, user: string, time = Date.now()) {
+function retryAfter(windows: Map<string, number[]>, user: string, max: number = MESSAGE_LIMITS.postsPerMinute, time = Date.now()) {
   const since = time - WINDOW_MS;
   if (windows.size > 2000) for (const [key, stamps] of windows) if ((stamps.at(-1) ?? 0) <= since) windows.delete(key);
   const stamps = (windows.get(user) ?? []).filter((stamp) => stamp > since);
-  if (stamps.length >= MESSAGE_LIMITS.postsPerMinute) {
+  if (stamps.length >= max) {
     windows.set(user, stamps);
     return Math.max(1, Math.ceil((stamps[0]! + WINDOW_MS - time) / 1000));
   }
@@ -93,8 +96,8 @@ const rateLimited = (c: Context<AppEnv>, seconds: number) => {
   c.header("Retry-After", String(seconds));
   return c.json({ error: "Slow down a little.", code: "RATE_LIMITED", retryAfter: seconds }, 429);
 };
-/** Tests only: forget the post and edit windows. */
-export const resetMessagePostLimit = () => { postWindows.clear(); editWindows.clear(); };
+/** Tests only: forget the post, edit, badge-poll and new-DM windows. */
+export const resetMessagePostLimit = () => { postWindows.clear(); editWindows.clear(); unreadWindows.clear(); resetDmCreateLimit(); };
 
 export const MESSAGES_READ_ONLY_WRITES = [
   { method: "POST" as const, path: "/api/messages/channels/:ref/messages", why: "post in a channel they are a member of (D1508)" },
@@ -118,7 +121,11 @@ export function registerMessagesRoutes(router: ModuleRouter) {
   router.get("/api/messages/bootstrap", handle((c) => bootstrap(userId(c))));
   router.get("/api/messages/events", (c) => eventStream(c));
   // The sidebar badge outside Messages (D1536): your own counts, polled like the bell.
-  router.get("/api/messages/unread", handle((c) => unreadCounts(userId(c))));
+  router.get("/api/messages/unread", handle((c) => {
+    const wait = retryAfter(unreadWindows, userId(c), UNREAD_POLLS_PER_MINUTE);
+    if (wait) return rateLimited(c, wait);
+    return unreadCounts(userId(c));
+  }));
   // The key picker (Settings → API keys → chosen channels): only channels you are a member of (D1501).
   router.get("/api/messages/key-resources", handle((c) => ({
     resources: [

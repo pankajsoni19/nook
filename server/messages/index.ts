@@ -8,7 +8,7 @@ import { messagesMcpTools, MESSAGES_AGENT_TOOLS } from "./mcp";
 import { messageRow, reactionChanged } from "./service";
 import { startEventSweeper } from "./events";
 import { messagesMailTemplates } from "./notifications";
-import { searchRows } from "./search";
+import { searchRetryAfter, searchRows } from "./search";
 import { searchHits } from "./reach";
 
 /**
@@ -72,6 +72,8 @@ registerWorkspaceModule({
     // Message text (D1541): what the person can read, newest first; results open the message.
     scope: "messages", label: "Messages", module: "messages", roles: ["admin", "member", "viewer", "guest"],
     search: ({ userId, q, limit }) => {
+      // The person's search budget (T775) covers ⌘K too: over it, an empty section rather than an error.
+      if (searchRetryAfter(userId)) return { results: [], truncated: true };
       const { rows, hasMore } = searchRows({ userId, q, limit: Math.min(limit, MESSAGE_LIMITS.searchMax) });
       const hits = searchHits(rows, userId);
       return {
