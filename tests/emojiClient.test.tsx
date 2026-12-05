@@ -183,20 +183,34 @@ describe("T725 the list's accessibility", () => {
   test("a listbox of named options; the textarea points at the active one", async () => {
     const view = await render(<Host hostKeys={[]} values={[]} />);
     await act(async () => { textarea().focus(); });
-    await type(":tada");
+    // ":ta" lists several rows, so the arrow has somewhere to go (review R12: ":tada" had one).
+    await type(":ta");
     const list = await view.waitFor(() => emojiList());
+    const expected = rankShortcodes("ta", catalog);
+    expect(expected.length).toBeGreaterThanOrEqual(2);
     expect(list.getAttribute("role")).toBe("listbox");
     expect(list.getAttribute("aria-label")).toBe("Emoji");
-    const first = list.querySelector("[role=option]")!;
-    expect(first.getAttribute("aria-label")).toBe("party popper, :tada:");
+    const options = list.querySelectorAll("[role=option]");
+    expect(options).toHaveLength(expected.length);
+    const first = options[0]!;
+    expect(first.getAttribute("aria-label")).toBe(`${expected[0]!.emoji.name}, :${expected[0]!.shortcode}:`);
     expect(first.getAttribute("aria-selected")).toBe("true");
     expect(first.querySelector(".emoji-suggest-glyph")!.getAttribute("aria-hidden")).toBe("true");
     expect(textarea().getAttribute("aria-autocomplete")).toBe("list");
     expect(textarea().getAttribute("aria-controls")).toBe(list.id);
     expect(textarea().getAttribute("aria-activedescendant")).toBe(first.id);
     await key("ArrowDown");
-    const second = list.querySelectorAll("[role=option]")[1];
-    if (second) expect(textarea().getAttribute("aria-activedescendant")).toBe(second.id);
+    const second = list.querySelectorAll("[role=option]")[1]!;
+    expect(second.getAttribute("aria-selected")).toBe("true");
+    expect(first.getAttribute("aria-selected")).toBe("false");
+    expect(textarea().getAttribute("aria-activedescendant")).toBe(second.id);
+    // The names read "name, :shortcode:" (party popper is :tada:).
+    await key("Escape");
+    await type("da");
+    expect(emojiList()).toBeNull();
+    await type(" :tada");
+    const tada = await view.waitFor(() => emojiList());
+    expect(tada.querySelector("[role=option]")!.getAttribute("aria-label")).toBe("party popper, :tada:");
   });
 });
 

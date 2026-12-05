@@ -129,7 +129,8 @@ describe("T720 the :name: conversion", () => {
     await type(editor, "Done :tada:");
     expect(text(editor)).toBe("Done 🎉");
     expect(editor.getMarkdown().trim()).toBe("Done 🎉");
-    await act(async () => { editor.commands.undoInputRule(); });
+    // A real Backspace key (the editor's keymap runs undoInputRule).
+    expect(await key(editor, "Backspace")).toBe(true);
     expect(text(editor)).toBe("Done :tada:");
     await type(editor, " :nope:");
     expect(text(editor)).toBe("Done :tada: :nope:");
@@ -165,5 +166,180 @@ describe("T721 the slash item Emoji", () => {
     await view.waitFor(() => document.querySelector(".slash-menu"));
     expect(slashLabels()).not.toContain("Emoji");
     await key(editor, "Escape");
+  });
+});
+
+// ---- T735: the rich editor's review and QA fixes ----
+
+const { MentionSuggestion } = await import("../src/editor/mention");
+const { useEditorEmojiPicker } = await import("../src/editor/useEditorEmojiPicker");
+const { NoteEditor } = await import("../src/editor/NoteEditor");
+type NoteEmojiControl = import("../src/editor/NoteEditor").NoteEmojiControl;
+
+const CARD = "0b8f7c2e-4444-4444-8444-000000000077";
+const ana = { id: "0b7c1a52-3f5e-4d8e-9a51-0c6a7f2b9d11", displayName: "Ana Silva", avatarUrl: null, canRead: true };
+
+/** People for the @mention picker (any query answers Ana), recorded; restored after the test. */
+function mockMentions() {
+  const queries: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/people/mentionable")) {
+      queries.push(new URL(url, "http://nook.test").searchParams.get("q") ?? "");
+      return new Response(JSON.stringify({ people: [ana] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+  return { queries, restore: () => { globalThis.fetch = real; } };
+}
+
+function MentionEditor({ onReady }: { onReady: (editor: Editor) => void }) {
+  const editor = useEditor({
+    extensions: [...noteContentExtensions(), Markdown.configure({ markedOptions: markdownOptions }), EmojiSuggestion.configure({ onOpen: null }), MentionSuggestion.configure({ target: { kind: "card", id: CARD }, noun: "card" })],
+    content: "",
+    contentType: "markdown",
+    immediatelyRender: false
+  });
+  useEffect(() => { if (editor) onReady(editor); }, [editor, onReady]);
+  return <EditorContent editor={editor} />;
+}
+
+/** A Tiptap host built only from useEditorEmojiPicker (the reuse path): `/emoji` and a toolbar button. */
+function HookEditor({ onReady }: { onReady: (editor: Editor) => void }) {
+  const emoji = useEditorEmojiPicker();
+  const editor = useEditor({
+    extensions: [...noteContentExtensions(), Markdown.configure({ markedOptions: markdownOptions }), SlashCommands, emoji.extension],
+    content: "",
+    contentType: "markdown",
+    immediatelyRender: false
+  });
+  useEffect(() => { if (editor) onReady(editor); }, [editor, onReady]);
+  return <div><EditorContent editor={editor} />{emoji.element}</div>;
+}
+
+const mentionList = () => document.querySelector<HTMLElement>(".mention-list");
+const pickerCell = (name: string) => document.querySelector<HTMLButtonElement>(`.emoji-picker-cell[aria-label="${name}"]`);
+const pickerSearch = () => document.querySelector<HTMLInputElement>('input[aria-label="Search emoji"]');
+/** A pointer press then a click, as a mouse does (the toolbar button keeps the editor's focus on mousedown). */
+async function press(element: HTMLElement) {
+  await act(async () => {
+    element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    element.click();
+  });
+}
+
+describe("T735 the rich editor's fixes", () => {
+  test("@mention and emoji lists never show together: the nearer ':' wins; no mention search for a query with an emoji (review R4, R5)", async () => {
+    const mentions = mockMentions();
+    try {
+      let editor: Editor | null = null;
+      const view = await render(<MentionEditor onReady={(ready) => { editor = ready; }} />);
+      await view.waitFor(() => editor);
+      await act(async () => { editor!.commands.focus("end"); });
+      await type(editor!, "hi @An");
+      await view.waitFor(() => mentionList()?.textContent?.includes("Ana Silva"), 3000);
+      await type(editor!, " :ta");
+      await view.waitFor(() => list());
+      await view.waitFor(() => mentionList() === null);
+      expect(await key(editor!, "Enter")).toBe(true);
+      await act(async () => { await Bun.sleep(250); });
+      expect(list()).toBeNull();
+      expect(mentionList()).toBeNull();
+      expect(mentions.queries.some((query) => /\p{Extended_Pictographic}/u.test(query))).toBe(false);
+    } finally {
+      mentions.restore();
+    }
+  });
+
+  test("an inline code span still being typed with a backtick: no list and no conversion (review R6)", async () => {
+    const open = await mount();
+    await act(async () => { open.editor.commands.focus("end"); });
+    await type(open.editor, "x `a :ta");
+    expect(list()).toBeNull();
+    await type(open.editor, "da:");
+    expect(text(open.editor)).toBe("x `a :tada:");
+    await open.view.rerender(<div />);
+    // Once the span is closed, the text after it converts as usual.
+    const closed = await mount();
+    await act(async () => { closed.editor.commands.focus("end"); });
+    await type(closed.editor, "x `a` :tada:");
+    expect(text(closed.editor)).toBe("x a 🎉");
+  });
+
+  test("/emoji places the picker at the caret after the slash text is gone (review R8), through useEditorEmojiPicker", async () => {
+    let editor: Editor | null = null;
+    const view = await render(<HookEditor onReady={(ready) => { editor = ready; }} />);
+    await view.waitFor(() => editor);
+    await act(async () => { editor!.commands.focus("end"); });
+    // The slash menu opens at the start of a line: "ab", a new paragraph, then "/emo".
+    await type(editor!, "ab");
+    await key(editor!, "Enter");
+    await type(editor!, "/emo");
+    await view.waitFor(() => document.querySelector(".slash-menu"));
+    const positions: number[] = [];
+    const real = editor!.view.coordsAtPos.bind(editor!.view);
+    editor!.view.coordsAtPos = (pos: number, side?: number) => { positions.push(pos); return real(pos, side); };
+    expect(await key(editor!, "Enter")).toBe(true);
+    await view.waitFor(() => pickerSearch());
+    expect(text(editor!)).toBe("ab");
+    // Every read of the caret came after "/emo" was deleted: position 5 is the empty second line (9 was after "/emo").
+    expect(positions.length).toBeGreaterThan(0);
+    expect(new Set(positions)).toEqual(new Set([5]));
+    // Escape: closed, focus back in the editor at once, and a pick-less close leaves the text alone.
+    await act(async () => { pickerSearch()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(pickerSearch()).toBeNull();
+    expect(editor!.view.dom.contains(document.activeElement)).toBe(true);
+  });
+
+  test("the real NoteEditor: the toolbar control toggles the picker, focus returns at once, a pick goes in at the last selection, and /emoji opens it (QA Q5, Q6)", async () => {
+    const control: { current: NoteEmojiControl | null } = { current: null };
+    const states: boolean[] = [];
+    function Host() {
+      return <div>
+        <button type="button" aria-label="Insert emoji" onMouseDown={(event) => event.preventDefault()} onClick={(event) => control.current?.toggle(event.currentTarget)}>☺</button>
+        <NoteEditor markdown="Hello world" editable onChange={() => undefined} emojiControl={control} onEmojiPickerChange={(open) => states.push(open)} />
+      </div>;
+    }
+    const view = await render(<Host />);
+    const prose = await view.waitFor(() => document.querySelector<HTMLElement>(".ProseMirror"));
+    await view.waitFor(() => control.current);
+    // Tiptap keeps its editor on the editing element.
+    const editor = (prose as unknown as { editor: Editor }).editor;
+    const button = document.querySelector<HTMLButtonElement>('button[aria-label="Insert emoji"]')!;
+    const inEditor = () => prose.contains(document.activeElement);
+    // The caret after "Hello" (position 6).
+    await act(async () => { editor.view.focus(); editor.commands.setTextSelection(6); });
+    await press(button);
+    await view.waitFor(() => pickerCell("rocket"));
+    expect(states.at(-1)).toBe(true);
+    expect(inEditor()).toBe(false);
+    // A second press closes it, and focus is in the editor right away (no frame, no timer).
+    await press(button);
+    expect(pickerCell("rocket")).toBeNull();
+    expect(inEditor()).toBe(true);
+    expect(states.at(-1)).toBe(false);
+    // Open again and pick: the rocket goes in at the editor's last selection; focus is back at once.
+    await press(button);
+    await view.waitFor(() => pickerCell("rocket"));
+    await act(async () => { pickerCell("rocket")!.click(); });
+    expect(pickerCell("rocket")).toBeNull();
+    expect(inEditor()).toBe(true);
+    expect(text(editor)).toBe("Hello🚀 world");
+    expect(editor.state.selection.from).toBe(6 + "🚀".length);
+    // The slash item opens the same picker at the caret; Escape gives the editor its focus back.
+    await act(async () => { editor.commands.setTextSelection(editor.state.doc.content.size - 1); });
+    await key(editor, "Enter");
+    await type(editor, "/emoj");
+    await view.waitFor(() => document.querySelector(".slash-menu"));
+    expect(await key(editor, "Enter")).toBe(true);
+    const search = await view.waitFor(() => pickerSearch());
+    expect(states.at(-1)).toBe(true);
+    await act(async () => { search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(pickerSearch()).toBeNull();
+    expect(inEditor()).toBe(true);
+    expect(text(editor)).toBe("Hello🚀 world");
+    expect(editor.state.doc.childCount).toBe(2);
   });
 });

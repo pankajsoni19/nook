@@ -9,7 +9,8 @@ import { EmojiPicker, EmojiPickerPanel } from "../src/ui/EmojiPicker";
 /**
  * The emoji picker (src/ui/EmojiPicker.tsx, docs/plan/EMOJI.md D1411): search, sections, grid keys, and
  * markup over the generated catalog (T726 search and Flags, T728 the agent editor's picker). Rendered
- * interaction (skin tone, insert mode) is in emojiPickerClient.test.tsx.
+ * interaction (skin tone, insert mode) is in emojiClient.test.tsx, and the review fixes in
+ * emojiFixes.test.tsx.
  */
 const noop = () => undefined;
 const catalog = await loadEmojiCatalog();

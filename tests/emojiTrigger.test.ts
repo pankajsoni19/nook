@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { colonCanOpen, findCompletedShortcode, findEmojiTrigger, insertAtCaret, insideTextareaCode } from "../src/ui/emojiTrigger";
+import { colonCanOpen, findEmojiTrigger, insertAtCaret, insideTextareaCode } from "../src/ui/emojiTrigger";
+import { findCompletedShortcode } from "../src/ui/emojiConvert";
 
 /** The shared `:shortcode` trigger rules (src/ui/emojiTrigger.ts, docs/plan/EMOJI.md D1406, D1407). */
 
