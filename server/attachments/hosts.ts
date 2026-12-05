@@ -7,6 +7,7 @@ import { readableCollectionPredicate } from "../collections/access";
 import { shareReadableSql } from "../agents/sharing";
 import { canWriteContent } from "../team/userRole";
 import type { McpScope } from "../mcpScopes";
+import type { McpKeyContext } from "../mcpToolKit";
 import type { ItemKind } from "../keyResources";
 
 /**
@@ -31,7 +32,7 @@ import type { ItemKind } from "../keyResources";
  * Adding a host kind is a reviewed change to this file only (the shape checks in 046 need no rebuild).
  */
 
-export const HOST_KINDS = ["event", "note", "chat_message", "whiteboard", "card", "row", "item_comment"] as const;
+export const HOST_KINDS = ["event", "note", "chat_message", "whiteboard", "card", "row", "item_comment", "message"] as const;
 export type HostKind = typeof HOST_KINDS[number];
 export const isHostKind = (value: unknown): value is HostKind => typeof value === "string" && (HOST_KINDS as readonly string[]).includes(value);
 
@@ -78,6 +79,12 @@ export type HostSpec = {
   readable?: (hostId: string, userId: string) => boolean;
   /** False keeps the kind out of the MCP attachment tools (their scope is per module, D402). */
   mcp?: boolean;
+  /**
+   * A host whose key reach is narrower than "the grant covers the anchor and the owner can read it"
+   * (Messages, D1553: a key reaches only conversations its owner is a member of, and DMs only when the
+   * grant names them). When set, the MCP attachment tools and the key link checks ask this instead.
+   */
+  keyReaches?: (key: McpKeyContext, hostId: string) => boolean;
 };
 
 const notFound = (noun: string): LinkRefusal => ({ status: 404, code: "NOT_FOUND", message: `${noun[0]!.toUpperCase()}${noun.slice(1)} not found` });
@@ -247,6 +254,40 @@ const itemCommentHost: HostSpec = {
   canUnlink: (userId, hostId, link) => itemCommentAccess?.canUnlink(userId, hostId, link) ?? false
 };
 
+/**
+ * A message in Messages (docs/plan/MESSAGES.md §8.2, D1553, T779): files a person attached when they
+ * posted. Readable by whoever can read the message's conversation now (server/messages/access.ts, the
+ * module's one predicate: members, and readers of a public channel who are not members; never while
+ * the conversation is in the Bin or after the message is deleted). The rules are code, registered by
+ * server/messages/files.ts (`setMessageHostAccess`) to keep this file out of the module's import
+ * graph. Links are made by the Messages service when a message is posted (`module` linking: no
+ * generic POST, no Undo); the file's owner may still withdraw one here, as on every host.
+ */
+type MessageHostAccess = {
+  readable: (messageId: string, userId: string) => boolean;
+  ownerOf: (messageId: string) => string | null;
+  title: (messageId: string) => string | null;
+  keyReaches: (key: McpKeyContext, messageId: string) => boolean;
+};
+let messageAccess: MessageHostAccess | null = null;
+export function setMessageHostAccess(access: MessageHostAccess) { messageAccess = access; }
+
+const messageHost: HostSpec = {
+  kind: "message",
+  noun: "message",
+  store: "attachment_links",
+  linking: "module",
+  readScope: "messages:read",
+  itemKind: "message",
+  caps: { perHost: 10 },
+  hasParts: false,
+  readableSql: () => "0",
+  readable: (hostId, userId) => messageAccess?.readable(hostId, userId) ?? false,
+  ownerOf: (hostId) => messageAccess?.ownerOf(hostId) ?? null,
+  title: (hostId) => messageAccess?.title(hostId) ?? null,
+  keyReaches: (key, hostId) => messageAccess?.keyReaches(key, hostId) ?? false
+};
+
 export const HOSTS: Readonly<Record<HostKind, HostSpec>> = {
   event: eventHost,
   note: noteHost,
@@ -254,7 +295,8 @@ export const HOSTS: Readonly<Record<HostKind, HostSpec>> = {
   whiteboard: whiteboardHost,
   card: cardHost,
   row: rowHost,
-  item_comment: itemCommentHost
+  item_comment: itemCommentHost,
+  message: messageHost
 };
 
 /** The hosts whose read rule is code (`readable`): checked one by one for single reads. */

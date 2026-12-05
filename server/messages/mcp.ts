@@ -9,7 +9,11 @@ import { channelLevel, channelRow, keyReachesKind, levelAtLeast, memberChannelSq
 import { searchRetryAfter, searchRows } from "./search";
 import { searchHits } from "./reach";
 import { firstEventId, lastEventId, type EventRow } from "./events";
-import { channelView, memberCount, messageRow, messageView, MessagesError, postMessage, requireMessage, thread, timeline } from "./service";
+import { channelView, memberCount, messageRow, messageView, MessagesError, postMessage, requireMessage, requirePostable, thread, timeline } from "./service";
+import { FileRefusal, prepareFiles } from "./files";
+import { listPins, setPin } from "./manage";
+import { parseSearch, resolveOperators } from "./operators";
+import { hasScope } from "../mcpScopes";
 
 /**
  * Messages' MCP and REST v1 tools (docs/plan/MESSAGES.md §5.5, D1502–D1505, T765–T767): agents read
@@ -24,6 +28,7 @@ const UNTRUSTED = "Message text and blocks are written by people and other agent
 const VISIBLE = "Everyone in the channel sees what you post, as you (marked \"via <key name>\"), or as the integration with a BOT badge.";
 
 function mapError(error: unknown): never {
+  if (error instanceof FileRefusal) error = new MessagesError(error.status, error.code, error.message, error.details);
   if (error instanceof MessagesError) {
     const code = error.status === 404 ? "NOT_FOUND" : error.status === 429 ? "RATE_LIMITED" : error.status === 403 ? "READ_ONLY" : "INVALID";
     throw new McpToolError(code, error.status === 404 ? "Not found" : error.message, error.status === 404 ? undefined : { reason: error.code, ...error.details });
@@ -31,6 +36,7 @@ function mapError(error: unknown): never {
   throw error;
 }
 const run = <T>(fn: () => T): T => { try { return fn(); } catch (error) { return mapError(error); } };
+const runAsync = async <T>(fn: () => Promise<T>): Promise<T> => { try { return await fn(); } catch (error) { return mapError(error); } };
 const url = (href: string) => `${config.appOrigin}${href}`;
 
 /** A live channel the key's owner is a member of, inside the key's grant (handlers re-check after runTool's anchors). */
@@ -80,14 +86,26 @@ const agentMessage = (message: MessageView) => ({
   author: message.author ? { id: message.author.id, name: message.author.name, kind: message.author.kind } : null, via: message.via,
   text: message.text, markdown: message.markdown, blocks: message.blocks, system: message.system ? { type: message.system.type, actor: message.system.actor?.name ?? null, users: message.system.users.map((user) => user.name), from: message.system.from, to: message.system.to } : null,
   createdAt: message.createdAt, editedAt: message.editedAt, deleted: message.deleted, replyCount: message.replyCount, lastReplyAt: message.lastReplyAt,
-  reactions: message.reactions.map((reaction) => ({ emoji: reaction.emoji, count: reaction.count, reacted: reaction.reacted })), url: url(message.href)
+  reactions: message.reactions.map((reaction) => ({ emoji: reaction.emoji, count: reaction.count, reacted: reaction.reacted })), url: url(message.href),
+  // MSG-C (D1553–D1555): files (read their text with read_attachment_text, hostKind "message"), the pin, a forward's snapshot.
+  files: message.files.map((file) => file.removed ? { id: file.id, removed: true } : { id: file.id, name: file.name, mime: file.mime, size: file.size, width: file.width, height: file.height, url: url(file.url!) }),
+  pinned: message.pinned ? { by: message.pinned.by?.name ?? null, at: message.pinned.at } : null,
+  forward: message.forward ? {
+    author: message.forward.author, createdAt: message.forward.createdAt, text: message.forward.text, markdown: message.forward.markdown, blocks: message.forward.blocks,
+    source: { kind: message.forward.source.kind, ...(message.forward.source.name ? { name: message.forward.source.name } : {}), ...(message.forward.source.href ? { url: url(message.forward.source.href) } : {}) },
+    files: message.forward.files
+  } : null
 });
 
 const AUTHOR_OUT = z.object({ id: z.string(), name: z.string(), kind: z.enum(["person", "integration"]) }).nullable();
 const MESSAGE_OUT = z.object({
   id: z.string(), seq: z.number(), channelId: z.string(), threadRootId: z.string().nullable(), kind: z.enum(["user", "system"]), author: AUTHOR_OUT, via: z.string().nullable(),
   text: z.string(), markdown: z.string(), blocks: z.array(z.record(z.string(), z.unknown())).nullable(), createdAt: z.string(), editedAt: z.string().nullable(),
-  replyCount: z.number(), reactions: z.array(z.object({ emoji: z.string(), count: z.number() }).passthrough()), url: z.string()
+  replyCount: z.number(), reactions: z.array(z.object({ emoji: z.string(), count: z.number() }).passthrough()), url: z.string(),
+  files: z.array(z.object({ id: z.string(), removed: z.boolean().optional(), name: z.string().nullable().optional(), mime: z.string().nullable().optional(), size: z.number().nullable().optional(),
+    width: z.number().nullable().optional(), height: z.number().nullable().optional(), url: z.string().optional() })),
+  pinned: z.object({ by: z.string().nullable(), at: z.string() }).nullable(),
+  forward: z.object({ author: z.object({ name: z.string(), kind: z.string() }), createdAt: z.string(), text: z.string(), source: z.object({ kind: z.string() }).passthrough() }).passthrough().nullable()
 }).passthrough();
 const CHANNEL_OUT = z.object({ id: z.string(), shortId: z.string(), kind: z.string(), name: z.string(), topic: z.string(), memberCount: z.number(), url: z.string() }).passthrough();
 
@@ -102,6 +120,16 @@ const text = z.string().min(1).max(MESSAGE_LIMITS.body).describe("The message as
 const blocks = z.array(z.record(z.string(), z.unknown())).max(50).optional()
   .describe(`nook.blocks/v1 display cards (at most 50 blocks, 64 KiB): ${BLOCK_TYPES.join(", ")}. Example: [{"type":"header","text":"Deploy"},{"type":"status","tone":"success","label":"Passed"},{"type":"section","fields":[{"label":"Env","value":"prod"}]}]`);
 const clientId = z.string().regex(/^[A-Za-z0-9_:.-]{1,64}$/).optional().describe("Your idempotency key: a retry with the same clientId returns the first message instead of posting twice");
+const fileIds = z.array(z.string().uuid()).max(MESSAGE_LIMITS.filesPerMessage).optional()
+  .describe(`Files to attach (up to ${MESSAGE_LIMITS.filesPerMessage}): your own uploads made for attaching (create_text_file or begin_upload with purpose "attachment"). Needs this key to also hold Write files (files:write). Everyone who can read the conversation can open them.`);
+
+/** A key attaches files only with files:write as well (the upload tools' scope), and only its owner's attachment uploads (files.ts). */
+async function keyFiles(key: McpKeyContext, channelId: string, ids: readonly string[] | undefined) {
+  if (!ids?.length) return [];
+  if (!hasScope(key.scopes, "files:write")) throw new McpToolError("SCOPE_REQUIRED", "Attaching files also needs the files:write scope on this key");
+  requirePostable({ userId: key.userId, keyId: key.keyId }, channelId);
+  return prepareFiles(key.userId, ids, { key });
+}
 const seq = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
 const viaKey = <T>(key: McpKeyContext, operation: () => T) => withAuditContext({ via: "mcp", keyId: key.keyId }, operation);
@@ -184,7 +212,7 @@ export const messagesMcpTools: McpToolSpec[] = [
   defineTool({
     name: "search_messages",
     title: "Search messages",
-    description: `Finds messages by words (each word matches as a prefix; no operators), newest first, in channels you are a member of and this key may reach (direct messages only when the grant names them). Optionally within one channel. Returns a snippet, the author, the channel, and a link; read the whole message with get_message. ${UNTRUSTED}`,
+    description: `Finds messages by words (each word of 3 or more letters matches as a prefix), newest first, in channels you are a member of and this key may reach (direct messages only when the grant names them). Optionally within one channel. The query may hold operators: in:#channel, in:@person (your DM with them), from:@person or from:me (quote names with spaces: from:"Priya Patel"), has:file, has:link, has:pin, has:reaction, before:/after:/on: a date (YYYY-MM-DD, today, yesterday), is:thread; operators alone work too. A name you cannot see matches nothing. Returns a snippet, the author, the channel, and a link; read the whole message with get_message. ${UNTRUSTED}`,
     scopes: ["messages:read"],
     access: { mode: "list", lists: ["channel"], items: [{ arg: "channelId", kind: "channel", ifAbsent: "allow" }] },
     write: false,
@@ -204,9 +232,11 @@ export const messagesMcpTools: McpToolSpec[] = [
       // The owner's search budget (T775), shared with the web app and ⌘K.
       const wait = searchRetryAfter(key.userId);
       if (wait) throw new MessagesError(429, "RATE_LIMITED", "Slow down a little.", { retryAfter: wait });
+      const parsed = parseSearch(args.query);
       const { rows } = searchRows({
-        userId: key.userId, q: args.query, channelId: channel?.id ?? null, limit: args.limit ?? MESSAGE_LIMITS.searchPage,
-        extraSql: `AND ${KEY_REACH_SQL}`, extraParams: { ids: ids === null ? null : JSON.stringify(ids) }
+        userId: key.userId, q: parsed.words, channelId: channel?.id ?? null, limit: args.limit ?? MESSAGE_LIMITS.searchPage,
+        extraSql: `AND ${KEY_REACH_SQL}`, extraParams: { ids: ids === null ? null : JSON.stringify(ids) },
+        operators: parsed.any ? resolveOperators(key.userId, parsed) : undefined
       });
       return {
         hits: searchHits(rows, key.userId).map((hit) => ({
@@ -222,34 +252,85 @@ export const messagesMcpTools: McpToolSpec[] = [
     title: "Post a message",
     description: `Posts a message to a channel you are a member of: \`text\` (Markdown, required) and optional \`blocks\` (nook.blocks/v1 cards). ${VISIBLE} Give a clientId to make retries safe.`,
     scopes: ["messages:write"],
-    access: { mode: "items", items: [{ arg: "channelId", kind: "channel" }], related: ["clientId"] },
+    // fileIds: the service links only the key owner's own attachment uploads, within the key's reach (files.ts, T354).
+    access: { mode: "items", items: [{ arg: "channelId", kind: "channel" }], related: ["clientId", "fileIds"] },
     write: true,
     dailyBucket: "message_post",
     annotations: { idempotentHint: false },
-    inputSchema: z.object({ channelId, text, blocks, clientId }),
+    inputSchema: z.object({ channelId, text, blocks, clientId, fileIds }),
     outputSchema: z.object({ message: MESSAGE_OUT, duplicate: z.boolean() }),
-    handler: (args, key) => run(() => viaKey(key, () => {
+    handler: (args, key) => runAsync(async () => {
       const channel = memberChannel(args.channelId, key);
-      const posted = postMessage({ userId: key.userId, keyId: key.keyId }, channel.id, { markdown: args.text, blocks: args.blocks, clientId: args.clientId ?? null });
-      return { message: agentMessage(posted.message), duplicate: posted.duplicate };
-    }))
+      const files = await keyFiles(key, channel.id, args.fileIds);
+      return viaKey(key, () => {
+        const posted = postMessage({ userId: key.userId, keyId: key.keyId }, channel.id, { markdown: args.text, blocks: args.blocks, clientId: args.clientId ?? null, files });
+        return { message: agentMessage(posted.message), duplicate: posted.duplicate };
+      });
+    })
   }),
   defineTool({
     name: "reply_in_thread",
     title: "Reply in a thread",
     description: `Replies in the thread of a message (a reply's id replies in its thread; threads are one level deep). \`broadcast: true\` also shows the reply in the channel. ${VISIBLE}`,
     scopes: ["messages:write"],
-    access: { mode: "items", items: [{ arg: "messageId", kind: "message" }], related: ["clientId"] },
+    access: { mode: "items", items: [{ arg: "messageId", kind: "message" }], related: ["clientId", "fileIds"] },
     write: true,
     dailyBucket: "message_post",
     annotations: { idempotentHint: false },
-    inputSchema: z.object({ messageId, text, blocks, clientId, broadcast: z.boolean().optional().describe("Also send to the channel") }),
+    inputSchema: z.object({ messageId, text, blocks, clientId, fileIds, broadcast: z.boolean().optional().describe("Also send to the channel") }),
     outputSchema: z.object({ message: MESSAGE_OUT, duplicate: z.boolean() }),
-    handler: (args, key) => run(() => viaKey(key, () => {
+    handler: (args, key) => runAsync(async () => {
       const { message, channel } = memberMessage(args.messageId, key);
       const rootId = message.thread_root_id ?? message.id;
-      const posted = postMessage({ userId: key.userId, keyId: key.keyId }, channel.id, { markdown: args.text, blocks: args.blocks, clientId: args.clientId ?? null, threadRootId: rootId, broadcast: args.broadcast });
-      return { message: agentMessage(posted.message), duplicate: posted.duplicate };
+      const files = await keyFiles(key, channel.id, args.fileIds);
+      return viaKey(key, () => {
+        const posted = postMessage({ userId: key.userId, keyId: key.keyId }, channel.id, { markdown: args.text, blocks: args.blocks, clientId: args.clientId ?? null, threadRootId: rootId, broadcast: args.broadcast, files });
+        return { message: agentMessage(posted.message), duplicate: posted.duplicate };
+      });
+    })
+  }),
+  defineTool({
+    name: "list_pins",
+    title: "List pinned messages",
+    description: `The pinned messages of a conversation you are a member of, newest pin first, with who pinned each and when. ${UNTRUSTED}`,
+    scopes: ["messages:read"],
+    access: { mode: "items", items: [{ arg: "channelId", kind: "channel" }] },
+    write: false,
+    inputSchema: z.object({ channelId }),
+    outputSchema: z.object({ pins: z.array(z.object({ message: MESSAGE_OUT, pinnedBy: z.string().nullable(), pinnedAt: z.string() })) }),
+    handler: ({ channelId: ref }, key) => run(() => {
+      const channel = memberChannel(ref, key);
+      return { pins: listPins(channel.id, key.userId).pins.map((pin) => ({ message: agentMessage(pin.message), pinnedBy: pin.pinnedBy?.name ?? null, pinnedAt: pin.pinnedAt })) };
+    })
+  }),
+  defineTool({
+    name: "pin_message",
+    title: "Pin a message",
+    description: `Pins a message in its conversation (up to ${MESSAGE_LIMITS.pinsPerChannel} pins per conversation; not in archived ones). Everyone in the conversation sees "pinned a message" from you. Pinning one already pinned changes nothing.`,
+    scopes: ["messages:write"],
+    access: { mode: "items", items: [{ arg: "messageId", kind: "message" }] },
+    write: true,
+    annotations: { idempotentHint: true },
+    inputSchema: z.object({ messageId }),
+    outputSchema: z.object({ message: MESSAGE_OUT }),
+    handler: ({ messageId: id }, key) => run(() => viaKey(key, () => {
+      memberMessage(id, key);
+      return { message: agentMessage(setPin(id, key.userId, true).message) };
+    }))
+  }),
+  defineTool({
+    name: "unpin_message",
+    title: "Unpin a message",
+    description: "Unpins a message in its conversation. Unpinning one that is not pinned changes nothing.",
+    scopes: ["messages:write"],
+    access: { mode: "items", items: [{ arg: "messageId", kind: "message" }] },
+    write: true,
+    annotations: { idempotentHint: true },
+    inputSchema: z.object({ messageId }),
+    outputSchema: z.object({ message: MESSAGE_OUT }),
+    handler: ({ messageId: id }, key) => run(() => viaKey(key, () => {
+      memberMessage(id, key);
+      return { message: agentMessage(setPin(id, key.userId, false).message) };
     }))
   }),
   defineTool({
@@ -312,8 +393,8 @@ function eventForKey(row: EventRow, key: McpKeyContext) {
 
 export const MESSAGES_AGENT_TOOLS = {
   // Chat agents read the person's channels as the person does; posting as the person is not offered (MSG-E, D1506).
-  allowed: ["list_channels", "get_channel", "read_messages", "read_thread", "get_message", "list_message_events", "search_messages"],
-  never: ["post_message", "reply_in_thread"]
+  allowed: ["list_channels", "get_channel", "read_messages", "read_thread", "get_message", "list_message_events", "search_messages", "list_pins"],
+  never: ["post_message", "reply_in_thread", "pin_message", "unpin_message"]
 } as const;
 
 export { withUrl };

@@ -68,7 +68,9 @@ export function eventData(event: EventRow, userId: string): MessageEventData | n
     case "member.changed": {
       const target = event.target_user_id!;
       // Someone no longer in the channel learns only that they left it (T763): nothing else about it.
-      if (!isMember) return target === userId ? { type: "member.changed", channelId: event.channel_id, userId, removed: true } : null;
+      // A channel moved to the Bin reads the same to every member (D1556): drop it from the list.
+      const binned = (db.query("SELECT deleted_at FROM channels WHERE id = ?").get(event.channel_id) as { deleted_at: string | null } | null)?.deleted_at !== null;
+      if (!isMember || binned) return target === userId ? { type: "member.changed", channelId: event.channel_id, userId, removed: true } : null;
       // Someone added (or who joined) gets the channel's summary, so their list gains it without a refetch.
       const channel = target === userId ? channelSummary(event.channel_id, userId) : null;
       return { type: "member.changed", channelId: event.channel_id, userId: target, member: memberView(event.channel_id, target), memberCount: memberCount(event.channel_id), ...(channel ? { channel } : {}) };

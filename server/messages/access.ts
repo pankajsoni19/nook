@@ -22,7 +22,7 @@ export type ChannelRow = {
   archived_at: string | null; created_at: string; updated_at: string; deleted_at: string | null; deleted_by: string | null; purge_after: string | null; purge_started_at: string | null;
 };
 
-export type MemberRow = { channel_id: string; user_id: string; role: MemberRole; last_read_seq: number; notify: string; muted: number; added_by: string | null; joined_at: string };
+export type MemberRow = { channel_id: string; user_id: string; role: MemberRole; last_read_seq: number; notify: string; muted: number; added_by: string | null; joined_at: string; hidden: number; starred: number; opened_seq: number };
 
 export type Account = { id: string; role: "admin" | "member" | "viewer" | "guest"; kind: "person" | "service"; disabled_at: string | null; display_name: string };
 

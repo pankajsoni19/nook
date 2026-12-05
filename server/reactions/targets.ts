@@ -19,6 +19,11 @@ export type ReactionTarget = {
   readable: (targetId: string, userId: string) => { lockKey: string | null } | null;
   /** Whether `userId` may react to a target it can read (D185: whoever may comment). */
   writable: (targetId: string, userId: string) => boolean;
+  /**
+   * Optional: why a readable target refuses reactions for everyone right now, as a 403 code and
+   * message (Messages: an archived conversation, D1556), checked before `writable`.
+   */
+  refusal?: (targetId: string) => { code: string; message: string } | null;
   /** Called after a write changed the caller's reactions on a target (Messages streams it, D1507). */
   changed?: (targetId: string, userId: string) => void;
   /**

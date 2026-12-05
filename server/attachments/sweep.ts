@@ -28,7 +28,9 @@ const HOST_EXISTS: Record<string, string> = {
   note: "EXISTS (SELECT 1 FROM notes h WHERE h.id = l.host_id)",
   chat_message: "EXISTS (SELECT 1 FROM chat_messages h WHERE h.id = l.host_id)",
   whiteboard: "EXISTS (SELECT 1 FROM whiteboards h WHERE h.document_id = l.host_id)",
-  item_comment: "EXISTS (SELECT 1 FROM item_comments h WHERE h.id = l.host_id)"
+  item_comment: "EXISTS (SELECT 1 FROM item_comments h WHERE h.id = l.host_id)",
+  // Messages (D1553): a tombstone (a deleted message kept for its replies) holds no files either.
+  message: "EXISTS (SELECT 1 FROM messages h WHERE h.id = l.host_id AND h.deleted_at IS NULL)"
 };
 
 export function sweepStaleAttachmentLinks() {

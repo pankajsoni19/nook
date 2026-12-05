@@ -54,7 +54,7 @@ export const CONTAINER_MODULE: Record<WorkspaceContainerKind, Exclude<WorkspaceM
 };
 
 /** Bin types the lanes register providers for (§B.13). Bookings are never binned. */
-export const WORKSPACE_BIN_TYPES = ["form", "goal", "checkin", "contact_book", "contact", "company", "deal", "time_project", "booking_type", "townhall_session"] as const;
+export const WORKSPACE_BIN_TYPES = ["form", "goal", "checkin", "contact_book", "contact", "company", "deal", "time_project", "booking_type", "townhall_session", "channel"] as const;
 export type WorkspaceBinType = typeof WORKSPACE_BIN_TYPES[number];
 
 /** Inbox proposal kinds pre-allowed by migration 085 (§B.7). */

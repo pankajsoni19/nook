@@ -101,6 +101,8 @@ export async function setReaction(userId: string, kind: string, targetId: string
   if (retryAfter) throw new ReactionError(429, "Slow down a little.", "RATE_LIMITED", retryAfter);
   const found = target.readable(targetId, userId);
   if (!found) throw notFound();
+  const refused = target.refusal?.(targetId) ?? null;
+  if (refused) throw new ReactionError(403, refused.message, refused.code);
   if (!target.writable(targetId, userId)) throw new ReactionError(403, "Your team role is read-only", "ROLE_READ_ONLY");
   const write = () => {
     // Re-check under the lock: a board unshared or a card binned meanwhile is 404 (T151).

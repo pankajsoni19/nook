@@ -17,6 +17,8 @@ export type ModuleSearchResult = {
   /** Relative in-app path. */
   href: string;
   updatedAt?: string;
+  /** Messages' `channels` scope (D1562): true for a private channel, so the palette draws a lock. */
+  private?: boolean;
 };
 
 /**

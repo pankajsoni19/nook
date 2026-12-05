@@ -27,6 +27,7 @@ export type HostRef = { kind: HostKind; hostId: string };
 /** Whether the key reaches a host for its module's read scope, and its owner can open it now. */
 export function keyReachesHost(key: McpKeyContext, kind: HostKind, hostId: string) {
   const spec = HOSTS[kind];
+  if (spec.keyReaches) return spec.keyReaches(key, hostId) && hostReadable(kind, hostId, key.userId);
   const reach = keyReach(key, spec.readScope);
   const covered = spec.itemKind === null ? reach === "all" : reachCovers(reach, anchorsOf(spec.itemKind, hostId));
   return covered && hostReadable(kind, hostId, key.userId);
