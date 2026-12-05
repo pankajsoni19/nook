@@ -1,8 +1,8 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { FriendlyLinkGate } from "../FriendlyLinkGate";
 import { popStateClosedDialog } from "../historyDialogs";
-import { parseRoute, type Route } from "../router";
-import { SHELL_ROUTE_EVENT } from "../shell/locationSignal";
+import { formatRoute, parseRoute, type Route } from "../router";
+import { SHELL_ROUTE_EVENT, subscribeHistoryWrites } from "../shell/locationSignal";
 import { workspaceHomeRoute, workspaceModule } from "./registry";
 import type { WorkspaceAppProps, WorkspaceModuleId, WorkspaceRoute } from "./types";
 
@@ -42,7 +42,10 @@ const currentRoute = (id: WorkspaceModuleId): WorkspaceRoute => {
  */
 export function WorkspaceModuleHost({ id, navigate, onOpenPath, ...props }: HostProps) {
   const module = workspaceModule(id);
-  const [route, setRoute] = useState<WorkspaceRoute>(() => currentRoute(id));
+  const [route, setShownRoute] = useState<WorkspaceRoute>(() => currentRoute(id));
+  // The route on screen, read synchronously by the history-write follower below.
+  const routeRef = useRef(route);
+  const setRoute = useCallback((next: WorkspaceRoute) => { routeRef.current = next; setShownRoute(next); }, []);
   // A friendly link this tab cannot name yet is resolved by a fresh gate (it reads the location on mount).
   const [gate, setGate] = useState(0);
   const navigateRef = useRef(navigate);
@@ -54,7 +57,7 @@ export function WorkspaceModuleHost({ id, navigate, onOpenPath, ...props }: Host
     if (next.app === id) setRoute(next as WorkspaceRoute);
     navigateRef.current(next, options);
     if (next.app === id && (next as WorkspaceRoute).pending) setGate((value) => value + 1);
-  }, [id]);
+  }, [id, setRoute]);
 
   const openPath = useCallback((path: string) => {
     const next = inModuleRoute(id, path);
@@ -73,10 +76,19 @@ export function WorkspaceModuleHost({ id, navigate, onOpenPath, ...props }: Host
       const next = parseRoute(window.location.pathname, window.location.search);
       if (next.app === id) setRoute(next as WorkspaceRoute);
     };
+    // A move into this module made outside it while it is on screen (the shell's bell, ⌘K, a link in
+    // another pane: App's navigate writes the address, and the module stays mounted): follow it too.
+    // Only a different address counts, so the module's own moves (already applied) change nothing.
+    const onWrite = () => {
+      const next = parseRoute(window.location.pathname, window.location.search);
+      if (next.app !== id || formatRoute(next) === formatRoute(routeRef.current as Route)) return;
+      setRoute(next as WorkspaceRoute);
+    };
     window.addEventListener("popstate", onPopState);
     window.addEventListener(SHELL_ROUTE_EVENT, onShellRoute);
-    return () => { window.removeEventListener("popstate", onPopState); window.removeEventListener(SHELL_ROUTE_EVENT, onShellRoute); };
-  }, [id]);
+    const stopWrites = subscribeHistoryWrites(onWrite);
+    return () => { window.removeEventListener("popstate", onPopState); window.removeEventListener(SHELL_ROUTE_EVENT, onShellRoute); stopWrites(); };
+  }, [id, setRoute]);
 
   if (!module?.app) return null;
   const App = module.app;

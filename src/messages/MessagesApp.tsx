@@ -25,8 +25,8 @@ import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseM
 import { messagesStoreFor, useMessagesState, type MessagesStore } from "./store";
 import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChannel } from "./storeModel";
 import { composerPlaceholder, conversationOrder, conversationTitle, dmIntroText, isSelfDm } from "./dmModel";
-import { plainMentions } from "./messageMentionsModel";
-import { mentionsRowCount, threadsRowCount } from "./viewsModel";
+import { authorActivity, plainMentions } from "./messageMentionsModel";
+import { mentionsRowCount, threadReadDue, threadsRowCount } from "./viewsModel";
 import { MentionsView, SearchView, ThreadsView, type ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel } from "./timelineModel";
 import { channelKeysAllowed, lastChannelKey, navigationKeyAction, type ComposerAction } from "./composerModel";
@@ -35,7 +35,8 @@ import { beginSwitch, endSwitch } from "./perf";
 import { keepPane, prunePanes, type KeptPane } from "./layoutModel";
 import type { MessagesState } from "./storeModel";
 import { unreadCountsOf } from "./badgeModel";
-import { publishLiveUnread } from "./sidebarBadge";
+import { forgetLiveUnread, publishLiveUnread } from "./sidebarBadge";
+import { claimMentionCaches } from "./useComposerMentions";
 import "../files/files.css";
 import "./messages.css";
 
@@ -79,6 +80,9 @@ type SheetState = { message: MessageView; inThread: boolean; canPost: boolean; c
 export default function MessagesApp(props: WorkspaceAppProps) {
   const me = useMemo(() => ({ id: props.userId, name: props.displayName, avatarUrl: selfAvatarNow(), kind: "person" as const }), [props.userId, props.displayName]);
   const store = messagesStoreFor(me);
+  // B8: per-person caches outside the store (the @ list, mention pictures, the badge's last counts) start empty for someone else.
+  claimMentionCaches(me.id);
+  forgetLiveUnread(me.id);
   const route = messagesRoute(props.route.path, props.route.search);
   const phone = useIsPhone();
   const channels = useMessagesState(store, (state) => state.channels);
@@ -130,7 +134,7 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   const streamState = useMessageStream(store, ready, onReset);
 
   // D1536: the sidebar's badge follows the live list while Messages is on screen (it polls elsewhere).
-  useEffect(() => { if (ready) publishLiveUnread(unreadCountsOf(channels)); }, [ready, channels]);
+  useEffect(() => { if (ready) publishLiveUnread(unreadCountsOf(channels), me.id); }, [ready, channels, me.id]);
   useEffect(() => () => publishLiveUnread(null), []);
 
   const context = useMemo<RenderContext>(() => ({
@@ -328,6 +332,7 @@ function useRowActionsValue(shared: Shared, channel: ChannelView | null, options
   const canPost = Boolean(channel?.you.canPost);
   const canManage = Boolean(channel?.you.canManage);
   const canAddPeople = Boolean(channel?.you.canAddPeople);
+  const canMentionChannel = Boolean(channel?.you.canMentionChannel);
   const dm = channel ? isDmKind(channel.kind) : false;
   const segment = channel ? channelSegment(channel) : "";
   const channelId = channel?.id ?? "";
@@ -364,13 +369,14 @@ function useRowActionsValue(shared: Shared, channel: ChannelView | null, options
     onFollow: (message, on) => { store.follow(message.id, on).catch((reason) => notify.error(failureText(reason, on ? "Could not follow the thread" : "Could not unfollow the thread"))); },
     store,
     canAddPeople,
+    canMentionChannel,
     where: dm ? "conversation" : "channel",
     onAddFromNotice: async (message, people) => {
       const ids = people.map((person) => person.id);
       await addMembers(channelId, ids);
       store.noticeAdded(message.id, ids);
     }
-  }), [channel === null, canPost, canManage, canAddPeople, dm, segment, channelId, options.inThread, shared]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [channel === null, canPost, canManage, canAddPeople, canMentionChannel, dm, segment, channelId, options.inThread, shared]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 function findMessage(store: MessagesStore, id: string): MessageView | null {
@@ -642,6 +648,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     </div>
     <div ref={composerRef} className="msg-composer-slot">
       {view && !failed && (view.you.canPost ? <Composer scope={{ userId: shared.me, channelId: view.id }} label={composerPlaceholder(view, shared.me)} placeholder={composerPlaceholder(view, shared.me)} autoFocus={!route.threadId}
+        canMentionChannel={view.you.canMentionChannel} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
         onSend={(text) => { store.send(view.id, text); }}
         onEditLast={() => {
           const last = cache ? lastOwnEditable(cache.messages, shared.me) : null;
@@ -764,12 +771,14 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   });
   useEffect(() => { if (!shared.phone && active) paneRef.current?.querySelector<HTMLTextAreaElement>(".msg-composer-input")?.focus({ preventScroll: true }); }, [rootId, shared.phone, thread?.loaded, active]);
 
-  // D1540: a followed thread with unread replies is read once it has been on screen a second (as a
-  // channel's bottom is), and only while the tab is visible.
+  // D1540: a thread with unread replies is read once it has been on screen a second (as a channel's
+  // bottom is), and only while the tab is visible; also a thread you do not follow whose replies
+  // still count mentions for you (B3: the server keeps a non-follower's read position as well).
   const root = thread?.root ?? null;
-  const unread = root?.following ? root.threadUnread ?? 0 : 0;
+  const mentionCount = useMessagesState(store, (state) => state.channels.find((item) => item.id === channel.id)?.mentionCount ?? 0);
   const lastSeq = thread?.replies.at(-1)?.seq ?? null;
-  useThreadRead(store, rootId, active && Boolean(thread?.loaded) && unread > 0 && lastSeq !== null, lastSeq);
+  const due = threadReadDue({ following: root?.following ?? null, threadUnread: root?.threadUnread ?? null, mentionCount, lastSeq, marked: store.markedThreads.get(rootId) ?? null });
+  useThreadRead(store, rootId, active && Boolean(thread?.loaded) && due, lastSeq);
 
   const dm = isDmKind(channel.kind);
   const where = dm ? conversationTitle(channel, shared.me) : `#${channel.name}`;
@@ -805,6 +814,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
     </RowActionsContext.Provider>}
     {!thread?.gone && channel.you.canPost && <Composer scope={{ userId: shared.me, channelId: channel.id, threadRootId: rootId }} label="Reply in thread" placeholder="Reply…" broadcastTo={dm ? (channel.kind === "group_dm" ? "the conversation" : conversationTitle(channel, shared.me)) : `#${channel.name}`}
       autoFocus={!shared.phone} onSend={(text, options) => { store.send(channel.id, text, { threadRootId: rootId, broadcast: options.broadcast }); }}
+      canMentionChannel={channel.you.canMentionChannel} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
       onEditLast={() => {
         const last = thread ? lastOwnEditable(thread.replies, shared.me) : null;
         if (!last) return false;

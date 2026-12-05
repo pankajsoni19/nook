@@ -16,7 +16,7 @@ import { echoPainted } from "./perf";
 import { useComposerSuggest } from "./useComposerMentions";
 import { MessageMarkdown } from "./MessageText";
 import { MessageReactions } from "./MessageReactions";
-import { notInChannelText } from "./messageMentionsModel";
+import { authorActivity, displayMentions, notInChannelText } from "./messageMentionsModel";
 import { reactionCapReached, reactionKeyForGlyph } from "./reactionModel";
 import { useMessagesState, type MessagesStore } from "./store";
 import type { PostNotice } from "./storeModel";
@@ -62,6 +62,8 @@ export type RowActions = {
   canAddPeople: boolean;
   /** "channel" or "conversation" (a DM). */
   where: "channel" | "conversation";
+  /** You may use `@channel` here (the inline edit converts a typed one, D1545). */
+  canMentionChannel: boolean;
   onAddFromNotice: (message: MessageView, people: MessageAuthor[]) => Promise<void>;
 };
 
@@ -139,9 +141,12 @@ function EditForm({ message }: { message: MessageView }) {
     editDrafts.delete(message.id);
     return draft;
   });
-  const [value, setValue] = useState(kept?.markdown ?? message.markdown);
+  // The box shows mentions as @Name (D1545): the stored syntax goes back in on save.
+  const [opened] = useState(() => displayMentions(kept?.markdown ?? message.markdown, message.mentions));
+  const [value, setValue] = useState(opened.text);
   const ref = useRef<HTMLTextAreaElement>(null);
-  const initial = useRef(value);
+  const initial = useRef(opened.text);
+  const unchanged = useRef(kept ? null : opened.text);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -151,12 +156,14 @@ function EditForm({ message }: { message: MessageView }) {
     grow(element);
   }, []);
   const save = () => {
-    const text = sendableText(value);
+    const typed = sendableText(value);
+    const text = typed === null ? null : sendableText(emoji.stored(typed));
     if (text === null) return;
-    if (text === message.markdown) actions.onCancelEdit();
+    if (value === unchanged.current || text === message.markdown) actions.onCancelEdit();
     else actions.onSaveEdit(message, text);
   };
-  const emoji = useComposerSuggest({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); }, channelId: message.channelId });
+  const emoji = useComposerSuggest({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); }, channelId: message.channelId, userId: actions.me,
+    canMentionChannel: actions.canMentionChannel, initialTokens: opened.tokens, activity: () => authorActivity(actions.store.state.caches[message.channelId]?.messages ?? []) });
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     // The `@` and `:shortcode` lists first: Enter or Tab picks (never saves), Escape closes the list (not the edit).
     if (emoji.keyDown(event)) return;
@@ -291,7 +298,8 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
       {notice && !message.deleted && <PostNoticeBar message={message} notice={notice} />}
       <ThreadSummary message={message} />
     </div>
-    {!message.deleted && !editing && <Toolbar message={message} own={own} reactRef={reactRef} onReactOpen={() => { setPickFrom("toolbar"); actions.onPicking(picking && pickFrom === "toolbar" ? null : message.id); }} />}
+    {/* B6: no hover toolbar on touch (a long press or ⋯ opens the action sheet with the same actions). */}
+    {!message.deleted && !editing && !isTouchDevice() && <Toolbar message={message} own={own} reactRef={reactRef} onReactOpen={() => { setPickFrom("toolbar"); actions.onPicking(picking && pickFrom === "toolbar" ? null : message.id); }} />}
     {picking && !full && <ReactionPicker choices={choices} anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onClose={() => actions.onPicking(null)}
       more={{ label: "More emoji…", onSelect: () => { preloadEmojiPicker(); setFull(true); } }} />}
     {picking && full && <FullReactionPicker anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onClose={() => { actions.onPicking(null); pickerAnchor.current?.focus({ preventScroll: true }); }} />}

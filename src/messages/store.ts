@@ -499,9 +499,13 @@ export class MessagesStore {
   }
 
   /** Your read position in a thread (forward only; the badge and the thread's bell row follow). */
+  /** The newest reply seq this tab marked read per thread (a non-follower's read position is not sent to the client, B3). */
+  readonly markedThreads = new Map<string, number>();
+
   markThreadRead(rootId: string, seq: number) {
     return this.once(`thread-read:${rootId}:${seq}`, async () => {
       const result = await messagesApi.markThreadRead(rootId, seq);
+      this.markedThreads.set(rootId, Math.max(seq, this.markedThreads.get(rootId) ?? 0));
       this.update((state) => applyThreadState(state, result.threadRootId, { following: result.following, threadUnread: result.threadUnread }));
       return result;
     });

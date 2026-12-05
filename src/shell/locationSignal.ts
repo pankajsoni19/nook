@@ -8,8 +8,17 @@ import { useSyncExternalStore } from "react";
  */
 
 const listeners = new Set<() => void>();
+/** Told after a pushState / replaceState only (not Back or Forward): see `subscribeHistoryWrites`. */
+const writeListeners = new Set<() => void>();
 let installed = false;
 let queued = false;
+let writeQueued = false;
+
+function notifyWrite() {
+  if (writeQueued) return;
+  writeQueued = true;
+  queueMicrotask(() => { writeQueued = false; for (const listener of [...writeListeners]) listener(); });
+}
 
 function notify() {
   if (queued) return;
@@ -27,6 +36,7 @@ function install() {
     history[name] = function (this: History, ...args: Parameters<History["pushState"]>) {
       const result = original.apply(this, args);
       notify();
+      notifyWrite();
       return result;
     };
   }
@@ -40,6 +50,17 @@ function subscribe(listener: () => void) {
 }
 
 const snapshot = () => typeof window === "undefined" ? "" : `${window.location.pathname}${window.location.search}`;
+
+/**
+ * Calls `listener` after each history write (pushState / replaceState, in a microtask), not on Back or
+ * Forward: a mounted module follows a move into itself made from outside it (the bell, ⌘K, a link in
+ * another pane), while popstate keeps its own handling (a Back that only closed a dialog).
+ */
+export function subscribeHistoryWrites(listener: () => void) {
+  install();
+  writeListeners.add(listener);
+  return () => { writeListeners.delete(listener); };
+}
 
 /** The path and query on screen, following every history write. */
 export function useLocationHref() {

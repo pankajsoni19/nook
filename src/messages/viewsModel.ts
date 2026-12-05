@@ -85,3 +85,29 @@ export function searchProblem(code: string | null, status: number | null, retryA
   if (status === 400) return { title: "That search could not run", text: "Try different words." };
   return { title: "Search could not load", text: "Check your connection, then try again." };
 }
+
+/**
+ * Whether an open thread is due to be marked read (D1540, MSG-B review B3): a followed thread with
+ * unread replies; a thread you do not follow when its conversation still counts mentions for you (a
+ * mention in a reply is counted against your thread read position, which the client is not sent) and
+ * it has replies newer than what this tab last marked. The server keeps a non-follower's position too.
+ */
+export function threadReadDue(input: { following: boolean | null; threadUnread: number | null; mentionCount: number; lastSeq: number | null; marked: number | null }): boolean {
+  if (input.lastSeq === null) return false;
+  if (input.following) return (input.threadUnread ?? 0) > 0;
+  return input.mentionCount > 0 && input.lastSeq > (input.marked ?? 0);
+}
+
+/**
+ * What a paged view shows (MSG-B review B2): "list" when it has items; "empty" only when it has none
+ * AND nothing more to load; "next" while it has none and the next page loads by itself (a search page
+ * may come back empty with more after it), up to `maxHops` pages; "stuck" when those ran out or a page
+ * failed (the "Show more" row stays); "idle" before the first answer.
+ */
+export function pagingStep(paged: { status: "loading" | "ready" | "error"; items: readonly unknown[]; nextCursor: string | null; more: boolean; hops: number; error: string | null }, maxHops: number): "idle" | "list" | "empty" | "next" | "stuck" {
+  if (paged.status !== "ready") return "idle";
+  if (paged.items.length) return "list";
+  if (paged.nextCursor === null) return "empty";
+  if (paged.error && !paged.more) return "stuck";
+  return paged.more || paged.hops < maxHops ? "next" : "stuck";
+}

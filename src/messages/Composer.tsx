@@ -8,6 +8,7 @@ import { grow } from "./MessageRow";
 import { beginSend } from "./perf";
 import { useComposerPicker } from "./useComposerEmoji";
 import { useComposerSuggest } from "./useComposerMentions";
+import { displayMentions } from "./messageMentionsModel";
 
 /**
  * The composer (docs/plan/MESSAGES.md §5.6 "Composer", D1514): an auto-growing textarea in a bordered
@@ -29,12 +30,18 @@ type ComposerProps = {
   /** A thread composer's "Also send to #channel". */
   broadcastTo?: string | null;
   autoFocus?: boolean;
+  /** You may use `@channel` here (a typed `@channel` converts on send, D1545). */
+  canMentionChannel?: boolean;
+  /** Who wrote last in the conversation (the @ list's order). */
+  activity?: () => ReadonlyMap<string, number>;
 };
 
 const DRAFT_SAVE_MS = 250;
 
-export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false }: ComposerProps) {
-  const [initial] = useState(() => readDraft(scope));
+export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity }: ComposerProps) {
+  // A draft is kept in the stored syntax; the box shows its mentions as @Name (D1545).
+  const [opened] = useState(() => displayMentions(readDraft(scope), null));
+  const initial = opened.text;
   const [value, setValue] = useState(initial);
   const [broadcast, setBroadcast] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -53,9 +60,10 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   useEffect(() => {
     if (loadedScope.current === scopeKey) return;
     loadedScope.current = scopeKey;
-    const draft = readDraft(scope);
-    if (textRef.current) textRef.current.value = draft;
-    setValue(draft);
+    const draft = displayMentions(readDraft(scope), null);
+    if (textRef.current) textRef.current.value = draft.text;
+    emoji.setTokens(draft.tokens);
+    setValue(draft.text);
     setBroadcast(false);
   }, [scopeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -70,17 +78,18 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   // The draft is saved as you type, and once more when the composer goes (a channel switch).
   useEffect(() => () => {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    writeDraft(scope, valueRef.current);
+    writeDraft(scope, storedRef.current(valueRef.current));
   }, [scopeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const change = (next: string) => {
     setValue(next);
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => { saveTimer.current = null; writeDraft(scope, next); }, DRAFT_SAVE_MS);
+    saveTimer.current = window.setTimeout(() => { saveTimer.current = null; writeDraft(scope, storedRef.current(next)); }, DRAFT_SAVE_MS);
   };
 
   const send = () => {
-    const text = sendableText(value);
+    const typed = sendableText(value);
+    const text = typed === null ? null : sendableText(emoji.stored(typed));
     if (text === null) return;
     beginSend();
     onSend(text, { broadcast: Boolean(broadcastTo) && broadcast });
@@ -89,12 +98,15 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     if (textRef.current) textRef.current.value = "";
     setValue("");
     valueRef.current = "";
+    emoji.setTokens([]);
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     writeDraft(scope, "");
     textRef.current?.focus({ preventScroll: true });
   };
 
-  const emoji = useComposerSuggest({ ref: textRef, value, onText: change, channelId: scope.channelId });
+  const emoji = useComposerSuggest({ ref: textRef, value, onText: change, channelId: scope.channelId, userId: scope.userId, canMentionChannel, initialTokens: opened.tokens, activity });
+  const storedRef = useRef(emoji.stored);
+  storedRef.current = emoji.stored;
   const picker = useComposerPicker({ textRef, boxRef, buttonRef: emojiRef, rootRef: pickerRoot, value, write: emoji.write });
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {

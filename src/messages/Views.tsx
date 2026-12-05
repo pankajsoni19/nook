@@ -12,7 +12,7 @@ import { MessageMarkdown } from "./MessageText";
 import { plainMentions } from "./messageMentionsModel";
 import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeModel";
 import { fullTimeLabel, repliesLabel } from "./timelineModel";
-import { appendPage, conversationOptions, highlightParts, searchProblem, whenLabel } from "./viewsModel";
+import { appendPage, conversationOptions, highlightParts, pagingStep, searchProblem, whenLabel } from "./viewsModel";
 
 /**
  * The module's own views (docs/plan/MESSAGES.md §7.5, §7.6; D1540, D1541): Threads (the threads you
@@ -68,17 +68,21 @@ function BriefMessage({ message, shared, small = false }: { message: MessageView
   </div>;
 }
 
-type Paged<T> = { items: T[]; nextCursor: string | null; status: "loading" | "ready" | "error"; error: string | null; more: boolean };
+type Paged<T> = { items: T[]; nextCursor: string | null; status: "loading" | "ready" | "error"; error: string | null; more: boolean; hops: number };
 
-/** A cursor-paged list: the first page on mount (and on `reload`), the next on demand; a failed page keeps what is shown. */
+/**
+ * A cursor-paged list: the first page on mount (and on `reload`), the next on demand; a failed page keeps
+ * what is shown. A page may come back empty with more after it (the server bounds each search's cost,
+ * B2): while nothing is shown and a cursor remains, the next page loads by itself, up to EMPTY_HOPS.
+ */
 function usePaged<T>(load: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>, key: (item: T) => string, reload: unknown, enabled = true) {
-  const [state, setState] = useState<Paged<T>>({ items: [], nextCursor: null, status: "loading", error: null, more: false });
+  const [state, setState] = useState<Paged<T>>({ items: [], nextCursor: null, status: "loading", error: null, more: false, hops: 0 });
   const generation = useRef(0);
   useEffect(() => {
     if (!enabled) return undefined;
     const mine = ++generation.current;
     setState((current) => ({ ...current, status: current.items.length ? current.status : "loading", error: null }));
-    load(null).then((page) => { if (generation.current === mine) setState({ items: page.items, nextCursor: page.nextCursor, status: "ready", error: null, more: false }); },
+    load(null).then((page) => { if (generation.current === mine) setState({ items: page.items, nextCursor: page.nextCursor, status: "ready", error: null, more: false, hops: 0 }); },
       (reason) => { if (generation.current === mine) setState((current) => ({ ...current, status: current.items.length ? "ready" : "error", error: failureText(reason, "Could not load") })); });
     return () => { generation.current += 1; };
   }, [reload, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -86,12 +90,14 @@ function usePaged<T>(load: (cursor: string | null) => Promise<{ items: T[]; next
     setState((current) => {
       if (!current.nextCursor || current.more) return current;
       const mine = generation.current;
-      load(current.nextCursor).then((page) => { if (generation.current === mine) setState((now) => ({ ...now, items: appendPage(now.items, page.items, key), nextCursor: page.nextCursor, more: false, error: null })); },
+      load(current.nextCursor).then((page) => { if (generation.current === mine) setState((now) => ({ ...now, items: appendPage(now.items, page.items, key), nextCursor: page.nextCursor, more: false, error: null, hops: now.items.length ? now.hops : now.hops + 1 })); },
         (reason) => { if (generation.current === mine) setState((now) => ({ ...now, more: false, error: failureText(reason, "Could not load more") })); });
       return { ...current, more: true };
     });
   }, [load, key]);
-  return { ...state, loadMore };
+  const step = pagingStep(state, EMPTY_HOPS);
+  useEffect(() => { if (step === "next") loadMore(); }, [step, state.nextCursor, state.hops, loadMore]);
+  return { ...state, loadMore, step };
 }
 
 /** Loads the next page when the end of the list comes near (and a button does the same for keyboards and tests). */
@@ -126,6 +132,8 @@ function useLate(on: boolean, ms = 150) {
   return late;
 }
 
+const EMPTY_HOPS = 6;
+
 // ---------------------------------------------------------------- Threads
 
 export function ThreadsView({ shared, active }: { shared: ViewShared; active: boolean }) {
@@ -139,9 +147,9 @@ export function ThreadsView({ shared, active }: { shared: ViewShared; active: bo
   const late = useLate(paged.status === "loading");
   const openThread = (thread: FollowedThread) => shared.go([channelSegment(thread.channel), "t", thread.root.id]);
   return <ViewPane title="Threads" icon={MessagesSquare} shared={shared} active={active} label="Threads">
-    {paged.status === "loading" ? (late ? <SkeletonRows /> : null)
+    {paged.status === "loading" || paged.step === "next" ? (late || paged.step === "next" ? <SkeletonRows /> : null)
       : paged.status === "error" ? <div className="msg-state"><EmptyState icon={CircleAlert} title="Threads could not load" action={{ label: "Retry", onClick: () => setVisit((value) => value + 1) }}>{paged.error}</EmptyState></div>
-        : !paged.items.length ? <div className="msg-state"><EmptyState icon={MessagesSquare} title="No threads yet">Threads you start, reply to, are mentioned in, or follow show here, newest first.</EmptyState></div>
+        : paged.step === "empty" ? <div className="msg-state"><EmptyState icon={MessagesSquare} title="No threads yet">Threads you start, reply to, are mentioned in, or follow show here, newest first.</EmptyState></div>
           : <ul className="msg-thread-cards">
             {paged.items.map((thread) => {
               const hidden = Math.max(0, thread.root.replyCount - thread.latestReplies.length);
@@ -176,9 +184,9 @@ export function MentionsView({ shared, active }: { shared: ViewShared; active: b
   const paged = usePaged(load, (hit: MentionHit) => hit.message.id, visit, active);
   const late = useLate(paged.status === "loading");
   return <ViewPane title="Mentions" icon={AtSign} shared={shared} active={active} label="Mentions">
-    {paged.status === "loading" ? (late ? <SkeletonRows /> : null)
+    {paged.status === "loading" || paged.step === "next" ? (late || paged.step === "next" ? <SkeletonRows /> : null)
       : paged.status === "error" ? <div className="msg-state"><EmptyState icon={CircleAlert} title="Mentions could not load" action={{ label: "Retry", onClick: () => setVisit((value) => value + 1) }}>{paged.error}</EmptyState></div>
-        : !paged.items.length ? <div className="msg-state"><EmptyState icon={AtSign} title="No mentions yet">When someone @mentions you, or uses @channel in a conversation you are in, it shows here.</EmptyState></div>
+        : paged.step === "empty" ? <div className="msg-state"><EmptyState icon={AtSign} title="No mentions yet">When someone @mentions you, or uses @channel in a conversation you are in, it shows here.</EmptyState></div>
           : <ul className="msg-hit-list">
             {paged.items.map((hit) => <li key={hit.message.id}>
               <a href={hit.message.href} className="msg-hit" onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); shared.openHref(hit.message.href); }}>
@@ -201,21 +209,31 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
   // The URL is the truth: Back and Forward bring their query back into the box.
   useEffect(() => { setText((current) => current.trim() === query.q.trim() ? current : query.q); }, [query.q]);
   useEffect(() => { if (active && !shared.phone) inputRef.current?.focus({ preventScroll: true }); }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
-  const apply = (next: Partial<SearchQuery>, replace = true) => shared.go(["search"], { replace, search: formatSearchQuery({ ...query, ...next }) });
+  // The latest query (a filter changed within the debounce must not be undone by the words' apply).
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const apply = (next: Partial<SearchQuery>, replace = true) => shared.go(["search"], { replace, search: formatSearchQuery({ ...queryRef.current, ...next }) });
   useEffect(() => {
     if (text.trim() === query.q.trim()) return undefined;
     const timer = window.setTimeout(() => apply({ q: text }), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [failure, setFailure] = useState<{ title: string; text: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const key = `${query.q}\u0000${query.channel}\u0000${query.from}\u0000${attempt}`;
-  const load = useCallback((cursor: string | null) => searchMessages({ q: query.q, channel: query.channel || undefined, from: query.from || undefined, cursor })
-    .then((page) => { setFailure(null); return { items: page.hits, nextCursor: page.nextCursor }; }, (reason) => {
-      if (cursor === null) setFailure(searchProblem(errorCode(reason), errorStatus(reason), retryAfterSeconds(reason)));
-      throw reason;
-    }), [query.q, query.channel, query.from]);
+  // A failure belongs to the search it came from: an older one's never hides this one's "Show more".
+  const [failed, setFailed] = useState<{ key: string; title: string; text: string } | null>(null);
+  const failure = failed && failed.key === key ? failed : null;
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const load = useCallback((cursor: string | null) => {
+    const mine = keyRef.current;
+    return searchMessages({ q: query.q, channel: query.channel || undefined, from: query.from || undefined, cursor })
+      .then((page) => { if (cursor === null && keyRef.current === mine) setFailed(null); return { items: page.hits, nextCursor: page.nextCursor }; }, (reason) => {
+        if (cursor === null && keyRef.current === mine) setFailed({ key: mine, ...searchProblem(errorCode(reason), errorStatus(reason), retryAfterSeconds(reason)) });
+        throw reason;
+      });
+  }, [query.q, query.channel, query.from]);
   const paged = usePaged(load, (hit: SearchHit) => hit.message.id, key, active && Boolean(query.q.trim()));
   const late = useLate(paged.status === "loading" && Boolean(query.q.trim()));
 
@@ -235,7 +253,7 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
   }, [people, query.from, shared.me]);
 
   const toolbar = <div className="msg-search-bar">
-    <form className="msg-search-field" role="search" onSubmit={(event) => { event.preventDefault(); apply({ q: text }); }}>
+    <form className="msg-search-field" role="search" noValidate onSubmit={(event) => { event.preventDefault(); apply({ q: text }); }}>
       <Search aria-hidden="true" />
       <input ref={inputRef} type="search" value={text} maxLength={200} placeholder="Search messages" aria-label="Search messages" enterKeyHint="search" onChange={(event) => setText(event.target.value)} />
     </form>
@@ -248,9 +266,10 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
   const openHit = (hit: SearchHit) => shared.openHref(hit.message.href);
   return <ViewPane title="Search" icon={Search} shared={shared} active={active} label="Search messages" toolbar={toolbar}>
     {!query.q.trim() ? <div className="msg-state"><EmptyState icon={Search} title="Search your conversations">Find messages in the channels and direct messages you can read. Narrow it down to one conversation or one person with the filters.</EmptyState></div>
-      : paged.status === "loading" ? (late ? <><p className="msg-muted msg-search-status" role="status">Searching…</p><SkeletonRows count={4} /></> : null)
+      : paged.status === "loading" || paged.step === "next" ? (late || paged.step === "next" ? <><p className="msg-muted msg-search-status" role="status">Searching…</p><SkeletonRows count={4} /></> : null)
         : paged.status === "error" ? <div className="msg-state"><EmptyState icon={CircleAlert} title={failure?.title ?? "Search could not load"} action={{ label: "Try again", onClick: () => setAttempt((value) => value + 1) }}>{failure?.text ?? paged.error}</EmptyState></div>
-          : !paged.items.length ? <div className="msg-state"><EmptyState icon={SearchX} title="No messages match">{`Nothing found for “${query.q}”${query.channel || query.from ? " with these filters" : ""}. Check the spelling, or try fewer words.`}</EmptyState></div>
+          : paged.step === "stuck" ? <p className="msg-muted msg-search-status" role="status">No matches in the newest messages yet.</p>
+          : paged.step === "empty" ? <div className="msg-state"><EmptyState icon={SearchX} title="No messages match">{`Nothing found for “${query.q}”${query.channel || query.from ? " with these filters" : ""}. Check the spelling, or try fewer words.`}</EmptyState></div>
             : <ul className="msg-hit-list" aria-label="Results">
               {paged.items.map((hit) => <li key={hit.message.id}>
                 <a href={hit.message.href} className="msg-hit msg-search-hit" onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); openHit(hit); }}>

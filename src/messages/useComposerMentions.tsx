@@ -4,11 +4,11 @@ import { Megaphone } from "lucide-react";
 import type { MentionableResponse } from "../../shared/messages";
 import { Avatar } from "../ui/Avatar";
 import { caretRect, popoverPlace } from "../ui/caretPopover";
-import { closesOnSpace, findMentionTrigger, mentionKeyAction, type MentionTrigger } from "../ui/mentions/mentionModel";
-import { seedMentionAvatars } from "../ui/mentions/mentionAvatars";
+import { findMentionTrigger, mentionKeyAction, type MentionTrigger } from "../ui/mentions/mentionModel";
+import { resetMentionAvatars, seedMentionAvatars } from "../ui/mentions/mentionAvatars";
 import "../ui/mentions/mentions.css";
 import { errorCode, mentionable } from "./api";
-import { insertMentionRow, mentionRows, moveRow, type MentionRow } from "./messageMentionsModel";
+import { insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, storedMentions, type MentionRow, type MentionToken } from "./messageMentionsModel";
 import { useUncontrolledEmoji } from "./useComposerEmoji";
 
 /**
@@ -16,37 +16,82 @@ import { useUncontrolledEmoji } from "./useComposerEmoji";
  * the inline edit; D1530, docs/plan/MESSAGES.md §7.3). Same rules as the emoji list: the list takes the
  * keys first (↑/↓ move, Enter or Tab pick and never send, Escape closes the list only), and when both
  * could open, the trigger nearer the caret wins (as MentionTextarea does). People come from the
- * conversation's `/mentionable` (members first, people not in it marked, `@channel` when you may), and
- * a pick writes the shipped syntax straight into the textarea.
+ * conversation's `/mentionable` (members first, people not in it marked, `@channel` when you may).
+ *
+ * D1545: a pick writes `@Name` (or `@channel`) into the box, never the stored syntax, and the box keeps
+ * a token for it; `stored()` turns the text into what is sent or saved (messageMentionsModel's
+ * `storedMentions`). The members' names the list resolved here also let a typed exact `@Full Name`
+ * convert, and a typed `@channel` converts when you may use it.
  */
 
 const CACHE_MS = 30_000;
+/** Per person and conversation (MSG-B review B8): `<userId>:<channelId>:<query>`. */
 const cache = new Map<string, { at: number; response: MentionableResponse }>();
-/** Tests: forget cached lists. */
-export const resetMentionableCache = () => cache.clear();
+/** Members' names the list resolved, per person and conversation (`<userId>:<channelId>`). */
+const knownNames = new Map<string, Map<string, string | null>>();
+let cacheOwner: string | null = null;
 
-async function lookup(channelId: string, q: string, signal: AbortSignal): Promise<MentionableResponse> {
-  const key = `${channelId}:${q.toLowerCase()}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.response;
+/** Tests, and a different person signing in on this tab: forget cached lists, names and pictures. */
+export const resetMentionableCache = () => { cache.clear(); knownNames.clear(); cacheOwner = null; };
+
+/** Everything cached belongs to one person: another one starts empty (an in-app sign-out keeps the page). */
+export function claimMentionCaches(userId: string) {
+  if (cacheOwner === userId) return;
+  if (cacheOwner !== null) { cache.clear(); knownNames.clear(); resetMentionAvatars(); }
+  cacheOwner = userId;
+}
+
+const cacheKey = (userId: string, channelId: string, q: string) => `${userId}:${channelId}:${q.toLowerCase()}`;
+function cached(userId: string, channelId: string, q: string): MentionableResponse | null {
+  const hit = cache.get(cacheKey(userId, channelId, q));
+  return hit && Date.now() - hit.at < CACHE_MS ? hit.response : null;
+}
+
+async function lookup(userId: string, channelId: string, q: string, signal: AbortSignal): Promise<MentionableResponse> {
+  claimMentionCaches(userId);
+  const hit = cached(userId, channelId, q);
+  if (hit) return hit;
   const response = await mentionable(channelId, q, signal);
+  if (cacheOwner !== userId) return response;
   seedMentionAvatars(response.people);
   if (cache.size > 200) cache.clear();
-  cache.set(key, { at: Date.now(), response });
+  cache.set(cacheKey(userId, channelId, q), { at: Date.now(), response });
+  const namesKey = `${userId}:${channelId}`;
+  knownNames.set(namesKey, mergeKnownNames(knownNames.get(namesKey) ?? new Map(), response.people));
   return response;
 }
 
 type Status = "loading" | "ready" | "error" | "limited";
 
-export function useComposerSuggest({ ref, value, onText, channelId }: { ref: RefObject<HTMLTextAreaElement | null>; value: string; onText: (text: string) => void; channelId: string | null }) {
+type SuggestOptions = {
+  ref: RefObject<HTMLTextAreaElement | null>;
+  value: string;
+  onText: (text: string) => void;
+  channelId: string | null;
+  /** The person typing (the caches are theirs only). */
+  userId: string;
+  /** You may use `@channel` here: a typed `@channel` converts on send. */
+  canMentionChannel?: boolean;
+  /** Tokens the box starts with (a draft or a message opened for editing, `displayMentions`). */
+  initialTokens?: MentionToken[];
+  /** Who wrote last in the conversation (the list's order), when the timeline is at hand. */
+  activity?: () => ReadonlyMap<string, number>;
+};
+
+export function useComposerSuggest({ ref, value, onText, channelId, userId, canMentionChannel = false, initialTokens, activity }: SuggestOptions) {
   const listId = useId();
   const [trigger, setTrigger] = useState<MentionTrigger | null>(null);
   const [rows, setRows] = useState<MentionRow[]>([]);
+  /** The query the rows answer (a row from an older query is never picked: MSG-B review, stale picks). */
+  const [rowsFor, setRowsFor] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const [status, setStatus] = useState<Status>("loading");
   const [place, setPlace] = useState<{ left: number; top: number; width: number } | null>(null);
   const dismissed = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const tokens = useRef<MentionToken[]>(initialTokens ?? []);
+  const activityRef = useRef(activity);
+  activityRef.current = activity;
 
   const dismiss = () => {
     if (trigger === null) return;
@@ -55,6 +100,9 @@ export function useComposerSuggest({ ref, value, onText, channelId }: { ref: Ref
   };
   const emoji = useUncontrolledEmoji({ ref, value, onText, competingStart: trigger?.start ?? null, onDone: dismiss });
   const open = trigger !== null && channelId !== null && !emoji.open;
+  const fresh = trigger !== null && rowsFor === trigger.query;
+  /** Answered, and nothing to pick: Enter is the box's again (B4). */
+  const empty = fresh && status !== "loading" && rows.length === 0;
 
   const read = useCallback((text: string) => {
     const element = ref.current;
@@ -62,6 +110,8 @@ export function useComposerSuggest({ ref, value, onText, channelId }: { ref: Ref
     const found = findMentionTrigger(text, element.selectionStart);
     if (found && found.start === dismissed.current) { setTrigger(null); return; }
     if (!found) dismissed.current = null;
+    // A query run on past a name (two spaces, a fourth word) closes the list at once (B4).
+    if (found && mentionListCloses(found.query, null)) { dismissed.current = found.start; setTrigger(null); return; }
     setTrigger((current) => current && found && current.start === found.start && current.query === found.query ? current : found);
   }, [ref, channelId]);
 
@@ -71,29 +121,34 @@ export function useComposerSuggest({ ref, value, onText, channelId }: { ref: Ref
     if (trigger && element && element.value.slice(trigger.start, element.selectionStart) !== `@${trigger.query}`) read(element.value);
   });
 
-  // People for the query, a moment after the last keystroke (cached per conversation and query).
+  // People for the query: at once from the cache, else a moment after the last keystroke.
   useEffect(() => {
     if (!trigger || !channelId) return undefined;
     const controller = new AbortController();
-    setStatus((current) => current === "ready" ? current : "loading");
     const query = trigger.query.trim();
+    const apply = (response: MentionableResponse) => {
+      const next = orderMentionRows(mentionRows(response.people, response.canMentionChannel, query), userId, activityRef.current?.() ?? new Map());
+      if (mentionListCloses(trigger.query, next.length)) { dismissed.current = trigger.start; setTrigger(null); return; }
+      setRows(next);
+      setRowsFor(trigger.query);
+      setActive(0);
+      setStatus("ready");
+    };
+    const hit = cached(userId, channelId, query);
+    if (hit) { apply(hit); return undefined; }
+    setStatus("loading");
     const timer = window.setTimeout(() => {
-      lookup(channelId, query, controller.signal).then((response) => {
-        const next = mentionRows(response.people, response.canMentionChannel, query);
-        if (closesOnSpace(trigger.query, next.length)) { dismissed.current = trigger.start; setTrigger(null); return; }
-        setRows(next);
-        setActive(0);
-        setStatus("ready");
-      }, (reason) => {
+      lookup(userId, channelId, query, controller.signal).then(apply, (reason) => {
         if (controller.signal.aborted) return;
         setRows([]);
+        setRowsFor(trigger.query);
         setStatus(errorCode(reason) === "RATE_LIMITED" ? "limited" : "error");
       });
     }, 90);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [trigger?.start, trigger?.query, channelId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [trigger?.start, trigger?.query, channelId, userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { if (!trigger) { setRows([]); setActive(0); setPlace(null); setStatus("loading"); } }, [trigger]);
+  useEffect(() => { if (!trigger) { setRows([]); setRowsFor(null); setActive(0); setPlace(null); setStatus("loading"); } }, [trigger]);
 
   const measure = useCallback(() => {
     const element = ref.current;
@@ -111,6 +166,9 @@ export function useComposerSuggest({ ref, value, onText, channelId }: { ref: Ref
     const element = ref.current;
     if (!element || !trigger || !channelId) return;
     const next = insertMentionRow(element.value, trigger, element.selectionStart, row, channelId);
+    tokens.current = [...tokens.current, next.token];
+    // "@Name " is itself an "@query" the caret follows: the list stays closed for this "@".
+    dismissed.current = trigger.start;
     setTrigger(null);
     emoji.write(next.text);
     element.focus({ preventScroll: true });
@@ -123,9 +181,11 @@ export function useComposerSuggest({ ref, value, onText, channelId }: { ref: Ref
     if (!open || event.nativeEvent.isComposing) return false;
     const action = mentionKeyAction(event.key, { shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey });
     if (!action) return false;
-    if (action === "pick" && !rows.length) {
-      // Nothing to pick yet (still looking, nobody matches): Enter never sends while the list is open; Tab moves on.
+    if (action === "pick" && (!rows.length || !fresh)) {
+      // Nothing to pick (nobody matches, or it failed): the list closes and Enter does what it does in
+      // the box (send). Still looking (or the rows answer an older query): Enter waits; Tab moves on.
       if (event.key !== "Enter") return false;
+      if (empty) { dismiss(); return false; }
       event.preventDefault();
       return true;
     }
@@ -139,11 +199,12 @@ export function useComposerSuggest({ ref, value, onText, channelId }: { ref: Ref
   };
 
   const optionId = (index: number) => `${listId}-option-${index}`;
+  const shownRows = fresh ? rows : [];
   const list = open && typeof document !== "undefined" ? createPortal(
     <div ref={listRef} className="mention-popover msg-mention-popover" style={place ? { left: place.left, top: place.top, width: place.width } : { visibility: "hidden" }}>
       <div className="mention-list" id={listId} role="listbox" aria-label="People to mention">
-        {rows.map((row, index) => {
-          const selected = index === Math.min(active, rows.length - 1);
+        {shownRows.map((row, index) => {
+          const selected = index === Math.min(active, shownRows.length - 1);
           const common = {
             id: optionId(index), role: "option", "aria-selected": selected,
             // mousedown, not click: the textarea keeps its focus and caret.
@@ -159,20 +220,28 @@ export function useComposerSuggest({ ref, value, onText, channelId }: { ref: Ref
             title={person.member ? undefined : `${person.name} is not in this channel: they will not be notified.`}>
             <Avatar className="mention-avatar" name={person.name} url={person.avatarUrl} />
             <span className="mention-option-text">
-              <span className="mention-option-name">{person.name}</span>
+              <span className="mention-option-name">{person.name}{person.id === userId ? " (you)" : ""}</span>
               {!person.member && <small>Not in this channel</small>}
             </span>
           </div>;
         })}
-        {!rows.length && <p className="mention-empty" role="status">{status === "loading" ? "Looking…" : status === "limited" ? "Slow down a little, then type again." : status === "error" ? "Couldn't load people." : "No one matches"}</p>}
+        {!shownRows.length && <p className="mention-empty" role="status">{!fresh || status === "loading" ? "Looking…" : status === "limited" ? "Slow down a little, then type again." : status === "error" ? "Couldn't load people." : "No one matches"}</p>}
       </div>
     </div>, document.body) : null;
 
+  /** The box's text as it is sent or saved (D1545): picked `@Name`s, a typed `@channel` you may use, and resolved full names, in the stored syntax. */
+  const stored = (text: string) => channelId === null ? text : storedMentions(text, tokens.current, {
+    channelId, canMentionChannel, known: knownNames.get(`${userId}:${channelId}`)
+  });
+
   return {
-    /** Either list is open: Enter belongs to it. */
-    open: open || emoji.open,
+    /** Either list is open and has something to pick or is still looking: Enter belongs to it. */
+    open: (open && !empty) || emoji.open,
     keyDown,
     write: emoji.write,
+    stored,
+    /** The box was cleared (a send) or loaded with other text (a draft): its tokens. */
+    setTokens: (next: MentionToken[]) => { tokens.current = next; },
     list: <>{emoji.list}{list}</>,
     props: {
       ...emoji.props,
@@ -180,7 +249,7 @@ export function useComposerSuggest({ ref, value, onText, channelId }: { ref: Ref
       onSelect: (event: { currentTarget: HTMLTextAreaElement }) => { emoji.props.onSelect(event); read(event.currentTarget.value); },
       onBlur: () => { emoji.props.onBlur(); setTrigger(null); },
       "aria-controls": emoji.open ? emoji.props["aria-controls"] : open ? listId : undefined,
-      "aria-activedescendant": emoji.open ? emoji.props["aria-activedescendant"] : open && rows.length ? optionId(Math.min(active, rows.length - 1)) : undefined,
+      "aria-activedescendant": emoji.open ? emoji.props["aria-activedescendant"] : open && shownRows.length ? optionId(Math.min(active, shownRows.length - 1)) : undefined,
       "aria-expanded": emoji.open || open ? true : undefined
     }
   };
