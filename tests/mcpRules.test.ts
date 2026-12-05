@@ -82,7 +82,7 @@ test("every Bin tool needs bin:write, every bin_ tool says it can be restored, a
 
 test("no MCP tool module imports a purge, empty-Bin, sharing, or role writer (D180)", () => {
   const files = [
-    "server/mcpTools.ts", "server/mcpNoteTools.ts", "server/mcpFileTools.ts", "server/mcpUploads.ts", "server/mcpToolKit.ts",
+    "server/mcpTools.ts", "server/mcpNoteTools.ts", "server/notes/mcpCommentTools.ts", "server/mcpFileTools.ts", "server/mcpUploads.ts", "server/mcpToolKit.ts",
     "server/tasks/mcpTools.ts", "server/tasks/viewMcpTools.ts", "server/calendar/mcpTools.ts", "server/collections/mcpTools.ts",
     "server/team/mcpTools.ts", "server/today/mcpTools.ts", "server/inbox/mcpTools.ts"
   ];

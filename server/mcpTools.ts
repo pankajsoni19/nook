@@ -20,6 +20,7 @@ import { searchDocumentsForKey } from "./documentSearch";
 import { createDraftNote, writeDraftLocked } from "./noteDrafts";
 import { noteAttachmentsFor } from "./noteAttachments";
 import { noteManageTools } from "./mcpNoteTools";
+import { noteCommentTools } from "./notes/mcpCommentTools";
 import { fileWriteTools } from "./mcpFileTools";
 import { rememberSeenDraft } from "./mcpSeenDrafts";
 import { checksum, storage, withNoteLock } from "./storage";
@@ -561,6 +562,8 @@ export const mcpToolSpecs: McpToolSpec[] = [
   ...noteReadTools,
   ...noteWriteTools,
   ...noteManageTools,
+  // Threaded comments on notes (lane NCOMMENTS, D1443).
+  ...noteCommentTools,
   ...fileTools,
   ...fileWriteTools,
   ...taskTools,
