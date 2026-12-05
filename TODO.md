@@ -10,6 +10,11 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - Migrations: **001–123, 155, 160** are released and immutable (v0.48.0); earlier: **001–078** (045, 054, 067, 070, 071, 072, 075 unused; 054 reserved for Messages). New ids continue after 160; parallel lanes take id blocks (160–164 is one), so check `server/migrations/` and `server/migrations/workspace/index.ts` before picking one.
 - Development lands on `main` through pull requests, each after its gates pass.
 
+## In flight (requested 2026-12-05)
+
+- [ ] **Threaded comments on notes** (lane NCOMMENTS; plan in docs/plan/NOTE_COMMENTS.md; migrations 165–169): the team wants to comment on a note in threads: start a thread on the note or on selected text, reply, resolve and reopen, @mention, react, attach files, get notified; "Can comment" as a note sharing level; MCP tools; phone layout with Back/Forward.
+- [ ] **Emoji support** (lane EMOJI; plan in docs/plan/EMOJI.md; migrations 170–171 if any): type `:name` to pick an emoji and open the emoji picker in the note editor and in comment boxes across the app, on one shared emoji set with search, skin tone and recently used.
+
 ## Leftovers (update notice, v0.49.0)
 
 - [ ] `chatApi.ts` and `vaultApi.ts` use their own `fetch` and don't read `X-Nook-Build` (focus and the 10-minute check still cover them).
