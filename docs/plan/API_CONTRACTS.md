@@ -3365,7 +3365,7 @@ Plan: `docs/plan/MENTIONS.md`. A mention is `@[Name](user:<uuid>)` in any commen
   - `GET /api/bookings/export.csv?view=upcoming|past|cancelled|pending&status=&from=&to=&type=` (bookings the caller can read; guests 404): Start (UTC), End (UTC), Minutes, Type, Host, Co-hosts, Booker, Booker email, Guests, Status, Location, Booker time zone, Source, Booked at. Audit `bookings.export`.
   - `GET /api/tasks/boards/:boardId/export.csv?archived=1` (readers of the board; 404 otherwise): Key, Title, Column, Done, Priority, Assignees, Tags, Start, Due, Due time, Estimate, Parent, Sprint, Subitems done, Comments, Description (start), Created, Updated, Done at, Archived at. Audit `tasks.export`.
 
-## Note comments (lane NCOMMENTS, D1430–D1450, migration 165)
+## Note comments (lane NCOMMENTS, D1430–D1459, migration 165)
 
 Plan: `docs/plan/NOTE_COMMENTS.md`. A thread is a root `item_comments` row (`item_kind = 'note'`, no parent) and its replies; its anchor and resolved state live in `note_comment_threads` (keyed by the root's id). Types: `shared/noteComments.ts` (`NoteCommentThread`, `NoteCommentThreadsResponse`, `NoteCommentSummary`); anchors: `shared/noteAnchors.ts` (`locateAnchor`, `buildAnchor`, `normalizeAnchor`). Session cookie, CSRF, and JSON as usual. A missing, binned, or unreadable note, a malformed id, an unknown thread, a reply's id, and another note's thread are all 404 `NOT_FOUND` (D1438).
 
@@ -3384,6 +3384,15 @@ Plan: `docs/plan/NOTE_COMMENTS.md`. A thread is a root `item_comments` row (`ite
 - **Editing, deleting, reactions, files** use the generic routes: `PATCH`/`DELETE /api/items/note/:id/comments/:cid` (author edits; author or owner deletes, with an Undo ticket that also restores a deleted root's `note_comment_threads` row), `PUT`/`DELETE /api/reactions/item_comment/:cid/:emoji`, `?attachTo=item_comment`. A reply through `POST /api/items/note/:id/comments` with `parentId` reopens the thread too.
 - **Levels (D1435).** `comment` reads what a viewer reads and comments; it never reads the draft, saves, publishes, restores versions, opens the Access sheet, or edits files in a folder. A note that follows its folder takes the folder's level. Viewer and guest roles stay capped at `view`.
 - **Notifications (D1440–D1442).** Topic `core.comment`, module `notes`: a new thread tells the owner ("<Name> commented on a note"); a reply tells the owner and the thread's participants ("… commented on a note") and the answered comment's author ("… replied to your comment on a note"); an @mention is told once as `core.mention`. Never the writer, only current readers. `href` is `<note path>?thread=<root id>`; the `core.comment` and `core.mention` mail payload refs carry an optional `thread` (the root id) for the same link. No text or quote in titles or mail.
+- **MCP and REST v1 (D1443, T750).** `server/notes/mcpCommentTools.ts`; REST v1 runs the same tools at `/api/v1/tools/:name`. Every tool names its note (item access `{ arg: "noteId", kind: "note" }`): a note outside a chosen-items key's grants, a missing, binned, or unreadable note, and another note's or an unknown thread are all `NOT_FOUND`. A comment as a key sees it is the `ItemComment` without `attachments`, plus `fileCount`. A thread for a key is `NoteCommentThread` with `root`/`replies` in that shape, plus `replyCount` and `url` (`<origin><note path>?thread=<id>`). Writes run as the key's owner inside `{ via: "mcp", keyId }` (REST adds `via: "rest"`), count against the per-key `write` bucket, and map 403 to `READ_ONLY` (`reason`: `READ_ONLY` or `NOT_ALLOWED`) and 400 to `INVALID`. No edit or delete tool.
+
+| Tool | Scope | Arguments | Returns |
+| --- | --- | --- | --- |
+| `list_note_comment_threads` | `notes:read` | `{ noteId, status?: "open" \| "resolved" \| "all" }` (default `open`) | `{ noteId, counts: { open, resolved }, canComment, canResolveAny, threads }`, oldest first |
+| `get_note_comment_thread` | `notes:read` | `{ noteId, threadId }` | `{ thread }` |
+| `comment_on_note` | `notes:write-draft` | `{ noteId, body (1–20000), threadId?, quote? (1–1000) }` | `{ thread }`: a reply with `threadId` (a resolved thread reopens), else a new thread, anchored to `quote` (normalized, empty prefix and suffix) when given. `threadId` and `quote` together, or a blank quote, are `INVALID`. Mentions `@[Name](user:<id>)` notify as in `comment_on_item`. |
+| `resolve_note_comment_thread` | `notes:write-draft` | `{ noteId, threadId, resolved: boolean }` | `{ thread }`; §4 rules (`READ_ONLY` with `reason: "NOT_ALLOWED"` otherwise). Nobody is notified. |
+
 - **Migration 165.** `note_comment_threads`, `note_comment_reads`, trigger `notes_note_comments_purge`, `note_shares.level` / `folder_shares.level` CHECK widened to `('view','comment','edit')`, `notes.share_role` / `folders.share_role` (`'view'` default, or `'comment'`).
 
 ## Build id and the update notice

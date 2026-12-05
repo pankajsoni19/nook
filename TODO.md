@@ -12,7 +12,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## In flight (requested 2026-12-05)
 
-- [ ] **Threaded comments on notes** (lane NCOMMENTS; plan in docs/plan/NOTE_COMMENTS.md; migrations 165–169): the team wants to comment on a note in threads: start a thread on the note or on selected text, reply, resolve and reopen, @mention, react, attach files, get notified; "Can comment" as a note sharing level; MCP tools; phone layout with Back/Forward. Built: server (migration 165) and UI; left: the MCP tools (§7) and the release docs.
+- [ ] **Threaded comments on notes** (lane NCOMMENTS; plan in docs/plan/NOTE_COMMENTS.md; migrations 165–169): the team wants to comment on a note in threads: start a thread on the note or on selected text, reply, resolve and reopen, @mention, react, attach files, get notified; "Can comment" as a note sharing level; MCP tools; phone layout with Back/Forward. Built: server (migration 165), UI, MCP tools (§7), and the docs (USING, API contracts, site, CHANGELOG Unreleased); left: an independent review, its fixes, and final QA (1585/1280/390 px, Back/Forward).
 - [ ] **Emoji support** (lane EMOJI; plan in docs/plan/EMOJI.md; migrations 170–171 if any): type `:name` to pick an emoji and open the emoji picker in the note editor and in comment boxes across the app, on one shared emoji set with search, skin tone and recently used.
 
 ## Leftovers (update notice, v0.49.0)

@@ -1,6 +1,6 @@
 # Threaded comments on notes: plan (lane NCOMMENTS)
 
-Status: **server slice built** (§2–§6, migration 165, `tests/noteComments.test.ts`, `tests/noteAnchors.test.ts`); **UI built** (§8, `src/notes/comments/*`, `src/editor/commentAnchors.ts`, tests `noteCommentsModel`, `noteCommentAnchors`, `noteCommentsUi`, `noteCommentsAccessSheet`); the MCP tools (§7) are next. Decisions **D1430–D1459** (§10). Threat rows **T737–T766** (§11). Migration **165** (166–169 reserved for this lane, unused unless a fix needs one).
+Status: **server slice built** (§2–§6, migration 165, `tests/noteComments.test.ts`, `tests/noteAnchors.test.ts`); **UI built** (§8, `src/notes/comments/*`, `src/editor/commentAnchors.ts`, tests `noteCommentsModel`, `noteCommentAnchors`, `noteCommentsUi`, `noteCommentsAccessSheet`); **MCP tools built** (§7, `server/notes/mcpCommentTools.ts`, `tests/noteCommentsMcp.test.ts`); **docs written** (USING, API contracts, site, CHANGELOG "Unreleased"). Left: an independent review, its fixes, and final QA. Decisions **D1430–D1459** (§10). Threat rows **T737–T766** (§11). Migration **165** (166–169 reserved for this lane, unused unless a fix needs one).
 
 ## 1. What exists and what is reused
 
@@ -119,6 +119,13 @@ Under the notes scope pair (`notes:read`, `notes:write-draft`, the pair the note
 
 No delete and no edit over MCP. REST v1 gets the same tools by the registry, as other tools do.
 
+As built (`server/notes/mcpCommentTools.ts`, spread into `mcpToolSpecs` next to the other note tools in `server/mcpTools.ts`; `tests/noteCommentsMcp.test.ts`, T750):
+
+- The handlers call the service of §4–§5 (`listNoteThreads`, `getNoteThread`, `startNoteThread`, `replyToNoteThread`, `setNoteThreadResolved`), so the level and role are computed again on every call. runTool checks the scope again on each call, the item access on `noteId` (`threadId` is `related`: the service ties it to the note), and the role for writes. Writes run inside `withAuditContext({ via: "mcp", keyId })`; `audit()` reads that context, so `item.comment_added` and `note.comment_thread_resolved` / `_reopened` rows carry `via` and `keyId` (REST v1 sets `via: "rest"` over it). Writes count against the per-key and per-user `write` buckets, as `comment_on_item` does; no daily bucket.
+- Errors: the service's 404 is `NOT_FOUND`, 403 is `READ_ONLY` with `reason` (`READ_ONLY` for a reader who may not comment, `NOT_ALLOWED` for a resolve §4 refuses), 400 is `INVALID`. `threadId` with `quote` is `INVALID` before anything is written.
+- Shapes: a comment is the `ItemComment` without `attachments`, plus `fileCount` (as `forKey`). A thread adds `replyCount` and `url` (`<origin><note path>?thread=<id>`, D1442). `list_note_comment_threads` returns `{ noteId, counts: { open, resolved }, canComment, canResolveAny, threads }`; `status` defaults to `open` (D1459).
+- The four tools are offered to chat agents (D1459): the reads always, the writes only where the agent may write directly (they have no proposal kind), as `comment_on_item` and `comment_on_card`.
+
 ## 8. UI (D1444–D1450)
 
 - **D1444. A Comments button** in the note toolbar (`MessageSquare`, label "Comments", for every reader), with the open-thread count; the count is accented when there are unread comments. On a phone it is in the ⋯ menu with its count, and the toolbar keeps an icon when there are open threads.
@@ -145,7 +152,7 @@ As built (decisions made while building, D1453–D1458, logged in §10):
 
 ## 10. Decisions
 
-D1430 reuse `item_comments` · D1431 quote anchors, no marks · D1432 pure matcher · D1433 decorations · D1434 orphans stay · D1435 `comment` level for notes and folders, audience level · D1436 editors resolve · D1437 reply reopens · D1438 one 404 · D1439 Bin and purge · D1440 who is notified · D1441 through the existing topic and mail · D1442 `?thread=` links · D1443 MCP tools · D1444 button and badge · D1445 panel · D1446 selection comment · D1447 focus · D1448 history · D1449 refresh · D1450 no dependency. D1451 one-thread read route, read marker allowed for read-only roles · D1452 reopen and thread links in `addComment` for notes, `thread` on notify and mail refs. D1453 docked panel · D1454 threads load with the note · D1455 resolve toast with Undo · D1456 one `extraExtensions` prop, the text map · D1457 ItemTimeline exports · D1458 `?thread=` in notification paths. D1459 is free. (Lane EMOJI has D1400–D1429, lane MESSAGES D1500+.)
+D1430 reuse `item_comments` · D1431 quote anchors, no marks · D1432 pure matcher · D1433 decorations · D1434 orphans stay · D1435 `comment` level for notes and folders, audience level · D1436 editors resolve · D1437 reply reopens · D1438 one 404 · D1439 Bin and purge · D1440 who is notified · D1441 through the existing topic and mail · D1442 `?thread=` links · D1443 MCP tools · D1444 button and badge · D1445 panel · D1446 selection comment · D1447 focus · D1448 history · D1449 refresh · D1450 no dependency. D1451 one-thread read route, read marker allowed for read-only roles · D1452 reopen and thread links in `addComment` for notes, `thread` on notify and mail refs. D1453 docked panel · D1454 threads load with the note · D1455 resolve toast with Undo · D1456 one `extraExtensions` prop, the text map · D1457 ItemTimeline exports · D1458 `?thread=` in notification paths. D1459 MCP shapes and agent offer. This lane's range (D1430–D1459) is used up. (Lane EMOJI has D1400–D1429, lane MESSAGES D1500+.)
 
 ### Decision log
 
@@ -221,6 +228,12 @@ Each entry: what, when, who decided, context, alternatives (with pros and cons),
 - Reasoning: the same exception as "mark own notifications read" in `ROLE_READ_ONLY_ALLOWED_WRITES`; the handler still 404s non-readers (T751).
 - Reversible: yes.
 
+**D1459. The MCP tools' shapes, `status` defaulting to open, and the tools offered to chat agents.** 2026-12-05, MCP worker (beyond the brief: the brief named the tools and their arguments, not these).
+- Context: every new MCP tool must be classified for chat agents (`NOOK_AGENT_TOOLS` or `NOOK_NEVER_TOOLS` in `server/agents/nookBridge.ts`; `tests/agentsToolsFixes.test.ts` fails otherwise), and the list tool needed a default for `status` and a way to say what it left out.
+- Alternatives: (a) never offer them to agents. Pro: nothing new reaches agents. Con: agents already read and write note comments through `list_item_comments` / `comment_on_item` and comment on cards; holding the note tools back adds no safety and hides the thread structure. (b) Chosen: offer them; writes without a proposal kind already run only where the agent may write directly (D352, D359). For `status`: default `all` (pro: nothing hidden) or `open` (chosen: what a reviewing agent acts on, the panel's default tab; `counts` says how many resolved threads were left out). `replyCount` and `url` are added so an agent can report "3 replies" and hand a person the thread's link without building it.
+- How it fits: the same classification as the workspace comment tools (`registerAgentTools({ allowed: workTools… })`), the same file-count rule as `forKey` (D1363), the same link as Copy link (D1442).
+- Reversible: yes (move the names to `NOOK_NEVER_TOOLS`; change the default).
+
 ## 11. Threat rows and tests
 
 | Id | Risk | Test |
@@ -238,7 +251,7 @@ Each entry: what, when, who decided, context, alternatives (with pros and cons),
 | T747 | Undo of a deleted root restores a half thread | delete a root without replies, undo → the comment, its thread row (anchor, resolved state), reactions and files are back |
 | T748 | Notification fan-out is wrong | new thread → owner only; reply → owner + participants; mention → once as a mention; never self |
 | T749 | A stored quote or body is drawn as HTML | quotes and bodies render as text (React), the decoration never sets innerHTML |
-| T750 | MCP: a key without the scope or without reach to the note | tools absent without the scope; NOT_FOUND for a note outside the key's grants; audit rows carry `via: "mcp"` |
+| T750 | MCP: a key without the scope or without reach to the note | tools absent without the scope; NOT_FOUND for a note outside the key's grants, an unreadable note, a binned note, another note's thread; a Can view reader and a Viewer role cannot write; audit rows carry `via: "mcp"` and the key id (`via: "rest"` over REST); files are a count; a reply reopens; resolve follows §4 — built in `tests/noteCommentsMcp.test.ts` |
 | T751 | The read marker or summary leaks counts | `summary` and `read` 404 for non-readers |
 
 Client tests: the panel (filter, counts, orphan label, resolve/reopen, reply reopens), the selection button, deep link focus, history (Back closes the panel at 390), and the Access sheet offering "Can comment" for a note and a folder — built in `tests/noteCommentsModel.test.ts`, `tests/noteCommentAnchors.test.ts`, `tests/noteCommentsUi.test.tsx`, `tests/noteCommentsAccessSheet.test.tsx`. T752–T766 are free for tests added while building.
