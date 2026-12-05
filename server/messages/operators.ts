@@ -35,7 +35,8 @@ export type ParsedSearch = {
   any: boolean;
 };
 
-const TOKEN = /([A-Za-z]+):(?:"([^"]{0,120})"|(\S{1,200}))|("[^"]{0,200}"|\S+)/g;
+/** `name:value`, `name:"a value"` or `name:@"a value"` / `name:#"…"`; anything else is a word. */
+const TOKEN = /([A-Za-z]+):(?:([#@]?)"([^"]{0,120})"|(\S{1,200}))|("[^"]{0,200}"|\S+)/g;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const isDateWord = (value: string) => value === "today" || value === "yesterday" || DATE.test(value);
@@ -45,10 +46,10 @@ export function parseSearch(q: string): ParsedSearch {
   const parsed: ParsedSearch = { words: "", in: [], from: [], has: [], before: null, after: null, on: null, isThread: false, any: false };
   const words: string[] = [];
   for (const match of q.slice(0, 400).matchAll(TOKEN)) {
-    const [whole, name, quoted, bare, plain] = match;
+    const [whole, name, sigil, quoted, bare, plain] = match;
     if (plain !== undefined) { words.push(plain); continue; }
     const operator = name!.toLowerCase();
-    const value = (quoted ?? bare ?? "").trim();
+    const value = quoted !== undefined ? `${sigil ?? ""}${quoted.trim()}` : (bare ?? "").trim();
     const lower = value.toLowerCase();
     let taken = value !== "";
     if (taken) {

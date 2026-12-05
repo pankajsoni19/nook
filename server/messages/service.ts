@@ -204,7 +204,7 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
     const system: SystemMessage | null = row.author_kind === "system" && stored ? {
       type: stored.type, actor: stored.actorId ? users.get(stored.actorId) ?? null : null,
       users: (stored.userIds ?? []).flatMap((id) => users.get(id) ?? []),
-      ...(stored.from !== undefined ? { from: stored.from } : {}), ...(stored.to !== undefined ? { to: stored.to } : {})
+      ...(stored.from !== undefined ? { from: stored.from } : {}), ...(stored.to !== undefined ? { to: stored.to } : {}), ...(stored.messageId !== undefined ? { messageId: stored.messageId } : {})
     } : null;
     // "via <key name>" marks a person's key; an integration is its own name with a BOT badge (D1503).
     const via = row.via_key_id && author?.kind === "person" ? keys.get(row.via_key_id) ?? "API key" : null;
