@@ -6,7 +6,7 @@ import { Avatar } from "../ui/Avatar";
 import { ReactionPicker } from "../ui/ReactionPicker";
 import { MoreMenu } from "../ui/MoreMenu";
 import { useSheet } from "../ui/Listbox";
-import { emojiCatalogIfLoaded } from "../ui/emojiData";
+import { EMOJI_LOAD_FAILED, emojiCatalogIfLoaded, loadEmojiCatalog } from "../ui/emojiData";
 import { LazyEmojiPickerPanel, preloadEmojiPicker } from "../ui/emojiPickerLazy";
 import type { RenderContext } from "../chat/markdown/render";
 import { BlockCard } from "./Blocks";
@@ -233,6 +233,9 @@ type MessageRowProps = { message: MessageView; compact: boolean; editing: boolea
 /** How long a reaction's inline error stays (a cap reached, a refused emoji). */
 const REACT_ERROR_MS = 6000;
 
+/** The phone's sheets ask the row showing a message to react, or to say why it could not (detail: `{ id, key?, error?, inThread }`). */
+export const ROW_REACT_EVENT = "msg:react";
+
 /** A message (or a tombstone). */
 export const MessageRow = memo(function MessageRow({ message, compact, editing, picking, flash, focusable, rowKey }: MessageRowProps) {
   const actions = useRowActions();
@@ -260,6 +263,20 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
     if (reactionCapReached(message.reactions, key)) { setReactError("A message can have at most 20 different emoji."); return; }
     actions.onReact(message, key).catch((reason: unknown) => setReactError(failureText(reason, "Could not update the reaction")));
   };
+  // The phone's action sheet and its full picker react through the row (MSG-B review): the same cap
+  // check, and a refusal said inline under the message, not in a toast.
+  const reactLatest = useRef(react);
+  reactLatest.current = react;
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; key?: string; error?: string; inThread: boolean }>).detail;
+      if (detail.id !== message.id || detail.inThread !== actions.inThread) return;
+      if (detail.key) reactLatest.current(detail.key);
+      else if (detail.error) setReactError(detail.error);
+    };
+    window.addEventListener(ROW_REACT_EVENT, listener);
+    return () => window.removeEventListener(ROW_REACT_EVENT, listener);
+  }, [message.id, actions.inThread]);
   const pickerAnchor = pickFrom === "row" ? addRef : reactRef;
   const choices = REACTIONS.map((reaction) => ({ key: reaction.key, glyph: reaction.glyph, label: reaction.label, pressed: message.reactions.some((item) => item.emoji === reaction.key && item.reacted) }));
   const body = message.deleted
@@ -302,20 +319,26 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
     {!message.deleted && !editing && !isTouchDevice() && <Toolbar message={message} own={own} reactRef={reactRef} onReactOpen={() => { setPickFrom("toolbar"); actions.onPicking(picking && pickFrom === "toolbar" ? null : message.id); }} />}
     {picking && !full && <ReactionPicker choices={choices} anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onClose={() => actions.onPicking(null)}
       more={{ label: "More emoji…", onSelect: () => { preloadEmojiPicker(); setFull(true); } }} />}
-    {picking && full && <FullReactionPicker anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onClose={() => { actions.onPicking(null); pickerAnchor.current?.focus({ preventScroll: true }); }} />}
+    {picking && full && <FullReactionPicker anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onFail={setReactError} onClose={() => { actions.onPicking(null); pickerAnchor.current?.focus({ preventScroll: true }); }} />}
   </li>;
 });
 
 /** The shared emoji picker as a reaction picker (search, groups, recents; a skin-toned pick reacts with the base emoji, D1542). */
-export function FullReactionPicker({ anchorRef, containerRef, onPick, onClose, sheet: forceSheet }: { anchorRef: RefObject<HTMLElement | null>; containerRef: RefObject<HTMLElement | null>; onPick: (key: string) => void; onClose: () => void; sheet?: boolean }) {
+export function FullReactionPicker({ anchorRef, containerRef, onPick, onFail, onClose, sheet: forceSheet }: { anchorRef: RefObject<HTMLElement | null>; containerRef: RefObject<HTMLElement | null>; onPick: (key: string) => void; onFail?: (text: string) => void; onClose: () => void; sheet?: boolean }) {
   const autoSheet = useSheet("auto");
   return <LazyEmojiPickerPanel insert sheet={forceSheet ?? autoSheet} anchorRef={anchorRef} containerRef={containerRef} title="Add reaction"
-    onPick={(glyph) => {
-      const catalog = emojiCatalogIfLoaded();
-      const key = catalog ? reactionKeyForGlyph(glyph, catalog) : null;
-      onClose();
-      if (key) onPick(key);
-    }} onClose={onClose} returnFocus={() => anchorRef.current?.focus({ preventScroll: true })} />;
+    onPick={(glyph) => { onClose(); reactionKeyWhenReady(glyph, onPick, onFail); }} onClose={onClose} returnFocus={() => anchorRef.current?.focus({ preventScroll: true })} />;
+}
+
+/**
+ * A picked glyph's reaction key, at once when the emoji set is loaded; a pick made before it finished
+ * loading (a recent from the quick row) waits for it and then reacts (MSG-B review), and a set that
+ * cannot load says so where the reaction would show.
+ */
+export function reactionKeyWhenReady(glyph: string, onPick: (key: string) => void, onFail?: (text: string) => void) {
+  const catalog = emojiCatalogIfLoaded();
+  if (catalog) { const key = reactionKeyForGlyph(glyph, catalog); if (key) onPick(key); return; }
+  void loadEmojiCatalog().then((loaded) => { const key = reactionKeyForGlyph(glyph, loaded); if (key) onPick(key); }, () => onFail?.(EMOJI_LOAD_FAILED));
 }
 
 /** Under your own message after a post or an edit (D1538): who was not notified because they are not in it, and refused `@channel`s. */

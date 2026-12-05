@@ -1,7 +1,7 @@
 import { registerWorkspaceModule } from "../workspaceModules";
 import { db } from "../db";
 import { registerReactionTarget } from "../reactions/targets";
-import { MESSAGE_LIMITS, messagesPath } from "../../shared/messages";
+import { hitPlace, MESSAGE_LIMITS, messagesPath } from "../../shared/messages";
 import { channelLevel, channelRow, isUuid, levelAtLeast, readableChannelSql, type ChannelRow } from "./access";
 import { registerMessagesRoutes, MESSAGES_READ_ONLY_WRITES } from "./routes";
 import { messagesMcpTools, MESSAGES_AGENT_TOOLS } from "./mcp";
@@ -77,11 +77,15 @@ registerWorkspaceModule({
       const { rows, hasMore } = searchRows({ userId, q, limit: Math.min(limit, MESSAGE_LIMITS.searchMax) });
       const hits = searchHits(rows, userId);
       return {
-        results: hits.map((hit) => ({
+        results: hits.map((hit) => {
+          const author = hit.message.author?.name ?? "Someone";
+          const where = hitPlace(author, hit.channel);
+          return {
           kind: "message" as const, id: hit.message.id,
-          title: `${hit.message.author?.name ?? "Someone"} in ${hit.channel.kind === "dm" || hit.channel.kind === "group_dm" ? hit.channel.title : `#${hit.channel.name}`}`,
+          title: `${author} ${where.joiner} ${where.place}`,
           snippet: hit.snippet, href: hit.message.href, updatedAt: hit.message.editedAt ?? hit.message.createdAt
-        })),
+          };
+        }),
         truncated: hasMore
       };
     }

@@ -52,6 +52,8 @@ export function DmPicker({ me, onClose, onOpen }: { me: string; onClose: () => v
   };
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
+    // Escape with words typed clears them first; a second Escape closes the dialog.
+    if (event.key === "Escape" && query) { event.preventDefault(); setQuery(""); return; }
     const action = pickerKeyAction(event.key, { query, results: results.length, chosen: chosen.length, full });
     if (!action) return;
     event.preventDefault();

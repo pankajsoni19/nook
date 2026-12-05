@@ -91,6 +91,16 @@ export function channelNameProblem(value: string): string | null {
  */
 export const messagesPath = (name: string | null, shortId: string) => name === null ? `/messages/dm-${shortId}` : `/messages/${slugSegment(name, shortId)}`;
 export const isDmKind = (kind: ChannelKind) => kind === "dm" || kind === "group_dm";
+
+/**
+ * Where a message hit was written, after its author's name (⌘K, the search page; MSG-B review): a DM
+ * from the other person is "· Direct message" (not "Priya Patel in Priya Patel"); your own message in a
+ * DM is "in Priya Patel"; a group "in <its people>"; a channel "in #name".
+ */
+export function hitPlace(authorName: string, channel: { kind: ChannelKind; name: string; title: string }): { joiner: "in" | "·"; place: string } {
+  if (channel.kind === "dm" && channel.title === authorName) return { joiner: "·", place: "Direct message" };
+  return { joiner: "in", place: isDmKind(channel.kind) ? channel.title : `#${channel.name}` };
+}
 export const threadPath = (name: string | null, shortId: string, messageId: string) => `${messagesPath(name, shortId)}/t/${messageId}`;
 export const messagePath = (name: string | null, shortId: string, messageId: string) => `${messagesPath(name, shortId)}/m/${messageId}`;
 

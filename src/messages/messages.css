@@ -599,6 +599,13 @@
 .msg-hit { min-width: 0; display: grid; gap: 6px; border-radius: 10px; padding: 10px 10px 12px; color: inherit; text-decoration: none; }
 .msg-hit:hover { background: rgb(255 255 255 / 2.6%); }
 .msg-hit-where { min-width: 0; display: flex; align-items: center; gap: 8px; }
+/* Mentions: one link per card, stretched over it; the message's own links and chips sit above it. */
+.msg-hit-card { position: relative; }
+.msg-hit-link { min-width: 0; color: inherit; text-decoration: none; }
+.msg-hit-link::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+.msg-hit-link:focus-visible { outline: none; }
+.msg-hit-link:focus-visible::after { outline: 2px solid var(--yellow); outline-offset: 1px; }
+.msg-hit-card .msg-body :is(a, button, .mention-chip) { position: relative; z-index: 1; }
 .msg-hit-thread { color: #85858c; font-size: .76rem; }
 .msg-search-hit { grid-template-columns: 36px minmax(0, 1fr); gap: 10px; }
 .msg-hit-main { min-width: 0; display: grid; gap: 2px; }
@@ -640,13 +647,19 @@
 .msg-dm-hint-full { color: #e8be5c; }
 /* A fixed height on a computer: the dialog never jumps as results come and go while typing. */
 .msg-sheet-body.msg-dm-results { height: min(300px, 44vh); overflow-y: auto; padding-top: 6px; }
-.msg-dm-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
-.msg-dm-option { min-height: 44px; display: flex; align-items: center; gap: 10px; border-radius: 8px; padding: 0 10px; color: #e4e4e7; font-size: .9rem; cursor: pointer; }
+.msg-dm-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin: 0; padding: 0; list-style: none; }
+.msg-dm-option { min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 10px; border-radius: 8px; padding: 0 10px; color: #e4e4e7; font-size: .9rem; cursor: pointer; }
 .msg-dm-option.is-active { background: #2d2920; }
 .msg-dm-option.is-disabled { cursor: default; opacity: .5; }
 .msg-dm-option-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-dm-self { flex: none; min-height: 32px; border: 0; padding: 0 2px; background: transparent; color: #a1a1a8; font-size: .8rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .msg-dm-self:hover { color: #fff; }
+/* The dialog's top edge stays put on a computer: a second line of chips grows it downwards (MSG-B review). */
+@media (min-width: 761px) {
+  .file-dialog.msg-dm-picker { margin-top: max(24px, calc(50dvh - 270px)); margin-bottom: auto; }
+}
+/* A big group's names: two lines at most in the intro (one in the header), the rest in the people sheet. */
+.msg-dm-intro .msg-intro-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 
 @media (max-width: 760px) {
   .msg-app[data-pane="view"] .msg-list-pane { display: none; }
@@ -660,11 +673,12 @@
   .msg-reply-box { height: 44px; }
   .msg-hit-list { padding: 4px 4px; }
   .msg-search-bar { padding: 8px 10px; }
-  .msg-search-field { min-width: 0; flex-basis: 100%; max-width: none; height: 44px; }
+  .msg-search-field { min-width: 0; flex-basis: 100%; max-width: none; height: 46px; }
+  .msg-search-field input { height: 44px; }
   .msg-search-filters { width: 100%; }
   .msg-search-filters .msg-search-filter { flex: 1 1 0; max-width: none; }
   .msg-dm-to { margin: 0 14px; }
-  .msg-dm-to input { height: 36px; }
+  .msg-dm-to input { height: 44px; }
   .msg-dm-chip { height: 36px; }
   .msg-dm-chip button { width: 32px; height: 32px; }
   .msg-dm-hint-row { margin: 4px 14px 0; min-height: 44px; }

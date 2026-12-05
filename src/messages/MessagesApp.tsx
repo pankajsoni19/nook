@@ -15,7 +15,7 @@ import { toggleAggregate } from "../tasks/reactionsModel";
 import type { RenderContext } from "../chat/markdown/render";
 import { ChannelList, DmAvatar, type ListView } from "./ChannelList";
 import { Composer } from "./Composer";
-import { FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, type RowActions } from "./MessageRow";
+import { FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
 import { ActionSheet, BrowseSheet, CreateChannelDialog, DetailsSheet, DmPeopleSheet, LAYER } from "./Sheets";
 import { DmPicker, DM_LAYER } from "./DmPicker";
 import { useLayerOpener, whenHistorySettled } from "../historyDialogs";
@@ -95,7 +95,7 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   const [externalLink, setExternalLink] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SheetState | null>(null);
   /** The phone's "More emoji" from the action sheet: the full picker as a sheet for this message (D1542). */
-  const [fullPick, setFullPick] = useState<MessageView | null>(null);
+  const [fullPick, setFullPick] = useState<{ message: MessageView; inThread: boolean } | null>(null);
   const confirm = useConfirm();
   const navigateRef = useRef(props.navigate);
   navigateRef.current = props.navigate;
@@ -312,8 +312,9 @@ export default function MessagesApp(props: WorkspaceAppProps) {
       window.setTimeout(() => openChannel(channel), 0);
     }} /></HistoryDialogReopen.Provider>}
     {sheet && <HistoryDialogReopen.Provider value={() => setSheet(sheet)}><ActionSheet message={findMessage(store, sheet.message.id) ?? sheet.message} me={me.id} canPost={sheet.canPost} canManage={sheet.canManage} inThread={sheet.inThread} viaLongPress={sheet.viaLongPress} onClose={() => setSheet(null)}
-      {...sheetActions(shared, sheet)} onMoreReactions={sheet.canPost ? () => setFullPick(sheet.message) : undefined} /></HistoryDialogReopen.Provider>}
-    {fullPick && <PhoneReactionSheet onClose={() => setFullPick(null)} onPick={(key) => { void react(store, fullPick, key).catch((reason) => notify.error(failureText(reason, "Could not update the reaction"))); }} />}
+      {...sheetActions(shared, sheet)} onMoreReactions={sheet.canPost ? () => setFullPick({ message: sheet.message, inThread: sheet.inThread }) : undefined} /></HistoryDialogReopen.Provider>}
+    {fullPick && <PhoneReactionSheet onClose={() => setFullPick(null)} onPick={(key) => reactInRow(fullPick.message, key, fullPick.inThread)}
+      onFail={(error) => window.dispatchEvent(new CustomEvent(ROW_REACT_EVENT, { detail: { id: fullPick.message.id, error, inThread: fullPick.inThread } }))} />}
     {dmPicking && <HistoryDialogReopen.Provider value={reopenDm}><DmPicker me={me.id} onClose={() => setDmPicking(false)} onOpen={openDm} /></HistoryDialogReopen.Provider>}
     {externalLink && <ExternalLinkSheet href={externalLink} onClose={() => setExternalLink(null)} />}
     {confirm.confirmElement}
@@ -396,10 +397,15 @@ function react(store: MessagesStore, message: MessageView, emoji: string): Promi
   return store.react(current, emoji, on, next);
 }
 
+/** A reaction from the phone's sheets goes through the row on screen: its cap check, and an error said under the message. */
+function reactInRow(message: MessageView, key: string, inThread: boolean) {
+  window.dispatchEvent(new CustomEvent(ROW_REACT_EVENT, { detail: { id: message.id, key, inThread } }));
+}
+
 /** The phone's full emoji picker for a reaction (from the action sheet's "More emoji"), as a bottom sheet. */
-function PhoneReactionSheet({ onClose, onPick }: { onClose: () => void; onPick: (key: string) => void }) {
+function PhoneReactionSheet({ onClose, onPick, onFail }: { onClose: () => void; onPick: (key: string) => void; onFail: (text: string) => void }) {
   const anchor = useRef<HTMLSpanElement>(null);
-  return <span ref={anchor} className="msg-phone-picker-anchor"><FullReactionPicker sheet anchorRef={anchor} containerRef={anchor} onPick={onPick} onClose={onClose} /></span>;
+  return <span ref={anchor} className="msg-phone-picker-anchor"><FullReactionPicker sheet anchorRef={anchor} containerRef={anchor} onPick={onPick} onFail={onFail} onClose={onClose} /></span>;
 }
 
 function copy(text: string, done: string) {
@@ -420,7 +426,7 @@ async function deleteWithConfirm(shared: Shared, message: MessageView) {
 function sheetActions(shared: Shared, sheet: SheetState) {
   const { message, channel } = sheet;
   return {
-    onReact: (emoji: string) => { react(shared.store, message, emoji).catch((reason) => notify.error(failureText(reason, "Could not update the reaction"))); },
+    onReact: (emoji: string) => reactInRow(message, emoji, sheet.inThread),
     onReply: () => shared.go([channelSegment(channel), "t", message.threadRootId ?? message.id]),
     onEdit: () => window.dispatchEvent(new CustomEvent("msg:edit", { detail: { id: message.id, inThread: sheet.inThread } })),
     onCopyLink: () => copy(absoluteHref(message.href, window.location.origin), "Link copied"),
@@ -688,7 +694,7 @@ function DmIntro({ channel, me }: { channel: ChannelView; me: string }) {
   const intro = dmIntroText(channel, me);
   return <div className="msg-intro msg-dm-intro">
     <DmAvatar people={channel.people} me={me} size="intro" />
-    <h3 className="msg-intro-title">{intro.title}</h3>
+    <h3 className="msg-intro-title" title={intro.title}>{intro.title}</h3>
     <p className="msg-intro-text">{intro.text}{isSelfDm(channel, me) ? "" : channel.kind === "group_dm" ? " Everyone here gets a notification for each message." : ""}</p>
   </div>;
 }
@@ -725,6 +731,10 @@ function StreamBar({ state }: { state: StreamState }) {
  * list → channel → thread).
  */
 const cameFrom = new Map<string, string>();
+/** Tests: forget this module's tab-level state (where each address was opened from). */
+export function resetMessagesAppForTests() { cameFrom.clear(); }
+/** Tests: how many addresses remember where they were opened from. */
+export const cameFromSizeForTests = () => cameFrom.size;
 
 function backTo(shared: Shared, path: string[]) {
   const target = formatMessagesPath(path);

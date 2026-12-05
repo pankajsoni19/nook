@@ -412,11 +412,44 @@ export function dropChannel(state: MessagesState, channelId: string, always = tr
   const listed = state.channels.some((item) => item.id === channelId);
   const threaded = Object.values(state.threads).some((thread) => thread.channelId === channelId);
   if (!always && !state.caches[channelId] && !threaded && !listed) return state;
+  state = forgetChannelExtras(state, channelId);
   const caches = { ...state.caches };
   delete caches[channelId];
   const threads = threaded ? Object.fromEntries(Object.entries(state.threads).filter(([, thread]) => thread.channelId !== channelId)) : state.threads;
   const channels = listed ? state.channels.filter((item) => item.id !== channelId) : state.channels;
   return { ...state, channels, caches, threads, dropped: { ...state.dropped, [channelId]: channelEpoch(state, channelId) + 1 } };
+}
+
+/**
+ * A conversation's entries outside its cache (MSG-B review): the Threads row's unread threads whose
+ * root is in it, and the post notices under its messages. Gone with the conversation (dropped, closed).
+ */
+export function forgetChannelExtras(state: MessagesState, channelId: string): MessagesState {
+  const ids = new Set<string>();
+  for (const message of state.caches[channelId]?.messages ?? []) ids.add(message.id);
+  for (const [rootId, thread] of Object.entries(state.threads)) {
+    if (thread.channelId !== channelId) continue;
+    ids.add(rootId);
+    for (const reply of thread.replies) ids.add(reply.id);
+  }
+  const badges = state.threadBadges ?? {};
+  const notices = state.notices ?? {};
+  const keptBadges = Object.keys(badges).some((id) => ids.has(id)) ? Object.fromEntries(Object.entries(badges).filter(([id]) => !ids.has(id))) : badges;
+  const keptNotices = Object.keys(notices).some((id) => ids.has(id)) ? Object.fromEntries(Object.entries(notices).filter(([id]) => !ids.has(id))) : notices;
+  return keptBadges === badges && keptNotices === notices ? state : { ...state, threadBadges: keptBadges, notices: keptNotices };
+}
+
+/**
+ * A conversation you just opened (a new DM, an old one from the picker) goes to the top of the Direct
+ * messages list (MSG-B review): its sort key becomes just above the newest activity in your list. The
+ * key is local; a real message anywhere (a higher seq) still goes above it, and a refetched list keeps
+ * the higher of the two (applyBootstrap).
+ */
+export function bumpOpened(state: MessagesState, channelId: string): MessagesState {
+  const top = state.channels.reduce((max, item) => item.id === channelId ? max : Math.max(max, item.lastSeq ?? 0), 0);
+  const own = state.channels.find((item) => item.id === channelId);
+  if (!own || (own.lastSeq ?? 0) > top) return state;
+  return { ...state, channels: state.channels.map((item) => item.id === channelId ? { ...item, lastSeq: top + 0.5 } : item) };
 }
 
 /** Applies a request's answer only when the channel was not dropped since the request started. */
@@ -429,7 +462,10 @@ export const applyIfCurrent = (state: MessagesState, channelId: string, epoch: n
  * A public channel you are only previewing (not a member) stays; its own refresh says if it still loads.
  */
 export function applyBootstrap(state: MessagesState, channels: ChannelSummary[]): MessagesState {
-  let next: MessagesState = { ...state, channels, ready: true };
+  // A conversation opened here keeps its place at the top until real activity passes it (bumpOpened).
+  const local = new Map(state.channels.map((item) => [item.id, item.lastSeq ?? 0]));
+  const merged = channels.map((item) => (local.get(item.id) ?? 0) > (item.lastSeq ?? 0) ? { ...item, lastSeq: local.get(item.id)! } : item);
+  let next: MessagesState = { ...state, channels: merged, ready: true };
   const listed = new Set(channels.map((item) => item.id));
   for (const cache of Object.values(state.caches)) {
     if (listed.has(cache.channelId) || cache.view?.you.role === null) continue;

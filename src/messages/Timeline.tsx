@@ -20,6 +20,12 @@ import {
 const savedPositions = new Map<string, ScrollAnchor | "bottom">();
 export const forgetSavedPosition = (key: string) => { savedPositions.delete(key); };
 
+/**
+ * Whether the timeline is laid out (not inside a `display: none` column, as on a phone-width window with
+ * a thread open). Where the browser cannot tell (no `checkVisibility`), it is.
+ */
+export const laidOut = (element: Element) => typeof (element as { checkVisibility?: () => boolean }).checkVisibility !== "function" || element.checkVisibility();
+
 const ANNOUNCE_MS = 4000;
 const SKELETON_AFTER_MS = 150;
 
@@ -140,7 +146,9 @@ export function Timeline(props: TimelineProps) {
 
   const remember = useCallback(() => {
     const scroller = scrollerRef.current;
-    if (!scroller) return;
+    // Laid out away (a phone-width window shows the thread in the channel's place): there is nothing to
+    // measure, and an empty box would read as "at the bottom" (MSG-B review: the place was lost).
+    if (!scroller || !laidOut(scroller)) return;
     const now = metrics();
     // The scroll event of our own jump to the bottom can arrive after the content grew again (an edit box
     // opening, B1): it is not the reader scrolling up, so the view stays pinned.
@@ -180,7 +188,7 @@ export function Timeline(props: TimelineProps) {
   /** Keeps the view where the reader left it after anything changed (rows added, resized, prepended). */
   const settle = useCallback(() => {
     const scroller = scrollerRef.current;
-    if (!scroller || !positioned.current) return;
+    if (!scroller || !positioned.current || !laidOut(scroller)) return;
     if (pinned.current) { toBottom(); return; }
     const kept = anchor.current;
     if (kept) {
@@ -358,7 +366,7 @@ export function Timeline(props: TimelineProps) {
     if (frame.current !== null || !activeRef.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = null;
-      if (!scrollerRef.current) return;
+      if (!scrollerRef.current || !laidOut(scrollerRef.current)) return;
       remember();
       const now = metrics();
       const current = propsRef.current;

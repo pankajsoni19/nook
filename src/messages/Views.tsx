@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AtSign, ChevronLeft, CircleAlert, Hash, Lock, MessagesSquare, Search, SearchX } from "lucide-react";
-import { isDmKind, type ChannelBrief, type ChannelSummary, type FollowedThread, type MentionHit, type MessageAuthor, type MessageView, type SearchHit } from "../../shared/messages";
+import { hitPlace, isDmKind, type ChannelBrief, type ChannelSummary, type FollowedThread, type MentionHit, type MessageAuthor, type MessageView, type SearchHit } from "../../shared/messages";
 import type { RenderContext } from "../chat/markdown/render";
 import { Avatar } from "../ui/Avatar";
 import { EmptyState } from "../ui/EmptyState";
@@ -188,11 +188,16 @@ export function MentionsView({ shared, active }: { shared: ViewShared; active: b
       : paged.status === "error" ? <div className="msg-state"><EmptyState icon={CircleAlert} title="Mentions could not load" action={{ label: "Retry", onClick: () => setVisit((value) => value + 1) }}>{paged.error}</EmptyState></div>
         : paged.step === "empty" ? <div className="msg-state"><EmptyState icon={AtSign} title="No mentions yet">When someone @mentions you, or uses @channel in a conversation you are in, it shows here.</EmptyState></div>
           : <ul className="msg-hit-list">
-            {paged.items.map((hit) => <li key={hit.message.id}>
-              <a href={hit.message.href} className="msg-hit" onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); shared.openHref(hit.message.href); }}>
-                <span className="msg-hit-where"><ConversationLabel channel={hit.channel} me={shared.me} />{hit.message.threadRootId && <span className="msg-hit-thread">in a thread</span>}</span>
-                <BriefMessage message={hit.message} shared={shared} />
-              </a>
+            {/* One link per card, stretched over it (the message's own links and chips sit above it and do their own thing). */}
+            {paged.items.map((hit) => <li key={hit.message.id} className="msg-hit msg-hit-card">
+              <span className="msg-hit-where">
+                <a href={hit.message.href} className="msg-hit-link" aria-label={`Mention in ${isDmKind(hit.channel.kind) ? conversationTitle(hit.channel, shared.me) : `#${hit.channel.name}`}, ${hit.message.author?.name ?? "Unknown"}. Open the message`}
+                  onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); shared.openHref(hit.message.href); }}>
+                  <ConversationLabel channel={hit.channel} me={shared.me} />
+                </a>
+                {hit.message.threadRootId && <span className="msg-hit-thread">in a thread</span>}
+              </span>
+              <BriefMessage message={hit.message} shared={shared} />
             </li>)}
           </ul>}
     {paged.status === "ready" && <MoreRow paged={paged} label="Show more mentions" />}
@@ -277,8 +282,9 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
                   <span className="msg-hit-main">
                     <span className="msg-meta">
                       <span className="msg-author">{hit.message.author?.name ?? "Unknown"}</span>
-                      <span className="msg-hit-in">in</span>
-                      <ConversationLabel channel={hit.channel} me={shared.me} />
+                      {hitPlace(hit.message.author?.name ?? "", { ...hit.channel, title: conversationTitle(hit.channel, shared.me) }).joiner === "·"
+                        ? <><span className="msg-hit-in" aria-hidden="true">·</span><span className="msg-conv-label"><span>Direct message</span></span></>
+                        : <><span className="msg-hit-in">in</span><ConversationLabel channel={hit.channel} me={shared.me} /></>}
                       <span className="msg-time"><time dateTime={hit.message.createdAt} title={fullTimeLabel(hit.message.createdAt)}>{whenLabel(hit.message.createdAt)}</time></span>
                     </span>
                     <span className="msg-hit-snippet">{highlightParts(plainMentions(hit.snippet, null), query.q).map((part, index) => part.hit ? <mark key={index}>{part.text}</mark> : <span key={index}>{part.text}</span>)}</span>

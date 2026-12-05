@@ -9,12 +9,13 @@ import { isDmKind, MESSAGE_LIMITS, type ChannelKind, type ChannelSummary, type M
 
 type Listed = Pick<ChannelSummary, "id" | "kind" | "name"> & { lastSeq?: number };
 
-/** Your conversations as the list shows them: channels by name, then DMs by newest activity (ties by id, stable). */
+/** Your conversations as the list shows them: channels by name, then DMs by newest activity (ties: newest created first). */
 export function splitConversations<T extends Listed>(list: readonly T[]): { channels: T[]; dms: T[] } {
   const channels: T[] = [];
   const dms: T[] = [];
   for (const item of list) (isDmKind(item.kind) ? dms : channels).push(item);
-  dms.sort((left, right) => (right.lastSeq ?? 0) - (left.lastSeq ?? 0) || left.id.localeCompare(right.id));
+  // Ties (no activity yet): the newer conversation first (ids are time-ordered UUIDv7s).
+  dms.sort((left, right) => (right.lastSeq ?? 0) - (left.lastSeq ?? 0) || right.id.localeCompare(left.id));
   return { channels, dms };
 }
 

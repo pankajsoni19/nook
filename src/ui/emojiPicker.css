@@ -53,7 +53,8 @@
 .emoji-picker-head .emoji-picker-jump button, .emoji-picker-head .emoji-picker-tones button, .emoji-picker-grid .emoji-picker-cell { min-height: 0; margin: 0; }
 
 /* Phone sheet: 44 × 44 category targets in a row that scrolls sideways when it is wider than the sheet (QA Q4). */
-.ui-sheet .emoji-picker-jump { gap: 0; padding: 0 12px 4px; scrollbar-width: none; }
+/* The row scrolls without a scrollbar: a fade at its right edge says there is more (the last tab clears it at the end). */
+.ui-sheet .emoji-picker-jump { gap: 0; padding: 0 28px 4px 12px; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
 .ui-sheet .emoji-picker-jump::-webkit-scrollbar { display: none; }
 .ui-sheet .emoji-picker-head .emoji-picker-jump button { width: 44px; height: 44px; min-width: 44px; flex: 1 0 44px; font-size: 20px; }
 .ui-sheet .emoji-picker-tones { padding: 0 12px 6px; gap: 0; }

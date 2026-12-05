@@ -5,7 +5,7 @@ import * as messagesApi from "./api";
 import {
   addPending, applyBootstrap, applyChannelView, applyEvent, applyIfCurrent, applyThreadPage, applyTimelinePage, channelEpoch, dropChannel, emptyCache, ensureThread,
   failPending, findPending, initialState, markThreadGone, networkFailedSends, newClientId, receiveMessage, removePending, renamePending, replaceMessage, retryPending,
-  patchFound, setReactions, setThreadFailed, trimCache, setNotice, removeFromNotice, applyThreadState, type MessagesState
+  patchFound, setReactions, bumpOpened, forgetChannelExtras, setThreadFailed, trimCache, setNotice, removeFromNotice, applyThreadState, type MessagesState
 } from "./storeModel";
 import { purgeOtherUsersStorage } from "./composerModel";
 import { acked } from "./perf";
@@ -446,13 +446,18 @@ export class MessagesStore {
     this.update((state) => applyChannelView(state, channel));
     const bootstrap = await messagesApi.loadBootstrap().catch(() => null);
     if (bootstrap) this.update((state) => applyBootstrap(state, bootstrap.channels));
+    // Just opened: the top of Direct messages (a new conversation has no activity to sort by yet).
+    this.update((state) => bumpOpened(state, channel.id));
     return channel;
   }
 
   /** "Close conversation": the DM leaves your list until its next message (D1537). */
   async hide(channelId: string) {
     await messagesApi.hideConversation(channelId);
-    this.update((state) => state.channels.some((item) => item.id === channelId) ? { ...state, channels: state.channels.filter((item) => item.id !== channelId) } : state);
+    this.update((state) => {
+      const next = forgetChannelExtras(state, channelId);
+      return next.channels.some((item) => item.id === channelId) ? { ...next, channels: next.channels.filter((item) => item.id !== channelId) } : next;
+    });
   }
 
   dismissNotice(messageId: string) {
