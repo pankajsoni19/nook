@@ -138,6 +138,8 @@ function withThread(state: MessagesState, rootId: string, change: (thread: Threa
 export function applyTimelinePage(state: MessagesState, channelId: string, page: TimelinePage, mode: "latest" | "older" | "newer" | "around"): MessagesState {
   return withCache(state, channelId, (cache) => {
     if (mode === "older") return { ...cache, messages: mergeMessages(cache.messages, page.messages), hasMoreBefore: page.hasMoreBefore, loaded: true };
+    // A revalidation that found nothing new changes nothing (no render; a kept pane stays as it was, D1534).
+    if (mode === "newer" && !page.messages.length && cache.loaded && !cache.stale && cache.hasMoreAfter === page.hasMoreAfter) return cache;
     if (mode === "newer") return { ...cache, messages: mergeMessages(cache.messages, page.messages), hasMoreAfter: page.hasMoreAfter, loaded: true, stale: false };
     // A fresh window: older messages kept in memory join it only when they touch it (no gap), and never
     // after events may have been missed (stale): a message deleted or edited meanwhile must not linger (A4).

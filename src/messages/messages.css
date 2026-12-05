@@ -2,7 +2,7 @@
  * Messages (docs/plan/MESSAGES.md §5.6, D1517): channels | timeline | thread. Dark only, on the :root
  * tokens and the app's existing surfaces (the sidebar's rows and active colours, Chat's composer, the
  * Markdown styles for code and tables). Every class is `.msg-*`; the shared button classes are not
- * restyled here. Nothing animates but the overlay thread's slide, the pills, and a permalink's flash.
+ * restyled here. Nothing animates but the pills and a permalink's flash.
  */
 
 /* ---------------------------------------------------------------- the page and the panes */
@@ -16,6 +16,12 @@
 .msg-list-pane { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-right: 1px solid var(--border); padding: 12px 8px 24px; scrollbar-width: thin; }
 
 .msg-channel-pane { --msg-surface: #0b0b0d; position: relative; min-width: 0; min-height: 0; display: grid; background: var(--msg-surface); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+/*
+ * D1534: the three most recent channel panes share the content cell; the hidden ones are skipped by
+ * rendering (no style, layout or paint work; the browser keeps their scroll offsets) and inert.
+ */
+.msg-layout > .msg-channel-pane { grid-column: 2; grid-row: 1; }
+.msg-channel-pane[data-active="false"] { visibility: hidden; content-visibility: hidden; pointer-events: none; }
 .msg-channel-pane > .msg-channel-header { grid-column: 1; grid-row: 1; }
 .msg-channel-pane > .msg-timeline-wrap { grid-column: 1; grid-row: 2; }
 .msg-channel-pane > .msg-composer-slot { grid-column: 1; grid-row: 3; }
@@ -23,28 +29,35 @@
 .msg-state { display: grid; align-content: start; padding: clamp(28px, 8vh, 72px) clamp(16px, 4vw, 40px); }
 .msg-state .ui-empty { max-width: 520px; width: 100%; justify-self: center; }
 
-/* The thread: a third column when the three fit (≥ 1100 px of page), else it overlays the timeline's right edge. */
-.msg-thread-pane { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; --msg-surface: #0f0f11; background: var(--msg-surface); border-left: 1px solid var(--border); }
-@container msg-app (min-width: 1100px) {
-  .msg-thread-open .msg-channel-pane { grid-template-columns: minmax(440px, 1fr) 400px; }
-  .msg-thread-open .msg-thread-pane { grid-column: 2; grid-row: 1 / -1; }
-}
-@container msg-app (max-width: 1099px) {
-  .msg-thread-pane { position: absolute; z-index: 20; top: 0; right: 0; bottom: 0; width: min(400px, 100%); box-shadow: -24px 0 60px rgb(0 0 0 / 55%); animation: msg-slide .16s ease-out; }
-}
 /*
- * The overlay covers the timeline's right 400 px: the jump pill and the sticky day pill are centred on
- * the part still visible (QA 1280: centred on the full width they showed as "Jump t…", "Tod…"). Not on
- * phones, where the thread covers the whole channel.
+ * The thread never covers the timeline (D1535, layoutModel.ts; its thresholds are checked against these
+ * queries in tests/messagesModel.test.ts). By the module's width W, while a thread is open:
+ * (1) W ≥ 1012: three columns, the thread clamp(340px, 30% of W, 400px), the timeline at least 440;
+ * (2) 780 ≤ W < 1012: the channel column collapses; "Channels" in the header brings it back (closing the thread);
+ * (3) W < 780: the thread replaces the timeline (as on phones), with Back.
  */
-@media (min-width: 761px) {
-  @container msg-app (max-width: 1099px) {
-    .msg-thread-open .msg-channel-pane > .msg-timeline-wrap .msg-jump { left: max(50% - 200px, 0px); }
-    .msg-thread-open .msg-channel-pane > .msg-timeline-wrap .msg-day { padding-right: 400px; }
-    .msg-thread-open .msg-channel-pane > .msg-timeline-wrap .msg-day::before { right: 420px; }
-  }
+.msg-thread-pane { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; --msg-surface: #0f0f11; background: var(--msg-surface); border-left: 1px solid var(--border); }
+.msg-channel-pane.msg-has-thread { grid-template-columns: minmax(0, 1fr) clamp(340px, 30cqi, 400px); }
+.msg-channel-pane.msg-has-thread > .msg-thread-pane { grid-column: 2; grid-row: 1 / -1; }
+.msg-show-channels { display: none; }
+.msg-thread-back { display: none; }
+@container msg-app (max-width: 1011px) {
+  .msg-thread-open > .msg-layout { grid-template-columns: minmax(0, 1fr); }
+  .msg-thread-open > .msg-layout > .msg-list-pane { display: none; }
+  .msg-thread-open > .msg-layout > :is(.msg-channel-pane, .msg-state-pane) { grid-column: 1; }
+  .msg-thread-open .msg-channel-pane[data-active="true"] .msg-show-channels { flex: none; min-height: 32px; display: inline-flex; align-items: center; gap: 6px; margin-left: -6px; border: 1px solid #333338; border-radius: 8px; padding: 0 12px 0 10px; background: transparent; color: #c9c9ce; font-size: .82rem; font-weight: 650; white-space: nowrap; cursor: pointer; }
+  .msg-show-channels:hover { border-color: #45454b; background: var(--panel-hover); color: #fff; }
+  .msg-show-channels svg { width: 16px; height: 16px; flex: none; }
 }
-@keyframes msg-slide { from { transform: translateX(24px); opacity: .6; } }
+@container msg-app (max-width: 779px) {
+  .msg-channel-pane.msg-has-thread { grid-template-columns: minmax(0, 1fr); }
+  .msg-channel-pane.msg-has-thread > .msg-thread-pane { grid-column: 1; border-left: 0; }
+  /* Under the thread nothing is painted: the channel keeps its layout (and scroll) but is not drawn, focused or read out. */
+  .msg-channel-pane.msg-has-thread > :is(.msg-channel-header, .msg-timeline-wrap, .msg-composer-slot) { visibility: hidden; }
+  .msg-thread-back { display: grid; }
+  .msg-thread-close { display: none; }
+  .msg-thread-header { padding-left: 4px; }
+}
 
 /* ---------------------------------------------------------------- the channel list */
 
@@ -86,7 +99,7 @@
 .msg-button svg { width: 15px; height: 15px; flex: none; }
 .msg-button-primary { border-color: transparent; background: var(--yellow); color: #281f0b; }
 .msg-button-primary:hover:not(:disabled) { border-color: transparent; background: var(--yellow-strong); }
-:is(.msg-icon-button, .msg-button, .msg-members-button, .msg-thread-summary, .msg-jump, .msg-send, .msg-composer-tool, .msg-tool, .msg-row-more, .msg-system-more):focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
+:is(.msg-icon-button, .msg-button, .msg-members-button, .msg-show-channels, .msg-thread-summary, .msg-jump, .msg-send, .msg-composer-tool, .msg-tool, .msg-row-more, .msg-system-more):focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
 .msg-muted { margin: 0; color: var(--muted); font-size: .86rem; line-height: 1.5; }
 .msg-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
@@ -220,7 +233,9 @@
 .msg-inline-error { color: #fda4af; }
 
 /* The jump pill and the reconnecting bar overlay the timeline (no reflow). */
-.msg-jump { position: absolute; z-index: 5; left: 50%; bottom: 12px; transform: translateX(-50%); min-height: 32px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #4b3f22; border-radius: 999px; padding: 0 14px; background: #1f1d16; color: #f3ce79; font-size: .8rem; font-weight: 700; white-space: nowrap; box-shadow: 0 10px 30px rgb(0 0 0 / 50%); cursor: pointer; animation: msg-pill .12s ease-out; }
+.msg-jump { position: absolute; z-index: 5; left: 50%; bottom: 12px; transform: translateX(-50%); min-height: 32px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #4b3f22; border-radius: 999px; padding: 0 14px; background: #1f1d16; color: #f3ce79; font-size: .8rem; font-weight: 700; white-space: nowrap; box-shadow: 0 10px 30px rgb(0 0 0 / 50%); cursor: pointer; transition: opacity .12s ease-out, visibility 0s; }
+/* Always mounted (its coming and going must not reflow the page): hidden by its attribute. */
+.msg-jump[data-shown="false"] { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity .12s ease-out, visibility 0s .12s; }
 .msg-jump:hover { background: #2b271d; }
 .msg-jump svg { width: 15px; height: 15px; }
 @keyframes msg-pill { from { opacity: 0; transform: translate(-50%, 6px); } }
@@ -347,6 +362,9 @@
 .msg-more { justify-self: center; }
 
 .msg-details-section { display: grid; gap: 8px; padding: 6px 0 14px; }
+/* D1543: the one-line notice for the person who may take over a channel without an owner. */
+.msg-claim { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin: 2px 0 8px; border: 1px solid #4b3f22; border-radius: 12px; padding: 10px 10px 10px 14px; background: #1f1d16; }
+.msg-claim p { min-width: 0; margin: 0; color: #f3ce79; font-size: .88rem; font-weight: 600; overflow-wrap: anywhere; }
 .msg-details-section + .msg-details-section { border-top: 1px solid #222226; padding-top: 14px; }
 .msg-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
 .msg-details .msg-about-form { padding: 0; }
@@ -386,10 +404,11 @@
 /* ---------------------------------------------------------------- phones: one pane at a time */
 
 @media (max-width: 760px) {
-  .msg-layout { display: block; }
-  .msg-list-pane, .msg-channel-pane { height: 100%; }
+  /* One cell: the list, or the channel panes (kept ones hidden in the same place, D1534). */
+  .msg-layout { grid-template-columns: minmax(0, 1fr); }
+  .msg-layout > :is(.msg-list-pane, .msg-channel-pane, .msg-state-pane) { grid-column: 1; grid-row: 1; }
   .msg-app:not([data-pane="list"]) .msg-list-pane { display: none; }
-  .msg-app[data-pane="list"] .msg-channel-pane { display: none; }
+  .msg-app[data-pane="list"] .msg-state-pane { display: none; }
   .msg-list-pane { border-right: 0; padding: 10px 10px 32px; }
   .msg-browse-button, .msg-channel-row, .msg-channel-skeleton { height: 44px; font-size: .95rem; }
   .msg-create { width: 44px; height: 44px; }
@@ -426,8 +445,8 @@
   .msg-join-bar { margin: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
   .msg-join-bar .action-button { width: 100%; }
   .msg-read-only { margin: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
-  .msg-thread-pane { position: absolute; z-index: 20; inset: 0; width: auto; border-left: 0; box-shadow: none; animation: none; }
   .msg-thread-header { height: 56px; padding: 0 8px 0 4px; }
+  .msg-show-channels { min-height: 44px; }
   .msg-thread-pane .msg-row { padding-right: 12px; padding-left: 10px; }
   .msg-thread-pane .msg-composer { padding: 6px 10px calc(6px + env(safe-area-inset-bottom)); }
   .msg-jump { min-height: 44px; }
@@ -439,6 +458,12 @@
   .file-dialog.msg-browse, .file-dialog.msg-details { max-height: none; }
 }
 
+/* Touch sizes: the header's Channels button is a 44 px target too. */
+@media (pointer: coarse) {
+  .msg-thread-open .msg-channel-pane[data-active="true"] .msg-show-channels { min-height: 44px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .msg-thread-pane, .msg-jump, .msg-stream-bar, .msg-flash { animation: none; }
+  .msg-stream-bar, .msg-flash { animation: none; }
+  .msg-jump, .msg-jump[data-shown="false"] { transition: none; }
 }

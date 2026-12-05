@@ -13,6 +13,11 @@ import {
 } from "../src/messages/scrollModel";
 import { composerHint, composerKeyAction, draftKey, editKeyAction, navigationKeyAction, pickerAnchorBox, readDraft, sendableText, writeDraft } from "../src/messages/composerModel";
 import { failureText, retryAfterSeconds, unreachableText } from "../src/messages/api";
+import {
+  KEEP_ALIVE_PANES, keepPane, layoutFrom, LIST_NARROW_BELOW, LIST_WIDTH, LIST_WIDTH_NARROW, listWidth, messagesLayout, prunePanes, THREAD_MAX, THREAD_MIN, THREAD_SHARE, threadWidth, TIMELINE_MIN, type KeptPane
+} from "../src/messages/layoutModel";
+import { messagesBadge, sameCounts, unreadCountsOf } from "../src/messages/badgeModel";
+import { omittedInFirstDay, paintsProgressively } from "../src/messages/timelineModel";
 import { MESSAGE_LIMITS } from "../shared/messages";
 import { BASE_TIME, BOT, CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 
@@ -440,6 +445,121 @@ describe("failures in words", () => {
     expect(unreachableText(false)).toBe("You appear to be offline.");
     expect(unreachableText(true)).toBe("Couldn't reach Nook.");
     expect(failureText("odd", "fallback")).toBe("fallback");
+  });
+});
+
+describe("MSG-B: the thread ladder (D1535)", () => {
+  test("by the module's width: three columns, then the channel column collapses, then the thread replaces the timeline", () => {
+    // Without a thread: the channel column and the timeline, at any width.
+    for (const width of [0, 600, 1040, 1585]) expect(messagesLayout(width, false)).toBe("columns");
+    // 1585 with the sidebar expanded (1345) and 1280 with it (1040): three columns, the thread 340–400.
+    expect(messagesLayout(1345, true)).toBe("three");
+    expect(threadWidth(1345)).toBe(400);
+    expect(messagesLayout(1040, true)).toBe("three");
+    expect(threadWidth(1040)).toBe(340);
+    expect(listWidth(1040)).toBe(232);
+    expect(listWidth(1100)).toBe(260);
+    // ~1000 px of window with the sidebar in the rail (944): the channel column gives way.
+    expect(messagesLayout(944, true)).toBe("side");
+    // ~800 px of window with the rail (744), and phones: the thread replaces the timeline.
+    expect(messagesLayout(744, true)).toBe("replace");
+    expect(messagesLayout(390, true)).toBe("replace");
+    // The edges: three columns from 1012 (232 + 440 + 340), side by side from 780 (440 + 340).
+    expect(layoutFrom("three")).toBe(1012);
+    expect(layoutFrom("side")).toBe(780);
+    expect(messagesLayout(1011, true)).toBe("side");
+    expect(messagesLayout(779, true)).toBe("replace");
+    // In every thread layout the timeline keeps at least 440 px where it is shown, and the thread 340–400.
+    for (let width = 780; width <= 2400; width += 7) {
+      const thread = threadWidth(width);
+      expect(thread).toBeGreaterThanOrEqual(THREAD_MIN);
+      expect(thread).toBeLessThanOrEqual(THREAD_MAX);
+      const list = messagesLayout(width, true) === "three" ? listWidth(width) : 0;
+      expect(width - list - thread).toBeGreaterThanOrEqual(TIMELINE_MIN);
+    }
+  });
+
+  test("the CSS carries the same thresholds and never overlays the thread (regression: QA 1280 cut cards and tables)", () => {
+    const css = readFileSync(join(import.meta.dir, "../src/messages/messages.css"), "utf8");
+    expect(css).toContain(`@container msg-app (max-width: ${layoutFrom("three") - 1}px)`);
+    expect(css).toContain(`@container msg-app (max-width: ${layoutFrom("side") - 1}px)`);
+    expect(css).toContain(`@container msg-app (max-width: ${LIST_NARROW_BELOW - 1}px) { .msg-layout { grid-template-columns: ${LIST_WIDTH_NARROW}px minmax(0, 1fr); } }`);
+    expect(css).toContain(`.msg-layout { position: relative; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: ${LIST_WIDTH}px minmax(0, 1fr);`);
+    expect(css).toContain(`.msg-channel-pane.msg-has-thread { grid-template-columns: minmax(0, 1fr) clamp(${THREAD_MIN}px, ${THREAD_SHARE * 100}cqi, ${THREAD_MAX}px); }`);
+    // Nothing positions the thread over the timeline any more, at any width.
+    const thread = css.match(/\.msg-thread-pane[^{]*\{[^}]*\}/g) ?? [];
+    expect(thread.length).toBeGreaterThan(2);
+    for (const rule of thread) expect(rule).not.toMatch(/position:\s*(absolute|fixed)|box-shadow/);
+    // Step 3: the channel under the thread is not drawn (and so not read out or focused).
+    const step3 = css.slice(css.indexOf(`@container msg-app (max-width: ${layoutFrom("side") - 1}px)`));
+    expect(step3).toMatch(/\.msg-channel-pane\.msg-has-thread > :is\(\.msg-channel-header, \.msg-timeline-wrap, \.msg-composer-slot\) \{ visibility: hidden; \}/);
+    // The jump pill and the day band are centred on the timeline: no offsets for a covered part.
+    expect(css).not.toMatch(/\.msg-jump \{ left: max\(/);
+    expect(css).not.toMatch(/\.msg-day \{ padding-right/);
+  });
+});
+
+describe("MSG-B: keep-alive panes (D1534)", () => {
+  const same = (left: string, right: string) => left === right;
+  test("the three most recently used stay, in the order first opened; the least recently used goes", () => {
+    let panes = keepPane<string>([], "a", "a/");
+    panes = keepPane(panes, "b", "b/");
+    panes = keepPane(panes, "c", "c/");
+    expect(panes.map((pane) => pane.shortId)).toEqual(["a", "b", "c"]);
+    // Back to a: a visibility flip, the DOM order unchanged.
+    panes = keepPane(panes, "a", "a/");
+    expect(panes.map((pane) => pane.shortId)).toEqual(["a", "b", "c"]);
+    // A fourth: b (least recently used) goes, not a.
+    panes = keepPane(panes, "d", "d/");
+    expect(panes.map((pane) => pane.shortId)).toEqual(["a", "c", "d"]);
+    expect(KEEP_ALIVE_PANES).toBe(3);
+    // Nothing changed: the same array (no render).
+    expect(keepPane(panes, "d", "d/", same)).toBe(panes);
+    // A pane remembers the route it last showed (its thread).
+    panes = keepPane(panes, "d", "d/t/1", same);
+    expect(panes.find((pane) => pane.shortId === "d")!.route).toBe("d/t/1");
+  });
+
+  test("a pane whose channel is gone (removed, left, a 404) is dropped; the one on screen stays", () => {
+    const panes = ["a", "b", "c"].reduce((list, id) => keepPane(list, id, id), [] as KeptPane<string>[]);
+    expect(prunePanes(panes, "c", () => true)).toBe(panes);
+    expect(prunePanes(panes, "c", (id) => id !== "b").map((pane) => pane.shortId)).toEqual(["a", "c"]);
+    expect(prunePanes(panes, "c", () => false).map((pane) => pane.shortId)).toEqual(["c"]);
+  });
+
+  test("the first frame of a long channel holds the place of its top day's rows still to come (no layout shift)", () => {
+    const now = new Date(BASE_TIME + 400 * 60_000);
+    const today = Array.from({ length: 50 }, (_, index) => message(index + 1, { createdAt: new Date(BASE_TIME + index * 60_000 + GROUP_WINDOW_MS * index).toISOString() }));
+    const items = timelineItems(today, [], { now });
+    const omitted = omittedInFirstDay(items, FIRST_FRAME_ROWS);
+    expect(omitted).toBe(items.filter((item) => item.type !== "day").length - FIRST_FRAME_ROWS);
+    expect(omitted).toBeGreaterThan(0);
+    // The cut on a day's start, or nothing cut: nothing to hold.
+    expect(omittedInFirstDay(items, items.length)).toBe(0);
+    const twoDays = timelineItems([message(1, { createdAt: new Date(BASE_TIME - 86_400_000).toISOString() }), message(2), message(3)], [], { now });
+    expect(omittedInFirstDay(twoDays, twoDays.length - 1)).toBe(0);
+    // A first page (50, or 100 around the unread) paints whole: its day never grows after first paint.
+    expect(paintsProgressively(MESSAGE_LIMITS.pageDefault)).toBe(false);
+    expect(paintsProgressively(MESSAGE_LIMITS.pageMax)).toBe(false);
+    expect(paintsProgressively(200)).toBe(true);
+  });
+});
+
+describe("MSG-B: the sidebar badge (D1536)", () => {
+  test("a yellow count for mentions (99+ past 99 in the sidebar), a dot for unread channels, else nothing", () => {
+    expect(messagesBadge(null)).toBeNull();
+    expect(messagesBadge({ unreadChannels: 0, mentions: 0 })).toBeNull();
+    expect(messagesBadge({ unreadChannels: 2, mentions: 0 })).toEqual({ kind: "dot", label: "unread messages" });
+    expect(messagesBadge({ unreadChannels: 2, mentions: 1 })).toEqual({ kind: "count", count: 1, label: "1 mention" });
+    expect(messagesBadge({ unreadChannels: 0, mentions: 3 })).toEqual({ kind: "count", count: 3, label: "3 mentions" });
+    expect(messagesBadge({ unreadChannels: 0, mentions: 140 })).toEqual({ kind: "count", count: 140, label: "100 or more mentions" });
+  });
+
+  test("the store's counts are the server's: unread channels, and the sum of mention counts", () => {
+    expect(unreadCountsOf([])).toEqual({ unreadChannels: 0, mentions: 0 });
+    expect(unreadCountsOf([summary({ unread: true }), summary({ unread: false, mentionCount: 2 }), summary({ unread: true, mentionCount: 1 })])).toEqual({ unreadChannels: 2, mentions: 3 });
+    expect(sameCounts({ unreadChannels: 1, mentions: 0 }, { unreadChannels: 1, mentions: 0 })).toBe(true);
+    expect(sameCounts({ unreadChannels: 1, mentions: 0 }, null)).toBe(false);
   });
 });
 

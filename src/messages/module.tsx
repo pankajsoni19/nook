@@ -3,6 +3,7 @@ import { Hash } from "lucide-react";
 import { WORKSPACE_MODULE_LABELS } from "../../shared/workspaceModules";
 import type { WorkspaceClientModule } from "../workspaceModules/types";
 import { formatMessagesPath, parseMessagesSegments } from "./routeModel";
+import { useMessagesSidebarBadge } from "./sidebarBadge";
 
 /**
  * Messages (lane MESSAGES, docs/plan/MESSAGES.md, D1500–D1522): public and private channels, threads,
@@ -20,6 +21,8 @@ export const module: WorkspaceClientModule = {
   ready: true,
   launcher: true,
   app: lazy(() => import("./MessagesApp")),
+  // D1536: a dot for unread channels, a yellow count for mentions (live inside Messages, polled elsewhere).
+  sidebarBadge: useMessagesSidebarBadge,
   parseRoute: (segments) => ({ path: parseMessagesSegments(segments) }),
   formatRoute: (route) => formatMessagesPath(route.path),
   searchRenderer: {

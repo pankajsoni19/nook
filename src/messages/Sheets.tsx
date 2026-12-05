@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { CircleDot, Copy, Hash, Link, LogIn, LogOut, Lock, MessageSquareText, Pencil, Search, Trash2, UserPlus, X } from "lucide-react";
+import { CircleDot, Copy, Crown, Hash, Link, LogIn, LogOut, Lock, MessageSquareText, Pencil, Search, Trash2, UserPlus, X } from "lucide-react";
 import { REACTIONS, type ReactionKey } from "../../shared/reactions";
 import {
   channelNameProblem, MESSAGE_LIMITS, normalizeChannelName, type AddableUser, type BrowseChannel, type ChannelMemberView, type ChannelView, type MemberRole, type MessageView
@@ -138,10 +138,12 @@ type DetailsProps = {
   onRename: (patch: { name?: string; topic?: string }) => Promise<void>;
   onLeave: () => Promise<void>;
   onJoin: () => Promise<void>;
+  /** After you took ownership of a channel left without a live owner: your access is fetched again (D1543). */
+  onClaimed?: () => Promise<unknown>;
   askConfirm: (request: { title: string; message: string; confirmLabel: string; danger?: boolean }) => Promise<boolean>;
 };
 
-export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, askConfirm }: DetailsProps) {
+export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm }: DetailsProps) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.details}:${channel.id}` });
   const you = channel.you;
   const [members, setMembers] = useState<ChannelMemberView[] | null>(null);
@@ -187,9 +189,25 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
     try { await onLeave(); } catch (reason) { setFootError(failureText(reason, "Could not leave")); }
   };
   const dirty = normalized !== channel.name || topic.trim() !== channel.topic;
+  // D1524, D1543: a channel with no live owner; the server names the one person who may take it over.
+  const [claiming, setClaiming] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const claim = async () => {
+    setClaiming(true);
+    setClaimError(null);
+    try {
+      await messagesApi.setMemberRole(channel.id, me, "owner");
+      await onClaimed?.();
+      await loadMembers();
+    } catch (reason) { setClaimError(failureText(reason, "Could not make you the owner")); } finally { setClaiming(false); }
+  };
 
   return <ModalDialog title={`#${channel.name}`} eyebrow={channel.kind === "private" ? "Private channel" : "Public channel"} onClose={onClose} variant="sheet" className="msg-dialog msg-details">
     <div className="file-dialog-body msg-sheet-body">
+      {you.canClaimOwnership && <div className="msg-claim" role="note">
+        <p>This channel has no owner.{claimError && <span className="msg-inline-error" role="alert"> {claimError}</span>}</p>
+        <button type="button" className="msg-button msg-button-primary" disabled={claiming} onClick={() => { void claim(); }}><Crown aria-hidden="true" />{claiming ? "Saving…" : "Become owner"}</button>
+      </div>}
       <section className="msg-details-section" aria-labelledby={`${fieldId}-about`}>
         <h3 id={`${fieldId}-about`} className="msg-section-label">About</h3>
         {you.canManage ? <form className="file-dialog-form msg-form msg-about-form" onSubmit={(event) => { event.preventDefault(); void saveAbout(); }} noValidate>

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { captureToasts, installDom } from "./support/dom";
 import { answer, browser, emulate, fakeServer, FakeEventSource, key, mountMessages, typeInto, wait, type FakeData } from "./support/messagesHarness";
 import { ACCESS, BOT, CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
+import { resetMessagesStoreForTests } from "../src/messages/store";
 import type { ChannelYou } from "../shared/messages";
 
 /**
@@ -805,11 +806,18 @@ describe("emoji: the inline edit", () => {
 describe("emoji and layout: layout regressions (CSS)", () => {
   const css = readFileSync(new URL("../src/messages/messages.css", import.meta.url), "utf8");
 
-  test("QA 1280: with the overlay thread, the jump pill and the day pill are centred on the visible timeline", () => {
-    const block = css.slice(css.indexOf("@media (min-width: 761px) {\n  @container msg-app (max-width: 1099px)"));
-    expect(block.length).toBeGreaterThan(0);
-    expect(block).toMatch(/\.msg-thread-open \.msg-channel-pane > \.msg-timeline-wrap \.msg-jump \{ left: max\(50% - 200px, 0px\); \}/);
-    expect(block).toMatch(/\.msg-thread-open \.msg-channel-pane > \.msg-timeline-wrap \.msg-day \{ padding-right: 400px; \}/);
+  test("D1535 (replaces the QA 1280 overlay): step 2 collapses the channel column, step 3 hides the channel under the thread", () => {
+    const step2 = css.slice(css.indexOf("@container msg-app (max-width: 1011px)"));
+    expect(step2).toMatch(/\.msg-thread-open > \.msg-layout > \.msg-list-pane \{ display: none; \}/);
+    expect(step2).toMatch(/\.msg-thread-open \.msg-channel-pane\[data-active="true"\] \.msg-show-channels \{[^}]*display: inline-flex;/);
+    // Touch sizes: the Channels button is a 44 px target.
+    expect(css).toMatch(/@media \(pointer: coarse\) \{\n  \.msg-thread-open \.msg-channel-pane\[data-active="true"\] \.msg-show-channels \{ min-height: 44px; \}/);
+    // Hidden kept panes are skipped by rendering and take no pointer.
+    expect(css).toMatch(/\.msg-channel-pane\[data-active="false"\] \{ visibility: hidden; content-visibility: hidden; pointer-events: none; \}/);
+  });
+
+  test("regression (MSG-B trace): the jump pill stays mounted and is hidden by its attribute (no page relayout when it comes and goes)", () => {
+    expect(css).toMatch(/\.msg-jump\[data-shown="false"\] \{ visibility: hidden;/);
   });
 
   test("QA 390: the phone header's topic is one line with a height of its own (not flex-basis 0 in a column)", () => {
@@ -1178,5 +1186,256 @@ describe("MSG-A review fixes", () => {
     await view.waitFor(() => q(".msg-state")?.textContent?.includes("Welcome to Messages"));
     expect(q(".msg-channels .ui-empty")).toBeNull();
     expect(qa(".ui-empty")).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------- MSG-B: open items of MSG-A (§7.1)
+
+describe("MSG-B: keep-alive panes, the thread ladder, the badge, the ownership claim, ⌘K", () => {
+  const emit = async (type: string, payload: unknown, id = 60) => { await emojiAct(async () => { FakeEventSource.last!.emit(type, payload, id); }); };
+  /** Four channels: engineering (the fixtures') and three more, each with one message of its own. */
+  const MORE = [
+    { id: "02b2451e-53d2-751e-b208-1302a86d00e6", shortId: "7a0yduhnbh", name: "random" },
+    { id: "03b2451e-53d2-751e-b208-1302a86d00e7", shortId: "7b0yduhnbh", name: "design" },
+    { id: "04b2451e-53d2-751e-b208-1302a86d00e8", shortId: "7c0yduhnbh", name: "support" }
+  ];
+  const fourChannels = () => data({
+    channels: [summary({ lastReadSeq: 3 }), ...MORE.map((item) => summary({ ...item, href: `/messages/${item.name}-${item.shortId}`, lastReadSeq: 1 }))],
+    views: [channelView({}, { lastReadSeq: 3 }), ...MORE.map((item) => channelView({ ...item, href: `/messages/${item.name}-${item.shortId}` }, { lastReadSeq: 1 }))],
+    messages: {
+      [CHANNEL_ID]: [message(1), message(2, { author: ME, markdown: "My own words" }), message(3, { markdown: "Latest from Priya" })],
+      ...Object.fromEntries(MORE.map((item, index) => [item.id, [message(1, { id: messageId(900 + index), channelId: item.id, markdown: `Chatter in ${item.name}` })]]))
+    }
+  });
+  const pane = (name: string) => qa(".msg-channel-pane").find((element) => element.getAttribute("aria-label") === `#${name}`) ?? null;
+  const go = async (view: Awaited<ReturnType<typeof openChannel>>["view"], name: string) => {
+    await view.click(qa(".msg-channel-row").find((row) => row.querySelector(".msg-channel-name")?.textContent === name)!);
+    return view.waitFor(() => pane(name)?.getAttribute("data-active") === "true" && pane(name)!.querySelector(".msg-row") ? pane(name) : null);
+  };
+
+  test("D1534: a channel left stays mounted, hidden and inert; switching back is the same pane at once (no refetch flash)", async () => {
+    const { view, server } = await openChannel(fourChannels());
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    const engineering = pane("engineering")!;
+    await go(view, "random");
+    // Still there, hidden: not focusable, not read out, inert.
+    expect(engineering.isConnected).toBe(true);
+    expect(engineering.getAttribute("data-active")).toBe("false");
+    expect(engineering.hasAttribute("inert")).toBe(true);
+    expect(engineering.getAttribute("aria-hidden")).toBe("true");
+    expect(qa('.msg-channel-pane[data-active="true"]')).toHaveLength(1);
+    // Back: the very same element, its rows drawn in the click's own render; only a revalidation goes out.
+    const pages = server.callsTo("GET", new RegExp(`/messages/channels/${CHANNEL_ID}/messages`)).length;
+    await view.click(qa(".msg-channel-row").find((row) => row.querySelector(".msg-channel-name")?.textContent === "engineering")!);
+    expect(pane("engineering")).toBe(engineering);
+    expect(engineering.getAttribute("data-active")).toBe("true");
+    expect(engineering.querySelector(".msg-skeleton")).toBeNull();
+    expect(engineering.textContent).toContain("Latest from Priya");
+    await view.waitFor(() => server.callsTo("GET", new RegExp(`/messages/channels/${CHANNEL_ID}/messages`)).length > pages);
+    expect(server.callsTo("GET", new RegExp(`/messages/channels/${CHANNEL_ID}/messages`)).slice(pages).every((call) => call.path.includes("after="))).toBe(true);
+  });
+
+  test("D1534: a hidden pane never marks read, and keeps its scroll offset exactly", async () => {
+    const { view, server } = await openChannel(fourChannels());
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    const scroller = pane("engineering")!.querySelector<HTMLElement>(".msg-scroller")!;
+    await go(view, "random");
+    scroller.scrollTop = 123;
+    const reads = server.callsTo("POST", new RegExp(`/messages/channels/${CHANNEL_ID}/read`)).length;
+    // A message for the hidden channel: it turns unread, and stays so (no read mark from the hidden pane).
+    await emit("message.created", { type: "message.created", channelId: CHANNEL_ID, messageId: message(9).id, message: message(9, { markdown: "While you were away" }) }, 61);
+    await view.waitFor(() => q(".msg-channel-row.unread")?.textContent?.includes("engineering"));
+    await wait(1300);
+    expect(server.callsTo("POST", new RegExp(`/messages/channels/${CHANNEL_ID}/read`)).length).toBe(reads);
+    expect(pane("engineering")!.textContent).toContain("While you were away");
+    expect(scroller.scrollTop).toBe(123);
+    // A pane hidden with nothing new comes back exactly where it was (nothing is measured).
+    await go(view, "design");
+    await go(view, "random");
+    const randomScroller = pane("random")!.querySelector<HTMLElement>(".msg-scroller")!;
+    await go(view, "design");
+    randomScroller.scrollTop = 77;
+    await go(view, "random");
+    expect(randomScroller.scrollTop).toBe(77);
+  });
+
+  test("D1534: the three most recent panes are kept; the least recently used is evicted", async () => {
+    const { view } = await openChannel(fourChannels());
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    await go(view, "random");
+    await go(view, "design");
+    expect(qa(".msg-layout > .msg-channel-pane")).toHaveLength(3);
+    await go(view, "support");
+    expect(qa(".msg-layout > .msg-channel-pane")).toHaveLength(3);
+    expect(pane("engineering")).toBeNull();
+    expect(pane("random")?.getAttribute("data-active")).toBe("false");
+  });
+
+  test("D1534: a hidden pane is dropped when your access to its channel ends (A2)", async () => {
+    const { view } = await openChannel(fourChannels());
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    await go(view, "random");
+    expect(pane("engineering")).not.toBeNull();
+    await emit("member.changed", { type: "member.changed", channelId: CHANNEL_ID, userId: ME.id, removed: true }, 62);
+    await view.waitFor(() => pane("engineering") === null);
+    expect(qa(".msg-channel-row").some((row) => row.textContent?.includes("engineering"))).toBe(false);
+    expect(document.body.textContent).not.toContain("Latest from Priya");
+  });
+
+  test("D1534: only the pane on screen takes keys: Escape closes the visible thread, not a hidden one", async () => {
+    const fake = fourChannels();
+    const { view } = await openChannel(fake, { path: [SEGMENT, "t", messageId(3)] });
+    await view.waitFor(() => q(".msg-thread-pane"));
+    await go(view, "random");
+    const hiddenThread = pane("engineering")!.querySelector(".msg-thread-pane");
+    expect(hiddenThread).not.toBeNull();
+    const path = window.location.pathname;
+    await key(document.body, { key: "Escape" });
+    expect(window.location.pathname).toBe(path);
+  });
+
+  test("D1535: with a thread open the header offers Channels (closing the thread); the thread has Back and Close for the ladder's steps", async () => {
+    const fake = data();
+    const root = fake.messages[CHANNEL_ID]![2]!;
+    fake.messages[CHANNEL_ID]![2] = { ...root, replyCount: 1, lastReplyAt: root.createdAt, replyUsers: [PRIYA] };
+    fake.threads[root.id] = [message(9, { threadRootId: root.id, markdown: "First reply" })];
+    const { view } = await openChannel(fake);
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    await view.click(rowWith("Latest from Priya")!.querySelector(".msg-thread-summary")!);
+    await view.waitFor(() => q(".msg-thread-pane")?.textContent?.includes("First reply"));
+    expect(q(".msg-app")!.classList.contains("msg-thread-open")).toBe(true);
+    expect(q(".msg-channel-pane")!.classList.contains("msg-has-thread")).toBe(true);
+    // Never an overlay: the thread is a grid column of the channel pane (CSS decides the step).
+    expect(q(".msg-thread-pane")!.parentElement).toBe(q(".msg-channel-pane"));
+    expect(q('[aria-label="Back to #engineering"]')).not.toBeNull();
+    expect(q('[aria-label="Close thread"]')).not.toBeNull();
+    const channels = q(".msg-show-channels")!;
+    expect(channels.textContent).toBe("Channels");
+    expect(channels.getAttribute("title")).toContain("closes the thread");
+    await view.click(channels);
+    await view.waitFor(() => q(".msg-thread-pane") === null);
+    expect(window.location.pathname).toBe(`/messages/${SEGMENT}`);
+    expect(q(".msg-show-channels")).toBeNull();
+  });
+
+  test("D1543: the one eligible person sees “This channel has no owner.” and becomes owner; a failure says why in place", async () => {
+    const fake = data({}, { ...ACCESS.manager, canClaimOwnership: true });
+    const { view, server } = await openChannel(fake);
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    await view.click(q(".msg-members-button")!);
+    const notice = await view.waitFor(() => q(".msg-claim"));
+    expect(notice.textContent).toContain("This channel has no owner.");
+    server.override("PATCH", /\/members\//, () => answer(403, { error: "Only the channel's owners can do this", code: "NOT_OWNER" }));
+    await view.click(view.button("Become owner")!);
+    await view.waitFor(() => q(".msg-claim [role=alert]"));
+    expect(q(".msg-claim [role=alert]")!.textContent).toContain("Only the channel's owners can do this");
+    server.clearOverrides();
+    server.override("PATCH", /\/members\//, () => {
+      fake.views = [channelView({}, ACCESS.owner)];
+      return { member: { user: ME, role: "owner", joinedAt: "" } };
+    });
+    await view.click(view.button("Become owner")!);
+    await view.waitFor(() => q(".msg-claim") === null);
+    expect(server.callsTo("PATCH", new RegExp(`/messages/channels/${CHANNEL_ID}/members/${ME.id}$`)).at(-1)!.body).toEqual({ role: "owner" });
+    // The details now follow the owner's access (roles can be changed).
+    await view.waitFor(() => q(`[aria-label="Role of ${PRIYA.name}"]`));
+  });
+
+  test("D1543: nobody else sees the notice (owner, manager, member, viewer)", async () => {
+    for (const access of [ACCESS.owner, ACCESS.manager, ACCESS.member, ACCESS.viewerMember]) {
+      const { view } = await openChannel(data({}, access));
+      await view.waitFor(() => rowWith("Latest from Priya"));
+      await view.click(q(".msg-members-button")!);
+      await view.waitFor(() => q(".msg-details"));
+      expect(q(".msg-claim")).toBeNull();
+      expect(view.button("Become owner")).toBeNull();
+      await view.unmount();
+      resetMessagesStoreForTests();
+    }
+  });
+
+  test("D1536: inside Messages the badge follows the live store; elsewhere it polls the counts endpoint (never the stream)", async () => {
+    const { messagesBadge } = await import("../src/messages/badgeModel");
+    const { useMessagesSidebarBadge, resetSidebarBadgeForTests, UNREAD_POLL_MS } = await import("../src/messages/sidebarBadge");
+    resetSidebarBadgeForTests();
+    expect(UNREAD_POLL_MS).toBe(60_000);
+    emulate();
+    const server = fakeServer(fourChannels());
+    server.override("GET", /^\/messages\/unread$/, () => ({ unreadChannels: 0, mentions: 4 }));
+    const { render } = await import("./support/dom");
+    let shown: ReturnType<typeof messagesBadge> = null;
+    function Probe() { shown = useMessagesSidebarBadge({ current: false }); return null; }
+    const probe = await render(<Probe />);
+    await probe.waitFor(() => shown?.kind === "count");
+    expect(shown).toEqual({ kind: "count", count: 4, label: "4 mentions" });
+    expect(FakeEventSource.last).toBeNull();
+    // Focus and the tab coming back poll again.
+    const polls = server.callsTo("GET", /^\/messages\/unread$/).length;
+    await emojiAct(async () => { window.dispatchEvent(new Event("focus")); });
+    await probe.waitFor(() => server.callsTo("GET", /^\/messages\/unread$/).length > polls);
+    // Messages on screen: the store's list decides (one unread channel, no mentions: a dot); no more polls.
+    server.data.channels = server.data.channels.map((item) => item.id === MORE[0]!.id ? { ...item, unread: true } : item);
+    const app = await mountMessages({ path: [SEGMENT] });
+    await app.waitFor(() => shown?.kind === "dot");
+    expect(shown).toEqual({ kind: "dot", label: "unread messages" });
+    const during = server.callsTo("GET", /^\/messages\/unread$/).length;
+    await emojiAct(async () => { window.dispatchEvent(new Event("focus")); });
+    await wait(20);
+    expect(server.callsTo("GET", /^\/messages\/unread$/).length).toBe(during);
+    // Leaving Messages: the last counts at once, then polling again.
+    await app.unmount();
+    await probe.waitFor(() => server.callsTo("GET", /^\/messages\/unread$/).length > during);
+    await probe.unmount();
+    resetSidebarBadgeForTests();
+  }, 20_000);
+
+  test("D1536: the sidebar draws a module's badge with its own badge class and names it; rows without one are unchanged", async () => {
+    await import("../src/workspaceModules");
+    const { registerWorkspaceClientModule, workspaceModule } = await import("../src/workspaceModules/registry");
+    const { AppSidebar } = await import("../src/shell/AppSidebar");
+    const { buildNavTree } = await import("../src/shell/navModel");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const messages = workspaceModule("messages")!;
+    const tree = buildNavTree({ disabledModules: [], features: { vault: true, agents: true, reports: true, time: true, crm: true, bookings: true }, role: "member", active: "tasks" });
+    const props = { tree, displayName: "Ada", inboxCount: 0, unreadCount: 0, onNavigate: () => undefined, onSearch: () => undefined, onAccount: () => undefined, onSignOut: () => undefined, onToggle: () => undefined };
+    const draw = (badge: ReturnType<NonNullable<typeof messages.sidebarBadge>>, mode: "expanded" | "rail" | "drawer" = "expanded") => {
+      registerWorkspaceClientModule({ ...messages, sidebarBadge: () => badge });
+      const host = document.createElement("div");
+      host.innerHTML = renderToStaticMarkup(<AppSidebar {...props} mode={mode} />);
+      return host.querySelector<HTMLAnchorElement>('a[href="/messages"]')!;
+    };
+    try {
+      const plain = draw(null);
+      expect(plain.getAttribute("aria-label")).toBeNull();
+      expect(plain.querySelector(".app-sidebar-badge")).toBeNull();
+      for (const mode of ["expanded", "rail", "drawer"] as const) {
+        const dot = draw({ kind: "dot", label: "unread messages" }, mode);
+        expect(dot.getAttribute("aria-label")).toBe("Messages, unread messages");
+        expect(dot.querySelector(".app-sidebar-badge.app-sidebar-badge-dot")?.getAttribute("aria-hidden")).toBe("true");
+        const count = draw({ kind: "count", count: 140, label: "100 or more mentions" }, mode);
+        expect(count.getAttribute("aria-label")).toBe("Messages, 100 or more mentions");
+        expect(count.querySelector(".app-sidebar-badge")?.textContent).toBe("99+");
+      }
+      // Other apps' rows have no badge at all.
+      const host = document.createElement("div");
+      host.innerHTML = renderToStaticMarkup(<AppSidebar {...props} mode="expanded" />);
+      expect(host.querySelector('a[href="/tasks"] .app-sidebar-badge')).toBeNull();
+    } finally {
+      registerWorkspaceClientModule(messages);
+    }
+  });
+
+  test("⌘K: the Channels group draws a channel row (title, topic, its link) and keeps only in-app links", async () => {
+    const { module } = await import("../src/messages/module");
+    const { moduleResultRenderer, resultGroups } = await import("../src/shell/paletteSearch");
+    const renderer = moduleResultRenderer("messages", module.searchRenderer!);
+    expect(renderer.row({ id: CHANNEL_ID, title: "#engineering", snippet: "Builds and deploys", href: `/messages/engineering-${SHORT_ID}` })).toEqual({ key: CHANNEL_ID, title: "#engineering", meta: "Builds and deploys", href: `/messages/engineering-${SHORT_ID}` });
+    expect(renderer.row({ id: CHANNEL_ID, title: "#quiet", snippet: "", href: "/messages/quiet-1" })?.meta).toBe("Channel");
+    expect(renderer.row({ id: CHANNEL_ID, title: "#x", href: "https://elsewhere.test/" })).toBeNull();
+    // Regression (MSG-B, ⌘K in a browser): the group was headed "Messages" (the app), not "Channels" (the scope).
+    const apps = new Map([["messages", { label: "Messages", icon: module.icon }]]);
+    const groups = resultGroups([{ scope: "channels", label: "Channels", results: [{ id: CHANNEL_ID, title: "#engineering", snippet: "", href: `/messages/engineering-${SHORT_ID}` }], truncated: false }] as never, [renderer], apps);
+    expect(groups.map((group) => group.label)).toEqual(["Channels"]);
+    expect(groups[0]!.entries[0]).toMatchObject({ label: "#engineering", action: { kind: "path", href: `/messages/engineering-${SHORT_ID}` } });
   });
 });
