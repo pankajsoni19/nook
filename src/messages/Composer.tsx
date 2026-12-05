@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { SendHorizontal, SmilePlus } from "lucide-react";
 import { MESSAGE_LIMITS } from "../../shared/messages";
-import { EmojiPickerPanel } from "../ui/EmojiPicker";
+import { LazyEmojiPickerPanel } from "../ui/emojiPickerLazy";
 import { useSheet } from "../ui/Listbox";
-import { composerHint, composerKeyAction, insertAt, isTouchDevice, readDraft, sendableText, writeDraft, type ComposerAction, type DraftScope } from "./composerModel";
+import { composerHint, composerKeyAction, isTouchDevice, readDraft, sendableText, writeDraft, type ComposerAction, type DraftScope } from "./composerModel";
 import { grow } from "./MessageRow";
 import { beginSend } from "./perf";
+import { useComposerPicker, useUncontrolledEmoji } from "./useComposerEmoji";
 
 /**
  * The composer (docs/plan/MESSAGES.md §5.6 "Composer", D1514): an auto-growing textarea in a bordered
  * box, the emoji picker, a yellow Send, and a hint line of fixed height. The keys are composerModel's;
- * the draft is kept per channel and per thread on this device, saved as you type.
+ * the draft is kept per channel and per thread on this device, saved as you type. Emoji (the `:shortcode`
+ * list, `:name:` conversion, the picker) are lane EMOJI's shared pieces (useComposerEmoji.tsx); while the
+ * list is open it takes Enter, Tab, the arrows and Escape, so Enter picks and never sends.
  */
 
 type ComposerProps = {
@@ -33,10 +36,10 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const [initial] = useState(() => readDraft(scope));
   const [value, setValue] = useState(initial);
   const [broadcast, setBroadcast] = useState(false);
-  const [picking, setPicking] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const emojiRef = useRef<HTMLButtonElement>(null);
   const pickerRoot = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const saveTimer = useRef<number | null>(null);
   const sheet = useSheet("auto");
   const touch = isTouchDevice();
@@ -88,7 +91,12 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     textRef.current?.focus({ preventScroll: true });
   };
 
+  const emoji = useUncontrolledEmoji({ ref: textRef, value, onText: change });
+  const picker = useComposerPicker({ textRef, boxRef, buttonRef: emojiRef, rootRef: pickerRoot, value, write: emoji.write });
+
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    // The `:shortcode` list first: Enter or Tab picks, Escape closes only the list (not the thread).
+    if (emoji.keyDown(event)) return;
     const action = composerKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch, empty: value.length === 0 });
     if (!action) return;
     if (action === "send") { event.preventDefault(); send(); return; }
@@ -104,27 +112,22 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     onNavigate?.(action);
   };
 
-  const insertEmoji = (glyph: string) => {
-    const element = textRef.current;
-    const { value: next, caret } = insertAt(value, element?.selectionStart ?? value.length, element?.selectionEnd ?? value.length, glyph);
-    if (element) element.value = next;
-    change(next);
-    requestAnimationFrame(() => { element?.focus(); element?.setSelectionRange(caret, caret); });
-  };
-
   const sendable = sendableText(value) !== null;
   return <div className="msg-composer">
-    <div className="msg-composer-box">
+    <div ref={boxRef} className="msg-composer-box">
       {/*
         Uncontrolled on purpose: React keeps a controlled textarea's defaultValue (its child text) in step
         with every keystroke, and a text node changing under the shell's :has() rules restyled the whole
         page on each key (40-70 ms with 450 rows mounted; QA trace). The state mirrors the box for Send and the hint.
       */}
       <textarea ref={textRef} className="msg-composer-input" defaultValue={initial} rows={1} aria-label={label} placeholder={placeholder}
-        enterKeyHint={touch ? "enter" : "send"} onChange={(event) => change(event.target.value)} onKeyDown={onKeyDown} />
+        enterKeyHint={touch ? "enter" : "send"} {...emoji.props} onKeyDown={onKeyDown} />
+      {emoji.list}
       <div ref={pickerRoot} className="msg-composer-tools">
-        <button ref={emojiRef} type="button" className="msg-composer-tool" aria-label="Insert emoji" title="Insert emoji" aria-haspopup="dialog" aria-expanded={picking} onClick={() => setPicking((open) => !open)}><SmilePlus /></button>
-        {picking && <EmojiPickerPanel value="" sheet={sheet} anchorRef={emojiRef} containerRef={pickerRoot} title="Insert emoji" onPick={insertEmoji} onClose={() => setPicking(false)} />}
+        <button ref={emojiRef} type="button" className="msg-composer-tool" aria-label="Insert emoji" title="Insert emoji" aria-haspopup="dialog" aria-expanded={picker.open}
+          onMouseDown={(event) => event.preventDefault()} onClick={picker.toggle}><SmilePlus /></button>
+        {picker.open && <LazyEmojiPickerPanel insert sheet={sheet} anchorRef={picker.anchorRef} containerRef={pickerRoot} title="Insert emoji"
+          onPick={picker.insert} onClose={picker.close} returnFocus={picker.restore} />}
         <button type="button" className="msg-send" onClick={send} disabled={!sendable} aria-label="Send message"><SendHorizontal aria-hidden="true" /><span>Send</span></button>
       </div>
     </div>

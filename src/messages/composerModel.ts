@@ -85,11 +85,21 @@ export function writeDraft(scope: DraftScope, text: string, store: DraftStorage 
   } catch { /* storage refused */ }
 }
 
-/** Inserts text at the selection (an emoji from the picker), returning the new value and caret. */
-export function insertAt(value: string, start: number, end: number, text: string): { value: string; caret: number } {
-  const from = Math.max(0, Math.min(start, value.length));
-  const to = Math.max(from, Math.min(end, value.length));
-  return { value: value.slice(0, from) + text + value.slice(to), caret: from + text.length };
+type Rect = { top: number; left: number; width: number; height: number; right?: number };
+
+/**
+ * Where the composer's emoji picker is anchored (QA 1585: anchored on the button, the popover covered
+ * the composer's first lines and Send). The anchor is the whole composer box's height, so the shared
+ * placement puts the popover above (or below) the box, never over it, and its left edge is set so the
+ * popover's right edge meets the box's right edge (the button's own left when the width is not known
+ * yet). Its width is the button's, so the popover keeps its own width.
+ */
+export function pickerAnchorBox(box: Rect | null, button: Rect | null, popupWidth: number): { top: number; left: number; width: number; height: number } {
+  if (!box) return button ? { top: button.top, left: button.left, width: button.width, height: button.height } : { top: 0, left: 0, width: 0, height: 0 };
+  const right = box.right ?? box.left + box.width;
+  const width = button?.width ?? 0;
+  const left = popupWidth > 0 ? Math.max(box.left, right - popupWidth) : button?.left ?? box.left;
+  return { top: box.top, left, width, height: box.height };
 }
 
 /** Whether the page is used by touch (Enter is a new line there). */

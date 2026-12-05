@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { captureToasts, installDom } from "./support/dom";
 import { answer, browser, emulate, fakeServer, FakeEventSource, key, mountMessages, typeInto, wait, type FakeData } from "./support/messagesHarness";
 import { ACCESS, BOT, CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
@@ -597,5 +598,221 @@ describe("threads, sheets and Back", () => {
     expect(view.button("Join", random)).not.toBeNull();
     const engineering = qa(".msg-browse-row").find((row) => row.textContent?.includes("engineering"))!;
     expect(view.button("Join", engineering)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------- emoji (lane EMOJI's shared pieces)
+
+/*
+ * Emoji in Messages on lane EMOJI's shared pieces (docs/plan/EMOJI.md "Reusing emoji in a new composer"):
+ * the `:shortcode` list in the channel composer, the thread composer and the inline edit, the typed
+ * `:name:` conversion, the picker in insert mode at the caret, and the key order (the list takes Enter,
+ * Tab and Escape before the composer, the edit and the thread). The textareas stay uncontrolled.
+ * (In this file, not a file of its own: the harness registers its cleanup in the first file importing it.)
+ */
+
+const { act: emojiAct } = await import("react");
+await (await import("../src/ui/emojiData")).loadEmojiCatalog();
+// Drafts are kept per channel in localStorage: each emoji test starts with an empty composer.
+afterEach(() => { window.localStorage.clear(); });
+
+function emojiFixture(): FakeData {
+  const root = message(3, { markdown: "Latest from Priya", replyCount: 1, lastReplyAt: new Date().toISOString(), replyUsers: [PRIYA] });
+  return {
+    channels: [summary()],
+    views: [channelView()],
+    messages: { [CHANNEL_ID]: [message(1), message(2, { author: ME, markdown: "My own words" }), root] },
+    members: { [CHANNEL_ID]: [{ user: ME, role: "owner", joinedAt: "" }, { user: PRIYA, role: "member", joinedAt: "" }] },
+    threads: { [root.id]: [message(9, { threadRootId: root.id, markdown: "First reply" })] }
+  };
+}
+
+const threadBox = () => q(".msg-thread-pane .msg-composer-input") as HTMLTextAreaElement;
+const emojiList = () => q(".emoji-suggest");
+const cell = (name: string) => document.querySelector<HTMLButtonElement>(`.emoji-picker-cell[aria-label="${name}"]`);
+const setValue = (element: HTMLTextAreaElement, value: string) => Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(element, value);
+
+/** Types at the caret one character at a time, as a keyboard does. */
+async function typeKeys(element: HTMLTextAreaElement, text: string) {
+  for (const chunk of [...text]) {
+    await emojiAct(async () => {
+      const start = element.selectionStart;
+      setValue(element, `${element.value.slice(0, start)}${chunk}${element.value.slice(element.selectionEnd)}`);
+      element.setSelectionRange(start + chunk.length, start + chunk.length);
+      element.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: chunk }));
+    });
+  }
+  await wait(0);
+}
+
+async function openForEmoji(path = [SEGMENT]) {
+  emulate();
+  const server = fakeServer(emojiFixture());
+  const view = await mountMessages({ role: "admin", path });
+  await view.waitFor(() => rowWith("Latest from Priya"));
+  return { view, server };
+}
+
+describe("emoji: the channel composer", () => {
+  test("':ta' opens the list; Enter picks the emoji and does not send; Enter then sends", async () => {
+    const { view, server } = await openForEmoji();
+    const box = composer();
+    await emojiAct(async () => { box.focus(); });
+    await typeKeys(box, "Ship it :t");
+    expect(emojiList()).toBeNull();
+    await typeKeys(box, "a");
+    await view.waitFor(() => emojiList());
+    expect(box.getAttribute("aria-controls")).toBe(emojiList()!.id);
+    expect(box.getAttribute("aria-activedescendant")).toBeTruthy();
+    const first = emojiList()!.querySelector("[role=option]")!.getAttribute("aria-label")!;
+    await key(box, { key: "Enter" });
+    expect(server.callsTo("POST", /\/messages$/)).toHaveLength(0);
+    expect(emojiList()).toBeNull();
+    expect(box.value.startsWith("Ship it ")).toBe(true);
+    expect(box.value).not.toContain(":ta");
+    expect(first).toContain(":ta");
+    // Still uncontrolled: React never wrote the textarea's child text (the :has() restyle per key).
+    expect(box.textContent).toBe("");
+    expect((q(".msg-send") as HTMLButtonElement).disabled).toBe(false);
+    const written = box.value;
+    await key(box, { key: "Enter" });
+    await view.waitFor(() => server.callsTo("POST", /\/messages$/).length === 1);
+    expect(server.callsTo("POST", /\/messages$/)[0]!.body.markdown).toBe(written.trimEnd());
+  });
+
+  test("Tab picks too; the caret lands after the emoji with the rest of the text kept", async () => {
+    const { view, server } = await openForEmoji();
+    const box = composer();
+    await emojiAct(async () => { box.focus(); });
+    await typeKeys(box, "go  now");
+    await emojiAct(async () => { box.setSelectionRange(3, 3); });
+    await typeKeys(box, ":tada");
+    await view.waitFor(() => emojiList());
+    await key(box, { key: "Tab" });
+    expect(box.value).toBe("go 🎉 now");
+    expect(box.selectionStart).toBe(5);
+    expect(server.callsTo("POST", /\/messages$/)).toHaveLength(0);
+  });
+
+  test("a typed closing colon converts :tada: (and the draft mirror follows)", async () => {
+    const { view } = await openForEmoji();
+    const box = composer();
+    await emojiAct(async () => { box.focus(); });
+    await typeKeys(box, "Shipped :tada:");
+    expect(box.value).toBe("Shipped 🎉");
+    await wait(300);
+    expect(localStorage.getItem(`nook.messages.draft.${CHANNEL_ID}`)).toBe("Shipped 🎉");
+    void view;
+  });
+
+  test("Escape closes only the list, and that \":\" stays dismissed", async () => {
+    const { view } = await openForEmoji();
+    const box = composer();
+    await emojiAct(async () => { box.focus(); });
+    await typeKeys(box, ":ta");
+    await view.waitFor(() => emojiList());
+    await key(box, { key: "Escape" });
+    expect(emojiList()).toBeNull();
+    expect(box.value).toBe(":ta");
+    // That ":" stays dismissed until a new one is typed.
+    await typeKeys(box, "d");
+    expect(emojiList()).toBeNull();
+  });
+
+  test("the picker inserts at the caret (insert mode) and gives the textarea its focus and caret back", async () => {
+    const { view, server } = await openForEmoji();
+    const box = composer();
+    await emojiAct(async () => { box.focus(); });
+    await typeKeys(box, "abcdef");
+    await emojiAct(async () => { box.setSelectionRange(3, 3); });
+    const button = q('.msg-channel-pane button[aria-label="Insert emoji"]') as HTMLButtonElement;
+    await view.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    await view.waitFor(() => cell("rocket"));
+    // Insert mode: no "Remove emoji" footer.
+    expect(q(".emoji-picker-footer")).toBeNull();
+    await view.click(cell("rocket")!);
+    await view.waitFor(() => document.activeElement === box);
+    expect(box.value).toBe("abc🚀def");
+    expect(box.selectionStart).toBe(5);
+    expect(cell("rocket")).toBeNull();
+    expect(box.textContent).toBe("");
+    expect(server.callsTo("POST", /\/messages$/)).toHaveLength(0);
+  });
+});
+
+describe("emoji: the thread composer", () => {
+  test("the list works there; Escape closes the list first, then the thread", async () => {
+    const root = emojiFixture().messages[CHANNEL_ID]![2]!;
+    const { view, server } = await openForEmoji([SEGMENT, "t", root.id]);
+    await view.waitFor(() => q(".msg-thread-pane")?.textContent?.includes("First reply"));
+    const box = threadBox();
+    await emojiAct(async () => { box.focus(); });
+    await typeKeys(box, "Nice :ta");
+    await view.waitFor(() => emojiList());
+    await key(box, { key: "Escape" });
+    expect(emojiList()).toBeNull();
+    expect(q(".msg-thread-pane")).not.toBeNull();
+    await typeKeys(box, " :rock");
+    await view.waitFor(() => emojiList());
+    await key(box, { key: "Enter" });
+    expect(server.callsTo("POST", /\/messages$/)).toHaveLength(0);
+    expect(box.value).not.toContain(":rock");
+    expect(q(".msg-thread-pane")).not.toBeNull();
+    await key(box, { key: "Escape" });
+    await view.waitFor(() => !q(".msg-thread-pane"));
+  });
+});
+
+describe("emoji: the inline edit", () => {
+  test("the list works in the edit box; Enter picks (no save); Escape closes the list, then the edit", async () => {
+    const { view, server } = await openForEmoji();
+    await key(composer(), { key: "ArrowUp" });
+    const edit = await view.waitFor(() => q(".msg-edit-input") as HTMLTextAreaElement);
+    const before = edit.textContent;
+    await typeKeys(edit, " :ta");
+    await view.waitFor(() => emojiList());
+    await key(edit, { key: "Enter" });
+    expect(server.callsTo("PATCH", /\/messages\/messages\//)).toHaveLength(0);
+    expect(q(".msg-edit")).not.toBeNull();
+    expect(edit.value.startsWith("My own words ")).toBe(true);
+    expect(edit.value).not.toContain(":ta");
+    expect(edit.textContent).toBe(before);
+    await typeKeys(edit, " :ta");
+    await view.waitFor(() => emojiList());
+    await key(edit, { key: "Escape" });
+    expect(emojiList()).toBeNull();
+    expect(q(".msg-edit")).not.toBeNull();
+    await key(edit, { key: "Escape" });
+    expect(q(".msg-edit")).toBeNull();
+    expect(server.callsTo("PATCH", /\/messages\/messages\//)).toHaveLength(0);
+  });
+
+  test("Enter saves the edit with the picked emoji once the list is closed", async () => {
+    const { view, server } = await openForEmoji();
+    await key(composer(), { key: "ArrowUp" });
+    const edit = await view.waitFor(() => q(".msg-edit-input") as HTMLTextAreaElement);
+    await typeKeys(edit, " :tada:");
+    expect(edit.value).toBe("My own words 🎉");
+    await key(edit, { key: "Enter" });
+    await view.waitFor(() => server.callsTo("PATCH", /\/messages\/messages\//).length === 1);
+    expect(server.callsTo("PATCH", /\/messages\/messages\//)[0]!.body).toEqual({ markdown: "My own words 🎉" });
+  });
+});
+
+describe("emoji and layout: layout regressions (CSS)", () => {
+  const css = readFileSync(new URL("../src/messages/messages.css", import.meta.url), "utf8");
+
+  test("QA 1280: with the overlay thread, the jump pill and the day pill are centred on the visible timeline", () => {
+    const block = css.slice(css.indexOf("@media (min-width: 761px) {\n  @container msg-app (max-width: 1099px)"));
+    expect(block.length).toBeGreaterThan(0);
+    expect(block).toMatch(/\.msg-thread-open \.msg-channel-pane > \.msg-timeline-wrap \.msg-jump \{ left: max\(50% - 200px, 0px\); \}/);
+    expect(block).toMatch(/\.msg-thread-open \.msg-channel-pane > \.msg-timeline-wrap \.msg-day \{ padding-right: 400px; \}/);
+  });
+
+  test("QA 390: the phone header's topic is one line with a height of its own (not flex-basis 0 in a column)", () => {
+    const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
+    expect(phone).toMatch(/\.msg-topic \{ flex: none;[^}]*\}/);
+    expect(css).toMatch(/\.msg-topic \{[^}]*white-space: nowrap;[^}]*\}/);
   });
 });

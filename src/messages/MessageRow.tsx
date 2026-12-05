@@ -12,6 +12,7 @@ import { BlockCard } from "./Blocks";
 import { setMessageReaction } from "./api";
 import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
 import { echoPainted } from "./perf";
+import { useUncontrolledEmoji } from "./useComposerEmoji";
 import { fullTimeLabel, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
 
 /**
@@ -109,14 +110,18 @@ function EditForm({ message }: { message: MessageView }) {
     if (text === message.markdown) actions.onCancelEdit();
     else actions.onSaveEdit(message, text);
   };
+  const emoji = useUncontrolledEmoji({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); } });
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    // The `:shortcode` list first: Enter or Tab picks (never saves), Escape closes the list (not the edit).
+    if (emoji.keyDown(event)) return;
     const action = editKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch: isTouchDevice() });
     if (action === "cancel") { event.preventDefault(); event.stopPropagation(); actions.onCancelEdit(); }
     if (action === "save") { event.preventDefault(); save(); }
   };
   return <form className="msg-edit" noValidate onSubmit={(event) => { event.preventDefault(); save(); }}>
     {/* Uncontrolled (see Composer): a stable defaultValue, so typing never rewrites the textarea's child text. */}
-    <textarea ref={ref} className="msg-edit-input" defaultValue={initial.current} rows={1} aria-label="Edit message" onChange={(event) => { setValue(event.target.value); grow(event.target); }} onKeyDown={onKeyDown} />
+    <textarea ref={ref} className="msg-edit-input" defaultValue={initial.current} rows={1} aria-label="Edit message" {...emoji.props} onKeyDown={onKeyDown} />
+    {emoji.list}
     <div className="msg-edit-actions">
       <span className="msg-edit-hint">Escape to cancel · Enter to save</span>
       <button type="button" className="msg-button" onClick={actions.onCancelEdit}>Cancel</button>

@@ -11,7 +11,7 @@ import {
 import {
   bottomVisible, captureAnchor, farFromBottom, isPinned, jumpPill, openTarget, readTarget, restoreScrollTop, rowOpenScrollTop, shouldLoadNewer, shouldLoadOlder, UNREAD_TOP_MARGIN_PX
 } from "../src/messages/scrollModel";
-import { composerHint, composerKeyAction, draftKey, editKeyAction, insertAt, navigationKeyAction, readDraft, sendableText, writeDraft } from "../src/messages/composerModel";
+import { composerHint, composerKeyAction, draftKey, editKeyAction, navigationKeyAction, pickerAnchorBox, readDraft, sendableText, writeDraft } from "../src/messages/composerModel";
 import { failureText, retryAfterSeconds } from "../src/messages/api";
 import { MESSAGE_LIMITS } from "../shared/messages";
 import { BASE_TIME, BOT, CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
@@ -385,14 +385,23 @@ describe("the composer's keys and drafts", () => {
     expect(editKeyAction({ key: "Escape" }, { touch: false })).toBe("cancel");
   });
 
-  test("sendable text, the hint, inserting at the caret", () => {
+  test("sendable text and the hint", () => {
     expect(sendableText("  \n ")).toBeNull();
     expect(sendableText("hi  \n")).toBe("hi");
     expect(sendableText("x".repeat(MESSAGE_LIMITS.body + 1))).toBeNull();
     expect(composerHint({ touch: false, length: 0 })).toContain("Enter to send");
     expect(composerHint({ touch: false, length: MESSAGE_LIMITS.body + 5 })).toBe("5 characters over the limit");
-    expect(insertAt("hello world", 5, 5, "!")).toEqual({ value: "hello! world", caret: 6 });
-    expect(insertAt("hello", 0, 5, "x")).toEqual({ value: "x", caret: 1 });
+  });
+
+  test("regression (QA 1585): the emoji picker is anchored on the whole composer box, right-aligned with it", () => {
+    const box = { top: 800, left: 520, width: 1048, height: 70, right: 1568 };
+    const button = { top: 832, left: 1446, width: 32, height: 32 };
+    // The anchor spans the box's height (the popover goes above or below it, never over the text or Send).
+    expect(pickerAnchorBox(box, button, 330)).toEqual({ top: 800, left: 1238, width: 32, height: 70 });
+    // Before the popover is measured: the button's left; a box narrower than the popover: the box's left.
+    expect(pickerAnchorBox(box, button, 0).left).toBe(1446);
+    expect(pickerAnchorBox({ top: 0, left: 10, width: 200, height: 40 }, button, 330).left).toBe(10);
+    expect(pickerAnchorBox(null, button, 330)).toEqual({ top: 832, left: 1446, width: 32, height: 32 });
   });
 
   test("drafts per channel and per thread; empty ones are removed; refused storage is ignored", () => {
