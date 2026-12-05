@@ -24,6 +24,9 @@ export type Option<V extends string = string> = {
 
 export type Presentation = "auto" | "popup" | "sheet";
 
+/** What a popup is placed against: an element, or a box such as the caret's (the emoji picker at the caret). */
+export type PopupAnchor = { getBoundingClientRect: () => DOMRect };
+
 const phoneQuery = "(max-width: 760px)";
 function subscribePhone(onChange: () => void) {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => undefined;
@@ -122,7 +125,7 @@ export function ListboxOptions({ id, label, options, active, isSelected, multipl
 
 type SurfaceProps = {
   sheet: boolean;
-  anchorRef: RefObject<HTMLElement | null>;
+  anchorRef: RefObject<PopupAnchor | null>;
   /** The sheet's heading (the field's label). */
   title: string;
   onClose: () => void;

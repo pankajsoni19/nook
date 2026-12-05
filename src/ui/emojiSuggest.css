@@ -1,0 +1,28 @@
+/* The `:shortcode` list (src/ui/EmojiSuggestList.tsx, docs/plan/EMOJI.md D1406, D1413): small, by the caret. */
+
+.emoji-suggest-popover { position: fixed; z-index: 120; max-width: calc(100vw - 24px); }
+.emoji-suggest-popover-host { z-index: 120; }
+.emoji-suggest-popover-editor { width: min(280px, calc(100vw - 24px)); }
+.emoji-suggest { max-height: min(340px, 50vh); overflow-y: auto; padding: 6px; border: 1px solid #36363b; border-radius: 12px; background: #1a1a1e; box-shadow: 0 18px 50px rgb(0 0 0 / 55%); }
+.emoji-suggest-option { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 9px; border-radius: 8px; color: #e8e8ea; cursor: pointer; }
+.emoji-suggest-option.is-active { background: #2d2920; }
+.emoji-suggest-glyph { width: 26px; flex: none; font-size: 20px; line-height: 1; text-align: center; }
+.emoji-suggest-code { min-width: 0; overflow: hidden; font-size: .86rem; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) {
+  .emoji-suggest-option { min-height: 44px; }
+}
+
+/* The comment-box button (src/ui/EmojiInsertButton.tsx), sized like its neighbours. */
+.emoji-insert { display: inline-flex; flex: none; }
+.emoji-insert-button svg { width: 16px; height: 16px; }
+/* Item comments: left, like Attach files (which then takes the free space after it). */
+.ui-comment-actions > .emoji-insert { margin-right: auto; }
+.ui-comment-actions:has(> .ui-comment-attach) > .emoji-insert { margin-right: 0; }
+.ui-comment-actions .emoji-insert-button { width: 32px; height: 32px; }
+/* Card comments: an icon-only secondary button as tall as Attach. */
+.task-composer-actions .emoji-insert-button { min-width: 40px; justify-content: center; padding: 0 10px; }
+.task-composer-actions .emoji-insert-button svg { width: 16px; }
+@media (max-width: 760px) {
+  .ui-comment-actions .emoji-insert-button { width: 44px; height: 44px; }
+  .task-composer-actions .emoji-insert-button { min-width: 44px; }
+}
