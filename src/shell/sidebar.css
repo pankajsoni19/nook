@@ -37,6 +37,8 @@
 .app-sidebar-link:hover svg { color: inherit; }
 .app-sidebar-label { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-sidebar-badge { flex: none; min-width: 18px; height: 18px; display: inline-grid; place-items: center; border-radius: 9px; padding: 0 5px; background: var(--yellow); color: #281f0b; font-size: .68rem; font-weight: 800; line-height: 1; }
+/* D1536: a module's "something new" dot (its count uses the badge as it is); light, as the yellow is for what is addressed to you. */
+.app-sidebar-badge.app-sidebar-badge-dot { width: 8px; min-width: 8px; height: 8px; margin-right: 5px; padding: 0; background: #e4e4e7; }
 /* D1280–D1281: the app on screen opens in place to its sections (and recent items), indented under
    its icon with a guide line; 28 px rows, so the group stays short. */
 .app-sidebar-sublist { display: grid; gap: 1px; margin: 1px 0 4px 18px; border-left: 1px solid #26262b; padding: 0 0 0 8px; list-style: none; }
@@ -80,6 +82,7 @@
 /* The rail: 29 px rows, so 16 apps and the footer fit an 800 px window. */
 .app-sidebar[data-mode="rail"] .app-sidebar-link { width: 40px; height: 29px; justify-content: center; margin: 0 auto; padding: 0; }
 .app-sidebar[data-mode="rail"] .app-sidebar-badge { position: absolute; top: 1px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; font-size: .6rem; }
+.app-sidebar[data-mode="rail"] .app-sidebar-badge.app-sidebar-badge-dot { top: 3px; right: 4px; width: 8px; min-width: 8px; height: 8px; margin: 0; padding: 0; box-shadow: 0 0 0 2px #0c0c0e; }
 .app-sidebar[data-mode="rail"] .app-sidebar-heading { height: 1px; margin: 6px 6px; overflow: hidden; background: var(--border); color: transparent; font-size: 0; }
 .app-sidebar[data-mode="rail"] .app-sidebar-foot { padding: 5px 7px; justify-items: center; }
 .app-sidebar[data-mode="rail"] .app-sidebar-timer { justify-content: center; padding: 0 0 3px; }

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, ChevronsUpDown, Keyboard, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Search, SlidersHorizontal, Sparkles, UserRound, X } from "lucide-react";
 import { TopBarItems } from "../AppShell";
 import { appName } from "../appName";
 import { Avatar } from "../ui/Avatar";
 import { useSelfAvatar } from "../ui/selfAvatar";
 import { navItems, type NavItem, type NavTree } from "./navModel";
+import { workspaceModule } from "../workspaceModules/registry";
+import { isWorkspaceModuleId, type SidebarBadge, type SidebarBadgeHook } from "../workspaceModules/types";
 import { readExpandedApps, SIDEBAR_PREFS_EVENT, writeExpandedApps, type SidebarMode, type SidebarPrefsChange } from "./useSidebarState";
 import "./sidebar.css";
 
@@ -49,6 +51,15 @@ export const APP_DRAG_TYPE = "application/x-nook-sidebar-app";
 const isAppDrag = (event: Pick<ReactDragEvent, "dataTransfer">) => Array.from(event.dataTransfer?.types ?? []).includes(APP_DRAG_TYPE);
 type DropAt = { id: string; after: boolean } | { id: "pinned-empty"; after: false };
 const badgeText = (count: number) => count > 99 ? "99+" : String(count);
+
+/** D1536: the badge hook a workspace module gives its app row, if any. */
+const moduleBadgeHook = (item: NavItem): SidebarBadgeHook | null =>
+  item.kind === "app" && isWorkspaceModuleId(item.section) ? workspaceModule(item.section)?.sidebarBadge ?? null : null;
+
+/** Runs a module's badge hook for its row (a component of its own, so the hook has a stable place) and draws the row with it. */
+function ModuleBadgeHost({ hook, current, children }: { hook: SidebarBadgeHook; current: boolean; children: (badge: SidebarBadge | null) => ReactNode }) {
+  return <>{children(hook({ current }))}</>;
+}
 
 /** A plain left click, not one the browser should handle (new tab, download, …). */
 export function isPlainClick(event: Pick<ReactMouseEvent, "defaultPrevented" | "button" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">) {
@@ -319,15 +330,25 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
   } : {};
 
   const badgeFor = (item: NavItem) => item.kind === "inbox" ? inboxCount : item.kind === "notifications" ? unreadCount : 0;
-  const link = (item: NavItem, onClick: () => void) => {
+  /** The row's badge and its accessible name: the Inbox's and the bell's counts, else a module's own (D1536). */
+  const badgeOf = (item: NavItem, moduleBadge: SidebarBadge | null): { label: string | undefined; node: ReactNode } => {
+    const count = badgeFor(item);
+    if (count > 0) return { label: `${item.label}, ${count >= 100 ? "100 or more" : count} ${item.kind === "inbox" ? "pending" : "unread"}`, node: <span className={`app-sidebar-badge app-sidebar-badge-${item.kind}`} aria-hidden="true">{badgeText(count)}</span> };
+    if (!moduleBadge) return { label: undefined, node: null };
+    return {
+      label: `${item.label}, ${moduleBadge.label}`,
+      node: moduleBadge.kind === "dot" ? <span className="app-sidebar-badge app-sidebar-badge-dot" aria-hidden="true" />
+        : <span className="app-sidebar-badge app-sidebar-badge-app" aria-hidden="true">{badgeText(moduleBadge.count)}</span>
+    };
+  };
+  const link = (item: NavItem, onClick: () => void, moduleBadge: SidebarBadge | null = null) => {
     const Icon = item.icon;
-    const badge = badgeFor(item);
-    const label = badge > 0 ? `${item.label}, ${badge >= 100 ? "100 or more" : badge} ${item.kind === "inbox" ? "pending" : "unread"}` : undefined;
+    const { label, node } = badgeOf(item, moduleBadge);
     return <li key={item.id} className={dropClass(item) || undefined} {...dragHandlers(item)}>
       <a className={`app-sidebar-link${item.current ? " active" : ""}`} href={item.href} aria-current={item.current ? (item.kind === "settings" && settingsView && slotCurrent ? "true" : "page") : undefined} aria-label={label}
         onClick={(event) => { if (!isPlainClick(event)) return; event.preventDefault(); hideTip(); onClick(); }} {...tipHandlers(item.label)}>
         <Icon aria-hidden="true" /><span className="app-sidebar-label">{item.label}</span>
-        {badge > 0 && <span className={`app-sidebar-badge app-sidebar-badge-${item.kind}`} aria-hidden="true">{badgeText(badge)}</span>}
+        {node}
       </a>
     </li>;
   };
@@ -345,15 +366,18 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
     </div>
     : <ul key={`${group.kind}${index}`} className="app-sidebar-sublist" aria-label={`${item.label} sections`}>{group.items.map(subLink)}</ul>);
 
-  /** An item with sections: expanded in place when on screen, a flyout in the rail. */
+  /** An item with sections: expanded in place when on screen, a flyout in the rail; with its module's badge (D1536). */
   const branch = (item: NavItem, onClick: () => void) => {
+    const hook = moduleBadgeHook(item);
+    return hook ? <ModuleBadgeHost key={item.id} hook={hook} current={item.current}>{(moduleBadge) => branchRow(item, onClick, moduleBadge)}</ModuleBadgeHost> : branchRow(item, onClick, null);
+  };
+  const branchRow = (item: NavItem, onClick: () => void, moduleBadge: SidebarBadge | null) => {
     const children = item.children ?? [];
-    if (children.length === 0 && !item.tree) return link(item, onClick);
+    if (children.length === 0 && !item.tree) return link(item, onClick, moduleBadge);
     // An app whose own tree is under it (D1287) marks its current folder or view itself.
     const childCurrent = children.some((child) => child.current) || (item.current && slotCurrent);
     const Icon = item.icon;
-    const badge = badgeFor(item);
-    const label = badge > 0 ? `${item.label}, ${badge >= 100 ? "100 or more" : badge} ${item.kind === "inbox" ? "pending" : "unread"}` : undefined;
+    const { label, node: badgeNode } = badgeOf(item, moduleBadge);
     const expanded = !rail && isOpen(item);
     // D1285: the rail always; the expanded sidebar for an app not open in place, on a hovering pointer.
     const hoverable = rail || (mode === "expanded" && !expanded);
@@ -398,7 +422,7 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
           aria-controls={open ? flyoutId : undefined} aria-expanded={rail ? open : undefined}
           onClick={(event) => { if (!isPlainClick(event)) return; event.preventDefault(); setFlyout(null); if (item.current) setClosedCurrent(null); onClick(); }}>
           <Icon aria-hidden="true" /><span className="app-sidebar-label">{item.label}</span>
-          {badge > 0 && <span className={`app-sidebar-badge app-sidebar-badge-${item.kind}`} aria-hidden="true">{badgeText(badge)}</span>}
+          {badgeNode}
         </a>
         {!rail && <button type="button" className="app-sidebar-disclosure" aria-expanded={expanded} aria-controls={sectionsId}
           aria-label={`${expanded ? "Hide" : "Show"} ${item.label} sections`}
