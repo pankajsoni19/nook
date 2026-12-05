@@ -15,6 +15,8 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] **Threaded comments on notes** (lane NCOMMENTS; plan in docs/plan/NOTE_COMMENTS.md; migrations 165–169): the team wants to comment on a note in threads: start a thread on the note or on selected text, reply, resolve and reopen, @mention, react, attach files, get notified; "Can comment" as a note sharing level; MCP tools; phone layout with Back/Forward.
 - [ ] **Emoji support** (lane EMOJI; plan in docs/plan/EMOJI.md; migrations 170–171 if any): type `:name` to pick an emoji and open the emoji picker in the note editor and in comment boxes across the app, on one shared emoji set with search, skin tone and recently used.
 
+- [ ] **Messages module** (lane MESSAGES; research in docs/plan/research/2026-09-30-messages-module.md, reopened 2026-12-05 after the 2026-10-12 "not planned"; plan in docs/plan/MESSAGES.md, decision log in docs/plan/MESSAGES_DECISIONS.md; migrations 172–189; D1500–D1699, T760–T859): Slack-style messaging with channels, DMs, threads, @mentions and a clean UI, and authenticated agents that send structured data in and get structured data out. Built wave by wave (MSG-A…), each a runnable slice released on its own.
+
 ## Leftovers (update notice, v0.49.0)
 
 - [ ] `chatApi.ts` and `vaultApi.ts` use their own `fetch` and don't read `X-Nook-Build` (focus and the 10-minute check still cover them).
