@@ -59,7 +59,7 @@ function Quote({ thread, comments }: { thread: NoteCommentThread; comments: Note
   // The ids the editor located: the panel never matches quotes itself (review M1).
   const state = anchorStateOf(comments.located, thread);
   // A quote on text this reader may not see (draft only): the server sent no quote (review M2).
-  if (state === "hidden") return <div className="note-comment-quote is-hidden"><span className="note-comment-orphan">On text that isn't published yet</span></div>;
+  if (state === "hidden") return <div className="note-comment-quote is-hidden"><span className="note-comment-orphan">On text that isn't in the published note</span></div>;
   const anchor = thread.anchor;
   if (!anchor) return null;
   if (state === "orphan") return <div className="note-comment-quote is-orphan">

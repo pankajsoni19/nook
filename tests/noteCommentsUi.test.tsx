@@ -498,13 +498,13 @@ describe("QA regressions in the styles", () => {
 });
 
 describe("review fixes", () => {
-  test("review M2: a thread on text the reader may not see says so, with no quote", async () => {
+  test("review M2, QA d2: a thread on text the reader may not see says it is not in the published note (draft-only or removed), with no quote", async () => {
     const hidden = thread({ anchor: null, anchorHidden: true, rootOver: { body: "About the draft" } });
     api({ threads: [hidden, thread()], canComment: true, canResolveAny: false, lastReadAt: null });
     const view = await render(<Harness canComment editorMarkdown={"Published text only.\n"} />);
     await openPanel(view);
     const item = await view.waitFor(() => document.querySelector(`.note-comment-thread[data-thread-id="${hidden.id}"]`));
-    expect(item.querySelector(".note-comment-quote.is-hidden")?.textContent).toBe("On text that isn't published yet");
+    expect(item.querySelector(".note-comment-quote.is-hidden")?.textContent).toBe("On text that isn't in the published note");
     expect(item.querySelector("blockquote")).toBeNull();
     expect(item.querySelector("button.note-comment-quote")).toBeNull();
     expect(item.querySelector(".note-comment-scope")).toBeNull();
