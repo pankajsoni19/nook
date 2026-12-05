@@ -31,8 +31,15 @@ const MAX_PATH = 200;
  * Anything else opens the notifications list. The page then loads the item as usual, so an item
  * the reader can no longer open shows that module's own "not found" state, never its content.
  */
-export function safeNotificationPath(href: unknown) {
+export function safeNotificationPath(href: unknown): string {
   if (typeof href !== "string" || href.length > MAX_PATH || !href.startsWith("/") || href.startsWith("//") || /[\\\s#]/.test(href)) return "/notifications";
+  // A note comment's link (D1442) is the note's path with one `?thread=<uuid>`: the path is checked
+  // as any other, and the thread rides along (the Notes screen reads it and opens the comments).
+  const thread = /^(\/notes\/[^?]+)\?thread=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(href);
+  if (thread) {
+    const base = safeNotificationPath(thread[1]);
+    return base.startsWith("/notes/") ? `${base}?thread=${thread[2]!.toLowerCase()}` : "/notifications";
+  }
   // Ids are compared without case: the router writes them lowercase, and so does the server. The check
   // runs without this tab's names (D774), so a UUID href and a friendly one (/tasks/MYT-12) both pass
   // as written; opening it then canonicalizes the URL.

@@ -65,25 +65,32 @@ export function listReadableFolders(userId: string) {
   }>;
 }
 
-type FolderAudienceRow = { id: string; owner_id: string; visibility: "private" | "selected" | "all_users" };
+type FolderAudienceRow = { id: string; owner_id: string; visibility: "private" | "selected" | "all_users"; share_role: string | null };
 
-/** The caller's level on a folder (§D.3): owner, or view/edit through its shares and groups, role-capped. */
+/** The `all_users` level a row's `share_role` gives (migration 165, D1435): `comment` or `view`. */
+const shareRoleLevel = (shareRole: string | null | undefined): "view" | "comment" => shareRole === "comment" ? "comment" : "view";
+
+/** The caller's level on a folder (§D.3): owner, or view/comment/edit through its shares, groups, and audience, role-capped. */
 export function folderLevel(folderId: string, userId: string): ItemLevel {
-  const folder = db.query("SELECT id, owner_id, visibility FROM folders WHERE id = ?").get(folderId) as FolderAudienceRow | null;
+  const folder = db.query("SELECT id, owner_id, visibility, share_role FROM folders WHERE id = ?").get(folderId) as FolderAudienceRow | null;
   if (!folder) return "none";
-  return audienceLevel({ kind: "folder", id: folder.id, ownerId: folder.owner_id, visibility: folder.visibility, audienceLevel: "view", memberTable: "folder_shares", memberColumn: "folder_id" }, userId);
+  return audienceLevel({ kind: "folder", id: folder.id, ownerId: folder.owner_id, visibility: folder.visibility, audienceLevel: shareRoleLevel(folder.share_role), memberTable: "folder_shares", memberColumn: "folder_id" }, userId);
 }
 
 /**
  * The caller's level on a note (§D.3, D274): the owner; for a note-level override its own shares and
- * groups; otherwise its immediate folder's (no cascade, D271). `all_users` always reads. An `edit`
- * level writes the draft and publishes; only the owner shares, moves, restores versions, or deletes.
+ * groups; otherwise its immediate folder's (no cascade, D271). `all_users` reads, or comments when the
+ * row's `share_role` says so (D1435). A `comment` level reads what a viewer reads and comments, nothing
+ * more; an `edit` level writes the draft and publishes; only the owner shares, moves, restores
+ * versions, or deletes.
  */
-export function noteLevel(note: Pick<NoteRow, "id" | "owner_id" | "folder_id" | "visibility" | "sharing_override" | "deleted_at">, userId: string): ItemLevel {
+export function noteLevel(note: Pick<NoteRow, "id" | "owner_id" | "folder_id" | "visibility" | "sharing_override" | "deleted_at" | "share_role">, userId: string): ItemLevel {
   if (note.deleted_at) return "none";
   if (note.owner_id === userId) return audienceLevel({ kind: "note", id: note.id, ownerId: note.owner_id, visibility: "private", audienceLevel: "view", memberTable: "note_shares", memberColumn: "note_id" }, userId);
   if (note.sharing_override) {
-    return audienceLevel({ kind: "note", id: note.id, ownerId: note.owner_id, visibility: note.visibility as FolderAudienceRow["visibility"], audienceLevel: "view", memberTable: "note_shares", memberColumn: "note_id" }, userId);
+    // A row read without the column reads it here, so the audience level is never guessed.
+    const shareRole = note.share_role !== undefined ? note.share_role : (db.query("SELECT share_role FROM notes WHERE id = ?").get(note.id) as { share_role: string } | null)?.share_role;
+    return audienceLevel({ kind: "note", id: note.id, ownerId: note.owner_id, visibility: note.visibility as FolderAudienceRow["visibility"], audienceLevel: shareRoleLevel(shareRole), memberTable: "note_shares", memberColumn: "note_id" }, userId);
   }
   return note.folder_id ? folderLevel(note.folder_id, userId) : "none";
 }

@@ -4,6 +4,7 @@ import { notify, type NotifyModule } from "../notify";
 import { mailMentions } from "./mentionMail";
 import { MENTION_NOTIFY_MAX, newMentionIds } from "../../shared/itemActivity";
 import { WORK_KIND_LABELS, WORK_KIND_MODULE, type WorkKind } from "../../shared/workRefs";
+import { threadHref } from "../../shared/noteComments";
 
 /**
  * @mention notifications (docs/plan/MENTIONS.md §5, D1325–D1327, T662), shared by item comments
@@ -35,7 +36,8 @@ export function mentionReaders(kind: WorkKind, itemId: string, userIds: readonly
   return userIds.filter((userId) => people.has(userId) && adapter.level(itemId, { userId }) !== "none");
 }
 
-export function notifyMentions(input: { kind: WorkKind; itemId: string; authorId: string; text: string; before?: string | null; where?: string }): string[] {
+/** `thread`: a note comment's root id, so the bell row and the mail open that thread (D1442); other writes pass none. */
+export function notifyMentions(input: { kind: WorkKind; itemId: string; authorId: string; text: string; before?: string | null; where?: string; thread?: string | null }): string[] {
   const module = mentionNotifyModule(input.kind);
   const adapter = workKindAdapter(input.kind);
   if (!module || !adapter) return [];
@@ -49,9 +51,9 @@ export function notifyMentions(input: { kind: WorkKind; itemId: string; authorId
   const { notified } = notify({
     userIds: mentioned, module, topic: "core.mention", actor: input.authorId,
     title: `${author} mentioned you ${where}`,
-    href: summary?.href ?? "/notifications", item: { kind: input.kind, id: input.itemId }, dedupeKey: `mention:${input.kind}:${input.itemId}`
+    href: summary ? threadHref(input.kind, summary.href, input.thread) : "/notifications", item: { kind: input.kind, id: input.itemId }, dedupeKey: `mention:${input.kind}:${input.itemId}`
   });
   // The `mentions` email (D1328): ids only, re-read as each recipient when it is sent.
-  mailMentions(notified, { kind: input.kind, id: input.itemId, actorId: input.authorId, where });
+  mailMentions(notified, { kind: input.kind, id: input.itemId, actorId: input.authorId, where, ...(input.thread ? { thread: input.thread } : {}) });
   return mentioned;
 }

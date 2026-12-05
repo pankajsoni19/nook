@@ -1,0 +1,129 @@
+/* Note comments (docs/plan/NOTE_COMMENTS.md §8): the toolbar button, the panel docked in the editor
+   pane (a full-screen sheet at 760 px and below), the selection's Comment button, and the anchor
+   highlights. Every class is feature-scoped (note-comment…), so no other screen changes. */
+
+/* ---------------------------------------------------------------- the button (D1444) */
+.note-comments-button { position: relative; }
+.note-comments-button[aria-pressed="true"] { background: #2a2620; color: var(--yellow); }
+.note-comments-badge { position: absolute; top: 2px; right: 1px; min-width: 16px; height: 16px; display: grid; place-items: center; padding: 0 4px; border-radius: 999px; background: #34343a; color: #e4e4e7; font-size: .62rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none; }
+.note-comments-button.has-unread .note-comments-badge { background: var(--yellow); color: #1a1406; }
+.note-comments-menu-entry { position: relative; }
+.note-comments-menu-count { margin-left: auto; min-width: 20px; height: 20px; display: grid; place-items: center; padding: 0 6px; border-radius: 999px; background: #34343a; color: #e4e4e7; font-size: .7rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.note-comments-menu-count.has-unread { background: var(--yellow); color: #1a1406; }
+
+/* ---------------------------------------------------------------- the panel (D1445) */
+.editor-pane.has-comments-panel .document-shell { margin-right: clamp(344px, 46%, 400px); padding-left: clamp(20px, 3vw, 56px); padding-right: clamp(20px, 3vw, 56px); }
+.note-comments-panel { position: absolute; z-index: 12; top: 62px; right: 0; bottom: 0; width: clamp(344px, 46%, 400px); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid #343439; background: #141416; box-shadow: -18px 0 50px rgb(0 0 0 / 30%); }
+.note-comments-header { flex: none; display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 10px 10px 10px 18px; border-bottom: 1px solid var(--border); }
+.note-comments-header h2 { margin: 0; font-size: 1.05rem; letter-spacing: -.02em; }
+.note-comments-filter { display: inline-flex; margin-left: auto; padding: 3px; border: 1px solid #2c2c31; border-radius: 10px; background: #0f0f11; }
+.note-comments-filter button { min-height: 32px; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 7px; padding: 0 10px; background: transparent; color: #a1a1a8; font-size: .8rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.note-comments-filter button:hover { color: #ededee; }
+.note-comments-filter button[aria-pressed="true"] { background: #26262b; color: #f4f4f5; }
+.note-comments-filter-count { min-width: 18px; padding: 1px 5px; border-radius: 999px; background: #1d1d21; color: #b4b4ba; font-size: .7rem; font-variant-numeric: tabular-nums; text-align: center; }
+.note-comments-filter button[aria-pressed="true"] .note-comments-filter-count { background: #3a3220; color: var(--yellow); }
+.note-comments-close { flex: none; }
+.note-comments-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 12px 16px; }
+.note-comments-status, .note-comments-empty, .note-comments-readonly { margin: 6px 4px; color: var(--muted); font-size: .85rem; line-height: 1.5; }
+.note-comments-error { margin: 0 0 10px; color: #fca5a5; font-size: .85rem; }
+.note-comments-threads { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.note-comment-thread { min-width: 0; display: grid; gap: 8px; border: 1px solid #26262b; border-radius: 12px; padding: 10px; background: #18181b; scroll-margin: 12px; }
+.note-comment-thread.is-active { border-color: #6b5524; box-shadow: 0 0 0 1px #6b5524; }
+.note-comment-thread.is-unread { border-left: 3px solid var(--yellow); }
+.note-comment-thread.is-resolved { background: #151517; }
+.note-comment-thread-top { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.note-comment-thread-menu { flex: none; margin-left: auto; }
+.note-comment-scope { align-self: center; color: #85858c; font-size: .75rem; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
+.note-comment-unread { align-self: center; flex: none; padding: 1px 7px; border-radius: 999px; background: #3a3220; color: var(--yellow); font-size: .68rem; font-weight: 700; }
+.note-comment-quote { flex: 1; min-width: 0; display: grid; gap: 4px; margin: 0; border: 0; border-radius: 8px; padding: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+button.note-comment-quote { cursor: pointer; }
+.note-comment-quote blockquote, .note-comment-pending blockquote { margin: 0; border-left: 3px solid #8a6d2c; border-radius: 2px; padding: 3px 0 3px 9px; color: #c9c9ce; font-size: .82rem; line-height: 1.45; font-style: italic; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+button.note-comment-quote:hover blockquote, button.note-comment-quote:focus-visible blockquote { border-left-color: var(--yellow); color: #f1f1f2; }
+button.note-comment-quote:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+.note-comment-quote.is-static blockquote { border-left-color: #3f3f46; color: #9f9fa6; }
+.note-comment-quote.is-orphan blockquote { border-left-color: #3f3f46; color: #8b8b92; text-decoration: line-through; text-decoration-color: #52525b; }
+.note-comment-orphan { color: #a1a1a8; font-size: .74rem; font-weight: 600; }
+/* A thread on text this reader may not see yet (review M2): a muted line where the quote would be. */
+.note-comment-quote.is-hidden { align-self: center; border-left: 3px solid #3f3f46; border-radius: 2px; padding: 3px 0 3px 9px; }
+.note-comment-quote.is-hidden .note-comment-orphan { color: #8b8b92; font-weight: 500; font-style: italic; }
+.note-comments-truncated { margin: 12px 4px 0; color: var(--muted); font-size: .78rem; line-height: 1.45; }
+.note-comment-resolved { display: flex; align-items: center; gap: 6px; margin: 0; color: #86c99a; font-size: .76rem; }
+.note-comment-resolved svg { width: 14px; height: 14px; flex: none; }
+.note-comment-thread-comments > .ui-comment { border: 0; padding: 0; background: transparent; }
+.note-comment-thread .ui-comment-body { overflow-wrap: anywhere; }
+.note-comments-footer { flex: none; display: grid; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--border); background: #141416; }
+.note-comments-footer .ui-comment-box textarea { min-height: 56px; max-height: 30vh; }
+.note-comment-pending { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.note-comment-pending blockquote { flex: 1; min-width: 0; font-style: italic; -webkit-line-clamp: 2; }
+.note-comment-pending .icon-button { width: 30px; height: 30px; }
+
+/* ---------------------------------------------------------------- the selection's Comment button (D1446) */
+.note-comment-selection-button { position: fixed; z-index: 45; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; border: 1px solid #5a4a26; border-radius: 9px; padding: 0 12px; background: #221e16; color: #f6d48a; font: inherit; font-size: .82rem; font-weight: 600; box-shadow: 0 10px 28px rgb(0 0 0 / 50%); cursor: pointer; touch-action: manipulation; }
+.note-comment-selection-button:hover, .note-comment-selection-button:focus-visible { background: #2e281c; color: #ffe2a0; }
+.note-comment-selection-button svg { width: 16px; height: 16px; }
+
+/* ---------------------------------------------------------------- highlights (D1433) */
+.note-prose .note-comment-anchor { border-bottom: 2px solid rgb(246 196 83 / 55%); background: rgb(246 196 83 / 14%); cursor: pointer; transition: background-color .2s ease; }
+.note-prose .note-comment-anchor:hover { background: rgb(246 196 83 / 24%); }
+.note-prose .note-comment-anchor.is-active { border-bottom-color: var(--yellow); background: rgb(246 196 83 / 32%); }
+.note-prose .note-comment-anchor.is-flash { animation: note-comment-flash 1.2s ease; }
+@keyframes note-comment-flash { 0%, 40% { background: rgb(246 196 83 / 60%); } 100% { background: rgb(246 196 83 / 32%); } }
+
+/* ---------------------------------------------------------------- tablet: the panel takes the room it needs */
+@media (max-width: 1020px) and (min-width: 761px) {
+  .editor-pane.has-comments-panel .document-shell { margin-right: 0; }
+  .note-comments-panel { width: min(380px, 70%); }
+}
+
+/* ---------------------------------------------------------------- phone: a full-screen sheet, 44 px targets (D1448) */
+@media (max-width: 760px) {
+  .editor-pane.has-comments-panel .document-shell { margin-right: 0; }
+  .note-comments-panel { position: fixed; z-index: 40; inset: 0; width: 100%; border-left: 0; box-shadow: none; padding-bottom: env(safe-area-inset-bottom); }
+  .note-comments-header { min-height: 58px; padding: 7px 6px 7px 14px; gap: 6px; }
+  .note-comments-filter button { min-height: 44px; padding: 0 9px; }
+  .note-comments-close { width: 44px; height: 44px; }
+  .note-comments-body { padding: 10px 10px 14px; }
+  .note-comment-thread .ui-comment-tools .icon-button, .note-comment-pending .icon-button { width: 44px; height: 44px; }
+  .note-comment-thread .ui-comment-attach, .note-comments-footer .ui-comment-attach { width: 44px; height: 44px; }
+  button.note-comment-quote { min-height: 44px; align-content: center; }
+  .note-comment-selection-button { min-height: 44px; padding: 0 14px; }
+  /* The toolbar keeps the Comments icon on a phone while there are open threads (D1444). */
+  .toolbar-actions .note-comments-button.has-threads { display: grid; width: 44px; height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note-prose .note-comment-anchor.is-flash { animation: none; }
+}
+
+@media print {
+  .note-comments-panel, .note-comment-selection-button { display: none !important; }
+  .note-prose .note-comment-anchor { border: 0; background: none; }
+}
+
+/* Final QA d3: a comment's header is two lines at every width (one line cut the name and time to
+   "Olive Owner 11 … e." beside the tools at 1280). Line 1: the avatar, the full name (ellipsis only when
+   the name alone does not fit), and the edit and delete tools at the right, never wrapping (review M3a).
+   Line 2, under the name: the time · "edited", small and muted, never cut. The zero-height ::after
+   (basis 100%) ends line 1; markup is the shared CommentItem's, so other screens are unchanged. */
+.note-comment-thread .ui-comment > header { min-width: 0; flex-wrap: wrap; row-gap: 0; }
+.note-comment-thread .ui-comment > header .ui-person-avatar { flex: none; }
+.note-comment-thread .ui-comment > header strong { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-comment-thread .ui-comment > header .ui-comment-tools { order: 1; flex: none; }
+.note-comment-thread .ui-comment > header::after { content: ""; order: 2; flex: 0 0 100%; height: 0; }
+.note-comment-thread .ui-comment > header time, .note-comment-thread .ui-comment > header .ui-comment-edited { order: 3; flex: none; white-space: nowrap; font-size: .72rem; line-height: 1.35; color: #8d8d94; }
+.note-comment-thread .ui-comment > header time { margin-left: 32px; }
+.note-comment-thread .ui-comment > header .ui-comment-edited { margin-left: -4px; }
+.note-comment-thread .ui-comment > header .ui-comment-edited::before { content: "· "; font-style: normal; }
+/* Review M3b: the hover Add reaction button of a comment without reactions waits at the end of the
+   name's row, in the room the header keeps for it (workspace.css), never over the edit and delete tools.
+   The thread's first comment has no padding here, so the button sits at its very edge and top. */
+@media (min-width: 761px) {
+  .note-comment-thread-comments > .ui-comment > .task-reactions.empty { top: 0; right: 0; }
+  .note-comment-thread .ui-comment-replies .ui-comment > .task-reactions.empty { top: 4px; right: 0; }
+}
+
+/* QA (1280 px): the header must fit a 330 px panel; the heading gives way, the close button never leaves it. */
+.note-comments-header { padding-left: 14px; padding-right: 6px; gap: 6px; }
+.note-comments-header h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-comments-filter { flex: none; }
+.note-comments-filter button { padding: 0 8px; }

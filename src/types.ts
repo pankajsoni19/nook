@@ -37,8 +37,10 @@ export type NoteDetail = NoteSummary & {
   draftMcpKeyName: string | null;
   isOwner: boolean;
   /** Wave 32 (D274): the caller's level, and whether they write the draft and publish (owner or editor). Older servers omit both. */
-  level?: "view" | "edit" | "owner";
+  level?: "view" | "comment" | "edit" | "owner";
   canEdit?: boolean;
+  /** Lane NCOMMENTS (D1435): level `comment` and up with a Team role that writes content; older servers omit it. */
+  canComment?: boolean;
   hasDraft: boolean;
   hasDelta: boolean;
   markdown: string;

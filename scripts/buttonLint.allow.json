@@ -73,5 +73,9 @@
   {"screen":"notes","selector":"button.note-card-select","rule":"wrap","reason":"a note card (title over its time), pre-reports screen accepted as built; the baseline instance had no notes"},
   {"screen":"notes","selector":"button.note-card-select","rule":"padding","reason":"a note card whose right side is its Draft tag, pre-reports screen accepted as built; the baseline instance had no notes"},
   {"screen":"*","selector":"button.report-add-filter-column","rule":"wrap","reason":"Add filter's column rows are two-line list items (the column, then its table, type, and readers), D534"},
-  {"screen":"*","selector":"button.report-add-filter-column.selected","rule":"wrap","reason":"Add filter's column rows are two-line list items (the column, then its table, type, and readers), D534"}
+  {"screen":"*","selector":"button.report-add-filter-column.selected","rule":"wrap","reason":"Add filter's column rows are two-line list items (the column, then its table, type, and readers), D534"},
+  {"screen":"*","selector":"button.has-threads.icon-button.note-comments-button","rule":"narrow","reason":"lane NCOMMENTS: an icon button whose count badge is its only text (as the notification bell)"},
+  {"screen":"*","selector":"button.has-threads.icon-button.note-comments-button","rule":"padding","reason":"lane NCOMMENTS: an icon button whose count badge is its only text (as the notification bell)"},
+  {"screen":"*","selector":"button.has-threads.has-unread.icon-button.note-comments-button","rule":"narrow","reason":"lane NCOMMENTS: an icon button whose count badge is its only text (as the notification bell)"},
+  {"screen":"*","selector":"button.has-threads.has-unread.icon-button.note-comments-button","rule":"padding","reason":"lane NCOMMENTS: an icon button whose count badge is its only text (as the notification bell)"}
 ]

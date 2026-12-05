@@ -8,6 +8,7 @@ import { defineTemplate } from "../mail/templates/types";
 import { activityFooter, actorsPhrase, itemTitle, personName } from "../mail/templates/common";
 import { appLink } from "../mail/links";
 import { WORK_KIND_LABELS, isWorkKind, type WorkKind } from "../../shared/workRefs";
+import { threadHref } from "../../shared/noteComments";
 
 /**
  * "You were mentioned" email (docs/plan/MENTIONS.md §5, D1328, T662): the `mentions` category, on by
@@ -23,7 +24,8 @@ import { WORK_KIND_LABELS, isWorkKind, type WorkKind } from "../../shared/workRe
 export const MENTION_MAIL_TEMPLATE = "core.mention";
 const MAX_ITEMS = 20;
 
-type MentionRef = { kind: WorkKind; id: string; actorId: string; where: string };
+/** `thread`: a note comment's root id, so the link opens that thread (docs/plan/NOTE_COMMENTS.md D1442). */
+type MentionRef = { kind: WorkKind; id: string; actorId: string; where: string; thread?: string };
 export type MentionMailData = { mentions: Array<{ actor: string; where: string; title: string; kindLabel: string; href: string }>; total: number };
 
 const refsOf = (value: unknown): MentionRef[] => (Array.isArray(value) ? value : []).filter((item): item is MentionRef =>
@@ -84,7 +86,7 @@ registerMailTemplate(MENTION_MAIL_TEMPLATE, {
       const summary = adapter.resolve([ref.id], { userId: recipient.id }).get(ref.id);
       if (!summary) continue;
       const actor = (db.query("SELECT display_name FROM users WHERE id = ?").get(ref.actorId) as { display_name: string } | null)?.display_name ?? "Someone";
-      mentions.push({ actor, where: ref.where, title: summary.title, kindLabel: WORK_KIND_LABELS[ref.kind], href: appLink(summary.href) });
+      mentions.push({ actor, where: ref.where, title: summary.title, kindLabel: WORK_KIND_LABELS[ref.kind], href: appLink(threadHref(ref.kind, summary.href, ref.thread)) });
     }
     return mentions.length ? { data: { mentions: mentions.reverse(), total: mentions.length } } : { skip: "access_lost" };
   }

@@ -4,11 +4,23 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 ## Unreleased
 
+**Emoji**
+
 - **Emoji while you write.** Type `:` and two letters (`:ta`) in a note, a card description, or a comment box and a short list of matching emoji appears by the cursor; ↑ ↓ and Enter or Tab add one, Esc closes it. GitHub's names work (`:tada:`, `:+1:`, `:rocket:`), plus emojibase's names for emoji GitHub has none for, and typing the closing colon of a whole name (`:tada:`) turns it into the emoji. Nothing opens inside code or in text like `10:30` or `https://…`, and pasted text is never changed. On Android keyboards that suggest words as you type, the list and the conversion may not appear; the keyboard's own emoji and the picker always work. See [Emoji](docs/USING.md#emoji).
 - **An emoji picker in notes and comments.** `/emoji` and the new **Insert emoji** button in the note toolbar (⋯ on a phone) open the picker at the cursor; comment boxes on cards and workspace items have a smiley button next to the paperclip. The picker now has about 1,870 emoji (up to Emoji 15.0) including a **Flags** category, search by name, keyword, or `:name:`, and a **skin tone** choice. Near the bottom of the window it opens above the button or cursor. Skin tone and Recently used are kept in this browser.
 - The agent editor's emoji picker uses the same, larger set (only emoji that fit an agent icon).
 - If the emoji list or picker cannot load (a tab left open across an update, or offline), Nook shows a short notice instead of reloading the page; the next try loads it.
 - Emoji stay plain text: no migration, no new settings, no server change.
+
+**Comments on notes**
+
+- **Comment on a note in threads.** **Comments** in the note's toolbar opens a panel beside the note (full screen on a phone) with **Open** and **Resolved** threads and a count of open ones. Comment on the whole note, or select text and press **Comment** (or `Ctrl+Alt+M`, `⌘⌥M` on a Mac) to start a thread on that text, which is highlighted in the note. Clicking a highlight opens its thread.
+- Reply, @mention people, react, attach files, and add emoji (the `:` list and the smiley button), as on other comments. **Resolve** and **Reopen** come with **Undo**, and a reply reopens a resolved thread. **Copy link** gives a link that opens the note on that thread. Deleting a comment can be undone.
+- **Can comment** is a new sharing level for notes and folders, for people, groups, and **Everyone signed in**: those readers can comment but not edit. The thread's author, editors, and the owner can resolve threads. Viewer and guest roles still only read.
+- If the quoted text is removed or rewritten, the thread stays and says "Original text removed"; if the text comes back, so does the highlight. To people who read the published note (and to MCP keys), a thread whose text is not in the published note (only in the draft, or removed since) says "On text that isn't in the published note", without the text, until that text is published. Comments are not part of versions, so publishing or restoring a version leaves them alone.
+- The note's owner hears about new threads, and everyone in a thread hears about replies, in the bell and in the **Comments on your cards and items** email. Notifications and email never contain the comment. Comments are hidden while a note is in the Bin and come back when it is restored.
+- **MCP and REST:** `list_note_comment_threads` and `get_note_comment_thread` (Read notes), `comment_on_note` and `resolve_note_comment_thread` (Write drafts). They work only on notes the key reaches and where you may comment. No key can edit or delete a comment.
+- Migration 165 adds the comment thread and read-marker tables, the Can comment level, and the "everyone signed in" level for notes and folders. No new settings.
 
 ## v0.49.0 — 2026-11-18
 

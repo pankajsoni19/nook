@@ -24,8 +24,9 @@ export type AccessKind = typeof ACCESS_KINDS[number];
 
 /** The levels each kind offers to people and groups (§D.3). Files and task views stay view-only (D275). */
 export const KIND_LEVELS: Record<AccessKind, readonly Level[]> = {
-  note: ["view", "edit"],
-  folder: ["view", "edit"],
+  // "Can comment" (docs/plan/NOTE_COMMENTS.md D1435): reads and comments, never writes the draft.
+  note: ["view", "comment", "edit"],
+  folder: ["view", "comment", "edit"],
   document: ["view"],
   board: ["view", "comment", "edit", "manage"],
   task_view: ["view"],
@@ -33,8 +34,10 @@ export const KIND_LEVELS: Record<AccessKind, readonly Level[]> = {
   calendar: ["view", "edit", "manage"]
 };
 
-/** The levels an `all_users` audience may hold (`boards.share_role`, collections and calendars `share_role`). */
+/** The levels an `all_users` audience may hold (`boards.share_role`; collections, calendars, notes, and folders `share_role`). */
 export const AUDIENCE_LEVELS: Partial<Record<AccessKind, readonly Level[]>> = {
+  note: ["view", "comment"],
+  folder: ["view", "comment"],
   board: ["view", "comment", "edit"],
   collection: ["view", "edit"],
   calendar: ["view", "edit"]
@@ -96,7 +99,7 @@ export type AudienceSource = {
   id: string;
   ownerId: string;
   visibility: "private" | "selected" | "all_users";
-  /** The `all_users` level; notes, folders, files, and views read only. */
+  /** The `all_users` level; notes and folders view or comment (`share_role`), files and views read only. */
   audienceLevel: Level;
   memberTable: string;
   memberColumn: string;
