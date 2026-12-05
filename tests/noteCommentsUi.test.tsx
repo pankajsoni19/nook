@@ -574,3 +574,45 @@ describe("review fixes", () => {
     expect(latest!.located).toBe(before);
   });
 });
+
+describe("emoji in the note comment composer (lane EMOJI's shared pieces, docs/plan/EMOJI.md D1423)", () => {
+  /** Types at the caret one character at a time, as a keyboard does (the `:` list reads `inputType`). */
+  async function typeKeys(view: Rendered, element: HTMLTextAreaElement, text: string) {
+    for (const chunk of [...text]) {
+      await act(async () => {
+        const start = element.selectionStart;
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(element, `${element.value.slice(0, start)}${chunk}${element.value.slice(element.selectionEnd)}`);
+        element.setSelectionRange(start + chunk.length, start + chunk.length);
+        element.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: chunk }));
+      });
+    }
+    await view.waitFor(() => true);
+  }
+
+  test("a commenter types ':smi', the emoji list opens, and choosing one inserts it; the emoji button is there", async () => {
+    api({ threads: [], canComment: true, canResolveAny: false, lastReadAt: null });
+    const view = await render(<Harness canComment />);
+    await openPanel(view);
+    const box = document.querySelector<HTMLTextAreaElement>(".note-comments-footer textarea")!;
+    expect(document.querySelector('.note-comments-footer button[aria-label="Insert emoji"]')).not.toBeNull();
+    await act(async () => { box.focus(); });
+    await typeKeys(view, box, "Hi :smi");
+    const list = await view.waitFor(() => document.querySelector<HTMLElement>(".emoji-suggest"));
+    const first = list.querySelector<HTMLElement>("[role=option]")!;
+    expect(first.getAttribute("aria-label")).toContain(":smi");
+    await key(view, box, { key: "Enter" });
+    await view.waitFor(() => document.querySelector(".emoji-suggest") === null);
+    expect(box.value.startsWith("Hi ")).toBe(true);
+    expect(box.value).not.toContain(":smi");
+    expect(box.value.length).toBeGreaterThan("Hi ".length);
+    expect(/\p{Extended_Pictographic}/u.test(box.value)).toBe(true);
+  });
+
+  test("a viewer has no composer, so no emoji button", async () => {
+    api({ threads: [thread()], canComment: false, canResolveAny: false, lastReadAt: null });
+    const view = await render(<Harness canComment={false} />);
+    await openPanel(view);
+    expect(document.querySelector(".note-comments-panel textarea")).toBeNull();
+    expect(document.querySelector('.note-comments-panel button[aria-label="Insert emoji"]')).toBeNull();
+  });
+});
