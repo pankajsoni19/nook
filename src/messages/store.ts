@@ -312,7 +312,9 @@ export class MessagesStore {
         return this.post({ ...pending, clientId }, true);
       }
       // Unreachable (offline, the server down or restarting): sent again by itself when the stream is back.
-      const retryable = reason instanceof TypeError || (messagesApi.errorStatus(reason) ?? 0) >= 500;
+      // (No answer at all, or a proxy saying Nook is down or restarting; not a 500, which a retry would repeat.)
+      const status = messagesApi.errorStatus(reason);
+      const retryable = reason instanceof TypeError || status === 502 || status === 503 || status === 504;
       this.update((state) => failPending(state, pending.clientId, messagesApi.failureText(reason, "Not sent"), retryable));
     }
   }
