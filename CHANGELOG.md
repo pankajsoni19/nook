@@ -2,6 +2,17 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+Messages, wave MSG-C (server; the screens follow). Migration 175 adds tables, columns and indexes only.
+
+- **Files on messages.** Attach up to 10 files to a message (uploads, or files from your Files after you confirm); a message can be files only. Whoever can read the conversation can open them, nobody else: not through Files, search, or API keys outside their reach. Image sizes are read from the file itself. Viewers and guests can open files but not attach them.
+- **Pins and forwarding.** Pin up to 100 messages per conversation. Forward a message to up to five conversations with a comment: the copy names a private source only as "a private conversation", links back only for people who can read it, and carries only files you uploaded.
+- **Archive, delete, convert.** Managers archive a channel (read-only, still readable); owners move it to the Bin for 30 days and restore it from there. Owners switch a channel between public and private (typing its name to open a private one); a group conversation can become a private channel.
+- **Your own settings per conversation.** All new messages, Mentions, or Nothing; mute (only direct @mentions still count); star.
+- **Search operators.** `in:`, `from:`, `has:file|link|pin|reaction`, `before:`, `after:`, `on:`, `is:thread`, in the search page, ⌘K and for agents; names you cannot see match nothing.
+- **Agents.** `list_pins`, `pin_message`, `unpin_message`; files in message outputs; `fileIds` on `post_message` and `reply_in_thread` (with Write files).
+
 ## v0.52.0 — 2026-12-06
 
 Messages: direct messages, @mentions, notifications, and search.
