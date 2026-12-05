@@ -485,3 +485,21 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives / reasoning:** each is the Slack-like or the safer of two obvious options.
 - **Fit:** details under D1537–D1542.
 - **Status:** reversible, each one.
+
+## D1550: MSG-B ships with one feel budget missed: a single ~90 ms task on the first click after a popup closes in a very long channel
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Context:** after D1534 every budget of §5.7 passes (cached switch p95 44 ms, layout shift 0, no long task while scrolling or typing) except one case: opening a popup inside Messages (the reaction picker) and then clicking into the composer of the 449-row channel costs one style recalculation of about 6,600 elements. It is not script; the cause was traced to the shell's `.app-page:has(…)` rules in `src/appShell.css`, which the browser re-evaluates for the whole Messages subtree, kept-alive panes included. The UX reviewer reproduced it three times and judged it one dropped beat that most people would not notice.
+- **Alternatives:** exclude Messages from those rules with `:not(.msg-app)`: tried, every screen stayed identical, but the task stayed (88 → 82 ms), so it was reverted; replace the shell's `:has()` rules with a class set by script: likely the real fix, but it changes how every app page is laid out and belongs in a shell change with its own review; drop keep-alive panes: brings back the two misses D1534 fixed.
+- **Reasoning:** a rare, single, sub-100 ms hitch is a smaller cost than either alternative's risk at the end of a wave; it is recorded with its cause so the shell change can pick it up.
+- **Fit:** follows D1518 (misses are reported, not hidden) and D1532's precedent; the item is first in TODO "Leftovers (lane MESSAGES)".
+- **Status:** open leftover.
+
+## D1551: The shell's history signal follows the current `History` object
+
+- **Date:** 2026-12-06. **Decided by:** worker (fix) + director sign-off.
+- **Context:** to make Messages follow navigation made outside it (the bell, ⌘K), MSG-B added a small shell helper that reports `pushState` and `replaceState`. It wrapped `history` once per process, which is right in a browser but broke the test run: each DOM test file gets a new `History`, so later files never saw a navigation, one test hung, and 141 tests across unrelated modules failed in the full suite while every focused run passed.
+- **Alternatives:** have Messages poll the location: wasteful and late; route every navigation through one shell function: the right long-term shape, but it means touching `router.ts` and every caller; remember which `History` was wrapped and wrap a new one when it appears (chosen), with a test that fails on the old code.
+- **Reasoning:** production behaviour is unchanged (one history); the suite is green again (6,187 pass, 0 fail) in normal time.
+- **Fit:** additive shell helper (`src/shell/locationSignal.ts`, `WorkspaceModuleHost.tsx`); `router.ts` and `App.tsx` untouched.
+- **Status:** reversible.
