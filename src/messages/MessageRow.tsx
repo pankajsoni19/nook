@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from "react";
 import { CircleAlert, CircleDot, Copy, Link, MessageSquareText, MoreHorizontal, Pencil, RotateCcw, SmilePlus, Trash2, X } from "lucide-react";
 import { REACTIONS, type ReactionKey } from "../../shared/reactions";
 import type { MessageView } from "../../shared/messages";
@@ -9,11 +9,11 @@ import { notifier } from "../ui/notify";
 import { MoreMenu } from "../ui/MoreMenu";
 import { Markdown, type RenderContext } from "../chat/markdown/render";
 import { BlockCard } from "./Blocks";
-import { setMessageReaction } from "./api";
+import { errorCode, failureText, setMessageReaction } from "./api";
 import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
 import { echoPainted } from "./perf";
 import { useUncontrolledEmoji } from "./useComposerEmoji";
-import { fullTimeLabel, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
+import { fullTimeLabel, hasKnownBlock, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
 
 /**
  * One row of a timeline or a thread (docs/plan/MESSAGES.md §5.6 "Timeline", "Hover toolbar"): a full
@@ -43,7 +43,7 @@ export type RowActions = {
   onCopyText: (message: MessageView) => void;
   onReact: (message: MessageView, emoji: ReactionKey) => void;
   onReactionsChange: (messageId: string, update: (current: MessageView["reactions"]) => MessageView["reactions"]) => void;
-  onActionSheet: (message: MessageView) => void;
+  onActionSheet: (message: MessageView, viaLongPress?: boolean) => void;
   onRetry: (clientId: string) => void;
   onDiscard: (clientId: string) => void;
   onPicking: (messageId: string | null) => void;
@@ -54,26 +54,59 @@ const useRowActions = () => useContext(RowActionsContext)!;
 
 const LONG_PRESS_MS = 480;
 
-/** Long press on touch opens the action sheet (a move cancels it). */
+/**
+ * Long press on touch opens the action sheet (a move cancels it). The sheet opens while the finger is
+ * still down; lifting it then makes the browser send a compatibility click at that spot, which landed on
+ * the freshly mounted scrim and closed the sheet at once (B5, QA 390). So once the press fired: the
+ * touchend is cancelled (no compatibility mouse events), and any click in the next moment is swallowed
+ * before it reaches anything (`swallowClicks`); the sheet also ignores clicks in its first 400 ms.
+ */
 function useLongPress(onLongPress: () => void, enabled: boolean) {
   const timer = useRef<number | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
+  const fired = useRef(false);
   const clear = () => { if (timer.current !== null) window.clearTimeout(timer.current); timer.current = null; start.current = null; };
   useEffect(() => clear, []);
   if (!enabled) return {};
   return {
     onPointerDown: (event: ReactPointerEvent) => {
       if (event.pointerType !== "touch") return;
+      fired.current = false;
       start.current = { x: event.clientX, y: event.clientY };
-      timer.current = window.setTimeout(() => { timer.current = null; onLongPress(); }, LONG_PRESS_MS);
+      timer.current = window.setTimeout(() => { timer.current = null; fired.current = true; swallowClicks(LONG_PRESS_CLICK_GRACE_MS); onLongPress(); }, LONG_PRESS_MS);
     },
     onPointerMove: (event: ReactPointerEvent) => {
       if (start.current && Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) > 10) clear();
     },
     onPointerUp: clear,
-    onPointerCancel: clear
+    onPointerCancel: clear,
+    onTouchEnd: (event: ReactTouchEvent) => {
+      if (fired.current && event.cancelable) event.preventDefault();
+      fired.current = false;
+    }
   };
 }
+
+/** How long after a long press fired a click is taken as the finger lifting, not a tap. */
+export const LONG_PRESS_CLICK_GRACE_MS = 400;
+
+/** Swallows clicks anywhere for `ms` (capture phase, before any handler sees them). */
+export function swallowClicks(ms: number) {
+  const until = performance.now() + ms;
+  const stop = (event: MouseEvent) => {
+    if (performance.now() > until) { window.removeEventListener("click", stop, true); return; }
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  window.addEventListener("click", stop, true);
+  window.setTimeout(() => window.removeEventListener("click", stop, true), ms + 50);
+}
+
+/** A reaction chip's request; a failure in Messages' words ("The server did not answer…", not "Request failed (500)"). */
+const sendReaction = (id: string, emoji: ReactionKey, on: boolean) => setMessageReaction(id, emoji, on).catch((reason: unknown) => {
+  if (errorCode(reason) === "RATE_LIMITED") throw reason;
+  throw new Error(failureText(reason, "Could not update the reaction"));
+});
 
 function Author({ message }: { message: MessageView }) {
   const author = message.author;
@@ -85,22 +118,25 @@ function Author({ message }: { message: MessageView }) {
 }
 
 /** An edit the server refused (429 RATE_LIMITED, offline): the editor opens again with the words typed. */
-const editDrafts = new Map<string, string>();
-export const keepEditDraft = (messageId: string, markdown: string) => { editDrafts.set(messageId, markdown); };
+const editDrafts = new Map<string, { markdown: string; error: string | null }>();
+/** The editor reopens with these words and, inline under them, why the save failed (no toast over the composer). */
+export const keepEditDraft = (messageId: string, markdown: string, error: string | null = null) => { editDrafts.set(messageId, { markdown, error }); };
 
 function EditForm({ message }: { message: MessageView }) {
   const actions = useRowActions();
-  const [value, setValue] = useState(() => {
-    const kept = editDrafts.get(message.id);
+  const [kept] = useState(() => {
+    const draft = editDrafts.get(message.id) ?? null;
     editDrafts.delete(message.id);
-    return kept ?? message.markdown;
+    return draft;
   });
+  const [value, setValue] = useState(kept?.markdown ?? message.markdown);
   const ref = useRef<HTMLTextAreaElement>(null);
   const initial = useRef(value);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
-    element.focus();
+    // No scroll from focus: the timeline brings the whole edit box into view itself (B1).
+    element.focus({ preventScroll: true });
     element.setSelectionRange(element.value.length, element.value.length);
     grow(element);
   }, []);
@@ -114,6 +150,7 @@ function EditForm({ message }: { message: MessageView }) {
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     // The `:shortcode` list first: Enter or Tab picks (never saves), Escape closes the list (not the edit).
     if (emoji.keyDown(event)) return;
+    if (emoji.open && event.key === "Enter") { event.preventDefault(); return; }
     const action = editKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch: isTouchDevice() });
     if (action === "cancel") { event.preventDefault(); event.stopPropagation(); actions.onCancelEdit(); }
     if (action === "save") { event.preventDefault(); save(); }
@@ -122,6 +159,7 @@ function EditForm({ message }: { message: MessageView }) {
     {/* Uncontrolled (see Composer): a stable defaultValue, so typing never rewrites the textarea's child text. */}
     <textarea ref={ref} className="msg-edit-input" defaultValue={initial.current} rows={1} aria-label="Edit message" {...emoji.props} onKeyDown={onKeyDown} />
     {emoji.list}
+    {kept?.error && <p className="msg-edit-error" role="alert"><CircleAlert aria-hidden="true" /><span>Not saved: {kept.error}</span></p>}
     <div className="msg-edit-actions">
       <span className="msg-edit-hint">Escape to cancel · Enter to save</span>
       <button type="button" className="msg-button" onClick={actions.onCancelEdit}>Cancel</button>
@@ -153,7 +191,7 @@ function Toolbar({ message, own, onReactOpen, reactRef }: { message: MessageView
   const items = [
     { id: "link", label: "Copy link", icon: Link, onSelect: () => actions.onCopyLink(message) },
     { id: "text", label: "Copy text", icon: Copy, onSelect: () => actions.onCopyText(message) },
-    ...(actions.canPost && !actions.inThread && message.author?.id !== actions.me ? [{ id: "unread", label: "Mark unread", icon: CircleDot, onSelect: () => actions.onMarkUnread(message) }] : []),
+    ...(actions.canPost && !actions.inThread ? [{ id: "unread", label: "Mark unread", icon: CircleDot, onSelect: () => actions.onMarkUnread(message) }] : []),
     ...((own && actions.canPost) || actions.canManage ? [{ id: "delete", label: "Delete message…", icon: Trash2, danger: true, onSelect: () => actions.onDelete(message) }] : [])
   ];
   return <div className="msg-toolbar" role="toolbar" aria-label="Message actions">
@@ -172,7 +210,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
   const rowRef = useRef<HTMLLIElement>(null);
   const reactRef = useRef<HTMLButtonElement>(null);
   const own = message.author?.id === actions.me && message.kind === "user";
-  const longPress = useLongPress(() => actions.onActionSheet(message), !message.deleted && !editing);
+  const longPress = useLongPress(() => actions.onActionSheet(message, true),!message.deleted && !editing);
   const showCompact = compact && !editing;
   const time = <time dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{timeLabel(message.createdAt)}</time>;
   const integration = message.author?.kind === "integration";
@@ -181,7 +219,10 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
     ? <p className="msg-tombstone">This message was deleted.</p>
     : editing ? <EditForm message={message} />
       : <>
-        {message.blocks?.length ? <BlockCard blocks={message.blocks} context={actions.context} /> : <div className="msg-body"><Markdown text={message.markdown} context={actions.context} /></div>}
+        {message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={actions.context} />
+          // A card made only of block types this client does not know (a newer schema): its text, as plain text (A9).
+          : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
+            : <div className="msg-body"><Markdown text={message.markdown} context={actions.context} /></div>}
         {message.editedAt && <span className="msg-edited" title={`Edited ${fullTimeLabel(message.editedAt)}`}>(edited)</span>}
       </>;
   return <li ref={rowRef} className={`msg-row${showCompact ? " msg-compact" : ""}${message.deleted ? " msg-deleted" : ""}${editing ? " msg-editing" : ""}${flash ? " msg-flash" : ""}${picking ? " msg-picking" : ""}`}
@@ -199,11 +240,13 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
         <span className="msg-time">{time}</span>
         {!message.deleted && <button type="button" className="msg-row-more" aria-label="Message actions" onClick={() => actions.onActionSheet(message)}><MoreHorizontal /></button>}
       </div>}
-      {message.threadRootId && message.broadcast && !actions.inThread && <p className="msg-broadcast-note">Replied to a thread</p>}
+      {message.threadRootId && message.broadcast && !actions.inThread && <p className="msg-broadcast-note">
+        <button type="button" className="msg-broadcast-link" onClick={() => actions.onOpenThread(message)}>Replied to a thread</button>
+      </p>}
       {body}
       {!message.deleted && message.reactions.length > 0 && <div className="msg-reactions">
         <CommentReactions commentId={message.id} reactions={message.reactions} readOnly={!actions.canPost} notify={notifier}
-          onUpdate={actions.onReactionsChange} send={(id, emoji, on) => setMessageReaction(id, emoji, on)} />
+          onUpdate={actions.onReactionsChange} send={sendReaction} />
       </div>}
       <ThreadSummary message={message} />
     </div>
@@ -226,7 +269,7 @@ export const PendingRow = memo(function PendingRow({ pending, compact, rowKey }:
       {!(compact && !failed) && <div className="msg-meta"><span className="msg-author">{pending.author.name}</span><span className="msg-time"><time dateTime={pending.createdAt}>{timeLabel(pending.createdAt)}</time></span></div>}
       <div className="msg-body"><Markdown text={pending.markdown} context={actions.context} /></div>
       {failed ? <div className="msg-failed-bar" role="alert">
-        <span className="msg-failed-text"><CircleAlert aria-hidden="true" /><span>Not sent{pending.error && pending.error !== "Not sent" ? `: ${pending.error}` : "."}</span></span>
+        <span className="msg-failed-text"><CircleAlert aria-hidden="true" /><span>Not sent{pending.error && pending.error !== "Not sent" ? `: ${pending.error}` : "."}{pending.retryable ? " It goes again when the connection is back." : ""}</span></span>
         <span className="msg-failed-actions">
           <button type="button" className="msg-button" onClick={() => actions.onRetry(pending.clientId)}><RotateCcw aria-hidden="true" />Retry</button>
           <button type="button" className="msg-button" onClick={() => actions.onDiscard(pending.clientId)}><X aria-hidden="true" />Delete</button>

@@ -9,9 +9,10 @@ import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
 import { whenHistorySettled } from "../historyDialogs";
 import { Avatar } from "../ui/Avatar";
 import { Select } from "../ui/Select";
-import { notify } from "../ui/notify";
 import * as messagesApi from "./api";
 import { failureText } from "./api";
+import { isTouchDevice } from "./composerModel";
+import { channelNameHint, tidyChannelName } from "./routeModel";
 
 /**
  * The Messages sheets and dialogs (docs/plan/MESSAGES.md §5.6): Browse channels, Create channel, the
@@ -33,15 +34,22 @@ export function CreateChannelDialog({ onClose, onCreate }: { onClose: () => void
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
   const nameId = useId();
-  const name = normalizeChannelName(raw);
-  const problem = channelNameProblem(name);
+  const name = tidyChannelName(raw);
+  const hint = channelNameHint(raw, { touched, serverError: nameError });
+  const problem = channelNameHint(raw, { touched: true }).invalid;
   const submit = async () => {
     setTouched(true);
     if (problem || busy) return;
     setBusy(true);
     setError(null);
-    try { await onCreate({ name, kind, ...(topic.trim() ? { topic: topic.trim() } : {}) }); } catch (reason) { setError(failureText(reason, "Could not create the channel")); setBusy(false); }
+    try { await onCreate({ name, kind, ...(topic.trim() ? { topic: topic.trim() } : {}) }); } catch (reason) {
+      // The name's own problem shows under the Name field, which is marked invalid (QA 1585: "That name is taken." sat at the bottom).
+      if (messagesApi.errorCode(reason) === "NAME_TAKEN") { setNameError(failureText(reason, "That name is taken.")); document.getElementById(nameId)?.focus(); }
+      else setError(failureText(reason, "Could not create the channel"));
+      setBusy(false);
+    }
   };
   return <ModalDialog title="Create a channel" eyebrow="Messages" onClose={onClose} busy={busy} className="msg-dialog">
     <form className="file-dialog-form msg-form" onSubmit={(event) => { event.preventDefault(); void submit(); }} noValidate>
@@ -49,11 +57,10 @@ export function CreateChannelDialog({ onClose, onCreate }: { onClose: () => void
       <div className="msg-name-field">
         <span aria-hidden="true">#</span>
         <input id={nameId} value={raw} maxLength={MESSAGE_LIMITS.channelName + 20} autoFocus autoComplete="off" spellCheck={false} placeholder="e.g. plan-budget"
-          aria-invalid={touched && problem ? true : undefined} aria-describedby={`${nameId}-hint`} onChange={(event) => { setRaw(event.target.value); setError(null); }} onBlur={() => setTouched(Boolean(raw))} />
+          aria-invalid={hint.invalid ? true : undefined} aria-describedby={`${nameId}-hint`} onChange={(event) => { setRaw(event.target.value); setError(null); setNameError(null); }} onBlur={() => setTouched(Boolean(raw))} />
       </div>
-      <p id={`${nameId}-hint`} className={touched && problem ? "file-dialog-error" : "file-dialog-hint"}>
-        {touched && problem ? problem : raw && name !== raw ? `Will be #${name || "…"}` : "Lower-case letters, numbers, - and _."}
-      </p>
+      {/* One line, always the same height: a long preview or an error never moves the dialog. */}
+      <p id={`${nameId}-hint`} className={`msg-name-hint ${hint.invalid ? "file-dialog-error" : "file-dialog-hint"}`} title={hint.text} role={nameError ? "alert" : undefined}>{hint.text}</p>
       <fieldset className="msg-kind">
         <legend>Who can see it</legend>
         <label className={kind === "public" ? "selected" : ""}><input type="radio" name="msg-kind" checked={kind === "public"} onChange={() => setKind("public")} /><Hash aria-hidden="true" /><span><strong>Public</strong><small>Anyone on the team can find and join it.</small></span></label>
@@ -78,6 +85,7 @@ export function BrowseSheet({ onClose, onOpen, onJoin }: { onClose: () => void; 
   const [result, setResult] = useState<{ channels: BrowseChannel[]; nextCursor: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [joining, setJoining] = useState<string | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
   const searchId = useId();
   const load = useCallback(async (q: string, cursor: string | null = null) => {
     try {
@@ -96,6 +104,7 @@ export function BrowseSheet({ onClose, onOpen, onJoin }: { onClose: () => void; 
       <input id={searchId} type="search" value={query} placeholder="Search public channels" aria-label="Search public channels" autoFocus onChange={(event) => setQuery(event.target.value)} />
     </div>
     <div className="file-dialog-body msg-sheet-body">
+      {joinError && <p className="file-dialog-error" role="alert">{joinError}</p>}
       {error ? <p className="file-dialog-error" role="alert">{error}</p>
         : !result ? <p className="msg-muted" role="status">Loading…</p>
           : !result.channels.length ? <p className="msg-muted" role="status">{query ? "No public channel matches." : "No public channels yet."}</p>
@@ -107,7 +116,8 @@ export function BrowseSheet({ onClose, onOpen, onJoin }: { onClose: () => void; 
                 </button>
                 {!channel.joined && <button type="button" className="msg-button" disabled={joining === channel.id} onClick={() => {
                   setJoining(channel.id);
-                  void onJoin(channel).catch((reason) => notify.error(failureText(reason, "Could not join"))).finally(() => setJoining(null));
+                  setJoinError(null);
+                  void onJoin(channel).catch((reason) => setJoinError(failureText(reason, `Could not join #${channel.name}`))).finally(() => setJoining(null));
                 }}>{joining === channel.id ? "Joining…" : "Join"}</button>}
               </li>)}
             </ul>}
@@ -156,18 +166,25 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
     if (!Object.keys(patch).length) return;
     setSaving(true);
     setAboutError(null);
-    try { await onRename(patch); notify.success("Channel updated"); } catch (reason) { setAboutError(failureText(reason, "Could not save")); } finally { setSaving(false); }
+    // No toast: the saved name and topic, and the Save button going away, are the confirmation.
+    try { await onRename(patch); } catch (reason) { setAboutError(failureText(reason, "Could not save")); } finally { setSaving(false); }
   };
+  // Errors stay in the sheet, next to what failed (a toast covered the composer, QA 1585).
+  const [memberError, setMemberError] = useState<string | null>(null);
+  const [footError, setFootError] = useState<string | null>(null);
   const changeRole = async (member: ChannelMemberView, role: MemberRole) => {
-    try { await messagesApi.setMemberRole(channel.id, member.user.id, role); await loadMembers(); } catch (reason) { notify.error(failureText(reason, "Could not change the role")); }
+    setMemberError(null);
+    try { await messagesApi.setMemberRole(channel.id, member.user.id, role); await loadMembers(); } catch (reason) { setMemberError(failureText(reason, `Could not change ${member.user.name}'s role`)); }
   };
   const remove = async (member: ChannelMemberView) => {
     if (!await askConfirm({ title: `Remove ${member.user.name}?`, message: `${member.user.name} will no longer read or post in #${channel.name}.`, confirmLabel: "Remove", danger: true })) return;
-    try { await messagesApi.removeMember(channel.id, member.user.id); await loadMembers(); } catch (reason) { notify.error(failureText(reason, "Could not remove them")); }
+    setMemberError(null);
+    try { await messagesApi.removeMember(channel.id, member.user.id); await loadMembers(); } catch (reason) { setMemberError(failureText(reason, `Could not remove ${member.user.name}`)); }
   };
   const leave = async () => {
     if (!await askConfirm({ title: `Leave #${channel.name}?`, message: channel.kind === "private" ? "You will need someone in it to add you again." : "You can join again from Browse channels.", confirmLabel: "Leave", danger: true })) return;
-    try { await onLeave(); } catch (reason) { notify.error(failureText(reason, "Could not leave")); }
+    setFootError(null);
+    try { await onLeave(); } catch (reason) { setFootError(failureText(reason, "Could not leave")); }
   };
   const dirty = normalized !== channel.name || topic.trim() !== channel.topic;
 
@@ -194,6 +211,7 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
           {you.canAddPeople && !adding && <button type="button" className="msg-button" onClick={() => setAdding(true)}><UserPlus aria-hidden="true" />Add people</button>}
         </div>
         {adding && <AddPeople channelId={channel.id} onDone={() => setAdding(false)} onAdded={() => { void loadMembers(); }} />}
+        {memberError && <p className="file-dialog-error" role="alert">{memberError}</p>}
         {membersError ? <p className="file-dialog-error" role="alert">{membersError}</p> : !members ? <p className="msg-muted" role="status">Loading…</p>
           : <ul className="msg-member-list">
             {members.map((member) => <li key={member.user.id} className="msg-member">
@@ -208,8 +226,9 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
       </section>
     </div>
     <footer className="file-dialog-actions msg-details-foot">
+      {footError && <p className="file-dialog-error msg-foot-error" role="alert">{footError}</p>}
       {you.canLeave && <button type="button" className="secondary-button" onClick={() => { void leave(); }}><LogOut />Leave channel</button>}
-      {you.canJoin && <button type="button" className="primary-button" onClick={() => { void onJoin().then(onClose, (reason) => notify.error(failureText(reason, "Could not join"))); }}><LogIn />Join channel</button>}
+      {you.canJoin && <button type="button" className="primary-button" onClick={() => { setFootError(null); void onJoin().then(onClose, (reason) => setFootError(failureText(reason, "Could not join"))); }}><LogIn />Join channel</button>}
     </footer>
   </ModalDialog>;
 }
@@ -218,22 +237,24 @@ function AddPeople({ channelId, onDone, onAdded }: { channelId: string; onDone: 
   const [query, setQuery] = useState("");
   const [users, setUsers] = useState<AddableUser[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let live = true;
     const timer = window.setTimeout(() => {
-      messagesApi.loadAddable(channelId, query.trim()).then((result) => { if (live) setUsers(result.users); }, (reason) => { if (live) notify.error(failureText(reason, "Could not search people")); });
+      messagesApi.loadAddable(channelId, query.trim()).then((result) => { if (live) { setUsers(result.users); setError(null); } }, (reason) => { if (live) setError(failureText(reason, "Could not search people")); });
     }, query ? 200 : 0);
     return () => { live = false; window.clearTimeout(timer); };
   }, [channelId, query]);
   const add = async (user: AddableUser) => {
     setBusy(user.id);
+    setError(null);
     try {
       await messagesApi.addMembers(channelId, [user.id]);
       setUsers((current) => current?.filter((item) => item.id !== user.id) ?? null);
       onAdded();
       inputRef.current?.focus();
-    } catch (reason) { notify.error(failureText(reason, "Could not add them")); } finally { setBusy(null); }
+    } catch (reason) { setError(failureText(reason, `Could not add ${user.name}`)); } finally { setBusy(null); }
   };
   return <div className="msg-add-people">
     <div className="msg-sheet-search">
@@ -242,6 +263,7 @@ function AddPeople({ channelId, onDone, onAdded }: { channelId: string; onDone: 
         onKeyDown={(event) => { if (event.key === "Escape" && !query) { event.preventDefault(); event.stopPropagation(); onDone(); } }} />
       <button type="button" className="msg-icon-button" aria-label="Done adding people" title="Done" onClick={onDone}><X /></button>
     </div>
+    {error && <p className="file-dialog-error" role="alert">{error}</p>}
     {users && (users.length ? <ul className="msg-member-list">
       {users.map((user) => <li key={user.id} className="msg-member">
         <Avatar name={user.name} url={user.avatarUrl} integration={user.kind === "integration"} className="msg-avatar msg-avatar-sm" />
@@ -254,12 +276,17 @@ function AddPeople({ channelId, onDone, onAdded }: { channelId: string; onDone: 
 
 // ---------------------------------------------------------------- the phone's action sheet
 
+/** Clicks on the action sheet's scrim, × or actions this soon after it opened are the long press's finger lifting (B5). */
+export const SHEET_CLICK_GRACE_MS = 400;
+
 type ActionSheetProps = {
   message: MessageView;
   me: string;
   canPost: boolean;
   canManage: boolean;
   inThread: boolean;
+  /** Opened by a long press (the finger is still down): clicks in its first moment are ignored. */
+  viaLongPress?: boolean;
   onClose: () => void;
   onReact: (emoji: ReactionKey) => void;
   onReply: () => void;
@@ -270,12 +297,21 @@ type ActionSheetProps = {
   onDelete: () => void;
 };
 
-export function ActionSheet({ message, me, canPost, canManage, inThread, onClose, onReact, onReply, onEdit, onCopyLink, onCopyText, onMarkUnread, onDelete }: ActionSheetProps) {
+export function ActionSheet({ message, me, canPost, canManage, inThread, viaLongPress = false, onClose, onReact, onReply, onEdit, onCopyLink, onCopyText, onMarkUnread, onDelete }: ActionSheetProps) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.action}:${message.id}${inThread ? ".t" : ""}` });
   const own = message.author?.id === me && message.kind === "user";
+  // B5: a finger lifting after a long press must not close the sheet or pick an action in its first moment.
+  const [openedAt] = useState(() => performance.now());
+  const settled = () => !viaLongPress || performance.now() - openedAt >= SHEET_CLICK_GRACE_MS;
+  const close = () => { if (settled()) onClose(); };
   // The sheet's history layer goes first (its sentinel), then the action (a thread route, a confirm).
-  const run = (action: () => void) => () => { onClose(); window.setTimeout(() => { whenHistorySettled(action); }, 0); };
-  return <ModalDialog title={message.author?.name ?? "Message"} eyebrow="Message" onClose={onClose} className="msg-dialog msg-action-sheet">
+  const run = (action: () => void) => () => { if (!settled()) return; onClose(); window.setTimeout(() => { whenHistorySettled(action); }, 0); };
+  // Opened by touch: focus the sheet itself, not its × (a heavy ring on × after a long press).
+  const markerRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (isTouchDevice()) markerRef.current?.closest<HTMLElement>(".msg-action-sheet")?.focus({ preventScroll: true }); }, []);
+  return <ModalDialog title={message.author?.name ?? "Message"} eyebrow="Message" onClose={close} className="msg-dialog msg-action-sheet">
+    {/* Which message it acts on: one line of it. */}
+    <p ref={markerRef} className="msg-sheet-preview">{message.deleted ? "Deleted message" : (message.text || message.markdown).replace(/\s+/gu, " ").trim() || "Message"}</p>
     {canPost && <div className="msg-quick-reactions" role="group" aria-label="React">
       {REACTIONS.slice(0, 6).map((reaction) => <button key={reaction.key} type="button" className={message.reactions.some((item) => item.emoji === reaction.key && item.reacted) ? "pressed" : ""}
         aria-label={reaction.label} aria-pressed={message.reactions.some((item) => item.emoji === reaction.key && item.reacted)} onClick={run(() => onReact(reaction.key))}><span aria-hidden="true">{reaction.glyph}</span></button>)}
@@ -285,7 +321,7 @@ export function ActionSheet({ message, me, canPost, canManage, inThread, onClose
       {own && canPost && !message.blocks && <li><button type="button" onClick={run(onEdit)}><Pencil aria-hidden="true" />Edit message</button></li>}
       <li><button type="button" onClick={run(onCopyLink)}><Link aria-hidden="true" />Copy link</button></li>
       <li><button type="button" onClick={run(onCopyText)}><Copy aria-hidden="true" />Copy text</button></li>
-      {canPost && !inThread && !own && <li><button type="button" onClick={run(onMarkUnread)}><CircleDot aria-hidden="true" />Mark unread</button></li>}
+      {canPost && !inThread && <li><button type="button" onClick={run(onMarkUnread)}><CircleDot aria-hidden="true" />Mark unread</button></li>}
       {((own && canPost) || canManage) && <li><button type="button" className="danger" onClick={run(onDelete)}><Trash2 aria-hidden="true" />Delete message…</button></li>}
     </ul>
   </ModalDialog>;

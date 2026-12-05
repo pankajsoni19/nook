@@ -5,7 +5,7 @@ import type { ChannelCache } from "./storeModel";
 import { dayGroups, FIRST_FRAME_ROWS, tailItems, timelineItems, type TimelineItem } from "./timelineModel";
 import { MessageRow, PendingRow, SystemRow } from "./MessageRow";
 import {
-  bottomVisible, captureAnchor, farFromBottom, isPinned, jumpPill, openTarget, READ_AFTER_MS, readTarget, restoreScrollTop, rowOpenScrollTop,
+  bottomVisible, captureAnchor, isPinned, jumpPill, openTarget, READ_AFTER_MS, readTarget, restoreScrollTop, revealScrollTop, rowOpenScrollTop,
   shouldLoadNewer, shouldLoadOlder, UNREAD_TOP_MARGIN_PX, type RowBox, type ScrollAnchor
 } from "./scrollModel";
 
@@ -43,6 +43,10 @@ type TimelineProps = {
   permalinkId: string | null;
   /** Skip day pills (thread pane). */
   days?: boolean;
+  /** Open at the top when the rows after the head fit in the view (a thread: its first message whole). */
+  headFirst?: boolean;
+  /** A thread that could not load: shown in place of the skeleton, with Retry (B4). */
+  failed?: ReactNode;
   onLoadOlder?: () => void;
   onLoadNewer?: () => void;
   onJumpLatest?: () => void;
@@ -131,18 +135,40 @@ export function Timeline(props: TimelineProps) {
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   };
 
+  /**
+   * B1: the message being edited is shown whole, its Save and Cancel included (Up-to-edit on the newest
+   * message opened the box behind the composer). At the bottom the view stays pinned there; elsewhere it
+   * scrolls the least that shows the row. Runs when editing starts and whenever the edit box grows.
+   */
+  const revealEditing = useCallback(() => {
+    const scroller = scrollerRef.current;
+    const id = propsRef.current.editingId;
+    if (!scroller || !id) return false;
+    const row = scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+    if (!row) return false;
+    if (pinned.current) { toBottom(); return true; }
+    const box = row.getBoundingClientRect();
+    const top = box.top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const target = revealScrollTop(top, box.height, metrics());
+    if (Math.abs(target - scroller.scrollTop) > 0.5) { scroller.scrollTop = target; anchor.current = captureAnchor(rows(), target); }
+    return true;
+  }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /** Keeps the view where the reader left it after anything changed (rows added, resized, prepended). */
   const settle = useCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller || !positioned.current) return;
     if (pinned.current) { toBottom(); return; }
     const kept = anchor.current;
-    if (!kept) return;
-    const top = rowTop(kept.key);
-    if (top === null) return;
-    const target = restoreScrollTop(kept, top);
-    if (Math.abs(target - scroller.scrollTop) > 0.5) scroller.scrollTop = target;
-  }, [rowTop]);
+    if (kept) {
+      const top = rowTop(kept.key);
+      if (top !== null) {
+        const target = restoreScrollTop(kept, top);
+        if (Math.abs(target - scroller.scrollTop) > 0.5) scroller.scrollTop = target;
+      }
+    }
+    if (propsRef.current.editingId) revealEditing();
+  }, [rowTop, revealEditing]);
 
   // The first paint of a visit: a permalink, where it was left, the first unread, or the bottom.
   useLayoutEffect(() => {
@@ -154,9 +180,11 @@ export function Timeline(props: TimelineProps) {
       const target = openTarget({
         saved: savedPositions.get(scrollKey) ?? null,
         permalinkKey: permalink ? permalink.clientId ?? permalink.id : null,
-        unreadKey: newLineSeq !== null && items.some((item) => item.type === "new") ? "new-line" : null
+        unreadKey: newLineSeq !== null && items.some((item) => item.type === "new") ? "new-line" : null,
+        headFirst: Boolean(props.headFirst) && (listRef.current?.offsetHeight ?? 0) <= scroller.clientHeight
       });
       if (target.kind === "bottom") toBottom();
+      else if (target.kind === "top") scroller.scrollTop = 0;
       else if (target.kind === "row") {
         const top = rowTop(target.key);
         if (top === null) toBottom();
@@ -185,6 +213,20 @@ export function Timeline(props: TimelineProps) {
     scroller.scrollTop = rowOpenScrollTop(top, metrics(), Math.max(48, scroller.clientHeight / 3));
     remember();
   }, [props.permalinkId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Editing starts (Up in the composer, Edit in a menu or the sheet): the whole edit box in view (B1).
+  useLayoutEffect(() => { if (positioned.current && props.editingId) revealEditing(); }, [props.editingId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Your own send: the view goes to the bottom where it shows (Slack), wherever you had scrolled.
+  const pendingIds = useRef(new Set(pending.map((item) => item.clientId)));
+  useLayoutEffect(() => {
+    const fresh = pending.some((item) => item.status === "sending" && !pendingIds.current.has(item.clientId));
+    pendingIds.current = new Set(pending.map((item) => item.clientId));
+    if (!fresh || !positioned.current || hasMoreAfter) return;
+    pinned.current = true;
+    toBottom();
+    remember();
+  }, [pending]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Content that changes size (images, a code block's bar, fonts) keeps the anchor too.
   useEffect(() => {
@@ -225,8 +267,7 @@ export function Timeline(props: TimelineProps) {
   const updatePill = useCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const now = metrics();
-    const next = jumpPill({ pinned: pinned.current, hasMoreAfter: propsRef.current.hasMoreAfter, newBelow, farFromBottom: farFromBottom(now) });
+    const next = jumpPill({ pinned: pinned.current, hasMoreAfter: propsRef.current.hasMoreAfter, newBelow });
     setPill((current) => current?.label === next?.label ? current : next);
   }, [newBelow]);
   useEffect(updatePill, [updatePill, hasMoreAfter, messages]);
@@ -298,7 +339,7 @@ export function Timeline(props: TimelineProps) {
 
   return <div className="msg-timeline">
     <div ref={scrollerRef} className="msg-scroller" onScroll={onScroll}>
-      {!loaded ? (skeleton ? <Skeleton /> : null) : <>
+      {!loaded ? (props.failed ?? (skeleton ? <Skeleton /> : null)) : <>
         {partial ? null : !hasMoreBefore ? props.head : <div className="msg-older" role="status">Loading older messages…</div>}
         <div ref={listRef} className="msg-list" role="region" aria-label={props.label} onKeyDown={onKeyDown}
           onFocus={(event) => { const target = event.target as HTMLElement; if (target.dataset?.anchor === "1" && target.dataset.key) setFocusKey(target.dataset.key); }}>

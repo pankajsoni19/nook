@@ -24,6 +24,8 @@ export type PendingMessage = {
   status: "sending" | "failed";
   /** Why it failed (shown under the row, an alert). */
   error: string | null;
+  /** It failed only because Nook was unreachable: sent again by itself when the stream is back. */
+  retryable?: boolean;
   createdAt: string;
   author: MessageAuthor;
 };
@@ -181,6 +183,12 @@ export function tailItems(items: readonly TimelineItem[], count: number): readon
   for (let index = start - 1; index >= 0; index -= 1) if (items[index]!.type === "day") return [items[index]!, ...tail];
   return tail;
 }
+
+/** The `nook.blocks/v1` block types this client draws (Blocks.tsx). */
+export const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set(["header", "section", "divider", "context", "table", "code", "list", "status"]);
+
+/** Whether a card has at least one block this client can draw; if not, the message's text is shown instead (A9). */
+export const hasKnownBlock = (blocks: readonly { type: string }[]) => blocks.some((block) => KNOWN_BLOCK_TYPES.has(block.type));
 
 const names = (people: readonly MessageAuthor[]) => {
   const list = people.map((person) => person.name);

@@ -83,6 +83,8 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     if (text === null) return;
     beginSend();
     onSend(text, { broadcast: Boolean(broadcastTo) && broadcast });
+    // "Also send to #channel" is for one reply: it unticks after each send (Slack).
+    setBroadcast(false);
     if (textRef.current) textRef.current.value = "";
     setValue("");
     valueRef.current = "";
@@ -97,6 +99,8 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     // The `:shortcode` list first: Enter or Tab picks, Escape closes only the list (not the thread).
     if (emoji.keyDown(event)) return;
+    // Any Enter while the list is open (Ctrl/⌘+Enter too) never sends: the list is what the key is about.
+    if (emoji.open && event.key === "Enter") { event.preventDefault(); return; }
     const action = composerKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch, empty: value.length === 0 });
     if (!action) return;
     if (action === "send") { event.preventDefault(); send(); return; }

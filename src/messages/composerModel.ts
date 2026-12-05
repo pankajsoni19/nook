@@ -21,6 +21,20 @@ export function navigationKeyAction(input: KeyInput): ComposerAction | null {
   return null;
 }
 
+type KeyTarget = { tagName?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null;
+
+/**
+ * Whether Alt+↑/↓ pressed on `target` may switch channel (MSG-A review A6): not from the inline edit
+ * (switching would lose the edit) nor from any other field (a search box, a dialog's input), where the
+ * arrows move the caret. The composer handles the keys itself.
+ */
+export function channelKeysAllowed(target: KeyTarget): boolean {
+  if (!target) return true;
+  if (target.closest?.(".msg-edit")) return false;
+  const tag = (target.tagName ?? "").toUpperCase();
+  return !(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable);
+}
+
 /** What a key in the composer does; null leaves it to the textarea (typing, a new line). */
 export function composerKeyAction(input: KeyInput, context: { touch: boolean; empty: boolean }): ComposerAction | null {
   // IME composition (keyCode 229 covers browsers that end composition before keydown).
@@ -62,12 +76,41 @@ export function composerHint(options: { touch: boolean; length: number }): strin
 
 // ---------------------------------------------------------------- drafts (this device, D1517)
 
-export type DraftScope = { channelId: string; threadRootId?: string | null };
-export const DRAFT_PREFIX = "nook.messages.draft.";
+/**
+ * Everything Messages keeps on this device is under `nook.messages.<userId>.` (MSG-A review A1): an
+ * unsent draft or the last channel never reaches the next person who signs in on the same browser.
+ */
+export const STORAGE_PREFIX = "nook.messages.";
+export const userPrefix = (userId: string) => `${STORAGE_PREFIX}${userId}.`;
 
-export const draftKey = (scope: DraftScope) => `${DRAFT_PREFIX}${scope.channelId}${scope.threadRootId ? `.t.${scope.threadRootId}` : ""}`;
+export type DraftScope = { userId: string; channelId: string; threadRootId?: string | null };
+
+export const draftKey = (scope: DraftScope) => `${userPrefix(scope.userId)}draft.${scope.channelId}${scope.threadRootId ? `.t.${scope.threadRootId}` : ""}`;
+
+/** The channel a computer reopens at /messages, per person. */
+export const lastChannelKey = (userId: string) => `${userPrefix(userId)}last`;
 
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type ListableStorage = DraftStorage & Pick<Storage, "key" | "length">;
+
+/**
+ * When Messages starts for a person: removes every Messages key that is not theirs (another person's
+ * drafts, and the un-keyed `nook.messages.draft.*` / `nook.messages.last` of earlier builds). Returns
+ * how many went.
+ */
+export function purgeOtherUsersStorage(userId: string, store: ListableStorage | null = storage() as ListableStorage | null): number {
+  if (!store) return 0;
+  try {
+    const own = userPrefix(userId);
+    const doomed: string[] = [];
+    for (let index = 0; index < store.length; index += 1) {
+      const key = store.key(index);
+      if (key && key.startsWith(STORAGE_PREFIX) && !key.startsWith(own)) doomed.push(key);
+    }
+    for (const key of doomed) store.removeItem(key);
+    return doomed.length;
+  } catch { return 0; }
+}
 
 const storage = (): DraftStorage | null => {
   try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; }

@@ -1,4 +1,5 @@
 import { shortIdOfSegment, slugSegment } from "../../shared/friendlyUrls";
+import { channelNameProblem, normalizeChannelName } from "../../shared/messages";
 
 /**
  * Messages routes (docs/plan/MESSAGES.md §5.6, D1515). Pure. `/messages` is the channel list (and, on a
@@ -53,6 +54,26 @@ export const channelSegment = (channel: { name: string; shortId: string }) => sl
 export function phonePane(route: MessagesRoute): "list" | "channel" | "thread" {
   if (route.view === "home") return "list";
   return route.threadId ? "thread" : "channel";
+}
+
+/**
+ * A channel name as typed, made a name (the shared normaliser), without the separators a cut at the
+ * length limit can leave at its end ("…-limit-for-" read as broken, QA 1585) or the ones typed first.
+ */
+export const tidyChannelName = (raw: string) => normalizeChannelName(raw).replace(/^[-_]+|[-_]+$/gu, "");
+
+/**
+ * What the Name field says under it: why the name cannot be used (only once the field was left or the
+ * form sent), what it will become, or the rule. Typing only symbols says what a name may contain, not
+ * "Enter a name". A server refusal (that name is taken) wins.
+ */
+export function channelNameHint(raw: string, options: { touched: boolean; serverError?: string | null }): { text: string; invalid: boolean } {
+  if (options.serverError) return { text: options.serverError, invalid: true };
+  const name = tidyChannelName(raw);
+  const problem = raw.trim() && !name ? "Use letters, numbers, - or _ in the name." : channelNameProblem(name);
+  if (options.touched && problem) return { text: problem, invalid: true };
+  if (raw && name !== raw) return { text: `Will be #${name || "…"}`, invalid: false };
+  return { text: "Lower-case letters, numbers, - and _.", invalid: false };
 }
 
 /** A message link (Copy link) on this origin. */

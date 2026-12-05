@@ -47,6 +47,8 @@ export function useMessageStream(store: MessagesStore, enabled: boolean, onReset
         failures = 0;
         stopPolling();
         setState("live");
+        // Nook answers again: sends that failed only because it was unreachable go now (same clientId).
+        store.retryNetworkFailures();
       });
       for (const type of MESSAGE_EVENT_TYPES) {
         source.addEventListener(type, (event) => {

@@ -47,16 +47,22 @@ export function captureAnchor(rows: readonly RowBox[], scrollTop: number): Scrol
 export const restoreScrollTop = (anchor: ScrollAnchor, rowTopNow: number) => Math.max(0, rowTopNow - anchor.offset);
 
 /**
- * Where a channel opens: a saved position (Back/Forward), a permalink's message, the first unread when
- * it is above the fold, or the bottom.
+ * Where a channel opens: a permalink's message; else the first unread (the "New" line) when messages
+ * arrived since you were last here, even if you had left it scrolled up (MSG-A review B2, Slack); else
+ * where you left it (Back/Forward, switching back); else the bottom.
  */
-export type OpenTarget = { kind: "bottom" } | { kind: "row"; key: string } | { kind: "anchor"; anchor: ScrollAnchor };
+export type OpenTarget = { kind: "bottom" } | { kind: "top" } | { kind: "row"; key: string } | { kind: "anchor"; anchor: ScrollAnchor };
 
-export function openTarget(options: { saved: ScrollAnchor | "bottom" | null; permalinkKey: string | null; unreadKey: string | null }): OpenTarget {
+/**
+ * `headFirst`: a thread whose replies fit in the view opens at its top, so its first message is whole
+ * under the header (QA 390: a tall card root opened with its name and avatar cut off); a long thread
+ * opens at its newest replies.
+ */
+export function openTarget(options: { saved: ScrollAnchor | "bottom" | null; permalinkKey: string | null; unreadKey: string | null; headFirst?: boolean }): OpenTarget {
   if (options.permalinkKey) return { kind: "row", key: options.permalinkKey };
-  if (options.saved && options.saved !== "bottom") return { kind: "anchor", anchor: options.saved };
-  if (options.saved === "bottom") return { kind: "bottom" };
   if (options.unreadKey) return { kind: "row", key: options.unreadKey };
+  if (options.saved && options.saved !== "bottom") return { kind: "anchor", anchor: options.saved };
+  if (options.saved === null && options.headFirst) return { kind: "top" };
   return { kind: "bottom" };
 }
 
@@ -69,15 +75,31 @@ export function rowOpenScrollTop(rowTop: number, metrics: ScrollMetrics, margin 
   return Math.min(bottom, Math.max(0, rowTop - margin));
 }
 
-/** What the jump pill says: new messages below while scrolled up, or the way back to the newest. */
-export function jumpPill(options: { pinned: boolean; hasMoreAfter: boolean; newBelow: number; farFromBottom: boolean }): { label: string } | null {
+/**
+ * What the jump pill says: new messages below while scrolled up, else the way back to the newest. It
+ * shows whenever the view is not at the bottom (MSG-A review B2: a reader opened at the "New" line, or
+ * left a little above the bottom, had no way down but scrolling).
+ */
+export function jumpPill(options: { pinned: boolean; hasMoreAfter: boolean; newBelow: number }): { label: string } | null {
   if (options.newBelow > 0 && (!options.pinned || options.hasMoreAfter)) return { label: options.newBelow === 1 ? "1 new message" : `${options.newBelow > 99 ? "99+" : options.newBelow} new messages` };
-  if (options.hasMoreAfter || (!options.pinned && options.farFromBottom)) return { label: "Jump to recent" };
+  if (options.hasMoreAfter || !options.pinned) return { label: "Jump to recent" };
   return null;
 }
 
-/** "Far" from the bottom: more than a screen and a half away (the pill appears). */
-export const farFromBottom = (metrics: ScrollMetrics) => distanceFromBottom(metrics) > metrics.clientHeight * 1.5;
+/**
+ * The scrollTop that shows a whole row (an inline edit with its Save and Cancel, B1): unchanged when it
+ * is already in view; else the least scroll that brings its bottom (or, when taller than the view, its
+ * top) on screen.
+ */
+export function revealScrollTop(rowTop: number, rowHeight: number, metrics: ScrollMetrics, margin = 8): number {
+  const top = metrics.scrollTop;
+  const bottom = top + metrics.clientHeight;
+  const max = Math.max(0, metrics.scrollHeight - metrics.clientHeight);
+  if (rowHeight + margin * 2 > metrics.clientHeight) return Math.min(max, Math.max(0, rowTop - margin));
+  if (rowTop + rowHeight + margin > bottom) return Math.min(max, rowTop + rowHeight + margin - metrics.clientHeight);
+  if (rowTop - margin < top) return Math.max(0, rowTop - margin);
+  return top;
+}
 
 /** The seq to mark read up to, or null when nothing newer than the read position is shown. */
 export function readTarget(lastSeq: number | null, lastReadSeq: number | null, unread: boolean): number | null {

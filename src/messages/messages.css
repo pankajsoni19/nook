@@ -65,6 +65,8 @@
 .msg-channel-row.active svg { color: var(--yellow); }
 .msg-channel-row:focus-visible, .msg-browse-button:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
 .msg-channel-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A public channel being previewed (not yours): its temporary row while it is open. */
+.msg-channel-row.preview .msg-channel-name { font-style: italic; }
 .msg-mention-badge { flex: none; min-width: 18px; height: 18px; display: inline-grid; place-items: center; border-radius: 9px; padding: 0 5px; background: var(--yellow); color: #281f0b; font-size: .68rem; font-weight: 800; }
 .msg-channel-skeleton { height: 30px; display: flex; align-items: center; padding: 0 10px; }
 .msg-channel-skeleton span { height: 10px; border-radius: 5px; background: #1c1c1f; }
@@ -115,6 +117,8 @@
  */
 .msg-day { position: sticky; z-index: 3; top: 0; height: 36px; display: flex; align-items: center; justify-content: center; margin-top: 6px; background: var(--msg-surface, var(--bg)); pointer-events: none; }
 .msg-day::before { content: ""; position: absolute; left: 20px; right: 20px; top: 50%; border-top: 1px solid #222226; }
+/* Under the band a short fade, so a line scrolling beneath it is not cut off sharply into half a line of text (QA 1280). */
+.msg-day::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 8px; background: linear-gradient(var(--msg-surface, var(--bg)), transparent); }
 .msg-day > span { position: relative; height: 24px; display: inline-flex; align-items: center; border: 1px solid #2c2c31; border-radius: 999px; padding: 0 12px; background: #131315; color: #c9c9ce; font-size: .74rem; font-weight: 650; white-space: nowrap; }
 .msg-older { margin: 12px 0; color: #77777e; font-size: .8rem; text-align: center; }
 
@@ -150,6 +154,12 @@
 .msg-body .chat-md > :last-child { margin-bottom: 0; }
 .msg-edited { display: block; color: #77777e; font-size: .72rem; line-height: 1.4; }
 .msg-broadcast-note { margin: 0 0 2px; color: #8d8d94; font-size: .76rem; }
+.msg-broadcast-link { border: 0; border-radius: 4px; padding: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: #4a4a50; text-underline-offset: 2px; cursor: pointer; }
+.msg-broadcast-link:hover { color: #f3ce79; text-decoration-color: currentColor; }
+.msg-broadcast-link:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+/* Markdown tables in a message are as wide as their columns (at most the row), scrolling inside when wider; Chat's own stay as they are. */
+.msg-body .chat-md-table { width: fit-content; max-width: 100%; }
+.msg-card-fallback { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .msg-tombstone { margin: 2px 0; color: #77777e; font-size: .88rem; font-style: italic; }
 .msg-deleted .msg-avatar { opacity: .45; }
 .msg-reactions { margin-top: 6px; }
@@ -205,6 +215,9 @@
 .msg-edit-input { width: 100%; min-height: 44px; border: 1px solid #6b582f; border-radius: 10px; padding: 9px 12px; background: #0b0b0d; color: #ededee; font: inherit; font-size: .93rem; line-height: 1.5; resize: none; outline: 0; box-shadow: var(--field-ring); }
 .msg-edit-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .msg-edit-hint { margin-right: auto; color: #77777e; font-size: .74rem; }
+.msg-edit-error { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: #fda4af; font-size: .82rem; line-height: 1.45; overflow-wrap: anywhere; }
+.msg-edit-error > svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.msg-inline-error { color: #fda4af; }
 
 /* The jump pill and the reconnecting bar overlay the timeline (no reflow). */
 .msg-jump { position: absolute; z-index: 5; left: 50%; bottom: 12px; transform: translateX(-50%); min-height: 32px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #4b3f22; border-radius: 999px; padding: 0 14px; background: #1f1d16; color: #f3ce79; font-size: .8rem; font-weight: 700; white-space: nowrap; box-shadow: 0 10px 30px rgb(0 0 0 / 50%); cursor: pointer; animation: msg-pill .12s ease-out; }
@@ -289,7 +302,13 @@
 /* ---------------------------------------------------------------- dialogs and sheets */
 
 .file-dialog.msg-dialog { width: min(480px, calc(100vw - 32px)); }
-.file-dialog.msg-browse, .file-dialog.msg-details { width: min(560px, calc(100vw - 32px)); height: min(640px, calc(100dvh - 48px)); }
+/* As tall as their content, up to a cap (a fixed height left large empty areas, QA): the body scrolls past it. */
+.file-dialog.msg-browse, .file-dialog.msg-details { width: min(560px, calc(100vw - 32px)); height: auto; max-height: min(640px, calc(100dvh - 48px)); }
+.msg-name-hint { min-height: 1.45em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-foot-error { flex: 1 1 100%; margin: 0; }
+/* Messages' own search boxes have their own clear (×): not the browser's as well. */
+.msg-sheet-search input[type="search"]::-webkit-search-cancel-button, .msg-sheet-search input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+.msg-thread-state { padding: 28px 16px; }
 .msg-form .msg-name-field { display: flex; align-items: center; border: 1px solid var(--field-border); border-radius: var(--field-radius); background: var(--field-bg); }
 .msg-form .msg-name-field:focus-within { border-color: var(--field-focus); box-shadow: var(--field-ring); }
 .msg-form .msg-name-field > span { padding-left: 12px; color: #77777e; font-size: .95rem; }
@@ -344,6 +363,8 @@
 .msg-details-foot { border-top: 1px solid #222226; }
 .msg-details-foot:empty { display: none; }
 
+.msg-sheet-preview { margin: 0 20px 10px; overflow: hidden; color: #9a9aa1; font-size: .86rem; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.file-dialog.msg-action-sheet:focus { outline: none; }
 .msg-quick-reactions { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; padding: 4px 20px 10px; }
 .msg-quick-reactions button { height: 48px; border: 1px solid #2e2e33; border-radius: 12px; padding: 0 12px; background: #1d1d21; font-size: 22px; cursor: pointer; }
 .msg-quick-reactions button.pressed { border-color: #6b572c; background: #2b261b; }
@@ -390,7 +411,8 @@
   .msg-day::before { left: 12px; right: 12px; }
   .msg-intro { padding: 22px 14px 8px; }
   .msg-composer { padding: 6px 10px calc(6px + env(safe-area-inset-bottom)); }
-  .msg-composer-tools { padding: 0; }
+  /* Inset like on a computer (QA 390: Send sat flush on the box's border), the targets still 44 px. */
+  .msg-composer-tools { padding: 4px 4px 4px 0; }
   .msg-composer-tool { width: 44px; height: 44px; }
   .msg-send { min-height: 44px; min-width: 64px; justify-content: center; }
   .msg-composer-foot { display: none; }

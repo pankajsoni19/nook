@@ -39,6 +39,8 @@ export type ThreadCache = {
   loaded: boolean;
   /** The root is gone (deleted, or never readable). */
   gone: boolean;
+  /** The last load failed (offline, 5xx): the pane offers Retry (B4). */
+  failed: boolean;
 };
 
 export type MessagesState = {
@@ -49,12 +51,18 @@ export type MessagesState = {
   ready: boolean;
   caches: Record<string, ChannelCache>;
   threads: Record<string, ThreadCache>;
+  /**
+   * How many times each channel's cache was dropped because your access ended (removed, left, a 404).
+   * A request started before a drop carries the old number and its answer is ignored, so a late page
+   * never brings back what you may no longer read (MSG-A review A2).
+   */
+  dropped: Record<string, number>;
 };
 
-export const initialState = (me: string): MessagesState => ({ me, channels: [], ready: false, caches: {}, threads: {} });
+export const initialState = (me: string): MessagesState => ({ me, channels: [], ready: false, caches: {}, threads: {}, dropped: {} });
 
 export const emptyCache = (channelId: string): ChannelCache => ({ channelId, view: null, messages: [], pending: [], hasMoreBefore: false, hasMoreAfter: false, loaded: false, stale: false, newLineSeq: null });
-export const emptyThread = (rootId: string, channelId: string | null = null): ThreadCache => ({ rootId, channelId, root: null, replies: [], pending: [], hasMore: false, loaded: false, gone: false });
+export const emptyThread = (rootId: string, channelId: string | null = null): ThreadCache => ({ rootId, channelId, root: null, replies: [], pending: [], hasMore: false, loaded: false, gone: false, failed: false });
 
 const byName = (left: ChannelSummary, right: ChannelSummary) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id);
 
@@ -80,11 +88,32 @@ export function insertMessage(list: readonly MessageView[], message: MessageView
 /** Whether two views of one message draw the same (a revalidation that changed nothing keeps the old object, so its row does not re-render). */
 export const sameView = (left: MessageView, right: MessageView) => left === right || JSON.stringify(left) === JSON.stringify(right);
 
+/**
+ * Reaction chips keep their places (MSG-A review B3): an emoji already shown stays where it is, a new
+ * one is added at the end, so a chip never moves under the pointer when a count changes. Returns
+ * `next` itself when its order already matches.
+ */
+export function stableReactions(previous: readonly ReactionAggregate[], next: ReactionAggregate[]): ReactionAggregate[] {
+  if (!previous.length || next.length < 2) return next;
+  const place = new Map(previous.map((item, index) => [item.emoji as string, index]));
+  const ordered = next.map((item, index) => ({ item, index, at: place.get(item.emoji) }))
+    .sort((left, right) => left.at !== undefined && right.at !== undefined ? left.at - right.at : left.at !== undefined ? -1 : right.at !== undefined ? 1 : left.index - right.index)
+    .map((entry) => entry.item);
+  return ordered.every((item, index) => item === next[index]) ? next : ordered;
+}
+
+/** A newer view of a message, with its reaction chips in the places they already had. */
+const keepReactionOrder = (known: MessageView, fresh: MessageView): MessageView => {
+  const reactions = stableReactions(known.reactions, fresh.reactions);
+  return reactions === fresh.reactions ? fresh : { ...fresh, reactions };
+};
+
 /** Merges a page of messages into a sorted list, dropping duplicates. */
 export function mergeMessages(list: readonly MessageView[], page: readonly MessageView[]): MessageView[] {
   const byId = new Map(list.map((item) => [item.id, item]));
-  for (const message of page) {
-    const known = byId.get(message.id);
+  for (const raw of page) {
+    const known = byId.get(raw.id);
+    const message = known ? keepReactionOrder(known, raw) : raw;
     byId.set(message.id, known && sameView(known, message) ? known : message);
   }
   return [...byId.values()].sort((left, right) => left.seq - right.seq);
@@ -110,9 +139,10 @@ export function applyTimelinePage(state: MessagesState, channelId: string, page:
   return withCache(state, channelId, (cache) => {
     if (mode === "older") return { ...cache, messages: mergeMessages(cache.messages, page.messages), hasMoreBefore: page.hasMoreBefore, loaded: true };
     if (mode === "newer") return { ...cache, messages: mergeMessages(cache.messages, page.messages), hasMoreAfter: page.hasMoreAfter, loaded: true, stale: false };
-    // A fresh window: older messages kept in memory join it only when they touch it (no gap).
+    // A fresh window: older messages kept in memory join it only when they touch it (no gap), and never
+    // after events may have been missed (stale): a message deleted or edited meanwhile must not linger (A4).
     const oldest = page.messages[0]?.seq ?? Infinity;
-    const kept = mode === "latest" && page.messages.length && cache.loaded && !cache.hasMoreAfter && cache.messages.some((item) => item.seq >= oldest)
+    const kept = mode === "latest" && page.messages.length && cache.loaded && !cache.stale && !cache.hasMoreAfter && cache.messages.some((item) => item.seq >= oldest)
       ? cache.messages.filter((item) => item.seq < oldest) : [];
     const keptMore = kept.length ? cache.hasMoreBefore : page.hasMoreBefore;
     return { ...cache, messages: mergeMessages(kept, page.messages), hasMoreBefore: keptMore, hasMoreAfter: page.hasMoreAfter, loaded: true, stale: false,
@@ -137,8 +167,12 @@ export function applyThreadPage(state: MessagesState, rootId: string, page: Thre
   const current = state.threads[rootId] ?? emptyThread(rootId, page.root.channelId);
   const replies = append ? mergeMessages(current.replies, page.replies) : mergeMessages([], page.replies);
   const pending = current.pending.filter((item) => !replies.some((message) => message.clientId === item.clientId));
-  return { ...state, threads: { ...state.threads, [rootId]: { ...current, channelId: page.root.channelId, root: page.root, replies, pending, hasMore: page.hasMore, loaded: true, gone: false } } };
+  return { ...state, threads: { ...state.threads, [rootId]: { ...current, channelId: page.root.channelId, root: page.root, replies, pending, hasMore: page.hasMore, loaded: true, gone: false, failed: false } } };
 }
+
+/** A thread's load failed (or is being tried again): shown as "Could not load" with Retry, not a skeleton. */
+export const setThreadFailed = (state: MessagesState, rootId: string, failed: boolean): MessagesState =>
+  withThread(state, rootId, (thread) => thread.failed === failed ? thread : { ...thread, failed });
 
 export const ensureThread = (state: MessagesState, rootId: string, channelId: string | null): MessagesState =>
   state.threads[rootId] ? state : { ...state, threads: { ...state.threads, [rootId]: emptyThread(rootId, channelId) } };
@@ -169,10 +203,28 @@ export function patchMessage(state: MessagesState, messageId: string, change: (m
   return next;
 }
 
-/** The message as the server sent it, everywhere it is cached. */
-export const replaceMessage = (state: MessagesState, message: MessageView) => patchMessage(state, message.id, () => message);
+/** Changes one message where it is cached when `change` returns a new view (null leaves everything as it is). */
+export function patchFound(state: MessagesState, messageId: string, change: (message: MessageView) => MessageView | null): MessagesState {
+  const current = findCachedMessage(state, messageId);
+  const next = current ? change(current) : null;
+  return next ? patchMessage(state, messageId, () => next) : state;
+}
 
-export const setReactions = (state: MessagesState, messageId: string, reactions: ReactionAggregate[]) => patchMessage(state, messageId, (message) => ({ ...message, reactions }));
+/** A message wherever it is cached (a timeline, a thread root, a reply). */
+export function findCachedMessage(state: MessagesState, messageId: string): MessageView | null {
+  for (const cache of Object.values(state.caches)) { const hit = cache.messages.find((item) => item.id === messageId); if (hit) return hit; }
+  for (const thread of Object.values(state.threads)) {
+    if (thread.root?.id === messageId) return thread.root;
+    const hit = thread.replies.find((item) => item.id === messageId);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** The message as the server sent it, everywhere it is cached (its reaction chips keep their places). */
+export const replaceMessage = (state: MessagesState, message: MessageView) => patchMessage(state, message.id, (known) => keepReactionOrder(known, message));
+
+export const setReactions = (state: MessagesState, messageId: string, reactions: ReactionAggregate[]) => patchMessage(state, messageId, (message) => ({ ...message, reactions: stableReactions(message.reactions, reactions) }));
 
 function removeMessage(state: MessagesState, channelId: string, messageId: string): MessagesState {
   let next = withCache(state, channelId, (cache) => cache.messages.some((item) => item.id === messageId) ? { ...cache, messages: cache.messages.filter((item) => item.id !== messageId) } : cache);
@@ -185,16 +237,20 @@ function removeMessage(state: MessagesState, channelId: string, messageId: strin
 
 /**
  * A new or acknowledged message: into its channel's timeline (when the cache holds the newest page, so
- * no gap opens) and its thread, replacing the pending row with the same clientId.
+ * no gap opens) and its thread, replacing the pending row with the same clientId. A window that does
+ * not reach the newest page (a permalink, an unread jump) never gains one, not even your own: the
+ * messages between would be skipped and the window later taken as complete (A3). Sending from such a
+ * window loads the newest page first (store.send).
  */
 export function receiveMessage(state: MessagesState, message: MessageView): MessagesState {
   let next = withCache(state, message.channelId, (cache) => {
     const pendingAt = message.clientId ? cache.pending.findIndex((item) => item.clientId === message.clientId) : -1;
-    const known = cache.messages.some((item) => item.id === message.id);
-    if (!isTimelineMessage(message) || (!cache.loaded && pendingAt < 0) || (cache.hasMoreAfter && pendingAt < 0 && !known)) {
+    const at = cache.messages.findIndex((item) => item.id === message.id);
+    if (!isTimelineMessage(message) || (!cache.loaded && pendingAt < 0) || (cache.hasMoreAfter && at < 0)) {
       return pendingAt >= 0 ? { ...cache, pending: cache.pending.filter((_, index) => index !== pendingAt) } : cache;
     }
-    return { ...cache, messages: insertMessage(cache.messages, message), pending: pendingAt >= 0 ? cache.pending.filter((_, index) => index !== pendingAt) : cache.pending };
+    const fresh = at >= 0 ? keepReactionOrder(cache.messages[at]!, message) : message;
+    return { ...cache, messages: insertMessage(cache.messages, fresh), pending: pendingAt >= 0 ? cache.pending.filter((_, index) => index !== pendingAt) : cache.pending };
   });
   if (message.threadRootId) {
     next = withThread(next, message.threadRootId, (thread) => ({
@@ -239,11 +295,11 @@ export function applyEvent(state: MessagesState, event: MessageEventData): Messa
     case "member.changed": {
       if (event.userId === state.me) {
         if (event.removed) {
-          // You left or were removed: the channel leaves your list; its cache is dropped (nothing of it stays readable).
-          const caches = { ...state.caches };
-          delete caches[event.channelId];
-          return { ...state, channels: state.channels.filter((item) => item.id !== event.channelId), caches };
+          // You left or were removed: the channel leaves your list; its cache, its threads and its unsent
+          // rows are dropped (nothing of it stays readable), and answers already on their way are ignored.
+          return dropChannel(state, event.channelId);
         }
+        // Your role changed: the list follows here; the store refetches the channel's `you` (A5).
         if (event.channel) return { ...state, channels: upsertSummary(state.channels, event.channel) };
         return state;
       }
@@ -256,6 +312,47 @@ export function applyEvent(state: MessagesState, event: MessageEventData): Messa
       return withCache(next, event.channelId, (cache) => cache.view && cache.view.you.lastReadSeq !== event.lastReadSeq ? { ...cache, view: { ...cache.view, you: { ...cache.view.you, lastReadSeq: event.lastReadSeq } } } : cache);
     }
   }
+}
+
+// ---------------------------------------------------------------- access ending (A2)
+
+/** How many times this channel's cache was dropped (a request remembers it when it starts). */
+export const channelEpoch = (state: MessagesState, channelId: string) => state.dropped[channelId] ?? 0;
+
+/**
+ * Forgets everything of a channel you may no longer read: its place in your list, its cache (messages,
+ * pending sends), the threads opened from it, and moves its epoch on so a request already under way
+ * changes nothing. Unless `always`, a channel with nothing cached is left as it is (so a repeated 404
+ * does not keep moving the epoch, which the open pane follows).
+ */
+export function dropChannel(state: MessagesState, channelId: string, always = true): MessagesState {
+  const listed = state.channels.some((item) => item.id === channelId);
+  const threaded = Object.values(state.threads).some((thread) => thread.channelId === channelId);
+  if (!always && !state.caches[channelId] && !threaded && !listed) return state;
+  const caches = { ...state.caches };
+  delete caches[channelId];
+  const threads = threaded ? Object.fromEntries(Object.entries(state.threads).filter(([, thread]) => thread.channelId !== channelId)) : state.threads;
+  const channels = listed ? state.channels.filter((item) => item.id !== channelId) : state.channels;
+  return { ...state, channels, caches, threads, dropped: { ...state.dropped, [channelId]: channelEpoch(state, channelId) + 1 } };
+}
+
+/** Applies a request's answer only when the channel was not dropped since the request started. */
+export const applyIfCurrent = (state: MessagesState, channelId: string, epoch: number, change: (state: MessagesState) => MessagesState) =>
+  channelEpoch(state, channelId) === epoch ? change(state) : state;
+
+/**
+ * Your channel list from a bootstrap (the first one, or after a reset, a reconnect, polling). A channel
+ * you were in that the list no longer names was left or lost while the stream was down: its cache goes.
+ * A public channel you are only previewing (not a member) stays; its own refresh says if it still loads.
+ */
+export function applyBootstrap(state: MessagesState, channels: ChannelSummary[]): MessagesState {
+  let next: MessagesState = { ...state, channels, ready: true };
+  const listed = new Set(channels.map((item) => item.id));
+  for (const cache of Object.values(state.caches)) {
+    if (listed.has(cache.channelId) || cache.view?.you.role === null) continue;
+    next = dropChannel(next, cache.channelId);
+  }
+  return next;
 }
 
 // ---------------------------------------------------------------- the send queue
@@ -287,8 +384,17 @@ function changePending(state: MessagesState, clientId: string, change: (item: Pe
   return next;
 }
 
-export const failPending = (state: MessagesState, clientId: string, error: string) => changePending(state, clientId, (item) => ({ ...item, status: "failed", error }));
-export const retryPending = (state: MessagesState, clientId: string) => changePending(state, clientId, (item) => ({ ...item, status: "sending", error: null }));
+/** A send failed; `retryable` when only reaching Nook failed (offline, the server down), so it goes again when the stream is back. */
+export const failPending = (state: MessagesState, clientId: string, error: string, retryable = false) => changePending(state, clientId, (item) => ({ ...item, status: "failed", error, retryable }));
+export const retryPending = (state: MessagesState, clientId: string) => changePending(state, clientId, (item) => ({ ...item, status: "sending", error: null, retryable: false }));
+
+/** The clientIds of sends that failed only because Nook was unreachable (sent again on reconnect). */
+export function networkFailedSends(state: MessagesState): string[] {
+  const ids = new Set<string>();
+  for (const cache of Object.values(state.caches)) for (const item of cache.pending) if (item.status === "failed" && item.retryable) ids.add(item.clientId);
+  for (const thread of Object.values(state.threads)) for (const item of thread.pending) if (item.status === "failed" && item.retryable) ids.add(item.clientId);
+  return [...ids];
+}
 export const removePending = (state: MessagesState, clientId: string) => changePending(state, clientId, () => null);
 /** A send that must go again under a new clientId (409 CLIENT_ID_REUSED): same place, same text. */
 export const renamePending = (state: MessagesState, clientId: string, next: string) => changePending(state, clientId, (item) => ({ ...item, clientId: next }));
@@ -334,11 +440,14 @@ export function nextUnreadChannel(channels: readonly ChannelSummary[], currentId
   return null;
 }
 
-/** The newest timeline message of your own you may still edit (Up in an empty composer). */
+/**
+ * The newest timeline message of your own you may still edit (Up in an empty composer): never a card
+ * (a message with blocks is not edited as text), in the channel and in a thread alike (A8).
+ */
 export function lastOwnEditable(messages: readonly MessageView[], me: string): MessageView | null {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]!;
-    if (message.kind === "user" && !message.deleted && message.author?.id === me) return message;
+    if (message.kind === "user" && !message.deleted && message.author?.id === me) return message.blocks ? null : message;
   }
   return null;
 }

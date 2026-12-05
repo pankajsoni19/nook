@@ -67,6 +67,11 @@ export function failureText(reason: unknown, fallback: string): string {
   if (errorStatus(reason) === 404) return "This is no longer available.";
   if ((errorStatus(reason) ?? 0) >= 500) return "The server did not answer. Try again in a moment.";
   if (reason instanceof ApiError && reason.message) return reason.message;
-  if (reason instanceof TypeError) return "You appear to be offline.";
+  // A request that never got an answer: the device is offline, or Nook is (a restart, the network on its side).
+  if (reason instanceof TypeError) return unreachableText();
   return fallback;
 }
+
+/** Offline when the browser says so; otherwise the device is online and it is Nook that did not answer. */
+export const unreachableText = (online: boolean = typeof navigator === "undefined" || navigator.onLine !== false) =>
+  online ? "Couldn't reach Nook." : "You appear to be offline.";
