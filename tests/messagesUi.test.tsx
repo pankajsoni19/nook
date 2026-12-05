@@ -1370,7 +1370,7 @@ describe("MSG-B: keep-alive panes, the thread ladder, the badge, the ownership c
     const { messagesBadge } = await import("../src/messages/badgeModel");
     const { useMessagesSidebarBadge, resetSidebarBadgeForTests, UNREAD_POLL_MS } = await import("../src/messages/sidebarBadge");
     resetSidebarBadgeForTests();
-    expect(UNREAD_POLL_MS).toBe(60_000);
+    expect(UNREAD_POLL_MS).toBe(15_000);
     emulate();
     const server = fakeServer(fourChannels());
     server.override("GET", /^\/messages\/unread$/, () => ({ unreadChannels: 0, mentions: 4 }));

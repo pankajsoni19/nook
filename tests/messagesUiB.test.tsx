@@ -193,7 +193,7 @@ describe("@mentions (D1538)", () => {
     return fake;
   };
 
-  test("the @ list: members first, non-members marked, @channel last; Enter picks (never sends) and writes the syntax", async () => {
+  test("the @ list: members first, non-members marked, @channel last; Enter picks (never sends) and writes @Name (D1545)", async () => {
     const { view, server } = await open(mentionData());
     await view.waitFor(() => rowWith("Latest from Priya"));
     const box = composer();
@@ -203,12 +203,13 @@ describe("@mentions (D1538)", () => {
     expect(list.querySelectorAll(".msg-not-member")).toHaveLength(1);
     expect(list.querySelector(".msg-not-member")?.textContent).toContain("Not in this channel");
     await key(box, { key: "Enter" });
-    expect(box.value).toBe(`Hi @[Priya Patel](user:${PRIYA.id}) `);
+    expect(box.value).toBe("Hi @Priya Patel ");
     expect(server.callsTo("POST", /\/messages$/)).toHaveLength(0);
     await view.waitFor(() => !q(".msg-mention-popover"));
-    // Enter now sends.
+    // Enter now sends, in the stored syntax.
     await key(box, { key: "Enter" });
     await view.waitFor(() => server.callsTo("POST", /\/channels\/[^/]+\/messages$/).length === 1);
+    expect(server.callsTo("POST", /\/channels\/[^/]+\/messages$/)[0]!.body.markdown).toBe(`Hi @[Priya Patel](user:${PRIYA.id})`);
   });
 
   test("↓ then Tab picks @channel; Escape closes only the list", async () => {
@@ -219,7 +220,7 @@ describe("@mentions (D1538)", () => {
     await view.waitFor(() => qa(".msg-mention-popover .mention-option").length === 3);
     await key(box, { key: "ArrowUp" });
     await key(box, { key: "Tab" });
-    expect(box.value).toBe(`@[channel](channel:${CHANNEL_ID}) `);
+    expect(box.value).toBe("@channel ");
     await typeAtEnd(box, "@pri");
     await view.waitFor(() => q(".msg-mention-popover"));
     await key(box, { key: "Escape" });
@@ -246,7 +247,7 @@ describe("@mentions (D1538)", () => {
     await typeAtEnd(edit, " @");
     await view.waitFor(() => qa(".msg-mention-popover .mention-option").length === 3);
     await key(edit, { key: "Enter" });
-    expect(edit.value).toBe(`My own words @[Priya Patel](user:${PRIYA.id}) `);
+    expect(edit.value).toBe("My own words @Priya Patel ");
     expect(q(".msg-edit")).not.toBeNull();
   });
 

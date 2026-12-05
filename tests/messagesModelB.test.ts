@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { channelSegment, formatMessagesPath, formatSearchQuery, messagesRoute, parseMessagesRoute, parseMessagesSegments, parseSearchQuery, phonePane, routeSegments } from "../src/messages/routeModel";
 import { addChosen, composerPlaceholder, conversationOrder, conversationTitle, countLabel, dmIntroText, isSelfDm, PICKER_MAX, pickerHint, pickerKeyAction, pickerResults, removeChosen, splitConversations } from "../src/messages/dmModel";
-import { chipMarkdown, findMentions, insertMentionRow, mentionName, mentionRows, mentionTarget, moveRow, notInChannelText, plainMentions } from "../src/messages/messageMentionsModel";
+import { chipPlan, findMentions, insertMentionRow, mentionName, mentionRows, mentionTarget, moveRow, notInChannelText, plainMentions } from "../src/messages/messageMentionsModel";
 import { anyNeedsCatalog, chipLabel, needsCatalog, reactionCapReached, reactionGlyphOf, reactionKeyForGlyph, reactionNameOf, reactionShortcode, stripTone } from "../src/messages/reactionModel";
 import { appendPage, conversationOptions, highlightParts, mentionsRowCount, searchProblem, threadBadgesFrom, threadsRowCount, trackThreadBadge, whenLabel } from "../src/messages/viewsModel";
 import { applyEvent, applyReadUpdated, applyThreadState, initialState, removeFromNotice, setNotice, type MessagesState } from "../src/messages/storeModel";
@@ -132,9 +132,10 @@ describe("mentions: chips, copy text, the @ list", () => {
     expect(findMentions("```\n@[Bo](user:" + BO.id + ")\n```")).toEqual([]);
   });
 
-  test("the renderer gets each mention without its @ (one link the chip renderer draws); code keeps it", () => {
-    expect(chipMarkdown(md)).toBe(`Hi [Asha Patel](user:${ASHA.id}), see \`@[Bo](user:${BO.id})\` and [channel](channel:${CHANNEL_ID})!`);
-    expect(chipMarkdown("no mentions @ all")).toBe("no mentions @ all");
+  test("the renderer gets each recorded mention without its @ (one chip link); code keeps it", () => {
+    const recorded = { users: { [ASHA.id]: "Asha Patel" }, channel: true, me: false };
+    expect(chipPlan(md, recorded, CHANNEL_ID, "n0nce").markdown).toBe(`Hi [Asha Patel](n0nce:0), see \`@[Bo](user:${BO.id})\` and [channel](n0nce:1)!`);
+    expect(chipPlan("no mentions @ all", recorded, CHANNEL_ID, "n0nce")).toEqual({ markdown: "no mentions @ all", chips: [] });
   });
 
   test("Copy text and previews: @Name with the current name, @channel; never the raw syntax", () => {
@@ -161,13 +162,13 @@ describe("mentions: chips, copy text, the @ list", () => {
     expect(mentionRows(people, true, "asha").map((row) => row.kind)).toEqual(["person", "person"]);
   });
 
-  test("inserting at the caret writes the shipped syntax and a space (not doubled)", () => {
+  test("inserting at the caret writes @Name (never the stored syntax) and a space (not doubled), with its token", () => {
     const trigger = { start: 4, query: "as" };
     expect(insertMentionRow("Hey @as", trigger, 7, { kind: "person", person: { ...ASHA, member: true } }, CHANNEL_ID))
-      .toEqual({ text: `Hey @[Asha Patel](user:${ASHA.id}) `, caret: `Hey @[Asha Patel](user:${ASHA.id}) `.length });
+      .toEqual({ text: "Hey @Asha Patel ", caret: "Hey @Asha Patel ".length, token: { text: "@Asha Patel", kind: "user", id: ASHA.id, at: 4 } });
     const mid = insertMentionRow("Hey @as there", trigger, 7, { kind: "channel" }, CHANNEL_ID);
-    expect(mid.text).toBe(`Hey @[channel](channel:${CHANNEL_ID}) there`);
-    expect(mid.caret).toBe(`Hey @[channel](channel:${CHANNEL_ID}) `.length);
+    expect(mid.text).toBe("Hey @channel there");
+    expect(mid.caret).toBe("Hey @channel ".length);
     expect(moveRow(3, 2, 1)).toBe(0);
     expect(moveRow(3, 0, -1)).toBe(2);
     expect(moveRow(0, 0, 1)).toBe(-1);
