@@ -100,14 +100,20 @@ button.note-comment-quote:focus-visible { outline: 2px solid var(--yellow); outl
   .note-prose .note-comment-anchor { border: 0; background: none; }
 }
 
-/* A narrow panel (1280 px) must not break a name or a time over several lines, and the edit and delete
-   tools stay on the name's row at every width (review M3a: wrapped, they took a row of their own and
-   floated away from the name). One line: the time (and "edited") give way and ellipsize; the name keeps
-   its width up to just over half the row, so a typical name is never cut and a very long one still is. */
-.note-comment-thread .ui-comment header { min-width: 0; flex-wrap: nowrap; }
-.note-comment-thread .ui-comment header strong { flex: 0 0 auto; max-width: 55%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.note-comment-thread .ui-comment header time, .note-comment-thread .ui-comment-edited { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.note-comment-thread .ui-comment header .ui-person-avatar, .note-comment-thread .ui-comment-tools { flex: none; }
+/* Final QA d3: a comment's header is two lines at every width (one line cut the name and time to
+   "Olive Owner 11 … e." beside the tools at 1280). Line 1: the avatar, the full name (ellipsis only when
+   the name alone does not fit), and the edit and delete tools at the right, never wrapping (review M3a).
+   Line 2, under the name: the time · "edited", small and muted, never cut. The zero-height ::after
+   (basis 100%) ends line 1; markup is the shared CommentItem's, so other screens are unchanged. */
+.note-comment-thread .ui-comment > header { min-width: 0; flex-wrap: wrap; row-gap: 0; }
+.note-comment-thread .ui-comment > header .ui-person-avatar { flex: none; }
+.note-comment-thread .ui-comment > header strong { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-comment-thread .ui-comment > header .ui-comment-tools { order: 1; flex: none; }
+.note-comment-thread .ui-comment > header::after { content: ""; order: 2; flex: 0 0 100%; height: 0; }
+.note-comment-thread .ui-comment > header time, .note-comment-thread .ui-comment > header .ui-comment-edited { order: 3; flex: none; white-space: nowrap; font-size: .72rem; line-height: 1.35; color: #8d8d94; }
+.note-comment-thread .ui-comment > header time { margin-left: 32px; }
+.note-comment-thread .ui-comment > header .ui-comment-edited { margin-left: -4px; }
+.note-comment-thread .ui-comment > header .ui-comment-edited::before { content: "· "; font-style: normal; }
 /* Review M3b: the hover Add reaction button of a comment without reactions waits at the end of the
    name's row, in the room the header keeps for it (workspace.css), never over the edit and delete tools.
    The thread's first comment has no padding here, so the button sits at its very edge and top. */

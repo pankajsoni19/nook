@@ -468,12 +468,24 @@ describe("QA regressions in the styles", () => {
     expect(css).toMatch(/\.note-comments-header h2 \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/);
     expect(css).toMatch(/\.note-comments-filter \{ flex: none; \}/);
   });
-  test("review M3a: names and times do not break over lines, and the tools never wrap off the name's row (the time ellipsizes first)", () => {
-    expect(css).toMatch(/\.note-comment-thread \.ui-comment header \{ min-width: 0; flex-wrap: nowrap; \}/);
-    expect(css).toMatch(/\.note-comment-thread \.ui-comment header strong \{ flex: 0 0 auto; max-width: 55%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
-    expect(css).toMatch(/\.note-comment-thread \.ui-comment header time, \.note-comment-thread \.ui-comment-edited \{ flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
-    expect(css).toMatch(/\.note-comment-thread \.ui-comment header \.ui-person-avatar, \.note-comment-thread \.ui-comment-tools \{ flex: none; \}/);
-    expect(css).not.toMatch(/\.note-comment-thread \.ui-comment header \{[^}]*flex-wrap: wrap/);
+  test("review M3a, QA d3: two-line headers: name and tools on line 1 (tools never wrap), time · edited under the name, never cut", () => {
+    const rule = (selector: string) => { const start = css.indexOf(`${selector} {`); expect(start).toBeGreaterThan(-1); return css.slice(start, css.indexOf("}", start)); };
+    const header = ".note-comment-thread .ui-comment > header";
+    expect(rule(header)).toContain("flex-wrap: wrap");
+    // Line 1: the name takes the room left by the avatar and tools; it ellipsizes only when it alone does not fit.
+    expect(rule(`${header} strong`)).toContain("flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;");
+    expect(rule(`${header} .ui-comment-tools`)).toContain("order: 1; flex: none;");
+    // The break: a zero-height item the full width of the header.
+    expect(rule(`${header}::after`)).toContain('content: ""; order: 2; flex: 0 0 100%; height: 0;');
+    // Line 2: time and "edited", after the break, under the name (avatar 24 px + gap 8 px), never ellipsized.
+    const meta = rule(`${header} time, ${header} .ui-comment-edited`);
+    expect(meta).toContain("order: 3; flex: none; white-space: nowrap;");
+    expect(meta).not.toContain("text-overflow");
+    expect(rule(`${header} time`)).toContain("margin-left: 32px;");
+    expect(css).toContain(`${header} .ui-comment-edited::before { content: "· ";`);
+    // Feature-scoped: the shared header rule is the one every other screen keeps.
+    const shared = readFileSync(new URL("../src/ui/workspace.css", import.meta.url), "utf8");
+    expect(shared).toContain(".ui-comment header { display: flex; align-items: center; gap: 8px; color: #8d8d94; font-size: .76rem; }");
   });
   test("review M3b: the hover Add reaction button sits in the header's reserved room at the comment's edge, not over the tools", () => {
     const desktop = css.slice(css.indexOf("Review M3b"));
