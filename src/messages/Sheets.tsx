@@ -22,8 +22,11 @@ import { failureText } from "./api";
 
 // ---------------------------------------------------------------- create
 
+/** Each sheet names its history layer (H3) so Forward can open it again after Back closed it and the page moved on. */
+export const LAYER = { create: "messages.create", browse: "messages.browse", details: "messages.details", action: "messages.action" } as const;
+
 export function CreateChannelDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (input: { name: string; kind: "public" | "private"; topic?: string }) => Promise<void> }) {
-  useHistoryDialogGuard(true, onClose);
+  useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.create}:new` });
   const [raw, setRaw] = useState("");
   const [kind, setKind] = useState<"public" | "private">("public");
   const [topic, setTopic] = useState("");
@@ -70,7 +73,7 @@ export function CreateChannelDialog({ onClose, onCreate }: { onClose: () => void
 // ---------------------------------------------------------------- browse
 
 export function BrowseSheet({ onClose, onOpen, onJoin }: { onClose: () => void; onOpen: (channel: BrowseChannel) => void; onJoin: (channel: BrowseChannel) => Promise<void> }) {
-  useHistoryDialogGuard(true, onClose);
+  useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.browse}:all` });
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ channels: BrowseChannel[]; nextCursor: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -129,7 +132,7 @@ type DetailsProps = {
 };
 
 export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, askConfirm }: DetailsProps) {
-  useHistoryDialogGuard(true, onClose);
+  useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.details}:${channel.id}` });
   const you = channel.you;
   const [members, setMembers] = useState<ChannelMemberView[] | null>(null);
   const [membersError, setMembersError] = useState<string | null>(null);
@@ -268,7 +271,7 @@ type ActionSheetProps = {
 };
 
 export function ActionSheet({ message, me, canPost, canManage, inThread, onClose, onReact, onReply, onEdit, onCopyLink, onCopyText, onMarkUnread, onDelete }: ActionSheetProps) {
-  useHistoryDialogGuard(true, onClose);
+  useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.action}:${message.id}${inThread ? ".t" : ""}` });
   const own = message.author?.id === me && message.kind === "user";
   // The sheet's history layer goes first (its sentinel), then the action (a thread route, a confirm).
   const run = (action: () => void) => () => { onClose(); window.setTimeout(() => { whenHistorySettled(action); }, 0); };

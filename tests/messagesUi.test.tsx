@@ -526,6 +526,25 @@ describe("threads, sheets and Back", () => {
     await view.waitFor(() => q(".msg-details"));
   });
 
+  test("regression (QA 390 trace): Back past a closed action sheet, then Forward all the way, opens it again", async () => {
+    const { view } = await openChannel(data(), { phone: true, path: [] });
+    await view.waitFor(() => q(".msg-channel-row"));
+    await view.click(q(".msg-channel-row")!);
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    await view.click(rowWith("Latest from Priya")!.querySelector(".msg-row-more")!);
+    await view.waitFor(() => q(".msg-action-sheet"));
+    await wait(50);
+    await browser(view, "back");
+    await view.waitFor(() => !q(".msg-action-sheet"));
+    await browser(view, "back");
+    await view.waitFor(() => q(".msg-app")?.getAttribute("data-pane") === "list");
+    await browser(view, "forward");
+    await view.waitFor(() => q(".msg-app")?.getAttribute("data-pane") === "channel" && rowWith("Latest from Priya"));
+    await browser(view, "forward");
+    await view.waitFor(() => q(".msg-action-sheet"));
+    expect(q(".msg-action-sheet h2")?.textContent).toBe("Priya Patel");
+  });
+
   test("delete asks first, then removes the message", async () => {
     const { view, server } = await openChannel();
     await view.waitFor(() => rowWith("My own words"));

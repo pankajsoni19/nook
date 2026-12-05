@@ -37,7 +37,7 @@
 /* ---------------------------------------------------------------- the channel list */
 
 .msg-channels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.msg-browse-button { width: 100%; height: 30px; display: flex; align-items: center; gap: 9px; border: 0; border-radius: 8px; padding: 0 10px; background: transparent; color: #b4b4ba; font-size: .86rem; font-weight: 550; text-align: left; cursor: pointer; }
+.msg-browse-button { width: 100%; height: 30px; display: flex; align-items: center; gap: 9px; border: 0; border-radius: 8px; padding: 0 12px 0 10px; background: transparent; color: #b4b4ba; font-size: .86rem; font-weight: 550; text-align: left; cursor: pointer; }
 .msg-browse-button:hover { background: var(--panel-hover); color: #fff; }
 .msg-browse-button svg { width: 16px; height: 16px; flex: none; color: #8f8f96; }
 .msg-channels-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 12px 0 2px; padding: 0 4px 0 10px; }
@@ -85,7 +85,7 @@
 .msg-channel-title h1 svg { width: 17px; height: 17px; flex: none; color: #8f8f96; }
 .msg-topic { min-width: 0; flex: 1 1 0; margin: 0; overflow: hidden; border-left: 1px solid #2c2c31; padding-left: 12px; color: #8d8d94; font-size: .84rem; text-overflow: ellipsis; white-space: nowrap; }
 .msg-title-skeleton { width: 140px; height: 12px; border-radius: 6px; background: #1c1c1f; }
-.msg-members-button { flex: none; min-height: 32px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #333338; border-radius: 8px; padding: 0 12px; background: transparent; color: #c9c9ce; font-size: .82rem; font-weight: 650; font-variant-numeric: tabular-nums; cursor: pointer; }
+.msg-members-button { flex: none; min-height: 32px; min-width: 64px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #333338; border-radius: 8px; padding: 0 12px; background: transparent; color: #c9c9ce; font-size: .82rem; font-weight: 650; font-variant-numeric: tabular-nums; cursor: pointer; }
 .msg-members-button:hover { border-color: #45454b; background: var(--panel-hover); color: #fff; }
 .msg-members-button svg { width: 15px; height: 15px; }
 
@@ -141,12 +141,12 @@
 .msg-tombstone { margin: 2px 0; color: #77777e; font-size: .88rem; font-style: italic; }
 .msg-deleted .msg-avatar { opacity: .45; }
 .msg-reactions { margin-top: 6px; }
-.msg-reactions .task-reaction-chip { min-height: 26px; padding: 0 8px; font-size: .78rem; }
+.msg-reactions .task-reaction-chip { min-height: 26px; padding: 0 12px; font-size: .78rem; }
 .msg-reactions .task-reaction-glyph { font-size: 15px; }
 .msg-reactions .task-reaction-add { width: 26px; height: 26px; visibility: hidden; }
 .msg-row:hover .msg-reactions .task-reaction-add, .msg-row:focus-within .msg-reactions .task-reaction-add { visibility: visible; }
 
-.msg-thread-summary { display: inline-flex; max-width: 100%; align-items: center; gap: 8px; margin: 4px 0 2px -4px; border: 1px solid transparent; border-radius: 8px; padding: 3px 10px 3px 4px; background: transparent; color: inherit; font-size: .8rem; text-align: left; cursor: pointer; }
+.msg-thread-summary { display: inline-flex; max-width: calc(100% + 12px); align-items: center; gap: 8px; margin: 4px 0 2px -12px; border: 1px solid transparent; border-radius: 8px; padding: 3px 12px; background: transparent; color: inherit; font-size: .8rem; text-align: left; cursor: pointer; }
 .msg-thread-summary:hover { border-color: #2c2c31; background: #141416; }
 .msg-thread-avatars { display: inline-flex; gap: 3px; }
 .msg-thread-count { flex: none; color: #f3ce79; font-weight: 700; }
@@ -304,7 +304,7 @@
 .msg-browse-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .msg-browse-row { display: flex; align-items: center; gap: 10px; border-top: 1px solid #222226; padding: 6px 0; }
 .msg-browse-row:first-child { border-top: 0; }
-.msg-browse-open { min-width: 0; flex: 1 1 auto; min-height: 44px; display: grid; gap: 1px; border: 0; border-radius: 8px; padding: 4px 8px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.msg-browse-open { min-width: 0; flex: 1 1 auto; min-height: 44px; display: grid; gap: 1px; border: 0; border-radius: 8px; padding: 4px 12px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .msg-browse-open:hover { background: var(--panel-hover); }
 .msg-browse-name { min-width: 0; display: flex; align-items: center; gap: 5px; overflow: hidden; color: #f4f4f5; font-size: .92rem; font-weight: 650; white-space: nowrap; }
 .msg-browse-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -333,7 +333,7 @@
 .msg-details-foot:empty { display: none; }
 
 .msg-quick-reactions { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; padding: 4px 20px 10px; }
-.msg-quick-reactions button { height: 48px; border: 1px solid #2e2e33; border-radius: 12px; background: #1d1d21; font-size: 22px; cursor: pointer; }
+.msg-quick-reactions button { height: 48px; border: 1px solid #2e2e33; border-radius: 12px; padding: 0 12px; background: #1d1d21; font-size: 22px; cursor: pointer; }
 .msg-quick-reactions button.pressed { border-color: #6b572c; background: #2b261b; }
 .msg-action-list { display: grid; margin: 0; padding: 0 8px 12px; list-style: none; }
 .msg-action-list button { width: 100%; min-height: 52px; display: flex; align-items: center; gap: 14px; border: 0; border-radius: 10px; padding: 0 14px; background: transparent; color: #e4e4e7; font-size: .95rem; text-align: left; cursor: pointer; }

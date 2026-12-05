@@ -17,7 +17,8 @@ import type { RenderContext } from "../chat/markdown/render";
 import { ChannelList } from "./ChannelList";
 import { Composer } from "./Composer";
 import { keepEditDraft, RowActionsContext, MessageRow, type RowActions } from "./MessageRow";
-import { ActionSheet, BrowseSheet, CreateChannelDialog, DetailsSheet } from "./Sheets";
+import { ActionSheet, BrowseSheet, CreateChannelDialog, DetailsSheet, LAYER } from "./Sheets";
+import { useLayerOpener } from "../historyDialogs";
 import { ChannelIntro, Timeline } from "./Timeline";
 import { failureText, errorStatus } from "./api";
 import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, phonePane, type MessagesRoute } from "./routeModel";
@@ -153,6 +154,15 @@ export default function MessagesApp(props: WorkspaceAppProps) {
 
   const reopenBrowse = useCallback(() => setBrowsing(true), []);
   const reopenCreate = useCallback(() => setCreating(true), []);
+  // Forward onto a sheet Back closed after the page moved on (H3): open it again from what it names.
+  useLayerOpener(LAYER.browse, reopenBrowse);
+  useLayerOpener(LAYER.create, reopenCreate);
+  useLayerOpener(LAYER.action, (arg) => {
+    const [id, flag] = arg.split(".");
+    const message = id ? findMessage(store, id) : null;
+    const channel = message ? store.state.caches[message.channelId]?.view ?? null : null;
+    if (message && channel) setSheet({ message, channel, inThread: flag === "t", canPost: channel.you.canPost, canManage: channel.you.canManage });
+  });
   const join = async (channel: BrowseChannel) => {
     const view = await store.join(channel.id);
     setBrowsing(false);
@@ -323,6 +333,7 @@ function ChannelPane({ shared, route }: { shared: Shared; route: ChannelRoute })
   const [pickingId, setPickingId] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
   const reopenDetails = useCallback(() => setDetails(true), []);
+  useLayerOpener(LAYER.details, (id) => { if (id === channelId) setDetails(true); });
   const [holdRead, setHoldRead] = useState(false);
   const [flashId, setFlashId] = useState<string | null>(null);
   const view = cache?.view ?? null;
