@@ -6,7 +6,8 @@
  */
 import { afterEach } from "bun:test";
 import { useEffect, useState } from "react";
-import MessagesApp from "../../src/messages/MessagesApp";
+import MessagesApp, { resetMessagesAppForTests } from "../../src/messages/MessagesApp";
+import { resetSidebarBadgeForTests } from "../../src/messages/sidebarBadge";
 import { formatMessagesPath, parseMessagesRoute } from "../../src/messages/routeModel";
 import { resetMessagesStoreForTests } from "../../src/messages/store";
 import { resetMentionableCache } from "../../src/messages/useComposerMentions";
@@ -170,6 +171,9 @@ export function cleanupMessagesHarness() {
   restorers = [];
   resetMessagesStoreForTests();
   resetMentionableCache();
+  // Module-level state of the screen (Back targets) and the sidebar badge (live counts): each test starts clean.
+  resetMessagesAppForTests();
+  resetSidebarBadgeForTests();
   try { localStorage.clear(); } catch { /* none */ }
 }
 /**

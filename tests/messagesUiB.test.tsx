@@ -388,8 +388,26 @@ describe("Threads and Mentions views (D1540)", () => {
     const link = await view.waitFor(() => q(".msg-hit"));
     expect(link.textContent).toContain(`@${ME.name}`);
     expect(link.textContent).not.toContain("](user:");
-    await view.click(link);
+    await view.click(link.querySelector(".msg-hit-link")!);
     await view.waitFor(() => window.location.pathname === `/messages/${SEGMENT}/m/${hit.id}`);
+  });
+
+  test("Mentions: one link per card, nothing interactive nested in it; a link inside the message does not open the permalink", async () => {
+    const fake = data();
+    const hit = message(3, { markdown: `Hey @[Ada](user:${ME.id}) see [the doc](/notes/abc)`, mentions: { users: { [ME.id]: ME.name }, channel: false, me: true } });
+    fake.b = { mentions: [{ message: hit, channel: brief(channelView()) }] };
+    const { view } = await open(fake, { path: ["mentions"] });
+    const card = await view.waitFor(() => q(".msg-hit-card"));
+    expect(card.tagName).toBe("LI");
+    expect(card.querySelectorAll(".msg-hit-link")).toHaveLength(1);
+    // No link or button inside another link anywhere in the view.
+    expect(qa(".msg-view-pane a a, .msg-view-pane a button, .msg-view-pane button a, .msg-view-pane a [role=button]")).toHaveLength(0);
+    const inner = [...card.querySelectorAll<HTMLAnchorElement>(".msg-body a")].find((anchor) => anchor.textContent === "the doc");
+    expect(inner).toBeTruthy();
+    expect(inner!.closest(".msg-hit-link")).toBeNull();
+    await view.click(inner!);
+    await wait(30);
+    expect(window.location.pathname).not.toBe(`/messages/${SEGMENT}/m/${hit.id}`);
   });
 
   test("the thread header's Follow / Following toggles; the menu offers Follow thread / Unfollow thread", async () => {
