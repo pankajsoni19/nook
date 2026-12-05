@@ -68,15 +68,34 @@ function extrasFor(rows: readonly Row[], viewerId: string): Map<string, Extras> 
   return new Map(live.map((id) => [id, { reactions: reactions.get(id) ?? [], attachments: withFiles.has(id) ? listAttachments("item_comment", id, viewerId) as ItemCommentAttachment[] : [] }]));
 }
 
-/** Every comment on the item, oldest first (replies after their parent), for a reader. */
-export function listComments(kind: string, itemId: string, viewerId: string): ItemComment[] {
-  const { level } = levelOn(kind, itemId, viewerId);
-  const rows = db.query(`${select} WHERE c.item_kind = ? AND c.item_id = ? ORDER BY c.created_at, c.id LIMIT 1000`).all(kind, itemId) as Row[];
-  // A deleted comment shows only while it still has live replies ("Comment deleted").
+/** The rows a reader is shown, as comments: a deleted comment shows only while it still has live replies ("Comment deleted"). */
+function shownComments(rows: readonly Row[], viewerId: string, level: ItemLevel): ItemComment[] {
   const hasReplies = new Set(rows.filter((row) => row.parent_id && row.deleted_at === null).map((row) => row.parent_id!));
   const shown = rows.filter((row) => row.deleted_at === null || hasReplies.has(row.id));
   const extras = extrasFor(shown, viewerId);
   return shown.map((row) => toComment(row, viewerId, level, extras.get(row.id)));
+}
+
+/** Every comment on the item, oldest first (replies after their parent), for a reader. */
+export function listComments(kind: string, itemId: string, viewerId: string): ItemComment[] {
+  const { level } = levelOn(kind, itemId, viewerId);
+  const rows = db.query(`${select} WHERE c.item_kind = ? AND c.item_id = ? ORDER BY c.created_at, c.id LIMIT 1000`).all(kind, itemId) as Row[];
+  return shownComments(rows, viewerId, level);
+}
+
+/**
+ * The given top-level comments of the item and all their replies, oldest first, for a reader, by the
+ * same rules as listComments but without its 1000-row cap (the caller bounds `rootIds`). A note's
+ * comment threads are read this way, one thread or the newest ones (docs/plan/NOTE_COMMENTS.md §5,
+ * review H1), so a busy note never answers a write with 404.
+ */
+export function listCommentsOfRoots(kind: string, itemId: string, viewerId: string, rootIds: readonly string[]): ItemComment[] {
+  const { level } = levelOn(kind, itemId, viewerId);
+  if (!rootIds.length) return [];
+  const rows = db.query(`${select} WHERE c.item_kind = ?1 AND c.item_id = ?2 AND c.parent_id IS NULL AND c.id IN (SELECT value FROM json_each(?3))
+    UNION ALL ${select} WHERE c.item_kind = ?1 AND c.item_id = ?2 AND c.parent_id IN (SELECT value FROM json_each(?3))
+    ORDER BY created_at, id`).all(kind, itemId, JSON.stringify(rootIds)) as Row[];
+  return shownComments(rows, viewerId, level);
 }
 
 /** One comment as `viewerId` sees it (after a write). */
@@ -96,11 +115,12 @@ function checkBody(body: unknown, filesOnly = false): string {
  * Posts a comment. `attachmentIds` are the author's own files (uploaded with `?attachTo=item_comment`,
  * or from Files with `confirmed`), linked through the comment in the same transaction (D1363); with
  * files the text may be empty. Then @mentions are told, and the item's followers (commentNotify.ts),
- * each person once. `alsoNotify` are more followers for this comment (a note thread's participants,
- * docs/plan/NOTE_COMMENTS.md D1441); other callers pass none. A note comment's notifications and mail
- * open its thread (`?thread=<root id>`, D1442).
+ * each person once. A reply on a note also tells everyone who wrote in its thread (its participants,
+ * docs/plan/NOTE_COMMENTS.md D1440–D1441) whichever route wrote it (the thread route, the generic
+ * route, `comment_on_item`; review L4); other kinds are unchanged. A note comment's notifications and
+ * mail open its thread (`?thread=<root id>`, D1442).
  */
-export function addComment(input: { kind: string; itemId: string; authorId: string; body?: string | null; parentId?: string | null; attachmentIds?: readonly string[]; confirmed?: boolean; alsoNotify?: readonly string[] }): ItemComment {
+export function addComment(input: { kind: string; itemId: string; authorId: string; body?: string | null; parentId?: string | null; attachmentIds?: readonly string[]; confirmed?: boolean }): ItemComment {
   const { level, kind } = levelOn(input.kind, input.itemId, input.authorId);
   if (LEVEL_RANK[level] < LEVEL_RANK.comment || !canWriteContent(input.authorId)) throw new CommentError(403, "READ_ONLY", "You can read this but not comment on it");
   const files = [...new Set((input.attachmentIds ?? []).map((id) => id.toLowerCase()))];
@@ -132,8 +152,12 @@ export function addComment(input: { kind: string; itemId: string; authorId: stri
     recordItemActivity({ itemKind: kind, itemId: input.itemId, actorId: input.authorId, kind: "commented", payload: { item: { id, label: "Comment" } } });
     audit(input.authorId, null, "item.comment_added", { kind, itemId: input.itemId, commentId: id, ...(files.length ? { files: files.length } : {}) });
     const thread = kind === "note" ? input.parentId ?? id : null;
+    // A note reply's thread participants: authors of the thread's live comments (notifyComment skips the writer).
+    const participants = kind === "note" && input.parentId
+      ? (db.query("SELECT DISTINCT author_id FROM item_comments WHERE (id = ?1 OR parent_id = ?1) AND deleted_at IS NULL AND author_id IS NOT NULL").all(input.parentId) as Array<{ author_id: string }>).map((row) => row.author_id)
+      : undefined;
     const mentioned = body ? notifyMentions({ kind, itemId: input.itemId, authorId: input.authorId, text: body, thread }) : [];
-    notifyComment({ kind, itemId: input.itemId, commentId: id, authorId: input.authorId, parentAuthorId, mentioned, alsoNotify: input.alsoNotify, thread });
+    notifyComment({ kind, itemId: input.itemId, commentId: id, authorId: input.authorId, parentAuthorId, mentioned, alsoNotify: participants, thread });
     return commentView(id, input.authorId, level);
   })();
 }

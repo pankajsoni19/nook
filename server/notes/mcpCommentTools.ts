@@ -48,19 +48,22 @@ function mapCommentError(error: unknown): never {
   throw error;
 }
 
-const run = <T>(operation: () => T): T => {
+const run = async <T>(operation: () => T | Promise<T>): Promise<T> => {
   try {
-    return operation();
+    return await operation();
   } catch (error) {
     return mapCommentError(error);
   }
 };
 
+/** A key never sees drafts, not even its owner's (USING, `notes:read`): anchors are shown as the published text holds them (review M2). */
+const AS_KEY = { draftHidden: true } as const;
+
 export const noteCommentTools: McpToolSpec[] = [
   defineTool({
     name: "list_note_comment_threads",
     title: "List a note's comment threads",
-    description: "The comment threads on a note you can read, oldest first: each thread's quoted text (null for a thread on the whole note), whether it is resolved, its comments (Markdown; files as a count only), its reply count, and a link that opens it in Nook. status: open (default), resolved, or all. A quote that is no longer in the note's text shows as \"Original text removed\" in Nook.",
+    description: "The comment threads on a note you can read, oldest first (the newest 500 at most; truncated: true when older ones were left out): each thread's quoted text (null for a thread on the whole note, and null with anchorHidden: true for a thread on text that is not in the published note, since drafts are never shown), whether it is resolved, its comments (Markdown; files as a count only), its reply count, and a link that opens it in Nook. status: open (default), resolved, or all. A quote that is no longer in the note's text shows as \"Original text removed\" in Nook.",
     scopes: ["notes:read"],
     access: { mode: "items", items: [{ arg: "noteId", kind: "note" }] },
     write: false,
@@ -69,14 +72,15 @@ export const noteCommentTools: McpToolSpec[] = [
       noteId: uuid,
       status: z.enum(["open", "resolved", "all"]).optional().describe("Which threads: open (default), resolved, or all")
     }).strict(),
-    handler: ({ noteId, status }, key) => run(() => {
-      const listed = listNoteThreads(noteId.toLowerCase(), key.userId);
+    handler: ({ noteId, status }, key) => run(async () => {
+      const listed = await listNoteThreads(noteId.toLowerCase(), key.userId, AS_KEY);
       const wanted = status ?? "open";
       const open = listed.threads.filter((thread) => !thread.resolved).length;
       const threads = listed.threads.filter((thread) => wanted === "all" || thread.resolved === (wanted === "resolved"));
       return {
         noteId: noteId.toLowerCase(),
         counts: { open, resolved: listed.threads.length - open },
+        truncated: listed.truncated,
         canComment: listed.canComment,
         canResolveAny: listed.canResolveAny,
         threads: threads.map(threadForKey)
@@ -92,7 +96,7 @@ export const noteCommentTools: McpToolSpec[] = [
     write: false,
     annotations: { readOnlyHint: true, idempotentHint: true },
     inputSchema: z.object({ noteId: uuid, threadId: uuid.describe("The thread's id (its first comment's id)") }).strict(),
-    handler: ({ noteId, threadId }, key) => run(() => ({ thread: threadForKey(getNoteThread(noteId.toLowerCase(), threadId, key.userId)) }))
+    handler: ({ noteId, threadId }, key) => run(async () => ({ thread: threadForKey(await getNoteThread(noteId.toLowerCase(), threadId, key.userId, AS_KEY)) }))
   }),
   defineTool({
     name: "comment_on_note",
@@ -111,10 +115,10 @@ export const noteCommentTools: McpToolSpec[] = [
     handler: ({ noteId, body, threadId, quote }, key) => {
       if (threadId && quote !== undefined) throw new McpToolError("INVALID", "Pass threadId to reply or quote to start a thread on some text, not both");
       const id = noteId.toLowerCase();
-      return run(() => ({
-        thread: threadForKey(viaKey(key, () => threadId
-          ? replyToNoteThread(id, threadId, key.userId, { body })
-          : startNoteThread(id, key.userId, { body, anchor: quote === undefined ? null : { quote } })))
+      return run(async () => ({
+        thread: threadForKey(await viaKey(key, () => threadId
+          ? replyToNoteThread(id, threadId, key.userId, { body }, AS_KEY)
+          : startNoteThread(id, key.userId, { body, anchor: quote === undefined ? null : { quote } }, AS_KEY)))
       }));
     }
   }),
@@ -127,8 +131,8 @@ export const noteCommentTools: McpToolSpec[] = [
     write: true,
     annotations: { readOnlyHint: false, idempotentHint: true, destructiveHint: false },
     inputSchema: z.object({ noteId: uuid, threadId: uuid, resolved: z.boolean() }).strict(),
-    handler: ({ noteId, threadId, resolved }, key) => run(() => ({
-      thread: threadForKey(viaKey(key, () => setNoteThreadResolved(noteId.toLowerCase(), threadId, key.userId, resolved)))
+    handler: ({ noteId, threadId, resolved }, key) => run(async () => ({
+      thread: threadForKey(await viaKey(key, () => setNoteThreadResolved(noteId.toLowerCase(), threadId, key.userId, resolved, AS_KEY)))
     }))
   })
 ];

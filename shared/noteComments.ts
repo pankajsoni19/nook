@@ -7,15 +7,23 @@ import type { NoteAnchor } from "./noteAnchors";
  * `note_comment_threads`, keyed by the root's id.
  */
 
-/** Threads one listing returns at most (the generic 1000-comment cap applies too). */
+/** Threads one listing returns at most: the newest ones (review H1). */
 export const NOTE_THREADS_MAX = 500;
+/** Comments one listing returns at most (whole threads, newest first; one thread is always whole). */
+export const NOTE_THREAD_COMMENTS_MAX = 2000;
 
 export type NoteCommentThread = {
   /** The root comment's id. */
   id: string;
   noteId: string;
-  /** The quoted text and its context, or null for a thread on the whole note. */
+  /**
+   * The quoted text and its context, or null for a thread on the whole note and for one whose quote
+   * the reader may not see (`anchorHidden`). A reader who does not see the draft gets the quote only
+   * when it is in the published text, and its context only when that is too (review M2).
+   */
   anchor: NoteAnchor | null;
+  /** True when the thread is on text this reader may not see (not in the published note): no quote is sent. */
+  anchorHidden: boolean;
   resolved: boolean;
   resolvedAt: string | null;
   resolvedByName: string | null;
@@ -28,7 +36,10 @@ export type NoteCommentThread = {
 };
 
 export type NoteCommentThreadsResponse = {
+  /** Oldest first; when `truncated`, the newest NOTE_THREADS_MAX threads (or fewer, by NOTE_THREAD_COMMENTS_MAX). */
   threads: NoteCommentThread[];
+  /** True when older threads were left out. */
+  truncated: boolean;
   /** Whether the viewer may start threads and reply (level `comment` and up, and a writing Team role). */
   canComment: boolean;
   /** Whether the viewer may resolve or reopen every thread (`edit` and up, the owner). */

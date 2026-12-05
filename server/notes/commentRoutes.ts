@@ -32,13 +32,14 @@ const anchorSchema = z.object({ quote: z.string().min(1).max(ITEM_COMMENT_MAX), 
 const startSchema = z.object({ ...writeFields, anchor: anchorSchema.nullish() }).strict();
 const replySchema = z.object(writeFields).strict();
 const resolveSchema = z.object({ resolved: z.boolean() }).strict();
+const readSchema = z.object({ upTo: z.string().datetime({ offset: true }).optional() }).strict();
 
 export function registerNoteCommentRoutes(app: Hono<AppEnv>) {
-  app.get("/api/notes/:id/comment-threads", (c) => {
+  app.get("/api/notes/:id/comment-threads", async (c) => {
     const noteId = idOf(c.req.param("id"));
     if (!noteId) return c.json(NOT_FOUND, 404);
     try {
-      return c.json(listNoteThreads(noteId, c.get("user").id));
+      return c.json(await listNoteThreads(noteId, c.get("user").id));
     } catch (error) {
       return respond(c, error);
     }
@@ -52,21 +53,26 @@ export function registerNoteCommentRoutes(app: Hono<AppEnv>) {
       return respond(c, error);
     }
   });
-  app.get("/api/notes/:id/comment-threads/:threadId", (c) => {
+  app.get("/api/notes/:id/comment-threads/:threadId", async (c) => {
     const noteId = idOf(c.req.param("id"));
     const threadId = idOf(c.req.param("threadId"));
     if (!noteId || !threadId) return c.json(NOT_FOUND, 404);
     try {
-      return c.json({ thread: getNoteThread(noteId, threadId, c.get("user").id) });
+      return c.json({ thread: await getNoteThread(noteId, threadId, c.get("user").id) });
     } catch (error) {
       return respond(c, error);
     }
   });
-  app.post("/api/notes/:id/comment-threads/read", (c) => {
+  app.post("/api/notes/:id/comment-threads/read", async (c) => {
     const noteId = idOf(c.req.param("id"));
     if (!noteId) return c.json(NOT_FOUND, 404);
+    // An empty body marks read up to now; `upTo` up to the newest comment the panel showed (review L2).
+    const raw = await c.req.text();
+    if (raw.length > 1000) return c.json({ error: "Invalid request", code: "INVALID" }, 400);
+    const body = readSchema.safeParse(raw.trim() ? (() => { try { return JSON.parse(raw); } catch { return null; } })() : {});
+    if (!body.success) return c.json({ error: "Invalid request", code: "INVALID" }, 400);
     try {
-      return c.json(markNoteCommentsRead(noteId, c.get("user").id));
+      return c.json(markNoteCommentsRead(noteId, c.get("user").id, body.data.upTo ?? null));
     } catch (error) {
       return respond(c, error);
     }
@@ -76,7 +82,7 @@ export function registerNoteCommentRoutes(app: Hono<AppEnv>) {
     if (!noteId) return c.json(NOT_FOUND, 404);
     const body = await parseJson(c.req.raw, startSchema);
     try {
-      return c.json({ thread: startNoteThread(noteId, c.get("user").id, { body: body.body ?? null, attachmentIds: body.attachmentIds, confirmed: body.confirmed, anchor: body.anchor ?? null }) }, 201);
+      return c.json({ thread: await startNoteThread(noteId, c.get("user").id, { body: body.body ?? null, attachmentIds: body.attachmentIds, confirmed: body.confirmed, anchor: body.anchor ?? null }) }, 201);
     } catch (error) {
       return respond(c, error);
     }
@@ -87,7 +93,7 @@ export function registerNoteCommentRoutes(app: Hono<AppEnv>) {
     if (!noteId || !threadId) return c.json(NOT_FOUND, 404);
     const body = await parseJson(c.req.raw, replySchema);
     try {
-      return c.json({ thread: replyToNoteThread(noteId, threadId, c.get("user").id, { body: body.body ?? null, attachmentIds: body.attachmentIds, confirmed: body.confirmed }) }, 201);
+      return c.json({ thread: await replyToNoteThread(noteId, threadId, c.get("user").id, { body: body.body ?? null, attachmentIds: body.attachmentIds, confirmed: body.confirmed }) }, 201);
     } catch (error) {
       return respond(c, error);
     }
@@ -98,7 +104,7 @@ export function registerNoteCommentRoutes(app: Hono<AppEnv>) {
     if (!noteId || !threadId) return c.json(NOT_FOUND, 404);
     const body = await parseJson(c.req.raw, resolveSchema);
     try {
-      return c.json({ thread: setNoteThreadResolved(noteId, threadId, c.get("user").id, body.resolved) });
+      return c.json({ thread: await setNoteThreadResolved(noteId, threadId, c.get("user").id, body.resolved) });
     } catch (error) {
       return respond(c, error);
     }

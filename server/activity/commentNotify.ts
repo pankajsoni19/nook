@@ -91,9 +91,9 @@ type CommentRef = { kind: WorkKind; id: string; commentId: string; actorId: stri
 /**
  * Tells the followers (and, on a reply, the parent comment's author) about a new comment. Call inside
  * the comment's transaction, after notifyMentions; `mentioned` are the people it notified.
- * `alsoNotify` are more followers for this comment only (a note thread's participants, D1441), told
- * as followers are; `thread` is a note comment's root id (its links open that thread). Other kinds
- * pass neither and behave as before.
+ * `alsoNotify` are more followers for this comment only (a note reply's thread participants, which
+ * addComment computes, D1441), told as followers are; `thread` is a note comment's root id (its links
+ * open that thread). Other kinds pass neither and behave as before.
  */
 export function notifyComment(input: { kind: WorkKind; itemId: string; commentId: string; authorId: string; parentAuthorId?: string | null; mentioned: readonly string[]; alsoNotify?: readonly string[]; thread?: string | null }): string[] {
   const module = mentionNotifyModule(input.kind);
