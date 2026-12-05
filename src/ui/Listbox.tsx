@@ -24,6 +24,9 @@ export type Option<V extends string = string> = {
 
 export type Presentation = "auto" | "popup" | "sheet";
 
+/** What a popup is placed against: an element, or a box such as the caret's (the emoji picker at the caret). */
+export type PopupAnchor = { getBoundingClientRect: () => DOMRect };
+
 const phoneQuery = "(max-width: 760px)";
 function subscribePhone(onChange: () => void) {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => undefined;
@@ -122,13 +125,15 @@ export function ListboxOptions({ id, label, options, active, isSelected, multipl
 
 type SurfaceProps = {
   sheet: boolean;
-  anchorRef: RefObject<HTMLElement | null>;
+  anchorRef: RefObject<PopupAnchor | null>;
   /** The sheet's heading (the field's label). */
   title: string;
   onClose: () => void;
   search?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
+  /** Desktop: below this much room under the trigger the popup flips above when there is more there (placePopover). */
+  minRoom?: number;
 };
 
 /** The popup (desktop) or the bottom sheet (phones) around a ListboxOptions. */
@@ -136,7 +141,7 @@ export function DropdownSurface(props: SurfaceProps) {
   return props.sheet ? <DropdownSheet {...props} /> : <DropdownPopup {...props} />;
 }
 
-function DropdownPopup({ anchorRef, onClose, search, footer, children }: SurfaceProps) {
+function DropdownPopup({ anchorRef, onClose, search, footer, children, minRoom }: SurfaceProps) {
   const popupRef = useRef<HTMLDivElement>(null);
   // D69 at every width: the popup is its own history layer, so Back closes only this popup and
   // leaves the dialog, sheet, or page under it as it was (as the phone sheet does).
@@ -155,7 +160,8 @@ function DropdownPopup({ anchorRef, onClose, search, footer, children }: Surface
       const placement = placePopover(
         { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
         { width: popup.offsetWidth, height: popup.scrollHeight },
-        { width: window.innerWidth, height: window.innerHeight }
+        { width: window.innerWidth, height: window.innerHeight },
+        minRoom
       );
       style.minWidth = `${placement.minWidth}px`;
       style.maxWidth = `${placement.maxWidth}px`;
@@ -186,7 +192,7 @@ function DropdownPopup({ anchorRef, onClose, search, footer, children }: Surface
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [anchorRef]);
+  }, [anchorRef, minRoom]);
   return <div ref={popupRef} className="ui-popup" style={placed ? undefined : { visibility: "hidden" }}>
     {search}
     <div className="ui-popup-body">{children}</div>
@@ -201,7 +207,7 @@ function DropdownSheet({ title, onClose, search, footer, children }: SurfaceProp
   // (the chat thread header) would be sized by that host and clip the options. Inline without a
   // document (server rendering in tests), where React events still reach the host through the tree.
   const layer = <div className="ui-sheet-layer">
-    <button type="button" className="ui-sheet-scrim" aria-label="Close" tabIndex={-1} onClick={onClose} />
+    <button type="button" className="ui-sheet-scrim" aria-label="Close" tabIndex={-1} onClick={() => onClose()} />
     <div className="ui-sheet" role="dialog" aria-modal="true" aria-label={title}
       onKeyDown={(event) => {
         if (event.key !== "Tab") return;
@@ -211,7 +217,7 @@ function DropdownSheet({ title, onClose, search, footer, children }: SurfaceProp
       }}>
       <header className="ui-sheet-header">
         <strong>{title}</strong>
-        <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X /></button>
+        <button type="button" className="icon-button" onClick={() => onClose()} aria-label="Close"><X /></button>
       </header>
       {search}
       <div className="ui-sheet-body">{children}</div>

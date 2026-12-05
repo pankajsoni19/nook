@@ -4,12 +4,17 @@ import type { MentionCandidate } from "../../../shared/itemActivity";
 import { closesOnSpace, findMentionTrigger, firstSelectable, insertMention, mentionKeyAction, moveSelection, type MentionTrigger } from "./mentionModel";
 import { mentionablePeople, type MentionTarget } from "./mentionsApi";
 import { MentionList, mentionOptionId } from "./Mentions";
+import { caretRect, popoverPlace } from "../caretPopover";
+import { useEmojiTextarea } from "../emojiTextarea";
 
 /**
  * A `<textarea>` with the @mention picker (docs/plan/MENTIONS.md §3, D1321): typing "@" after a space
  * (or at the start) lists people who can read `target`, and picking one writes `@[Name](user:<id>)`.
  * ↑/↓ move, Enter or Tab pick, Escape closes the list only (the dialog behind it stays open, since the
- * key is marked handled), and the mouse works. Without a `target` it is a plain textarea.
+ * key is marked handled), and the mouse works. Without a `target` it has no @mention picker.
+ *
+ * Every instance also has the emoji `:shortcode` list and `:name:` conversion (useEmojiTextarea,
+ * docs/plan/EMOJI.md D1408); when both could open, the trigger nearer the caret wins.
  */
 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> & {
@@ -20,37 +25,8 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChan
   noun?: string;
 };
 
-const POPOVER_WIDTH = 280;
-
-/** The caret's box in viewport coordinates, measured with a hidden copy of the textarea (no library). */
-export function caretRect(textarea: HTMLTextAreaElement, position: number) {
-  const style = window.getComputedStyle(textarea);
-  const mirror = document.createElement("div");
-  for (const name of ["boxSizing", "width", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "textTransform", "textIndent", "tabSize"] as const) {
-    mirror.style[name] = style[name];
-  }
-  Object.assign(mirror.style, { position: "fixed", visibility: "hidden", top: "0", left: "-9999px", whiteSpace: "pre-wrap", overflowWrap: "break-word", overflow: "hidden" });
-  mirror.textContent = textarea.value.slice(0, position);
-  const marker = document.createElement("span");
-  marker.textContent = "​";
-  mirror.append(marker);
-  document.body.append(mirror);
-  const box = textarea.getBoundingClientRect();
-  const lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.4 || 18;
-  const left = box.left + marker.offsetLeft - textarea.scrollLeft;
-  const top = box.top + marker.offsetTop - textarea.scrollTop;
-  mirror.remove();
-  return { left: Math.min(Math.max(left, box.left), box.right), top: Math.min(Math.max(top, box.top), box.bottom - lineHeight), height: lineHeight };
-}
-
-/** Where the list goes: under the caret line, or above it when there is no room below; inside the viewport. */
-export function popoverPlace(caret: { left: number; top: number; height: number }, viewport: { width: number; height: number }, listHeight: number) {
-  const width = Math.min(POPOVER_WIDTH, viewport.width - 24);
-  const left = Math.max(12, Math.min(caret.left - 12, viewport.width - width - 12));
-  const below = caret.top + caret.height + 6;
-  const top = below + listHeight > viewport.height - 12 && caret.top - listHeight - 6 >= 12 ? caret.top - listHeight - 6 : below;
-  return { left, top, width };
-}
+// The caret helpers live in ../caretPopover (shared with the emoji list); re-exported for older imports.
+export { caretRect, popoverPlace } from "../caretPopover";
 
 export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function MentionTextarea({ value, onValueChange, target, noun = "item", onKeyDown, onSelect, onBlur, ...rest }, forwarded) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
@@ -65,7 +41,15 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   const dismissed = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const open = target !== null && trigger !== null;
+  const mentionTrigger = target !== null && trigger !== null;
+  /** The open "@" query stays closed (until a new "@"): after an emoji went in, or Escape on the emoji list over it (review R5). */
+  const dismissMention = () => {
+    if (trigger === null) return;
+    dismissed.current = trigger.start;
+    setTrigger(null);
+  };
+  const emoji = useEmojiTextarea({ ref, value, onValueChange, competingStart: mentionTrigger ? trigger.start : null, onDone: dismissMention });
+  const open = mentionTrigger && !emoji.open;
 
   const readTrigger = useCallback((text: string) => {
     const element = ref.current;
@@ -122,6 +106,7 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     requestAnimationFrame(() => { element.focus(); element.setSelectionRange(next.caret, next.caret); });
   };
 
+  // Runs when the emoji list did not take the key (emoji.bind).
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (open && !event.nativeEvent.isComposing) {
       const action = mentionKeyAction(event.key, { shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey });
@@ -139,15 +124,18 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     onKeyDown?.(event);
   };
 
+  const bound = emoji.bind({
+    onChange: (text) => readTrigger(text),
+    onSelect: (event) => { readTrigger(event.currentTarget.value); onSelect?.(event); },
+    onKeyDown: keyDown,
+    onBlur: (event) => { setTrigger(null); onBlur?.(event); }
+  });
   return <>
-    <textarea {...rest} ref={ref} value={value}
-      aria-autocomplete={target ? "list" : undefined}
-      aria-controls={open ? listId : undefined}
-      aria-activedescendant={open && active >= 0 ? mentionOptionId(listId, active) : undefined}
-      onChange={(event) => { onValueChange(event.target.value); readTrigger(event.target.value); }}
-      onSelect={(event) => { readTrigger(event.currentTarget.value); onSelect?.(event); }}
-      onKeyDown={keyDown}
-      onBlur={(event) => { setTrigger(null); onBlur?.(event); }} />
+    <textarea {...rest} {...bound}
+      aria-controls={emoji.open ? emoji.listId : open ? listId : undefined}
+      aria-activedescendant={emoji.open ? emoji.activeId : open && active >= 0 ? mentionOptionId(listId, active) : undefined}
+      aria-expanded={emoji.open || open ? true : undefined} />
+    {emoji.list}
     {open && createPortal(<div ref={listRef} className="mention-popover" style={place ? { left: place.left, top: place.top, width: place.width } : { visibility: "hidden" }}>
       <MentionList id={listId} people={people} active={active} loading={loading} noun={noun} onPick={pick} onActive={setActive} />
     </div>, document.body)}
