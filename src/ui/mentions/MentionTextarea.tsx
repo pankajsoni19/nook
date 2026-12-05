@@ -4,12 +4,16 @@ import type { MentionCandidate } from "../../../shared/itemActivity";
 import { closesOnSpace, findMentionTrigger, firstSelectable, insertMention, mentionKeyAction, moveSelection, type MentionTrigger } from "./mentionModel";
 import { mentionablePeople, type MentionTarget } from "./mentionsApi";
 import { MentionList, mentionOptionId } from "./Mentions";
+import { useEmojiTextarea } from "../emojiTextarea";
 
 /**
  * A `<textarea>` with the @mention picker (docs/plan/MENTIONS.md §3, D1321): typing "@" after a space
  * (or at the start) lists people who can read `target`, and picking one writes `@[Name](user:<id>)`.
  * ↑/↓ move, Enter or Tab pick, Escape closes the list only (the dialog behind it stays open, since the
- * key is marked handled), and the mouse works. Without a `target` it is a plain textarea.
+ * key is marked handled), and the mouse works. Without a `target` it has no @mention picker.
+ *
+ * Every instance also has the emoji `:shortcode` list and `:name:` conversion (useEmojiTextarea,
+ * docs/plan/EMOJI.md D1408); when both could open, the trigger nearer the caret wins.
  */
 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> & {
@@ -65,7 +69,9 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   const dismissed = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const open = target !== null && trigger !== null;
+  const mentionTrigger = target !== null && trigger !== null;
+  const emoji = useEmojiTextarea({ ref, value, onValueChange, competingStart: mentionTrigger ? trigger.start : null });
+  const open = mentionTrigger && !emoji.open;
 
   const readTrigger = useCallback((text: string) => {
     const element = ref.current;
@@ -123,6 +129,7 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   };
 
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (emoji.keyDown(event)) return;
     if (open && !event.nativeEvent.isComposing) {
       const action = mentionKeyAction(event.key, { shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey });
       const handled = action === "close" || action === "down" || action === "up" || (action === "pick" && active >= 0);
@@ -141,13 +148,14 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
 
   return <>
     <textarea {...rest} ref={ref} value={value}
-      aria-autocomplete={target ? "list" : undefined}
-      aria-controls={open ? listId : undefined}
-      aria-activedescendant={open && active >= 0 ? mentionOptionId(listId, active) : undefined}
-      onChange={(event) => { onValueChange(event.target.value); readTrigger(event.target.value); }}
-      onSelect={(event) => { readTrigger(event.currentTarget.value); onSelect?.(event); }}
+      aria-autocomplete="list"
+      aria-controls={emoji.open ? emoji.listId : open ? listId : undefined}
+      aria-activedescendant={emoji.open ? emoji.activeId : open && active >= 0 ? mentionOptionId(listId, active) : undefined}
+      onChange={(event) => { const text = emoji.change(event); onValueChange(text); readTrigger(text); }}
+      onSelect={(event) => { readTrigger(event.currentTarget.value); emoji.read(event.currentTarget.value); onSelect?.(event); }}
       onKeyDown={keyDown}
-      onBlur={(event) => { setTrigger(null); onBlur?.(event); }} />
+      onBlur={(event) => { setTrigger(null); emoji.close(); onBlur?.(event); }} />
+    {emoji.list}
     {open && createPortal(<div ref={listRef} className="mention-popover" style={place ? { left: place.left, top: place.top, width: place.width } : { visibility: "hidden" }}>
       <MentionList id={listId} people={people} active={active} loading={loading} noun={noun} onPick={pick} onActive={setActive} />
     </div>, document.body)}

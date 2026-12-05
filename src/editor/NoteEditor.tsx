@@ -27,6 +27,9 @@ import { NameDialog } from "../files/RenameDialog";
 import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
 import { isModuleEnabled, useDisabledModules } from "../modules";
 import { WhiteboardEmbedPicker } from "./whiteboardEmbed";
+import { EmojiSuggestion } from "./emoji";
+import { LazyEmojiPickerPanel, preloadEmojiPicker } from "../ui/emojiPickerLazy";
+import { useSheet, type PopupAnchor } from "../ui/Listbox";
 import "./editor.css";
 import { notify, type NoticeSink, type NotifyKind } from "../ui/notify";
 
@@ -92,12 +95,17 @@ type Props = {
   mentionTarget?: MentionTarget | null;
   /** The item's kind word for people who cannot read it ("Can't see this card"). */
   mentionNoun?: string;
+  /** Filled with the editor's emoji control, so a toolbar button can open the picker (docs/plan/EMOJI.md D1409). */
+  emojiControl?: { current: NoteEmojiControl | null };
 };
 
 /** What the note's host may do with the editor's uploads (leaving mid-upload). */
 export type NoteUploadControl = { count: () => number; cancelAll: () => void };
 
-export function NoteEditor({ markdown, editable, onChange, folderId = null, onNotice, uploadImage, attachHost, onFileConfirmed, label = "Note content", placeholder = "Start writing… Type / for commands", autoFocus = false, onUploadsChange, uploadControl, mentionTarget = null, mentionNoun = "item" }: Props) {
+/** Opens the emoji picker against `anchor` (the toolbar button); a pick goes in at the editor's last selection. */
+export type NoteEmojiControl = { open: (anchor: HTMLElement | null) => void };
+
+export function NoteEditor({ markdown, editable, onChange, folderId = null, onNotice, uploadImage, attachHost, onFileConfirmed, label = "Note content", placeholder = "Start writing… Type / for commands", autoFocus = false, onUploadsChange, uploadControl, mentionTarget = null, mentionNoun = "item", emojiControl }: Props) {
   // The editor is created once, so the upload handler reads the latest props through a ref.
   const latest = useRef({ folderId, onNotice, uploadImage, attachHost, onFileConfirmed, onUploadsChange });
   latest.current = { folderId, onNotice, uploadImage, attachHost, onFileConfirmed, onUploadsChange };
@@ -117,6 +125,32 @@ export function NoteEditor({ markdown, editable, onChange, folderId = null, onNo
   // Whiteboard cards (D208): the slash item and the paste rule, only while the module is on.
   const whiteboards = isModuleEnabled(useDisabledModules(), "whiteboards");
   const [boardPicker, setBoardPicker] = useState<Editor | null>(null);
+  // The emoji picker (D1409, D1411), for the editor that asked: at the caret (`/emoji`) or the toolbar button.
+  const [emojiPicker, setEmojiPicker] = useState<{ editor: Editor; anchor: PopupAnchor } | null>(null);
+  const emojiAnchor = useRef<PopupAnchor | null>(null);
+  const emojiLayer = useRef<HTMLSpanElement | null>(null);
+  const emojiSheet = useSheet("auto");
+  const emojiClosed = useRef<{ at: number; anchor: PopupAnchor | null }>({ at: 0, anchor: null });
+  const openEmoji = (activeEditor: Editor, anchor: PopupAnchor | null) => {
+    // A press on the toolbar button while the picker is open closes it (outside press); its click must not reopen it.
+    if (anchor && emojiClosed.current.anchor === anchor && Date.now() - emojiClosed.current.at < 400) return;
+    // At the caret when there is no button: a fixed box, since the caret moves once focus leaves.
+    let target = anchor;
+    if (!target) {
+      const coords = activeEditor.view.coordsAtPos(activeEditor.state.selection.from);
+      const rect = new DOMRect(coords.left, coords.top, Math.max(1, coords.right - coords.left), coords.bottom - coords.top);
+      target = { getBoundingClientRect: () => rect };
+    }
+    emojiAnchor.current = target;
+    preloadEmojiPicker();
+    setEmojiPicker({ editor: activeEditor, anchor: target });
+  };
+  const openEmojiRef = useRef(openEmoji);
+  openEmojiRef.current = openEmoji;
+  const closeEmoji = () => {
+    emojiClosed.current = { at: Date.now(), anchor: emojiPicker?.anchor ?? null };
+    setEmojiPicker(null);
+  };
 
   // v0.35.0 QA: each file gets an upload slot when chosen (uploadSlots.ts) and is inserted there,
   // after the one before it, so several pasted or dropped files no longer replace each other.
@@ -295,6 +329,7 @@ export function NoteEditor({ markdown, editable, onChange, folderId = null, onNo
       ...(attachHost ? [NoteAttach.configure({ onOpen: (activeEditor: Editor, what: "sheet" | "files") => setAttachLayer({ editor: activeEditor, what }) })] : []),
       ...(whiteboards ? [WhiteboardEmbedPicker.configure({ onOpenPicker: (activeEditor: Editor) => setBoardPicker(activeEditor) })] : []),
       SlashCommands,
+      EmojiSuggestion.configure({ onOpen: (activeEditor: Editor) => openEmojiRef.current(activeEditor, null) }),
       // The editor is created once: the target it starts with is the one it keeps.
       MentionSuggestion.configure({ target: mentionTarget, noun: mentionNoun })
     ],
@@ -348,6 +383,12 @@ export function NoteEditor({ markdown, editable, onChange, folderId = null, onNo
       element.removeEventListener(UPLOAD_SLOT_CANCEL_EVENT, onCancel);
     };
   }, [editor]);
+  useEffect(() => {
+    if (!emojiControl || !editor) return undefined;
+    const control: NoteEmojiControl = { open: (anchor) => { if (editor.isEditable && !editor.isDestroyed) openEmojiRef.current(editor, anchor); } };
+    emojiControl.current = control;
+    return () => { if (emojiControl.current === control) emojiControl.current = null; };
+  }, [emojiControl, editor]);
   const closeAttach = useCallback((target?: Editor) => {
     setAttachLayer(null);
     if (target && !target.isDestroyed) target.commands.focus();
@@ -420,6 +461,15 @@ export function NoteEditor({ markdown, editable, onChange, folderId = null, onNo
           else if (insertDocument(target, document) && options.confirmed) latest.current.onFileConfirmed?.(document.id);
         }} />}
       {preview && <AttachmentPreview documentId={preview.id} name={preview.name} onClose={() => setPreview(null)} />}
+      {emojiPicker && <span ref={emojiLayer} className="emoji-insert-layer">
+        <Suspense fallback={null}><LazyEmojiPickerPanel insert sheet={emojiSheet} anchorRef={emojiAnchor} containerRef={emojiLayer} title="Insert emoji"
+          onClose={closeEmoji}
+          returnFocus={() => { if (!emojiPicker.editor.isDestroyed) emojiPicker.editor.commands.focus(); }}
+          onPick={(glyph) => {
+            const target = emojiPicker.editor;
+            if (!target.isDestroyed && target.isEditable) target.chain().focus().insertContent({ type: "text", text: glyph }).run();
+          }} /></Suspense>
+      </span>}
     </div>
   );
 }
