@@ -52,7 +52,13 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     setBroadcast(false);
   }, [scopeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { if (textRef.current) grow(textRef.current, maxHeight(), 0); }, [value]);
+  // An empty box rests at one line (CSS): a long placeholder that wraps must not make it taller (QA 390).
+  useEffect(() => {
+    const element = textRef.current;
+    if (!element) return;
+    if (value === "") element.style.height = "";
+    else grow(element, maxHeight(), 0);
+  }, [value]);
   useEffect(() => { if (autoFocus && !touch) textRef.current?.focus({ preventScroll: true }); }, [autoFocus, scopeKey, touch]);
   // The draft is saved as you type, and once more when the composer goes (a channel switch).
   useEffect(() => () => {

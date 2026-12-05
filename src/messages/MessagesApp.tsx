@@ -9,7 +9,7 @@ import { EmptyState } from "../ui/EmptyState";
 import { notify } from "../ui/notify";
 import { useConfirm } from "../ui/useConfirm";
 import { useIsPhone } from "../ui/Listbox";
-import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
+import { HistoryDialogReopen, useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
 import { selfAvatarNow } from "../ui/selfAvatar";
 import { ModalDialog } from "../files/Dialog";
 import { toggleAggregate } from "../tasks/reactionsModel";
@@ -151,6 +151,8 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   const pane = phonePane(route);
   const threadOpen = route.view === "channel" && route.threadId !== null;
 
+  const reopenBrowse = useCallback(() => setBrowsing(true), []);
+  const reopenCreate = useCallback(() => setCreating(true), []);
   const join = async (channel: BrowseChannel) => {
     const view = await store.join(channel.id);
     setBrowsing(false);
@@ -179,19 +181,20 @@ export default function MessagesApp(props: WorkspaceAppProps) {
     <PageHeader title="Messages" />
     <div className="msg-layout">
       <aside className="msg-list-pane">
-        <ChannelList channels={channels} activeId={activeId} ready={ready} failed={Boolean(bootError)} canBrowse={canBrowse} canCreate={canCreate}
+        <ChannelList channels={channels} activeId={activeId} ready={ready} failed={Boolean(bootError)} canBrowse={canBrowse} canCreate={canCreate} emptyAction={phone || route.view !== "home"}
           onOpen={openChannel} onBrowse={() => setBrowsing(true)} onCreate={() => setCreating(true)} />
       </aside>
       {content}
     </div>
-    {browsing && <BrowseSheet onClose={() => setBrowsing(false)} onJoin={join} onOpen={(channel) => { setBrowsing(false); window.setTimeout(() => openChannel(channel), 0); }} />}
-    {creating && <CreateChannelDialog onClose={() => setCreating(false)} onCreate={async (input) => {
+    {/* Each layer is reopened by Forward after Back closed it (the history stays symmetric). */}
+    {browsing && <HistoryDialogReopen.Provider value={reopenBrowse}><BrowseSheet onClose={() => setBrowsing(false)} onJoin={join} onOpen={(channel) => { setBrowsing(false); window.setTimeout(() => openChannel(channel), 0); }} /></HistoryDialogReopen.Provider>}
+    {creating && <HistoryDialogReopen.Provider value={reopenCreate}><CreateChannelDialog onClose={() => setCreating(false)} onCreate={async (input) => {
       const channel = await store.create(input);
       setCreating(false);
       window.setTimeout(() => openChannel(channel), 0);
-    }} />}
-    {sheet && <ActionSheet message={sheet.message} me={me.id} canPost={sheet.canPost} canManage={sheet.canManage} inThread={sheet.inThread} onClose={() => setSheet(null)}
-      {...sheetActions(shared, sheet)} />}
+    }} /></HistoryDialogReopen.Provider>}
+    {sheet && <HistoryDialogReopen.Provider value={() => setSheet(sheet)}><ActionSheet message={sheet.message} me={me.id} canPost={sheet.canPost} canManage={sheet.canManage} inThread={sheet.inThread} onClose={() => setSheet(null)}
+      {...sheetActions(shared, sheet)} /></HistoryDialogReopen.Provider>}
     {externalLink && <ExternalLinkSheet href={externalLink} onClose={() => setExternalLink(null)} />}
     {confirm.confirmElement}
   </main>;
@@ -319,6 +322,7 @@ function ChannelPane({ shared, route }: { shared: Shared; route: ChannelRoute })
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pickingId, setPickingId] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
+  const reopenDetails = useCallback(() => setDetails(true), []);
   const [holdRead, setHoldRead] = useState(false);
   const [flashId, setFlashId] = useState<string | null>(null);
   const view = cache?.view ?? null;
@@ -443,7 +447,7 @@ function ChannelPane({ shared, route }: { shared: Shared; route: ChannelRoute })
           : <p className="msg-read-only" role="note">You can read this channel but not post in it.</p>)}
     </div>
     {route.threadId && view && <ThreadPane shared={shared} channel={view} rootId={route.threadId} />}
-    {details && view && <DetailsSheet channel={view} me={shared.me} onClose={() => setDetails(false)} askConfirm={shared.confirm}
+    {details && view && <HistoryDialogReopen.Provider value={reopenDetails}><DetailsSheet channel={view} me={shared.me} onClose={() => setDetails(false)} askConfirm={shared.confirm}
       onRename={async (patch) => { await store.rename(view.id, patch); }}
       onJoin={async () => { await store.join(view.id); }}
       onLeave={async () => {
@@ -452,7 +456,7 @@ function ChannelPane({ shared, route }: { shared: Shared; route: ChannelRoute })
         notify.success(`You left #${view.name}`);
         if (view.kind === "private") shared.go([], { replace: true });
         else setReload((value) => value + 1);
-      }} />}
+      }} /></HistoryDialogReopen.Provider>}
   </section>;
 }
 

@@ -45,6 +45,17 @@ describe("states", () => {
     await admin.waitFor(() => q(".msg-state")?.textContent?.includes("Welcome to Messages"));
     expect(admin.button("Create channel")).not.toBeNull();
     expect(admin.button("Browse channels")).not.toBeNull();
+    // Regression (QA 1585): the empty list beside the welcome did not repeat its Create channel.
+    expect(qa("button").filter((button) => button.textContent?.trim() === "Create channel")).toHaveLength(1);
+    expect(q(".msg-channels")?.textContent).toContain("No channels yet");
+  });
+
+  test("empty module on a phone: the list is the only pane and offers Create channel", async () => {
+    emulate({ phone: true });
+    fakeServer(data({ channels: [], views: [] }));
+    const view = await mountMessages({ role: "member" });
+    await view.waitFor(() => q(".msg-channels")?.textContent?.includes("No channels yet"));
+    expect(view.button("Create channel", q(".msg-channels")!)).not.toBeNull();
   });
 
   test("empty module for a guest: no Create, no Browse", async () => {
@@ -166,6 +177,8 @@ describe("the composer", () => {
     await typeInto(composer(), "Hello team");
     await key(composer(), { key: "Enter" });
     expect(composer().value).toBe("");
+    // Regression (QA 390): an empty box rests at its CSS height (no measured height from a wrapped placeholder).
+    expect(composer().style.height).toBe("");
     const pending = await view.waitFor(() => q(".msg-pending"));
     expect(pending.textContent).toContain("Hello team");
     const post = server.callsTo("POST", /\/messages$/)[0]!;
@@ -213,6 +226,8 @@ describe("the composer", () => {
     await key(composer(), { key: "Enter" });
     const alert = await view.waitFor(() => q('.msg-failed [role="alert"]'));
     expect(alert.textContent).toContain("Not sent");
+    // Regression (QA 390): the reason, then Retry and Delete kept together.
+    expect([...alert.querySelectorAll(".msg-failed-actions > button")].map((button) => button.textContent?.trim())).toEqual(["Retry", "Delete"]);
     fail = false;
     await view.click(view.button("Retry")!);
     await view.waitFor(() => !q(".msg-failed") && rowWith("Will fail once"));
@@ -448,6 +463,27 @@ describe("threads, sheets and Back", () => {
     // Back once more: the list.
     await browser(view, "back");
     await view.waitFor(() => q(".msg-app")?.getAttribute("data-pane") === "list");
+  });
+
+  test("regression (QA 390 trace): Forward after Back reopens the action sheet and the details sheet", async () => {
+    const { view } = await openChannel(data(), { phone: true });
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    await view.click(rowWith("Latest from Priya")!.querySelector(".msg-row-more")!);
+    await view.waitFor(() => q(".msg-action-sheet"));
+    await wait(50);
+    await browser(view, "back");
+    await view.waitFor(() => !q(".msg-action-sheet"));
+    await browser(view, "forward");
+    await view.waitFor(() => q(".msg-action-sheet"));
+    await browser(view, "back");
+    await view.waitFor(() => !q(".msg-action-sheet"));
+    await view.click(q(".msg-members-button")!);
+    await view.waitFor(() => q(".msg-details"));
+    await wait(50);
+    await browser(view, "back");
+    await view.waitFor(() => !q(".msg-details"));
+    await browser(view, "forward");
+    await view.waitFor(() => q(".msg-details"));
   });
 
   test("delete asks first, then removes the message", async () => {

@@ -219,9 +219,11 @@ export const PendingRow = memo(function PendingRow({ pending, compact, rowKey }:
       {!(compact && !failed) && <div className="msg-meta"><span className="msg-author">{pending.author.name}</span><span className="msg-time"><time dateTime={pending.createdAt}>{timeLabel(pending.createdAt)}</time></span></div>}
       <div className="msg-body"><Markdown text={pending.markdown} context={actions.context} /></div>
       {failed ? <div className="msg-failed-bar" role="alert">
-        <CircleAlert aria-hidden="true" /><span>Not sent{pending.error && pending.error !== "Not sent" ? `: ${pending.error}` : "."}</span>
-        <button type="button" className="msg-button" onClick={() => actions.onRetry(pending.clientId)}><RotateCcw aria-hidden="true" />Retry</button>
-        <button type="button" className="msg-button" onClick={() => actions.onDiscard(pending.clientId)}><X aria-hidden="true" />Delete</button>
+        <span className="msg-failed-text"><CircleAlert aria-hidden="true" /><span>Not sent{pending.error && pending.error !== "Not sent" ? `: ${pending.error}` : "."}</span></span>
+        <span className="msg-failed-actions">
+          <button type="button" className="msg-button" onClick={() => actions.onRetry(pending.clientId)}><RotateCcw aria-hidden="true" />Retry</button>
+          <button type="button" className="msg-button" onClick={() => actions.onDiscard(pending.clientId)}><X aria-hidden="true" />Delete</button>
+        </span>
       </div> : <span className="msg-sending" aria-hidden="true">Sending…</span>}
     </div>
   </li>;

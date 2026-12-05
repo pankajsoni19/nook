@@ -166,8 +166,11 @@
 .msg-sending { display: block; color: #77777e; font-size: .72rem; opacity: 0; animation: msg-reveal 0s linear 1s forwards; }
 @keyframes msg-reveal { to { opacity: 1; } }
 .msg-failed { background: rgb(251 113 133 / 4%); }
-.msg-failed-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; color: #fda4af; font-size: .82rem; }
-.msg-failed-bar > svg { width: 16px; height: 16px; flex: none; }
+/* The reason, then Retry and Delete together: on one line when it fits, the buttons below it when not. */
+.msg-failed-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 6px; color: #fda4af; font-size: .82rem; }
+.msg-failed-text { min-width: 0; flex: 0 1 auto; display: flex; align-items: flex-start; gap: 7px; line-height: 1.45; overflow-wrap: anywhere; }
+.msg-failed-text > svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.msg-failed-actions { flex: none; display: flex; gap: 8px; }
 
 /* System rows: one quiet line each, aligned with the bodies. */
 .msg-system { padding: 4px 20px 4px 68px; color: #8d8d94; font-size: .82rem; }
@@ -238,7 +241,7 @@
 .msg-composer-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border: 1px solid #333338; border-radius: 12px; background: #0b0b0d; }
 .msg-composer-box:focus-within { border-color: #6b582f; box-shadow: 0 0 0 3px rgb(246 196 83 / 10%); }
 .msg-composer-input { width: 100%; min-height: 42px; border: 0; padding: 10px 4px 10px 14px; background: transparent; color: #ededee; font: inherit; font-size: .93rem; line-height: 1.5; resize: none; outline: 0; }
-.msg-composer-input::placeholder { color: #6f6f76; }
+.msg-composer-input::placeholder { overflow: hidden; color: #6f6f76; text-overflow: ellipsis; white-space: nowrap; }
 .msg-composer-tools { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 5px 5px 5px 0; }
 .msg-composer-tool { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: #a1a1a8; cursor: pointer; }
 .msg-composer-tool:hover, .msg-composer-tool[aria-expanded="true"] { background: var(--panel-hover); color: #fff; }
@@ -392,7 +395,8 @@
   .msg-jump { min-height: 44px; }
   .msg-member { min-height: 56px; }
   .msg-member > .ui-select-root { width: 120px; }
-  .file-dialog.msg-browse, .file-dialog.msg-details { width: auto; height: auto; }
+  /* Every Messages dialog is the phone's full-width bottom sheet (QA 390: the 480 px cap left a 32 px gap). */
+  .file-dialog.msg-dialog, .file-dialog.msg-browse, .file-dialog.msg-details { width: auto; height: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
