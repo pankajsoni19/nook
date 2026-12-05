@@ -41,6 +41,10 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] `list_message_events` without a cursor replays up to 7 days of events (paged by 100); consider starting at the head unless asked.
 - [ ] The web app's 30 posts a minute does not apply to keys (the per-key MCP/REST write limits and the `message_post` daily bucket do).
 - [ ] No test for the lost-wake-after-ping fix in the stream loop (a write during the ping write must not wait for the next wake).
+- [ ] MSG-A UX review: the `:thu` shortcode list ranks fuzzy matches above prefix matches (👍 should lead); that ranking is lane EMOJI's shared `src/ui/emoji*`, not changed from Messages.
+- [ ] MSG-A UX review: a code block without a language shows a "code" label; it comes from Chat's shared Markdown renderer (`src/chat/markdown/render.tsx`), left as it is for Chat's owner to decide.
+- [ ] Copy link / Copy text still confirm with a toast (the only feedback a copy has); Mark unread, channel updates and errors no longer toast in Messages. If the toaster over the composer still bothers, the shared toaster needs a bottom offset per module.
+- [ ] Opening the thread pane at 1585 narrows the timeline; a channel pinned to the bottom can end a few pixels short of it after the reflow (seen once in QA, not reproduced reliably).
 - [ ] Non-members previewing a public channel poll every 15 s instead of streaming.
 - [ ] Slack-style shortcode aliases (EMOJI D1403): the shared hook has no flag for them; enabling them means adding the `slack`/iamcal preset to `scripts/buildEmojiCatalog.ts` (GitHub first, clashes resolved) and regenerating the catalog, which changes every composer, not only Messages. Lane EMOJI's call.
 - [ ] Reactions stay the 12 curated keys (`shared/reactions.ts`; lane EMOJI did not widen them). Any emoji as a reaction would need a validated free-form key in the reactions service (all targets) and a picker in insert-like mode; next wave.
