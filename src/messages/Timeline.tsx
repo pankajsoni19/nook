@@ -72,6 +72,8 @@ export function Timeline(props: TimelineProps) {
   const propsRef = useRef(props);
   propsRef.current = props;
   const partialRef = useRef(false);
+  /** Where our last jump to the bottom left scrollTop (its scroll event is ours, not the reader's). */
+  const ownBottom = useRef<number | null>(null);
 
   const items = useMemo(() => timelineItems(messages, pending, { newLineSeq }), [messages, pending, newLineSeq]);
   const allItems = useMemo(() => props.days === false ? items.filter((item) => item.type !== "day") : items, [items, props.days]);
@@ -125,14 +127,20 @@ export function Timeline(props: TimelineProps) {
     const scroller = scrollerRef.current;
     if (!scroller) return;
     const now = metrics();
-    pinned.current = isPinned(now) && !propsRef.current.hasMoreAfter;
+    // The scroll event of our own jump to the bottom can arrive after the content grew again (an edit box
+    // opening, B1): it is not the reader scrolling up, so the view stays pinned.
+    const ours = ownBottom.current !== null && Math.abs(now.scrollTop - ownBottom.current) < 1;
+    ownBottom.current = null;
+    pinned.current = (ours && pinned.current) || (isPinned(now) && !propsRef.current.hasMoreAfter);
     anchor.current = captureAnchor(rows(), now.scrollTop);
     savedPositions.set(scrollKey, pinned.current ? "bottom" : anchor.current ?? "bottom");
   }, [rows, scrollKey]);
 
   const toBottom = () => {
     const scroller = scrollerRef.current;
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (!scroller) return;
+    scroller.scrollTop = scroller.scrollHeight;
+    ownBottom.current = scroller.scrollTop;
   };
 
   /**
@@ -215,7 +223,14 @@ export function Timeline(props: TimelineProps) {
   }, [props.permalinkId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Editing starts (Up in the composer, Edit in a menu or the sheet): the whole edit box in view (B1).
-  useLayoutEffect(() => { if (positioned.current && props.editingId) revealEditing(); }, [props.editingId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Once now, and once more after the edit box fitted its text (its own effect grows it after this one).
+  useLayoutEffect(() => {
+    if (!positioned.current || !props.editingId) return undefined;
+    const keep = pinned.current;
+    revealEditing();
+    const frame = requestAnimationFrame(() => { if (keep) pinned.current = true; revealEditing(); });
+    return () => cancelAnimationFrame(frame);
+  }, [props.editingId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Your own send: the view goes to the bottom where it shows (Slack), wherever you had scrolled.
   const pendingIds = useRef(new Set(pending.map((item) => item.clientId)));
@@ -342,6 +357,8 @@ export function Timeline(props: TimelineProps) {
       {!loaded ? (props.failed ?? (skeleton ? <Skeleton /> : null)) : <>
         {partial ? null : !hasMoreBefore ? props.head : <div className="msg-older" role="status">Loading older messages…</div>}
         <div ref={listRef} className="msg-list" role="region" aria-label={props.label} onKeyDown={onKeyDown}
+          // Typing in the edit box grows it (and the browser scrolls to the caret): keep the whole box, Save included, in view (B1).
+          onInput={() => { if (propsRef.current.editingId) requestAnimationFrame(() => { revealEditing(); }); }}
           onFocus={(event) => { const target = event.target as HTMLElement; if (target.dataset?.anchor === "1" && target.dataset.key) setFocusKey(target.dataset.key); }}>
           {groups.map((group) => <section key={group.key} className="msg-day-group" aria-label={group.label ?? undefined}>
             {group.label && <div className="msg-day" aria-hidden="true"><span>{group.label}</span></div>}

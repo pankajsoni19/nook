@@ -302,8 +302,11 @@
 /* ---------------------------------------------------------------- dialogs and sheets */
 
 .file-dialog.msg-dialog { width: min(480px, calc(100vw - 32px)); }
-/* As tall as their content, up to a cap (a fixed height left large empty areas, QA): the body scrolls past it. */
-.file-dialog.msg-browse, .file-dialog.msg-details { width: min(560px, calc(100vw - 32px)); height: auto; max-height: min(640px, calc(100dvh - 48px)); }
+/*
+ * As tall as their content, up to a cap (a fixed height left large empty areas, QA): the body scrolls past
+ * it. Held at the top rather than centred, so the search box never moves while results come and go.
+ */
+.file-dialog.msg-browse, .file-dialog.msg-details { width: min(560px, calc(100vw - 32px)); height: fit-content; max-height: min(640px, calc(100dvh - 48px)); margin: max(24px, min(12vh, 120px)) auto auto; }
 .msg-name-hint { min-height: 1.45em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-foot-error { flex: 1 1 100%; margin: 0; }
 /* Messages' own search boxes have their own clear (×): not the browser's as well. */
@@ -431,7 +434,9 @@
   .msg-member { min-height: 56px; }
   .msg-member > .ui-select-root { width: 120px; }
   /* Every Messages dialog is the phone's full-width bottom sheet (QA 390: the 480 px cap left a 32 px gap). */
-  .file-dialog.msg-dialog, .file-dialog.msg-browse, .file-dialog.msg-details { width: auto; height: auto; }
+  .file-dialog.msg-dialog, .file-dialog.msg-browse, .file-dialog.msg-details { width: auto; height: auto; margin: 0; }
+  /* Browse and Details stay the phone's full-screen sheets (the computer's height cap is not for them). */
+  .file-dialog.msg-browse, .file-dialog.msg-details { max-height: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
