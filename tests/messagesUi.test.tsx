@@ -167,6 +167,22 @@ describe("states", () => {
   });
 });
 
+test("regression (QA perf run): leaving the page closes the stream at once; a page restored from the cache reopens it", async () => {
+  const { view } = await openChannel();
+  await view.waitFor(() => rowWith("Latest from Priya"));
+  const first = await view.waitFor(() => FakeEventSource.last);
+  const { act } = await import("react");
+  await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+  expect(first.readyState).toBe(2);
+  await act(async () => {
+    const show = new Event("pageshow") as Event & { persisted: boolean };
+    Object.defineProperty(show, "persisted", { value: true });
+    window.dispatchEvent(show);
+  });
+  expect(FakeEventSource.last).not.toBe(first);
+  expect(FakeEventSource.last!.readyState).toBe(1);
+});
+
 describe("the composer", () => {
   test("Enter sends; the optimistic row is swapped for the acknowledged one with no duplicate", async () => {
     const { view, server } = await openChannel();

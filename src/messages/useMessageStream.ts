@@ -72,12 +72,21 @@ export function useMessageStream(store: MessagesStore, enabled: boolean, onReset
         retry = window.setTimeout(() => { retry = null; open(); }, streamRetryMs(failures) + Math.random() * 500);
       });
     };
+    // Leaving the page (a reload, a link, the back-forward cache) closes the stream at once: a stream
+    // left open holds one of the browser's six connections to this origin, and a few quick reloads
+    // then stalled every request (QA: the sixth reload hung). A page restored from the cache reopens it.
+    const onPageHide = () => { source?.close(); source = null; };
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted && !closed && !source) { onReset(); open(); } };
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
     open();
     return () => {
       closed = true;
       source?.close();
       stopPolling();
       if (retry !== null) window.clearTimeout(retry);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, [store, enabled, onReset]);
   return state;
