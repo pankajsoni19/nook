@@ -132,6 +132,8 @@ type SurfaceProps = {
   search?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
+  /** Desktop: below this much room under the trigger the popup flips above when there is more there (placePopover). */
+  minRoom?: number;
 };
 
 /** The popup (desktop) or the bottom sheet (phones) around a ListboxOptions. */
@@ -139,7 +141,7 @@ export function DropdownSurface(props: SurfaceProps) {
   return props.sheet ? <DropdownSheet {...props} /> : <DropdownPopup {...props} />;
 }
 
-function DropdownPopup({ anchorRef, onClose, search, footer, children }: SurfaceProps) {
+function DropdownPopup({ anchorRef, onClose, search, footer, children, minRoom }: SurfaceProps) {
   const popupRef = useRef<HTMLDivElement>(null);
   // D69 at every width: the popup is its own history layer, so Back closes only this popup and
   // leaves the dialog, sheet, or page under it as it was (as the phone sheet does).
@@ -158,7 +160,8 @@ function DropdownPopup({ anchorRef, onClose, search, footer, children }: Surface
       const placement = placePopover(
         { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
         { width: popup.offsetWidth, height: popup.scrollHeight },
-        { width: window.innerWidth, height: window.innerHeight }
+        { width: window.innerWidth, height: window.innerHeight },
+        minRoom
       );
       style.minWidth = `${placement.minWidth}px`;
       style.maxWidth = `${placement.maxWidth}px`;
@@ -189,7 +192,7 @@ function DropdownPopup({ anchorRef, onClose, search, footer, children }: Surface
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [anchorRef]);
+  }, [anchorRef, minRoom]);
   return <div ref={popupRef} className="ui-popup" style={placed ? undefined : { visibility: "hidden" }}>
     {search}
     <div className="ui-popup-body">{children}</div>

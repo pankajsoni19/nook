@@ -23,6 +23,16 @@
 .emoji-picker-tones button:focus-visible { border-color: #8a7340; }
 .emoji-picker-tones button[aria-checked="true"] { border-color: #6b572c; background: #2b261b; }
 
+/* The popover is placed once, when it opens, often before the emoji have loaded, so its size must not
+   depend on them (EMOJI QA2). Width: the grid's (8 × 38 px + 7 gaps) with the scrollbar's room always
+   kept; skipped sections have no width of their own, so without it the popup took only the room left of
+   the viewport's edge at the trigger and clipped the last column (the card composer's button). Height:
+   the shared popup's 320 px cap (POPUP_MAX_HEIGHT), so it opens on the side where all of it fits, and a
+   search with few results does not shrink it away from a trigger it sits above. */
+.ui-popup:has(> .ui-popup-body > .emoji-picker-body) { height: 320px; }
+.ui-popup .emoji-picker-body { width: calc(8 * 38px + 7 * 2px); }
+.ui-popup .ui-popup-body:has(> .emoji-picker-body) { scrollbar-gutter: stable; }
+
 /* About 1,900 cells: sections off screen skip layout and paint (their placeholder height is set inline). */
 .emoji-picker-section { content-visibility: auto; }
 .emoji-picker-section h5 { margin: 6px 4px 4px; color: #8d8d94; font-size: .72rem; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }

@@ -36,6 +36,10 @@ export function emojiSuggestRenderer() {
       const element = renderer.element as HTMLElement;
       // Above the card dialog and the app frame (the plugin positions it, absolutely, in <body>).
       element.classList.add("emoji-suggest-popover-host");
+      // Out of the flow before the first measure: as a block in <body> it is the page's width, so the
+      // first placement put the list at the viewport's left edge until a resize observer re-placed it
+      // (EMOJI QA2, desktop; a frame or longer where frames are not painted).
+      Object.assign(element.style, { position: "absolute", left: "0px", top: "0px" });
       unmount = next.mount(element, {
         // Kept 12 px inside the viewport's sides (a phone's caret near the left edge).
         onPosition: ({ x, y, strategy }) => {

@@ -41,9 +41,19 @@ export function shortcodeRuleMatch(text: string, isShortcode: (name: string) => 
   return done && glyph ? { index: done.start, text: text.slice(done.start), data: { glyph } } : null;
 }
 
-/** Writes the conversion (not inside an inline code span still being typed, review R6); false when it does not apply. */
-export function applyShortcodeRule(state: EditorState, range: { from: number; to: number }, glyph: string | undefined) {
-  if (!glyph || openBacktickBefore(state.doc.resolve(range.from))) return false;
+/**
+ * Writes the conversion (not inside an inline code span still being typed, review R6); false when it
+ * does not apply. `typed` is the matched `:name:`: it converts only when the document already holds it
+ * up to the closing colon, the one character typed (D1407). Text inserted several characters at once
+ * (dictation, a text expander, a burst the browser reports as one input) gives Tiptap's rule a range
+ * that does not hold the name (with text before it, one that ends before it starts): no conversion
+ * then, as with a paste and in a textarea, rather than a write at the wrong place (EMOJI QA2).
+ */
+export function applyShortcodeRule(state: EditorState, range: { from: number; to: number }, glyph: string | undefined, typed: string) {
+  if (!glyph || range.from > range.to) return false;
+  const held = typed.slice(0, -1);
+  if (state.doc.textBetween(range.from, Math.min(range.to, range.from + held.length)) !== held) return false;
+  if (openBacktickBefore(state.doc.resolve(range.from))) return false;
   state.tr.insertText(glyph, range.from, range.to);
   return true;
 }

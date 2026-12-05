@@ -4,6 +4,7 @@ import { EMOJI_LOAD_FAILED, loadEmojiCatalog, useEmojiCatalog, type Emoji } from
 import { displayGlyph, EMOJI_CATEGORY_META, EMOJI_MAX_LENGTH, EMOJI_ROW_HEIGHT, emojiGridMove, emojiJumpScrollTop, emojiLabel, emojiSectionStyle, emojiSections, findEmoji, readRecentEmoji, readSkinTone, rememberRecentEmoji, SKIN_TONES, toneGlyph, writeSkinTone, type EmojiSection, type SkinTone } from "./emojiModel";
 import { notify } from "./notify";
 import { DropdownSurface, useOutsideClose, useSheet, type PopupAnchor, type Presentation } from "./Listbox";
+import { POPUP_MAX_HEIGHT } from "./popoverPosition";
 import "./emojiPicker.css";
 
 // A reusable emoji picker (D91 family, like ReactionPicker): a button showing the current emoji opens
@@ -249,7 +250,9 @@ export function EmojiPickerPanel({ value: rawValue = "", insert = false, returnF
   </div> : undefined;
 
   let start = 0;
-  return <DropdownSurface sheet={sheet} anchorRef={anchorRef} title={title} onClose={() => close()} search={search} footer={footer}>
+  // Its head (search, categories, tones) takes about 120 px: it opens on the side where all of it
+  // fits, else on the roomier side, rather than as a strip with one row of emoji (EMOJI QA2).
+  return <DropdownSurface sheet={sheet} anchorRef={anchorRef} title={title} onClose={() => close()} search={search} footer={footer} minRoom={POPUP_MAX_HEIGHT}>
     <div id={bodyId} className="emoji-picker-body" onKeyDown={onGridKey}>
       {!catalog && <p className="emoji-picker-empty" role="status">Loading emoji…</p>}
       {catalog && flat.length === 0 && <p className="emoji-picker-empty" role="status">No emoji match “{query.trim()}”.</p>}

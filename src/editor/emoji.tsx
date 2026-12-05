@@ -84,7 +84,7 @@ export const EmojiSuggestion = Extension.create<{ onOpen: ((editor: Editor) => v
       handler: ({ state, range, match }) => {
         const glyph = (match.data as { glyph?: string } | undefined)?.glyph;
         const runtime = emojiRuntimeIfLoaded();
-        if (!runtime?.applyShortcodeRule(state, range, glyph)) return null;
+        if (!runtime?.applyShortcodeRule(state, range, glyph, match[0])) return null;
         runtime.rememberEmoji(glyph!);
       }
     })];
