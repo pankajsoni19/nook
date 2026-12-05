@@ -281,6 +281,22 @@ describe("replies, focus, deep links (D1437, D1447, D1442)", () => {
     expect(document.querySelectorAll(".note-comments-filter button")[1]!.getAttribute("aria-pressed")).toBe("true");
   });
 
+  test("QA d1: a notification on the note already open moves the open panel to its thread, in place", async () => {
+    const first = thread();
+    const second = thread();
+    api({ threads: [first, second], canComment: true, canResolveAny: false, lastReadAt: null });
+    const view = await render(<Harness canComment />);
+    await openPanel(view);
+    await act(async () => { await latest!.focusThread(first.id, { scrollEditor: true }); });
+    await view.waitFor(() => document.querySelector(`.note-comment-thread.is-active[data-thread-id="${first.id}"]`));
+    const panelBefore = panel();
+    await act(async () => { await latest!.focusThread(second.id, { scrollEditor: true }); });
+    await view.waitFor(() => document.querySelector(`.note-comment-thread.is-active[data-thread-id="${second.id}"]`));
+    expect(document.querySelector(`.note-comment-thread.is-active[data-thread-id="${first.id}"]`)).toBeNull();
+    // The same panel element: the panel was not closed and reopened.
+    expect(panel()).toBe(panelBefore);
+  });
+
   test("a thread that is gone says so", async () => {
     const toasts = captureToasts();
     api({ threads: [], canComment: true, canResolveAny: false, lastReadAt: null }, { "GET /notes/n1/comment-threads/00000000-0000-4000-8000-999999999999": () => reply(404, { error: "Not found", code: "NOT_FOUND" }) });

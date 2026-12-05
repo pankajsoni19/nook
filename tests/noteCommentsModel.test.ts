@@ -4,7 +4,7 @@ import { MarkdownManager } from "@tiptap/markdown";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { markdownOptions, noteContentExtensions } from "../src/editor/extensions";
 import { anchorState, canDelete, canEditText, docRangeToText, docText, filterThreads, isUnread, locateThreads, selectionAnchor, textRangeToDoc, threadCounts, threadFilterOf, threadUnread, unreadCount, upsertThread } from "../src/notes/comments/model";
-import { threadParam, threadRequestFrom, withoutThreadParam } from "../src/notes/comments/threadLink";
+import { inAppPathTarget, threadParam, threadRequestFrom, withoutThreadParam } from "../src/notes/comments/threadLink";
 import { safeNotificationPath } from "../src/notifications/notificationsApi";
 import { levelDescription } from "../src/access/accessLevels";
 import { comment, thread } from "./support/noteComments";
@@ -157,6 +157,24 @@ describe("?thread= links (D1442)", () => {
     expect(friendly?.noteId ?? friendly?.shortId).toBeTruthy();
     expect(threadRequestFrom(`/tasks?thread=${T}`, 1)).toBeNull();
     expect(threadRequestFrom(`/notes/${N}`, 1)).toBeNull();
+  });
+
+  test("QA d1: a notification on a note opens the note (from another app, and inside Notes), not only its URL", () => {
+    // From Notifications or the bell elsewhere: the Notes loader (openLinkedNote).
+    expect(inAppPathTarget(`/notes/${N}?thread=${T}`, [], "notifications")).toEqual({ kind: "note", noteId: N, within: false });
+    // Inside Notes, on another note or the same one: selectNote (saves the open note; same note keeps it).
+    expect(inAppPathTarget(`/notes/${N}?thread=${T}`, [], "notes")).toEqual({ kind: "note", noteId: N, within: true });
+    expect(inAppPathTarget(`/notes/${N}`, [], "home")).toEqual({ kind: "note", noteId: N, within: false });
+    // A friendly URL is found in the loaded list by its short id, or is missing.
+    const friendly = threadRequestFrom(`/notes/quarterly-roadmap-5899lautvp?thread=${T}`, 1)!;
+    expect(friendly.shortId).toBe("5899lautvp");
+    {
+      expect(inAppPathTarget(`/notes/quarterly-roadmap-5899lautvp?thread=${T}`, [{ id: N, short_id: friendly.shortId }], "inbox")).toEqual({ kind: "note", noteId: N, within: false });
+      expect(inAppPathTarget(`/notes/quarterly-roadmap-5899lautvp?thread=${T}`, [], "inbox")).toEqual({ kind: "missing-note" });
+    }
+    // Anything else keeps its plain route.
+    expect(inAppPathTarget("/tasks", [], "notifications")).toEqual({ kind: "route" });
+    expect(inAppPathTarget("/notes", [], "notifications")).toEqual({ kind: "route" });
   });
 
   test("a notification href with ?thread= stays a note path (it was turned into /notifications)", () => {

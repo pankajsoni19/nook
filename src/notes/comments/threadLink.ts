@@ -40,3 +40,22 @@ export function threadRequestFrom(href: string, seq: number): ThreadRequest | nu
   if (!route.noteId && !shortId) return null;
   return { threadId, noteId: route.noteId, shortId, seq };
 }
+
+/**
+ * How an in-app path from a notification (the bell, Notifications) or the Inbox opens: a note path
+ * opens that note through the Notes loader (`select` when Notes is already on screen, so the open note
+ * is saved first and the same note just gets the panel request), a friendly note URL this tab cannot
+ * name is "missing", anything else is a plain route. Final QA d1: a notification on a note used to
+ * navigate without selecting the note, so Notes showed "Select a note".
+ */
+export type InAppPathTarget = { kind: "note"; noteId: string; within: boolean } | { kind: "missing-note" } | { kind: "route" };
+
+export function inAppPathTarget(path: string, notes: readonly { id: string; short_id?: string | null }[], activeApp: string): InAppPathTarget {
+  let route: ReturnType<typeof parseRoute>;
+  try { route = parseRoute(withoutThreadParam(path)); } catch { return { kind: "route" }; }
+  if (route.app !== "notes") return { kind: "route" };
+  const pending = route.pending?.kind === "note" ? route.pending.ref : null;
+  const noteId = route.noteId ?? (pending ? notes.find((item) => item.short_id === pending)?.id ?? null : null);
+  if (noteId) return { kind: "note", noteId, within: activeApp === "notes" };
+  return pending ? { kind: "missing-note" } : { kind: "route" };
+}

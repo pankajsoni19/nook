@@ -1,6 +1,6 @@
 import { FriendlyLinkGate } from "./FriendlyLinkGate";
 import { NotesApp, type CommentThreadRequest, type NotePanel, type NoteSort, type NotesAppProps } from "./notes/NotesApp";
-import { threadRequestFrom } from "./notes/comments/threadLink";
+import { inAppPathTarget, threadRequestFrom } from "./notes/comments/threadLink";
 import { installCanonicalizer } from "./friendlyLinks";
 import { clearRouteNames } from "./routeNames";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -1884,9 +1884,19 @@ export function App() {
   }
 
   // A notification opens its in-app path as a new entry (paths are checked by safeNotificationPath).
-  // Opening a Calendar path while Calendar is on screen remounts it on the new URL.
+  // Opening a Calendar path while Calendar is on screen remounts it on the new URL. A note opens
+  // through the Notes loader, as the Inbox's does (final QA d1: navigating alone left Notes on
+  // "Select a note"); inside Notes through selectNote, which saves the open note first, and on the
+  // same note only the thread request (which opens the comments panel on its thread) changes.
   function openNotificationPath(path: string) {
     takeThreadRequest(path);
+    const target = inAppPathTarget(path, notes, activeApp);
+    if (target.kind === "note") {
+      if (target.within) void selectNote(target.noteId, "all");
+      else openLinkedNote(target.noteId);
+      return;
+    }
+    if (target.kind === "missing-note") { notify.warning("Note not found"); return; }
     const route = parseRoute(path);
     if (route.app === "calendar") setCalendarKey((value) => value + 1);
     navigate(route);
