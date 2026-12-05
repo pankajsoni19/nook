@@ -3369,3 +3369,66 @@ Plan: `docs/plan/MENTIONS.md`. A mention is `@[Name](user:<uuid>)` in any commen
 
 - **`X-Nook-Build`** on every `/api/*` response: the build id of the `dist/index.html` the server serves (`<version>-<12 hex>`, written by the production build as `<meta name="nook-build">`), or `development` outside production or without the meta. Clients compare it with their own page's meta. A different real id means a new build is live.
 - **`GET /api/build`** → `200 { build: string }`, the same value. It is public (no session, like `/api/about`), `Cache-Control: no-store`, and logged at debug level as a polled route. The signed-in app asks it on focus, on visibility, on `online`, every 10 minutes while visible, and after a chunk failed to load.
+
+## Messages (lane MESSAGES, D1500–D1522; migration 172)
+
+Plan: `docs/plan/MESSAGES.md` §5; code `server/messages/routes.ts` (HTTP), `stream.ts` (SSE), `mcp.ts` (tools); types `shared/messages.ts`, `shared/messageBlocks.ts`. Every route needs a session; writes pass CSRF, two-factor, and the role write gate. Viewers and guests reach the writes marked † through declared read-only writes (`MESSAGES_READ_ONLY_WRITES`, D1508); the service still checks membership. `:ref` is a channel's id, short id, or `<name>-<shortId>` segment.
+
+**Errors.** `{ error, code }`. A missing, unreadable, or malformed channel or message is always `404 { error: "Not found", code: "NOT_FOUND" }` (no admin bypass, T761). A readable channel that refuses the action is 403 with `NOT_A_MEMBER` (post-level actions by a non-member), `NOT_MANAGER`, `NOT_OWNER`, `NOT_AUTHOR`, `READ_ONLY` (team role cannot write content), `NO_DIRECTORY` (guests browsing), or `GUESTS_NOT_ALLOWED`. 400 is `INVALID` (zod, with `details`) or a specific code below. 429 `RATE_LIMITED` carries `retryAfter` and `Retry-After`.
+
+| Method | Path | Body / query | Returns | Codes |
+| --- | --- | --- | --- | --- |
+| GET | `/api/messages/bootstrap` | — | `{ channels: ChannelSummary[], lastEventId }`: your channels with `unread`, `mentionCount` (0 until MSG-B), your `lastReadSeq` | — |
+| GET | `/api/messages/events` | `Last-Event-ID` header or `?after=<event id>` | `text/event-stream` (below) | 429 `TOO_MANY_STREAMS` (`retryAfter: 5`) |
+| GET | `/api/messages/key-resources` | — | `{ resources: [{ kind: "channel", id, name, writable: true }] }`: channels you are a member of (the key picker) | — |
+| GET | `/api/messages/channels` | `q?`, `cursor?` | `{ channels: BrowseChannel[], nextCursor }`: public channels, 50 a page | 403 `NO_DIRECTORY` (guests) |
+| POST | `/api/messages/channels` | `{ name (1–80, [a-z0-9_-]), kind?: "public"\|"private", topic? (≤ 250), memberIds?: uuid[] (≤ 50) }` | 201 `{ channel: ChannelView }`; the creator is the owner | 400 `INVALID_NAME`, `UNKNOWN_USER`; 403 `READ_ONLY`, `GUESTS_NOT_ALLOWED`; 409 `NAME_TAKEN` |
+| GET | `/api/messages/channels/:ref` | — | `{ channel: ChannelView }` with `you` (level, role, `canPost`, `canManage`, `canChangeRoles`, `canAddPeople`, `canJoin`, `canLeave`, your own `lastReadSeq`) | 404 |
+| PATCH | `/api/messages/channels/:ref` | `{ name?, topic?, expectedRevision? }` | `{ channel }`; a rename posts a system message | 403 `NOT_MANAGER`, `READ_ONLY`; 409 `NAME_TAKEN`, `CHANNEL_CHANGED` (`revision`) |
+| GET | `/api/messages/channels/:ref/members` | — | `{ members: [{ user: MessageAuthor, role, joinedAt }] }` (never read positions, T768) | 404 |
+| GET | `/api/messages/channels/:ref/addable` | `q?` | `{ users: [MessageAuthor & { role }] }` (≤ 30; guests and integrations only for managers) | 403 `READ_ONLY` (public), `NOT_MANAGER` (private) |
+| POST | `/api/messages/channels/:ref/members` | `{ userIds: uuid[] (1–50) }` | `{ added: ChannelMemberView[] }` | 400 `UNKNOWN_USER`; 403 `READ_ONLY`, `NOT_MANAGER`, `GUESTS_NOT_ALLOWED` |
+| PATCH | `/api/messages/channels/:ref/members/:userId` | `{ role: "owner"\|"manager"\|"member" }` | `{ member }`. Owners only; `:userId` = yourself with `owner` is the **claim** of a channel with no live owner (its longest-standing manager, else member, who is an admin or member) | 400 `ROLE_NOT_ALLOWED` (managers and owners must be admins or members); 403 `NOT_OWNER`, `READ_ONLY`; 409 `LAST_OWNER` |
+| DELETE | `/api/messages/channels/:ref/members/:userId` | — | `{ removed: true }` (yourself = leave) | 403 `NOT_MANAGER`, `NOT_OWNER` (removing an owner); 409 `LAST_OWNER` |
+| POST | `/api/messages/channels/:ref/join` († for viewers) | `{}` | `{ channel }`; history counts as read | 404 (private, guests, integrations) |
+| POST | `/api/messages/channels/:ref/leave` † | `{}` | `{ removed: true }` | 403 `NOT_A_MEMBER`; 409 `LAST_OWNER` |
+| GET | `/api/messages/channels/:ref/messages` | `before?`, `after?`, `around?` (a `seq`), `limit?` (1–100, default 50) | `{ messages: MessageView[], hasMoreBefore, hasMoreAfter }`, oldest first: top-level messages and broadcast replies | 404 |
+| POST | `/api/messages/channels/:ref/messages` † | `{ markdown (1–40,000), clientId? ([A-Za-z0-9_:.-]{1,64}), threadRootId?: uuid, broadcast? }` | 201 `{ message, duplicate: false }`, or 200 `{ message, duplicate: true }` for a repeated `clientId` from the same surface | 400 `EMPTY`, `TOO_LONG`, `THREAD_DEPTH`, `THREAD_NOT_ALLOWED`, `INVALID` (broadcast without a thread); 403 `NOT_A_MEMBER`; 409 `CLIENT_ID_REUSED`; 429 `RATE_LIMITED` (30 a minute per person) |
+| POST | `/api/messages/channels/:ref/read` † | `{ seq }` | `{ lastReadSeq, unread }` (forward only) | 403 `NOT_A_MEMBER` |
+| POST | `/api/messages/channels/:ref/unread` † | `{ seq }` | `{ lastReadSeq, unread }` (read position set to `seq − 1`, backward only) | 403 `NOT_A_MEMBER` |
+| GET | `/api/messages/messages/:id` | — | `{ message }` | 404 |
+| GET | `/api/messages/messages/:id/thread` | `after?` (a reply's `seq`), `limit?` (default 100) | `{ root, replies, hasMore }`; a reply's id opens its thread | 404 |
+| PATCH | `/api/messages/messages/:id` † | `{ markdown (1–40,000) }` | `{ message }` with `editedAt` | 400 `EMPTY`, `TOO_LONG`; 403 `NOT_A_MEMBER`, `NOT_AUTHOR` (own user messages only); 429 `RATE_LIMITED` (30 edits a minute) |
+| DELETE | `/api/messages/messages/:id` † (own) | — | `{ deleted: true }`: text and blocks wiped; a message with replies stays as a tombstone (`deleted: true`) until its last reply goes; managers delete anyone's (audited) | 403 `NOT_A_MEMBER`, `NOT_AUTHOR` |
+| PUT / DELETE | `/api/reactions/message/:id/:emoji` † | — | `{ reactions }`; `emoji` is a key of the curated registry (`shared/reactions.ts`, 12 keys); readers see, members react (any team role) | 400 `INVALID_EMOJI`; 403 `ROLE_READ_ONLY` (not a member); 404 (tombstones, unreadable messages); 429 `RATE_LIMITED` |
+
+`MessageView` is `{ id, seq, channelId, threadRootId, broadcast, kind: "user"|"system", author: { id, name, avatarUrl, kind: "person"|"integration" } | null, via (key name, server-derived), markdown, blocks, text, system, clientId (yours only), createdAt, editedAt, deleted, replyCount, lastReplyAt, replyUsers, reactions, href }`. `seq` is one counter for the whole instance.
+
+**Stream** (`GET /api/messages/events`, D1507). `EventSource`, same origin, GET only. `: open` first, a `: ping` comment every 5 s (`SSE_TIMING.pingMs`), and the account re-checked every 15 s. Frames are `id: <event id>`, `event: <type>`, `data: <JSON>`, built for the receiving person when sent, only for channels they are a live member of **then** (plus a `member.changed` about themselves). Types and `data`:
+
+- `message.created`, `message.updated`, `thread.updated`: `{ type, channelId, messageId, message }`; `message.deleted`: `{ type, channelId, messageId, message? }` (a tombstone, or none).
+- `reaction.changed`: `{ type, channelId, messageId, reactions }`.
+- `channel.created`, `channel.updated`: `{ type, channelId, channel: ChannelSummary }`.
+- `member.changed`: `{ type, channelId, userId, member, memberCount, channel? }` (`channel` when you were added); to someone removed, only `{ type, channelId, userId, removed: true }`.
+- `read.updated` (your own devices only): `{ type, channelId, lastReadSeq, unread }`.
+- `reset` `{ lastEventId }`: the cursor is older than the 7-day log, unknown, or more than 1,000 deliverable events behind; refetch and continue from `lastEventId`.
+- `gone` `{}`: the account was blocked; the stream ends.
+
+Caps: 8 streams per person, 500 per instance (429 `TOO_MANY_STREAMS`, the client polls `/bootstrap`). `Cache-Control: no-store`, `X-Accel-Buffering: no`.
+
+**MCP and REST v1 tools** (`server/messages/mcp.ts`; REST `POST /api/v1/tools/<name>`). Scopes `messages:read`, `messages:write` (implies read). A key reaches a channel only when its owner is a live **member** now and the grant names it or every channel; anything else is `NOT_FOUND`. Errors map to `NOT_FOUND`, `READ_ONLY`, `RATE_LIMITED`, `INVALID` (with `reason`, the HTTP code above). Chat agents get the six reads, never the two writes (D1506).
+
+| Tool | Scope | Input | Output |
+| --- | --- | --- | --- |
+| `list_channels` | read | `{ query? (≤ 80), cursor?, limit? (1–100, default 50) }` | `{ channels: [{ id, shortId, kind, name, topic, memberCount, role, lastReadSeq, url }], nextCursor }` |
+| `get_channel` | read | `{ channelId }` (id, short id, or segment) | `{ channel }` (same shape) |
+| `read_messages` | read | `{ channelId, before?, after?, around?, limit? (1–100) }` | `{ messages: AgentMessage[], hasMoreBefore, hasMoreAfter }` |
+| `read_thread` | read | `{ messageId, after?, limit? }` | `{ root, replies, hasMore }` |
+| `get_message` | read | `{ messageId }` | `{ message }` |
+| `post_message` | write | `{ channelId, text (Markdown, 1–40,000, required), blocks? (nook.blocks/v1), clientId? }` | `{ message, duplicate }` |
+| `reply_in_thread` | write | `{ messageId, text, blocks?, clientId?, broadcast? }` (a reply's id replies in its thread) | `{ message, duplicate }` |
+| `list_message_events` | read | `{ cursor? (digits), channelId?, types?: MessageEventType[], limit? (1–100, default 50) }` | `{ events: [{ id, type, channelId, at, messageId?, message?, userId?, memberCount?, removed? }], nextCursor, hasMore }`; no cursor starts at the oldest kept event; error `CURSOR_EXPIRED` past the 7-day log |
+
+`AgentMessage` is `{ id, seq, channelId, threadRootId, broadcast, kind, author: { id, name, kind } | null, via, text, markdown, blocks, system: { type, actor, users, from?, to? } | null, createdAt, editedAt, deleted, replyCount, lastReplyAt, reactions: [{ emoji, count, reacted }], url }`. Writes are audited `{ via: "mcp", keyId }`, count against the key's per-minute write limit and the `message_post` daily bucket, and are not limited by the web app's 30 posts a minute. Tool descriptions mark message content as untrusted (T767).
+
+**`nook.blocks/v1`** (`shared/messageBlocks.ts`): an array of at most 50 strict objects, 64 KiB serialized. `header { text ≤ 150 }`, `section { text? ≤ 3,000 (Markdown), fields?: [{ label ≤ 150, value ≤ 2,000 }] (1–10) }` (one of the two), `divider {}`, `context { elements: string[] (1–10, ≤ 3,000 each) }`, `table { columns (1–20, ≤ 500), rows (≤ 100) of string ≤ 500 | number | boolean | null, one cell per column }`, `code { text ≤ 20,000, language? }`, `list { style?: "bullet"|"number", items (1–50, ≤ 1,000) }`, `status { tone: neutral|success|warning|danger|info, label ≤ 80 }`. Blocks come only through the tools (the web route takes Markdown only). An invalid list is the tool error `INVALID` with `reason: "INVALID_BLOCKS"` and `details` like `"2.rows: Every row needs one cell per column"`. `text` stays required; `message.text` is the Markdown's words plus the blocks' plain projection.

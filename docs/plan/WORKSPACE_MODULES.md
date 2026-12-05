@@ -21,6 +21,9 @@ Base: branch `feat/workspace-modules`, cut from `feat/tasks-keys-dates-estimates
 | Wiring | W3-WIRE | **110–112** | **D1040–D1059** | **T595–T599** | — | — | — |
 | Workspace data in Reports | W3-REPORTS | **113–114** | **D1060–D1069** | **T600–T609** | — | — | — |
 | Townhall (§G.1) | TOWNHALL | **115–117** | **D1070–D1099** | **T610–T619** | `townhall` | `/townhall/<slug>-<sid>`, `/p/t/:token` | `townhall:read`, `townhall:write` |
+| Messages ([MESSAGES.md](MESSAGES.md)) | MESSAGES | **172** (173–189 reserved) | **D1500–D1522** | **T760–T771** | `messages` | `/messages/<name>-<sid>`, `…/t/<messageId>`, `…/m/<messageId>` | `messages:read`, `messages:write` |
+
+Messages is the eighth module id but has **no access container** (D1501): a channel keeps its own membership (`channel_members`), so it is not shared through `/api/access`, has no Bin, no `CONTAINER_MODULE` entry, and no module mail category; its key grants name channels (`resource_kind = channel`), the way `agent` grants name agents.
 
 Rules that apply to every lane:
 
