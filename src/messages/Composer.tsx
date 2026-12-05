@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { SendHorizontal, SmilePlus } from "lucide-react";
+import { MESSAGE_LIMITS } from "../../shared/messages";
 import { EmojiPickerPanel } from "../ui/EmojiPicker";
 import { useSheet } from "../ui/Listbox";
 import { composerHint, composerKeyAction, insertAt, isTouchDevice, readDraft, sendableText, writeDraft, type ComposerAction, type DraftScope } from "./composerModel";
 import { grow } from "./MessageRow";
+import { beginSend } from "./perf";
 
 /**
  * The composer (docs/plan/MESSAGES.md §5.6 "Composer", D1514): an auto-growing textarea in a bordered
@@ -50,7 +52,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     setBroadcast(false);
   }, [scopeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { if (textRef.current) grow(textRef.current, maxHeight()); }, [value]);
+  useEffect(() => { if (textRef.current) grow(textRef.current, maxHeight(), 0); }, [value]);
   useEffect(() => { if (autoFocus && !touch) textRef.current?.focus({ preventScroll: true }); }, [autoFocus, scopeKey, touch]);
   // The draft is saved as you type, and once more when the composer goes (a channel switch).
   useEffect(() => () => {
@@ -67,7 +69,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const send = () => {
     const text = sendableText(value);
     if (text === null) return;
-    performance.mark("msg:send");
+    beginSend();
     onSend(text, { broadcast: Boolean(broadcastTo) && broadcast });
     setValue("");
     valueRef.current = "";
@@ -112,7 +114,8 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     </div>
     <div className="msg-composer-foot">
       {broadcastTo && <label className="msg-broadcast"><input type="checkbox" checked={broadcast} onChange={(event) => setBroadcast(event.target.checked)} />Also send to #{broadcastTo}</label>}
-      <span className="msg-composer-hint" aria-live="off">{composerHint({ touch, length: value.length })}</span>
+      {/* The thread pane is narrow: next to "Also send to #channel" the hint shows only when it matters (over the limit). */}
+      {(!broadcastTo || value.length > MESSAGE_LIMITS.body) && <span className="msg-composer-hint" aria-live="off">{composerHint({ touch, length: value.length })}</span>}
     </div>
   </div>;
 }

@@ -15,7 +15,7 @@
 
 .msg-list-pane { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-right: 1px solid var(--border); padding: 12px 8px 24px; scrollbar-width: thin; }
 
-.msg-channel-pane { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+.msg-channel-pane { --msg-surface: #0b0b0d; position: relative; min-width: 0; min-height: 0; display: grid; background: var(--msg-surface); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
 .msg-channel-pane > .msg-channel-header { grid-column: 1; grid-row: 1; }
 .msg-channel-pane > .msg-timeline-wrap { grid-column: 1; grid-row: 2; }
 .msg-channel-pane > .msg-composer-slot { grid-column: 1; grid-row: 3; }
@@ -24,7 +24,7 @@
 .msg-state .ui-empty { max-width: 520px; width: 100%; justify-self: center; }
 
 /* The thread: a third column when the three fit (≥ 1100 px of page), else it overlays the timeline's right edge. */
-.msg-thread-pane { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; background: #0f0f11; border-left: 1px solid var(--border); }
+.msg-thread-pane { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; --msg-surface: #0f0f11; background: var(--msg-surface); border-left: 1px solid var(--border); }
 @container msg-app (min-width: 1100px) {
   .msg-thread-open .msg-channel-pane { grid-template-columns: minmax(440px, 1fr) 400px; }
   .msg-thread-open .msg-thread-pane { grid-column: 2; grid-row: 1 / -1; }
@@ -97,10 +97,13 @@
 .msg-list { min-width: 0; }
 .msg-rows { margin: 0; padding: 0; list-style: none; }
 .msg-day-group { position: relative; }
-.msg-day-group:not(:has(> .msg-day))::before { display: none; }
-.msg-day-group::before { content: ""; display: block; margin: 22px 20px 0; border-top: 1px solid #222226; }
-.msg-day { position: sticky; z-index: 2; top: 8px; display: flex; justify-content: center; height: 0; margin: 0 0 26px; pointer-events: none; }
-.msg-day > span { transform: translateY(-50%); height: 24px; display: inline-flex; align-items: center; border: 1px solid #2c2c31; border-radius: 999px; padding: 0 12px; background: #131315; color: #c9c9ce; font-size: .74rem; font-weight: 650; white-space: nowrap; box-shadow: 0 6px 18px rgb(0 0 0 / 35%); }
+/*
+ * A day: a 36 px band with a solid backing, sticky at the top of its own day, so the rows scroll
+ * cleanly under it (the pill never sits on top of a line of text). In place it is the day's divider.
+ */
+.msg-day { position: sticky; z-index: 3; top: 0; height: 36px; display: flex; align-items: center; justify-content: center; margin-top: 6px; background: var(--msg-surface, var(--bg)); pointer-events: none; }
+.msg-day::before { content: ""; position: absolute; left: 20px; right: 20px; top: 50%; border-top: 1px solid #222226; }
+.msg-day > span { position: relative; height: 24px; display: inline-flex; align-items: center; border: 1px solid #2c2c31; border-radius: 999px; padding: 0 12px; background: #131315; color: #c9c9ce; font-size: .74rem; font-weight: 650; white-space: nowrap; }
 .msg-older { margin: 12px 0; color: #77777e; font-size: .8rem; text-align: center; }
 
 .msg-intro { display: grid; justify-items: start; gap: 6px; padding: 28px 20px 8px 20px; }
@@ -232,11 +235,11 @@
 
 .msg-composer-slot { min-width: 0; }
 .msg-composer { padding: 6px 20px 8px; }
-.msg-composer-box { display: grid; border: 1px solid #333338; border-radius: 12px; background: #0b0b0d; }
+.msg-composer-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border: 1px solid #333338; border-radius: 12px; background: #0b0b0d; }
 .msg-composer-box:focus-within { border-color: #6b582f; box-shadow: 0 0 0 3px rgb(246 196 83 / 10%); }
-.msg-composer-input { width: 100%; min-height: 44px; border: 0; padding: 11px 14px 4px; background: transparent; color: #ededee; font: inherit; font-size: .93rem; line-height: 1.5; resize: none; outline: 0; }
+.msg-composer-input { width: 100%; min-height: 42px; border: 0; padding: 10px 4px 10px 14px; background: transparent; color: #ededee; font: inherit; font-size: .93rem; line-height: 1.5; resize: none; outline: 0; }
 .msg-composer-input::placeholder { color: #6f6f76; }
-.msg-composer-tools { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 6px 6px; }
+.msg-composer-tools { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 5px 5px 5px 0; }
 .msg-composer-tool { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: #a1a1a8; cursor: pointer; }
 .msg-composer-tool:hover, .msg-composer-tool[aria-expanded="true"] { background: var(--panel-hover); color: #fff; }
 .msg-composer-tool svg { width: 18px; height: 18px; }
@@ -368,9 +371,10 @@
   .msg-thread-summary { min-height: 44px; }
   .msg-system { padding-left: 56px; padding-right: 12px; }
   .msg-new-line { margin: 6px 12px 2px 10px; }
-  .msg-day-group::before { margin-inline: 12px; }
+  .msg-day::before { left: 12px; right: 12px; }
   .msg-intro { padding: 22px 14px 8px; }
   .msg-composer { padding: 6px 10px calc(6px + env(safe-area-inset-bottom)); }
+  .msg-composer-tools { padding: 0; }
   .msg-composer-tool { width: 44px; height: 44px; }
   .msg-send { min-height: 44px; min-width: 64px; justify-content: center; }
   .msg-composer-foot { display: none; }

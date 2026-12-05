@@ -49,10 +49,19 @@ export const errorCode = (reason: unknown): string | null => {
 };
 export const errorStatus = (reason: unknown): number | null => reason instanceof ApiError ? reason.status : null;
 
+/** A 429's wait (the body's `retryAfter`, the same number as the Retry-After header), or null. */
+export const retryAfterSeconds = (reason: unknown): number | null => {
+  const payload = reason instanceof ApiError ? reason.payload as { retryAfter?: unknown } | undefined : undefined;
+  return typeof payload?.retryAfter === "number" && payload.retryAfter > 0 ? Math.ceil(payload.retryAfter) : null;
+};
+
 /** A failure in words for a toast or an inline error. */
 export function failureText(reason: unknown, fallback: string): string {
   const code = errorCode(reason);
-  if (code === "RATE_LIMITED") return "Slow down a little: try again in a moment.";
+  if (code === "RATE_LIMITED") {
+    const seconds = retryAfterSeconds(reason);
+    return seconds ? `Slow down a little: try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.` : "Slow down a little: try again in a moment.";
+  }
   if (code === "LAST_OWNER") return "Make someone else an owner before you leave.";
   if (code === "NAME_TAKEN") return "That name is taken.";
   if (errorStatus(reason) === 404) return "This is no longer available.";

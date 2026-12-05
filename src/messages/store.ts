@@ -4,8 +4,9 @@ import { MESSAGE_LIMITS, type ChannelView, type MessageAuthor, type MessageView 
 import * as messagesApi from "./api";
 import {
   addPending, applyChannelView, applyEvent, applyThreadPage, applyTimelinePage, emptyCache, ensureThread, failPending, findPending, initialState,
-  markThreadGone, newClientId, receiveMessage, removePending, replaceMessage, retryPending, setReactions, trimCache, type MessagesState
+  markThreadGone, newClientId, receiveMessage, removePending, renamePending, replaceMessage, retryPending, setReactions, trimCache, type MessagesState
 } from "./storeModel";
+import { acked } from "./perf";
 import { firstUnreadSeq, type PendingMessage } from "./timelineModel";
 import type { MessageEventData } from "../../shared/messages";
 
@@ -202,6 +203,7 @@ export class MessagesStore {
 
   applyEvent(event: MessageEventData, id?: number) {
     if (id !== undefined && id > this.lastEventId) this.lastEventId = id;
+    if (event.type === "message.created" && event.message?.clientId) acked(event.message.clientId);
     this.update((state) => applyEvent(state, event));
   }
 
@@ -218,14 +220,21 @@ export class MessagesStore {
     return pending;
   }
 
-  private async post(pending: PendingMessage) {
+  private async post(pending: PendingMessage, fresh = false): Promise<void> {
     try {
       const { message } = await messagesApi.postMessage(pending.channelId, {
         markdown: pending.markdown, clientId: pending.clientId,
         ...(pending.threadRootId ? { threadRootId: pending.threadRootId, broadcast: pending.broadcast } : {})
       });
+      acked(pending.clientId);
       this.update((state) => receiveMessage(state, message));
     } catch (reason) {
+      // 409 CLIENT_ID_REUSED: that id names another message (another surface used it). Once, under a new id.
+      if (!fresh && messagesApi.errorCode(reason) === "CLIENT_ID_REUSED") {
+        const clientId = newClientId();
+        this.update((state) => renamePending(state, pending.clientId, clientId));
+        return this.post({ ...pending, clientId }, true);
+      }
       this.update((state) => failPending(state, pending.clientId, messagesApi.failureText(reason, "Not sent")));
     }
   }

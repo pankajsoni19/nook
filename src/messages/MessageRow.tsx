@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { CircleAlert, CircleDot, Copy, Link, MessageSquareText, MoreHorizontal, Pencil, RotateCcw, SmilePlus, Trash2, X } from "lucide-react";
 import { REACTIONS, type ReactionKey } from "../../shared/reactions";
 import type { MessageView } from "../../shared/messages";
@@ -11,6 +11,7 @@ import { Markdown, type RenderContext } from "../chat/markdown/render";
 import { BlockCard } from "./Blocks";
 import { setMessageReaction } from "./api";
 import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
+import { echoPainted } from "./perf";
 import { fullTimeLabel, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
 
 /**
@@ -82,9 +83,17 @@ function Author({ message }: { message: MessageView }) {
   </>;
 }
 
+/** An edit the server refused (429 RATE_LIMITED, offline): the editor opens again with the words typed. */
+const editDrafts = new Map<string, string>();
+export const keepEditDraft = (messageId: string, markdown: string) => { editDrafts.set(messageId, markdown); };
+
 function EditForm({ message }: { message: MessageView }) {
   const actions = useRowActions();
-  const [value, setValue] = useState(message.markdown);
+  const [value, setValue] = useState(() => {
+    const kept = editDrafts.get(message.id);
+    editDrafts.delete(message.id);
+    return kept ?? message.markdown;
+  });
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const element = ref.current;
@@ -104,7 +113,7 @@ function EditForm({ message }: { message: MessageView }) {
     if (action === "cancel") { event.preventDefault(); event.stopPropagation(); actions.onCancelEdit(); }
     if (action === "save") { event.preventDefault(); save(); }
   };
-  return <form className="msg-edit" onSubmit={(event) => { event.preventDefault(); save(); }}>
+  return <form className="msg-edit" noValidate onSubmit={(event) => { event.preventDefault(); save(); }}>
     <textarea ref={ref} className="msg-edit-input" value={value} rows={1} aria-label="Edit message" onChange={(event) => { setValue(event.target.value); grow(event.target); }} onKeyDown={onKeyDown} />
     <div className="msg-edit-actions">
       <span className="msg-edit-hint">Escape to cancel · Enter to save</span>
@@ -114,9 +123,10 @@ function EditForm({ message }: { message: MessageView }) {
   </form>;
 }
 
-export function grow(element: HTMLTextAreaElement, max = 320) {
+/** Fits a textarea to its content up to `max` (`border` adds the element's own border, which scrollHeight leaves out). */
+export function grow(element: HTMLTextAreaElement, max = 320, border = 2) {
   element.style.height = "auto";
-  element.style.height = `${Math.min(element.scrollHeight + 2, max)}px`;
+  element.style.height = `${Math.min(element.scrollHeight + border, max)}px`;
 }
 
 function ThreadSummary({ message }: { message: MessageView }) {
@@ -199,6 +209,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
 export const PendingRow = memo(function PendingRow({ pending, compact, rowKey }: { pending: PendingMessage; compact: boolean; rowKey: string }) {
   const actions = useRowActions();
   const failed = pending.status === "failed";
+  useLayoutEffect(() => { echoPainted(pending.clientId); }, [pending.clientId]);
   return <li className={`msg-row msg-pending${compact && !failed ? " msg-compact" : ""}${failed ? " msg-failed" : ""}`} data-key={rowKey} data-anchor="1" tabIndex={-1} aria-label={failed ? "Message not sent" : "Sending message"}>
     <div className="msg-gutter">
       {compact && !failed ? <span className="msg-hover-time"><time dateTime={pending.createdAt}>{timeLabel(pending.createdAt)}</time></span>

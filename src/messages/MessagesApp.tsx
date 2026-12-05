@@ -16,7 +16,7 @@ import { toggleAggregate } from "../tasks/reactionsModel";
 import type { RenderContext } from "../chat/markdown/render";
 import { ChannelList } from "./ChannelList";
 import { Composer } from "./Composer";
-import { RowActionsContext, MessageRow, type RowActions } from "./MessageRow";
+import { keepEditDraft, RowActionsContext, MessageRow, type RowActions } from "./MessageRow";
 import { ActionSheet, BrowseSheet, CreateChannelDialog, DetailsSheet } from "./Sheets";
 import { ChannelIntro, Timeline } from "./Timeline";
 import { failureText, errorStatus } from "./api";
@@ -26,6 +26,7 @@ import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChanne
 import { firstUnreadSeq, repliesLabel } from "./timelineModel";
 import { navigationKeyAction, type ComposerAction } from "./composerModel";
 import { useMessageStream, type StreamState } from "./useMessageStream";
+import { beginSwitch, endSwitch } from "./perf";
 import "../files/files.css";
 import "./messages.css";
 
@@ -39,21 +40,6 @@ import "./messages.css";
 const LAST_CHANNEL_KEY = "nook.messages.last";
 const NON_MEMBER_POLL_MS = 15_000;
 const FLASH_MS = 1600;
-
-/** The channel switch being timed (D1518, `msg:switch`): set on the click, measured when the content paints. */
-let pendingSwitch: { at: number; cached: boolean } | null = null;
-function beginSwitch(cached: boolean) {
-  pendingSwitch = { at: performance.now(), cached };
-  performance.mark("msg:switch:start");
-}
-function endSwitch() {
-  const started = pendingSwitch;
-  if (!started) return;
-  pendingSwitch = null;
-  requestAnimationFrame(() => {
-    try { performance.measure("msg:switch", { start: started.at, end: performance.now(), detail: { cached: started.cached } }); } catch { /* old browsers */ }
-  });
-}
 
 const readLast = () => { try { return localStorage.getItem(LAST_CHANNEL_KEY); } catch { return null; } };
 const writeLast = (shortId: string) => { try { localStorage.setItem(LAST_CHANNEL_KEY, shortId); } catch { /* storage refused */ } };
@@ -236,7 +222,12 @@ function useRowActionsValue(shared: Shared, channel: ChannelView | null, options
     onSaveEdit: (message, markdown) => {
       latest.current.editing.set(null);
       latest.current.onRefocus?.();
-      store.edit(message, markdown).catch((reason) => notify.error(failureText(reason, "Could not save the edit")));
+      store.edit(message, markdown).catch((reason) => {
+        // Nothing typed is lost: the editor opens again with the edit (a 429 says how long to wait).
+        keepEditDraft(message.id, markdown);
+        latest.current.editing.set(message.id);
+        notify.error(failureText(reason, "Could not save the edit"));
+      });
     },
     onDelete: (message) => { void deleteWithConfirm(shared, message); },
     onMarkUnread: (message) => {
@@ -452,7 +443,7 @@ function ChannelPane({ shared, route }: { shared: Shared; route: ChannelRoute })
           : <p className="msg-read-only" role="note">You can read this channel but not post in it.</p>)}
     </div>
     {route.threadId && view && <ThreadPane shared={shared} channel={view} rootId={route.threadId} />}
-    {details && view && <DetailsSheet channel={view} me={shared.me} onClose={() => setDetails(false)} confirm={shared.confirm}
+    {details && view && <DetailsSheet channel={view} me={shared.me} onClose={() => setDetails(false)} askConfirm={shared.confirm}
       onRename={async (patch) => { await store.rename(view.id, patch); }}
       onJoin={async () => { await store.join(view.id); }}
       onLeave={async () => {

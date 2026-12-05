@@ -125,10 +125,10 @@ type DetailsProps = {
   onRename: (patch: { name?: string; topic?: string }) => Promise<void>;
   onLeave: () => Promise<void>;
   onJoin: () => Promise<void>;
-  confirm: (request: { title: string; message: string; confirmLabel: string; danger?: boolean }) => Promise<boolean>;
+  askConfirm: (request: { title: string; message: string; confirmLabel: string; danger?: boolean }) => Promise<boolean>;
 };
 
-export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, confirm }: DetailsProps) {
+export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, askConfirm }: DetailsProps) {
   useHistoryDialogGuard(true, onClose);
   const you = channel.you;
   const [members, setMembers] = useState<ChannelMemberView[] | null>(null);
@@ -159,11 +159,11 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
     try { await messagesApi.setMemberRole(channel.id, member.user.id, role); await loadMembers(); } catch (reason) { notify.error(failureText(reason, "Could not change the role")); }
   };
   const remove = async (member: ChannelMemberView) => {
-    if (!await confirm({ title: `Remove ${member.user.name}?`, message: `${member.user.name} will no longer read or post in #${channel.name}.`, confirmLabel: "Remove", danger: true })) return;
+    if (!await askConfirm({ title: `Remove ${member.user.name}?`, message: `${member.user.name} will no longer read or post in #${channel.name}.`, confirmLabel: "Remove", danger: true })) return;
     try { await messagesApi.removeMember(channel.id, member.user.id); await loadMembers(); } catch (reason) { notify.error(failureText(reason, "Could not remove them")); }
   };
   const leave = async () => {
-    if (!await confirm({ title: `Leave #${channel.name}?`, message: channel.kind === "private" ? "You will need someone in it to add you again." : "You can join again from Browse channels.", confirmLabel: "Leave", danger: true })) return;
+    if (!await askConfirm({ title: `Leave #${channel.name}?`, message: channel.kind === "private" ? "You will need someone in it to add you again." : "You can join again from Browse channels.", confirmLabel: "Leave", danger: true })) return;
     try { await onLeave(); } catch (reason) { notify.error(failureText(reason, "Could not leave")); }
   };
   const dirty = normalized !== channel.name || topic.trim() !== channel.topic;

@@ -290,6 +290,8 @@ function changePending(state: MessagesState, clientId: string, change: (item: Pe
 export const failPending = (state: MessagesState, clientId: string, error: string) => changePending(state, clientId, (item) => ({ ...item, status: "failed", error }));
 export const retryPending = (state: MessagesState, clientId: string) => changePending(state, clientId, (item) => ({ ...item, status: "sending", error: null }));
 export const removePending = (state: MessagesState, clientId: string) => changePending(state, clientId, () => null);
+/** A send that must go again under a new clientId (409 CLIENT_ID_REUSED): same place, same text. */
+export const renamePending = (state: MessagesState, clientId: string, next: string) => changePending(state, clientId, (item) => ({ ...item, clientId: next }));
 
 /** Finds a pending send by its clientId. */
 export function findPending(state: MessagesState, clientId: string): PendingMessage | null {

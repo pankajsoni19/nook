@@ -6,7 +6,7 @@ import { dayGroups, timelineItems, type TimelineItem } from "./timelineModel";
 import { MessageRow, PendingRow, SystemRow } from "./MessageRow";
 import {
   bottomVisible, captureAnchor, farFromBottom, isPinned, jumpPill, openTarget, READ_AFTER_MS, readTarget, restoreScrollTop, rowOpenScrollTop,
-  shouldLoadNewer, shouldLoadOlder, type RowBox, type ScrollAnchor
+  shouldLoadNewer, shouldLoadOlder, UNREAD_TOP_MARGIN_PX, type RowBox, type ScrollAnchor
 } from "./scrollModel";
 
 /**
@@ -146,7 +146,7 @@ export function Timeline(props: TimelineProps) {
       else if (target.kind === "row") {
         const top = rowTop(target.key);
         if (top === null) toBottom();
-        else scroller.scrollTop = rowOpenScrollTop(top, metrics(), target.key === "new-line" ? 24 : Math.max(48, scroller.clientHeight / 3));
+        else scroller.scrollTop = rowOpenScrollTop(top, metrics(), target.key === "new-line" ? UNREAD_TOP_MARGIN_PX :Math.max(48, scroller.clientHeight / 3));
       } else {
         const top = rowTop(target.anchor.key);
         if (top === null) toBottom(); else scroller.scrollTop = restoreScrollTop(target.anchor, top);
