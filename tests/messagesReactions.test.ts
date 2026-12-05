@@ -53,7 +53,8 @@ describe("T777 the full set on messages", () => {
     // Removal by any of its names.
     expect((await react(member, message.id, "thumbsup", false)).body.reactions.find((item: Json) => item.emoji === "thumbs_up")).toMatchObject({ count: 1, reacted: false });
     const view = (await api(owner, "GET", `/messages/messages/${message.id}`)).body.message as Json;
-    expect(view.reactions.map((item: Json) => item.emoji)).toEqual(["sparkles", "thumbs_up", "thinking", "100"]);
+    // Chips keep first-reaction order; two in one millisecond tie by key, so compare as a set here.
+    expect(view.reactions.map((item: Json) => item.emoji).sort()).toEqual(["100", "sparkles", "thinking", "thumbs_up"]);
     expect(db.query("SELECT emoji FROM reactions WHERE target_kind = 'message' AND target_id = ? ORDER BY emoji").all(message.id).map((row) => (row as { emoji: string }).emoji))
       .toEqual(["100", "sparkles", "thinking", "thumbs_up"]);
   });
