@@ -13,6 +13,8 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 ## In flight (requested 2026-12-05)
 
 - [ ] **Threaded comments on notes** (lane NCOMMENTS; plan in docs/plan/NOTE_COMMENTS.md; migrations 165–169): the team wants to comment on a note in threads: start a thread on the note or on selected text, reply, resolve and reopen, @mention, react, attach files, get notified; "Can comment" as a note sharing level; MCP tools; phone layout with Back/Forward.
+- [ ] **Messages module** (lane MESSAGES; research in docs/plan/research/2026-09-30-messages-module.md, reopened 2026-12-05 after the 2026-10-12 "not planned"; plan in docs/plan/MESSAGES.md, decision log in docs/plan/MESSAGES_DECISIONS.md; migrations 172–189; D1500–D1699, T760–T859): Slack-style messaging with channels, DMs, threads, @mentions and a clean UI, and authenticated agents that send structured data in and get structured data out. Built wave by wave (MSG-A…), each a runnable slice released on its own.
+- [ ] **README and docs refresh** (root director, after lanes NCOMMENTS, EMOJI and MESSAGES have merged): bring README.md, docs/USING.md, docs/ARCHITECTURE.md, docs/OPERATIONS.md and the docs site in line with the product as it then stands (note comments, emoji, Messages and its agent and structured-data interfaces), checked against the running app rather than the lanes' own notes.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 
@@ -25,9 +27,26 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] Not from this lane: in the card dialog, comment avatars (`z-index: 3`) paint over the sticky comment composer when a comment scrolls under it.
 - [ ] `scripts/buttonMetrics.ts` was not run for this lane (no shared button style changed; before/after screenshots of Home and Tasks were compared). Run it in the release QA.
 
-- [ ] **Messages module** (lane MESSAGES; research in docs/plan/research/2026-09-30-messages-module.md, reopened 2026-12-05 after the 2026-10-12 "not planned"; plan in docs/plan/MESSAGES.md, decision log in docs/plan/MESSAGES_DECISIONS.md; migrations 172–189; D1500–D1699, T760–T859): Slack-style messaging with channels, DMs, threads, @mentions and a clean UI, and authenticated agents that send structured data in and get structured data out. Built wave by wave (MSG-A…), each a runnable slice released on its own.
+## Leftovers (lane MESSAGES; plan in docs/plan/MESSAGES.md)
 
-- [ ] **README and docs refresh** (root director, after lanes NCOMMENTS, EMOJI and MESSAGES have merged): bring README.md, docs/USING.md, docs/ARCHITECTURE.md, docs/OPERATIONS.md and the docs site in line with the product as it then stands (note comments, emoji, Messages and its agent and structured-data interfaces), checked against the running app rather than the lanes' own notes.
+- [ ] Cached channel switch p95 is 93 ms against the 50 ms budget (§5.7); keep-alive panes (keep the last few channels mounted) would remove the remount.
+- [ ] A 0.013 layout shift on the progressive first mount of a long channel (the day group grows when the rest of the rows arrive); budget is 0.
+- [ ] No unread dot on the sidebar's Messages row until the shell has a module badge hook (the yellow badge is reserved for mentions, MSG-B).
+- [ ] The ⌘K Channels group is tested in happy-dom only; not yet driven in a browser.
+- [ ] Chat's code-block Copy button is under 44 px at 390 px (shared renderer, also in Messages); intentional existing design or a fix for Chat's owner?
+- [ ] Townhall's `useLiveState` EventSource may hold a connection across reloads as Messages' stream did before its pagehide fix (not checked).
+- [ ] Any controlled `<textarea>` under the shell's `:has()` rules pays a whole-page style recalculation per key (Messages keeps its textareas uncontrolled; other composers have not been measured).
+- [ ] No UI to claim a channel with no live owner: the server supports `PATCH /api/messages/channels/:ref/members/<self> {role:"owner"}` for the longest-standing manager (else member); needs a `canClaimOwnership` flag in `ChannelView.you` and a button in details.
+- [ ] Each message write wakes every open stream, which re-queries the log (bounded by 500 streams); a per-channel wake list would cut it.
+- [ ] `list_message_events` without a cursor replays up to 7 days of events (paged by 100); consider starting at the head unless asked.
+- [ ] The web app's 30 posts a minute does not apply to keys (the per-key MCP/REST write limits and the `message_post` daily bucket do).
+- [ ] No test for the lost-wake-after-ping fix in the stream loop (a write during the ping write must not wait for the next wake).
+- [ ] Non-members previewing a public channel poll every 15 s instead of streaming.
+- [ ] Slack-style shortcode aliases (EMOJI D1403): the shared hook has no flag for them; enabling them means adding the `slack`/iamcal preset to `scripts/buildEmojiCatalog.ts` (GitHub first, clashes resolved) and regenerating the catalog, which changes every composer, not only Messages. Lane EMOJI's call.
+- [ ] Reactions stay the 12 curated keys (`shared/reactions.ts`; lane EMOJI did not widen them). Any emoji as a reaction would need a validated free-form key in the reactions service (all targets) and a picker in insert-like mode; next wave.
+- [ ] The inline edit has the `:` list but no emoji button (the edit row's buttons are below the text, so a picker there would cover it); add one if people ask.
+- [ ] `tests/support/messagesHarness.tsx` registers its cleanup with a module-level `afterEach`, which binds to the first test file importing it: a second DOM test file using it breaks the first one's cleanup (the emoji tests were put in `tests/messagesUi.test.tsx` for that reason). Move the cleanup into an exported `useMessagesHarness()` called per file.
+- [ ] Later waves (MSG-B to MSG-E, docs/plan/MESSAGES.md §4): channel archive and delete (Bin), pins, files and images, DMs and group DMs, @mentions, notifications (bell, push, mail), message search, webhooks.
 
 ## Leftovers (update notice, v0.49.0)
 
