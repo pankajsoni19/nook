@@ -6,19 +6,18 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - Contracts: [API](docs/plan/API_CONTRACTS.md) · [Threat model](docs/plan/THREAT_MODEL.md) · [Test plan](docs/plan/TEST_PLAN.md).
 
 **Current state (2026-12-05).**
-- **v0.50.0** (2026-12-05): emoji while you write and threaded comments on notes. Before it, **v0.49.0** (2026-11-18): the new-version notice; **v0.48.1** (fixes) on **v0.48.0**: PRs #3–#12 (workspace modules, left sidebar, ⌘K search everywhere, @mentions, Tasks keys/timeline/priority, friendly URLs). Every merged PR from now on gets a GitHub release.
-- Migrations: **001–123, 155, 160, 165** are released and immutable (165 in v0.50.0; the rest by v0.48.0); earlier: **001–078** (045, 054, 067, 070, 071, 072, 075 unused; 054 reserved for Messages). **166–171** are unused or reserved (170 for an emoji skin-tone preference), and the Messages lane holds **172–189**. Parallel lanes take id blocks, so check `server/migrations/` and `server/migrations/workspace/index.ts` before picking one.
+- **v0.51.0** (2026-12-05): Messages wave MSG-A (channels, threads, realtime, unread, reactions, agent cards, MCP/REST tools and the event feed). Before it, **v0.50.0** (2026-12-05): emoji while you write and threaded comments on notes; **v0.49.0** (2026-11-18): the new-version notice; **v0.48.1** (fixes) on **v0.48.0**: PRs #3–#12 (workspace modules, left sidebar, ⌘K search everywhere, @mentions, Tasks keys/timeline/priority, friendly URLs). Every merged PR from now on gets a GitHub release.
+- Migrations: **001–123, 155, 160, 165, 172** are released and immutable (172 in v0.51.0, 165 in v0.50.0; the rest by v0.48.0); earlier: **001–078** (045, 054, 067, 070, 071, 072, 075 unused; 054 reserved for Messages). **166–171** are unused or reserved (170 for an emoji skin-tone preference), and the Messages lane holds **173–189**. Parallel lanes take id blocks, so check `server/migrations/` and `server/migrations/workspace/index.ts` before picking one.
 - Development lands on `main` through pull requests, each after its gates pass.
 
 ## In flight (requested 2026-12-05)
 
-- [ ] **Messages module** (lane MESSAGES; research in docs/plan/research/2026-09-30-messages-module.md, reopened 2026-12-05 after the 2026-10-12 "not planned"; plan in docs/plan/MESSAGES.md, decision log in docs/plan/MESSAGES_DECISIONS.md; migrations 172–189; D1500–D1699, T760–T859): Slack-style messaging with channels, DMs, threads, @mentions and a clean UI, and authenticated agents that send structured data in and get structured data out. Built wave by wave (MSG-A…), each a runnable slice released on its own.
+- [ ] **Messages module** (lane MESSAGES; research in docs/plan/research/2026-09-30-messages-module.md, reopened 2026-12-05 after the 2026-10-12 "not planned"; plan in docs/plan/MESSAGES.md, decision log in docs/plan/MESSAGES_DECISIONS.md; migration 172 released, 173–189 held; D1500–D1699, T760–T859): Slack-style messaging with channels, DMs, threads, @mentions and a clean UI, and authenticated agents that send structured data in and get structured data out. Built wave by wave, each a runnable slice released on its own: **MSG-A shipped in v0.51.0** (channels, threads, realtime, unread, reactions, agent cards and tools); **MSG-B** (DMs, mentions, notifications, search, full emoji reactions) is next.
 
 - [ ] **README and docs refresh** (root director, after lanes NCOMMENTS, EMOJI and MESSAGES have merged): bring README.md, docs/USING.md, docs/ARCHITECTURE.md, docs/OPERATIONS.md and the docs site in line with the product as it then stands (note comments, emoji, Messages and its agent and structured-data interfaces), checked against the running app rather than the lanes' own notes.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 
-- [ ] **Operator decision:** should the emoji skin tone follow a person across devices? It is per browser now (D1404); syncing needs a preferences column (migration 170 is reserved).
 - [ ] **Operator decision:** mail splits joined emoji (👨‍👩‍👧 arrives as 👨 👩 👧) because the mail filter removes U+200D with the other zero-width characters (D1424). Keeping a joiner between two pictographs would fix it; it is a change to a security filter.
 - [ ] The `:` list and the picker in the chat composer, titles, and other plain textareas (D1410); the hook binds to any textarea.
 - [ ] The rich editor's `:` list sets no `aria-activedescendant` / `aria-expanded` on the editor (the textarea does); the @mention list has the same gap.
@@ -66,6 +65,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-B: other `:has()` costs: any element added or removed under `.app-page` re-runs `.app-page:has(> .split-layout) > :not(.split-layout)` over the whole page and lays out everything (Messages now keeps its jump pill mounted; the reconnect bar, "Loading older…" and the toolbar menus still mount and unmount). The shell's owner could scope that rule (`:has()` on a class set by JS instead).
 - [ ] MSG-B: ⌘K channel rows always show the `#` icon (the app's), also for private channels; the row's title says `#name`. A per-row icon would need the palette's result rows to carry one.
 - [ ] Later waves (MSG-B to MSG-E, docs/plan/MESSAGES.md §4): channel archive and delete (Bin), pins, files and images, DMs and group DMs, @mentions, notifications (bell, push, mail), message search, webhooks.
+- [ ] At 1280 px an open thread overlays the timeline and hides the right side of wide cards and tables beneath it; reflow the timeline or collapse the channel list instead (root director's screenshot review).
 
 ## Leftovers (update notice, v0.49.0)
 
@@ -87,6 +87,8 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] Standup answer suggestions from the calendar (D936, deferred by D1194): the answer sheet suggests cards you finished, logged time on, or have due, and last round's plan, but not the day's events from your calendars (Time's "From your day" query, D890, could be shared).
 
 ## Waiting on the operator
+
+- [ ] **Messages: two remaining security boundaries (D1506)** — Nook chat agents as @mentionable channel participants, and link unfurl. Not built until the operator answers; to be decided after wave MSG-D. (The operator approved the other two on 2026-12-05: Slack-compatible incoming webhook URLs and signed outgoing webhooks, each behind an admin on/off policy, for wave MSG-D.)
 
 - [ ] **Real-model check of chat agents on data sources** (lane AGENTSQL, D592): only the scripted provider has called the data tools. On a host with a working model, give an agent a data source (Settings → Report data sources → Chat agents may use this data source) and check that it searches before it queries, aggregates in SQL rather than paging raw rows, and summarizes instead of repeating the table.
 

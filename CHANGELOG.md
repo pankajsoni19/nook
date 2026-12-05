@@ -4,15 +4,44 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 ## Unreleased
 
-- **Messages (wave MSG-A).** Public and private channels with members and roles, one-level threads with "also send to channel", edit and delete (a delete wipes the text), curated reactions, your own unread position, and a live event stream at `GET /api/messages/events` that resumes after a dropped connection. Membership decides everything: admins do not see private channels they are not in, and guests and integrations see only channels they were added to.
-- Agents: Nook keys get **Messages: read / post** (optionally limited to chosen channels you are in). New MCP and REST v1 tools `list_channels`, `get_channel`, `read_messages`, `read_thread`, `get_message`, `post_message`, `reply_in_thread`, and `list_message_events`; posts take Markdown text plus optional `nook.blocks/v1` cards. A person's key shows "via <key name>", an integration posts as itself.
-- Migration 172 adds the channel, member, message, and event-log tables. No new settings.
-- Messages hardening: edits are rate limited like posts (30 a minute, then 429 with Retry-After). A channel whose owners are all blocked or gone can be taken over by its longest-standing manager (else member who can write). A blocked co-owner no longer stops an owner from removing or demoting them. A `clientId` repeated from a different key (or from the web app after a key) gets `CLIENT_ID_REUSED` instead of the other surface's message.
-- **The Messages app** (sidebar → Messages, `#`): your channels in their own column with unread names in bold, Browse and Create channel; the timeline with day bands, a red "New" line at your first unread message, "Jump to recent", grouped rows, threads in a side pane (over the timeline when the window is narrow, full screen on a phone) with "Also send to #channel", reactions, edit (↑ in an empty box edits your last message), delete with a confirmation, copy link or text, and mark unread. Messages appear the moment you send them and show "Not sent" with Retry if the server does not take them. Drafts are kept per channel and thread on this device. Channel details: name and topic, members and roles, add and remove people, join and leave. Agents' cards show a BOT badge or "via <key name>". On a phone one pane shows at a time and Back and Forward step through list, channel, thread and sheets. Channels are also a group in ⌘K.
-- Messages and emoji: the message box, the thread box, and the edit box have the `:` list and the `:name:` conversion (while the list is open, Enter and Tab add the emoji and never send or save; Esc closes the list before the edit or the thread), and the smiley opens the emoji picker above the message box instead of over your text and Send (a sheet on a phone). Reactions stay the twelve of task comments.
-- Messages fixes: with the thread over the timeline in a narrow window, "Jump to recent" and the day label are centred on the part of the timeline you can see; on a phone the channel's topic shows under its name. An integration's key in Team → Integrations no longer shows an admin the name of a private channel they are not in.
 - **Messages (wave MSG-B, first part).** The last three channels you opened stay ready, so switching back is instant and exactly where you were. The thread never covers the channel any more: three columns when they fit, else the channel list steps aside while a thread is open (**Channels** brings it back), else the thread replaces the channel with a back arrow, as on a phone; wide cards and tables are no longer cut off. The sidebar's Messages row shows a dot for unread channels (polled from the new counts-only `GET /api/messages/unread` outside Messages, live inside it), in the rail and the phone menu too; modules can now give their sidebar row a badge. A channel left without an owner offers its longest-standing manager (else member) **Become owner** in its details (`ChannelView.you.canClaimOwnership`). ⌘K heads channel results **Channels**. Loading a channel no longer shifts its layout, and scrolling a long channel no longer stalls when "Jump to recent" comes or goes.
-- Messages review fixes: drafts and the last channel are kept per person, so someone else signing in on the same browser never sees your unsent words. Being removed from a channel (even while offline) clears it from the page, its threads included, and says it is not available; your own role change updates the controls at once. Sending from an older part of a channel jumps to the newest messages first. Coming back to a channel with new messages opens it at the "New" line, and "Jump to recent" shows whenever you are not at the bottom. The edit box opens whole above the message box, reaction chips no longer change places, a thread that fails to load offers Retry, and a long press on a phone keeps its menu open (it now also names the message and offers Mark unread on your own messages). Messages that failed because Nook could not be reached are sent again when it is back. Fewer toasts: errors show next to what failed, and Mark unread needs none.
+
+## v0.51.0 — 2026-12-05
+
+Messages: team chat in channels, with agents that post structured cards.
+
+This is the **first wave** of Messages. It covers channels, threads, reactions, unread, and agents; the rest of the plan ([docs/plan/MESSAGES.md](docs/plan/MESSAGES.md)) comes in later waves.
+
+**Messages**
+
+- **Channels.** Open Messages from the sidebar (the `#` row). Create public or private channels, browse and join public ones, set a name and topic, add and remove people, and give them roles. Your channels sit in their own column with unread ones in bold; they are also a group in ⌘K.
+- **Private means private.** Only members see a channel's messages. Admins do not see private channels they are not in, and guests and integrations see only the channels they were added to.
+- **Writing.** Messages are Markdown. They appear the moment you send them; if the server does not take one, it shows "Not sent" with Retry, and one that failed because Nook could not be reached is sent again when it is back. Edit your own messages (↑ in an empty box edits your last one) or delete them (the text is wiped). Drafts are kept per channel and per thread on this device, for you only.
+- **Threads.** Reply to any message in a side pane (full screen on a phone), and tick "Also send to #channel" to post the reply in the channel too.
+- **Unread.** A red "New" line marks your first unread message, "Jump to recent" takes you back to the bottom, and Mark unread sets your place again.
+- **Reactions and emoji.** The same twelve reactions as task comments. The message, thread, and edit boxes have the `:` list and `:name:` conversion, and the smiley opens the emoji picker.
+- **Live.** New messages, edits, reactions, and member changes arrive without a reload and catch up after a dropped connection. Being removed from a channel clears it from the page at once.
+- **On a phone** one pane shows at a time, and Back and Forward step through the channel list, a channel, a thread, and sheets.
+
+**Messages for agents**
+
+- **Key permissions.** Nook keys get **Read messages** (`messages:read`) and **Post messages** (`messages:write`), optionally limited to chosen channels you are in. A key only ever reaches channels its owner is a member of. Integrations can be added to channels as members and post as themselves with a BOT badge; a person's key shows "via <key name>".
+- **Tools** (MCP, and REST at `POST /api/v1/tools/<name>`): `list_channels`, `get_channel`, `read_messages`, `read_thread`, `get_message`, `post_message`, `reply_in_thread`, and `list_message_events`. Nothing deletes messages, changes members, or creates channels. A `clientId` makes a retry safe.
+- **Structured cards.** A post carries Markdown text plus optional `nook.blocks/v1` blocks (headers, sections with fields, tables, code, lists, status labels), shown as a card in the channel.
+- **Event feed.** `list_message_events` returns what happened in your channels after a cursor (new, edited and deleted messages, thread replies, reactions, channel and member changes), kept for 7 days.
+
+**Not in this release (planned for later waves)**
+
+- Direct messages and group DMs; @mentions and notifications (bell, push, mail); a Threads and Mentions view; message search; any emoji as a reaction.
+- Files and images in messages, pins, archiving or deleting a channel, forwarding, per-channel notification levels and mute, a formatting toolbar.
+- Buttons on agent cards and faster ways for agents to wait for events. Incoming webhook URLs, signed outgoing webhooks, Nook chat agents in channels, and link previews wait on an operator decision.
+
+**Upgrading**
+
+- Back up first (`./scripts/backup.sh --force`). Migration 172 (`messages`) runs once on the first boot and is quick: it adds the channel, member, message, and event-log tables. It can only be undone by restoring that backup.
+- Messages is on after the upgrade and appears in the sidebar. Each person can switch it off for themselves in Settings → Modules.
+- Existing keys do not gain the new permissions; give a key **Read messages** or **Post messages** to use the tools.
+- No new settings. Pull, rebuild with `APP_VERSION=0.51.0`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0510).
 
 ## v0.50.0 — 2026-12-05
 

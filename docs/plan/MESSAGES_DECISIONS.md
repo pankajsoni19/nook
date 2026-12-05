@@ -415,3 +415,13 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Reasoning:** small; the server decides eligibility (`you.canClaimOwnership`).
 - **Fit:** completes D1524.
 - **Status:** reversible.
+
+## D1544: Amendment to D1506: incoming and outgoing webhooks are approved for MSG-D, each behind an admin switch; chat agents as participants and unfurl stay undecided
+
+- **Date:** 2026-12-05. **Decided by:** operator ("Approve both", to "Approve incoming and outgoing webhooks for Messages, each with an admin on/off switch?"), relayed by the root director.
+- **Context:** D1506 held four new security boundaries as "pending operator".
+- **Decision detail:** approved for wave MSG-D: (1) Slack-compatible incoming webhook URLs per channel; (2) signed outgoing webhooks. Each has an admin on/off policy and the safeguards listed with the question: hashed tokens shown once, a body size cap, a per-hook rate limit and the BOT badge for incoming; the egress guard, Standard Webhooks signing, a durable outbox with retries, and a banner in private channels for outgoing. Not decided, not built, to be raised again after MSG-D: (3) Nook chat agents as @mentionable channel participants; (4) link unfurl.
+- **Alternatives:** approve all four now; approve none (the default until answered).
+- **Reasoning:** the operator's call; 1 and 2 complete the "structured data in and out" requirement for tools that cannot hold a Nook key or cannot poll.
+- **Fit:** amends D1506; MSG-D follows research D327 and D329–D331 with the changes the product needs now (routes under `/api/public/`, the mail-outbox pattern, `server/agents/egress.ts`).
+- **Status:** final for 1 and 2; 3 and 4 remain pending operator.

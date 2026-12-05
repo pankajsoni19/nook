@@ -84,9 +84,9 @@ Section 2 states each rule. This log records, for the decisions a maintainer wou
 - **Alternatives:** *Slack/iamcal names* (familiar to chat users, but notes and comments here are Markdown, where GitHub's names are the convention); *all presets merged* (more aliases, but clashes where one name means two emoji). GitHub first, emojibase for the rest, one emoji per name.
 - **Reversible:** yes; adding aliases later breaks nothing because the stored text is the emoji, not the name. A messaging lane that wants Slack aliases can add a preset in the generator.
 
-### D1404 Skin tone and recently used live in the browser — pending operator
+### D1404 Skin tone and recently used live in the browser — confirmed by the operator
 
-- **Decided by:** feature director, as a reversible default. **Pending operator:** whether skin tone should follow the person across devices.
+- **Decided by:** feature director, as a reversible default; **confirmed by the operator on 2026-12-05** ("Keep per browser") when asked whether skin tone should follow the person across devices. Status: final.
 - **Context:** the root director suggested the preferences mechanism (`server/preferences.ts`, D92, D1295) if these are stored per user.
 - **Alternatives:**
   - *Both on the server.* Same on every device; but the preferences row is one compare-and-swap revision shared with the module list and the sidebar layout, and every write is audited: each emoji pick would add an audit row and could 409 a sidebar save.
