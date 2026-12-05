@@ -495,10 +495,13 @@ describe("event stream (D1507, T763, T770)", () => {
   test("removal stops events and says only that you left; a resume replays by current membership", async () => {
     resetMessagePostLimit();
     const channel = await newChannel(owner, { kind: "private" });
-    await api(owner, "POST", `/messages/channels/${channel.id}/members`, { userIds: [member.userId] });
     const start = lastEventId();
     const stream = await openStream(member, { after: start });
     try {
+      // Being added brings the channel's summary, so the list gains it without a refetch.
+      await api(owner, "POST", `/messages/channels/${channel.id}/members`, { userIds: [member.userId] });
+      const added = await stream.waitFor((frame) => frame.event === "member.changed" && frame.data.channelId === channel.id);
+      expect(added?.data).toMatchObject({ userId: member.userId, member: { role: "member" }, memberCount: 2, channel: { id: channel.id, name: channel.name, role: "member", unread: false } });
       await post(owner, channel.id, "Before removal");
       expect(await stream.waitFor((frame) => frame.event === "message.created" && frame.data.channelId === channel.id)).not.toBeNull();
       await api(owner, "DELETE", `/messages/channels/${channel.id}/members/${member.userId}`);
@@ -516,7 +519,9 @@ describe("event stream (D1507, T763, T770)", () => {
       await resumed.waitFor((frame) => frame.event === "member.changed" && frame.data.channelId === channel.id);
       await Bun.sleep(150);
       expect(JSON.stringify(resumed.frames)).not.toContain("Before removal");
-      expect(resumed.frames.filter((frame) => frame.data.channelId === channel.id).map((frame) => frame.event)).toEqual(["member.changed"]);
+      const replayed = resumed.frames.filter((frame) => frame.data.channelId === channel.id);
+      expect(replayed.length).toBeGreaterThan(0);
+      for (const frame of replayed) expect(frame.data).toEqual({ type: "member.changed", channelId: channel.id, userId: member.userId, removed: true });
     } finally {
       await resumed.close();
     }

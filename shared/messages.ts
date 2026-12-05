@@ -181,5 +181,5 @@ export type MessageEventData =
   | { type: "thread.updated"; channelId: string; messageId: string; message?: MessageView }
   | { type: "reaction.changed"; channelId: string; messageId: string; reactions?: ReactionAggregate[] }
   | { type: "channel.created" | "channel.updated"; channelId: string; channel?: ChannelSummary }
-  | { type: "member.changed"; channelId: string; userId: string; member?: ChannelMemberView | null; removed?: true; memberCount?: number }
+  | { type: "member.changed"; channelId: string; userId: string; member?: ChannelMemberView | null; removed?: true; memberCount?: number; channel?: ChannelSummary }
   | { type: "read.updated"; channelId: string; lastReadSeq: number; unread: boolean };
