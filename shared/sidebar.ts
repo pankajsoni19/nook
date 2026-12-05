@@ -9,7 +9,9 @@
  */
 import { WORKSPACE_MODULE_IDS } from "./workspaceModules";
 
-export const SIDEBAR_APP_IDS = ["notes", "files", "tasks", "collections", "calendar", "whiteboards", "vault", "chat", "reports", ...WORKSPACE_MODULE_IDS] as const;
+// Messages joins when its UI ships (MSG-A, docs/plan/MESSAGES.md): a planned stub has no sidebar row or launcher tile.
+const SIDEBAR_WORKSPACE_IDS = WORKSPACE_MODULE_IDS.filter((id): id is Exclude<typeof WORKSPACE_MODULE_IDS[number], "messages"> => id !== "messages");
+export const SIDEBAR_APP_IDS = ["notes", "files", "tasks", "collections", "calendar", "whiteboards", "vault", "chat", "reports", ...SIDEBAR_WORKSPACE_IDS] as const;
 export type SidebarAppId = (typeof SIDEBAR_APP_IDS)[number];
 
 /** The rows that open in place by their chevron (D1284): the apps and the Inbox. */

@@ -14,7 +14,7 @@
  * so a key on both surfaces gets no second day's worth of writes. The web app has its own limits.
  */
 export type McpLimitBucket = "call" | "write" | "create_note" | "task_write" | "event_write" | "reminder_write" | "row_write" | "proposal_write"
-  | "note_publish" | "bin_action" | "bin_burst" | "sprint_write" | "structure_write" | "file_write" | "run_start" | "report_write";
+  | "note_publish" | "bin_action" | "bin_burst" | "sprint_write" | "structure_write" | "file_write" | "run_start" | "report_write" | "message_post";
 type Limit = { limit: number; windowMs: number };
 
 const MINUTE = 60_000;
@@ -47,7 +47,9 @@ export const MCP_LIMITS: Record<McpLimitBucket, Limit> = {
   // start_run (agent inbox Wave 22, section 7.3; T133).
   run_start: { limit: 48, windowMs: DAY },
   // Every reports:write tool (reports wave 48, D457): generations, refreshes, instructions, decisions, query edits.
-  report_write: { limit: 100, windowMs: DAY }
+  report_write: { limit: 100, windowMs: DAY },
+  // post_message and reply_in_thread (Messages, plan §5.5, T770).
+  message_post: { limit: 1000, windowMs: DAY }
 };
 
 /** Per user, across every key. Buckets without an entry are limited per key only. */
@@ -67,7 +69,8 @@ export const MCP_USER_LIMITS: Partial<Record<McpLimitBucket, Limit>> = {
   structure_write: { limit: 200, windowMs: DAY },
   file_write: { limit: 200, windowMs: DAY },
   run_start: { limit: 200, windowMs: DAY },
-  report_write: { limit: 200, windowMs: DAY }
+  report_write: { limit: 200, windowMs: DAY },
+  message_post: { limit: 2000, windowMs: DAY }
 };
 
 type Window = { count: number; resetAt: number };

@@ -112,7 +112,8 @@ const ITEM_LABELS: Record<ItemKind, string> = {
   task_view: "View", collection: "Collection", row: "Row", calendar: "Calendar", event: "Event", routine: "Routine", run: "Run", vault: "Vault", agent: "Agent", knowledge_base: "Knowledge base", report: "Report",
   form: "Form", response: "Response", time_project: "Time project", time_entry: "Time entry", goal: "Goal", key_result: "Key result", checkin: "Standup",
   checkin_round: "Standup round", contact_book: "Contact book", contact: "Contact", company: "Company", deal: "Deal", interaction: "Interaction",
-  booking_type: "Booking type", booking: "Booking", townhall_session: "Townhall", townhall_question: "Question"
+  booking_type: "Booking type", booking: "Booking", townhall_session: "Townhall", townhall_question: "Question",
+  channel: "Channel", message: "Message"
 };
 
 /**

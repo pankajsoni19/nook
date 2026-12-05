@@ -88,14 +88,14 @@ afterAll(() => {
 });
 
 describe("the stubs (D800, D832)", () => {
-  test("seven modules, in Settings order, all registered and none ready", () => {
+  test("eight modules, in Settings order, all registered and none ready", () => {
     expect(workspaceModules().map((module) => module.id)).toEqual([...WORKSPACE_MODULE_IDS]);
-    expect(WORKSPACE_MODULE_IDS).toEqual(["forms", "time", "goals", "checkins", "crm", "bookings", "townhall"]);
+    expect(WORKSPACE_MODULE_IDS).toEqual(["forms", "time", "goals", "checkins", "crm", "bookings", "townhall", "messages"]);
     expect(readyWorkspaceModules()).toEqual([]);
     // Product owner names (§G.1): Contacts at /contacts, Standups at /standups.
     expect(workspaceModules().map((module) => [module.id, module.label, module.segment])).toEqual([
       ["forms", "Forms", "forms"], ["time", "Time", "time"], ["goals", "Goals", "goals"], ["checkins", "Standups", "standups"],
-      ["crm", "Contacts", "contacts"], ["bookings", "Bookings", "bookings"], ["townhall", "Townhall", "townhall"]
+      ["crm", "Contacts", "contacts"], ["bookings", "Bookings", "bookings"], ["townhall", "Townhall", "townhall"], ["messages", "Messages", "messages"]
     ]);
   });
 

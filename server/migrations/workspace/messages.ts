@@ -1,0 +1,5 @@
+import type { Migration } from "../types";
+import { messagesMigration } from "../172_messages";
+
+/** Lane-owned migration list (docs/plan/MESSAGES.md, migrations 172–189): the lane appends its migrations here, in id order. */
+export const messagesMigrations: Migration[] = [messagesMigration];

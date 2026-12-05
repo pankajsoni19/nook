@@ -9,9 +9,10 @@ import { module as checkins } from "../checkins/module";
 import { module as crm } from "../crm/module";
 import { module as bookings } from "../bookings/module";
 import { module as townhall } from "../townhall/module";
+import { module as messages } from "../messages/module";
 import { registerWorkspaceClientModule } from "./registry";
 
-for (const module of [forms, time, goals, checkins, crm, bookings, townhall]) registerWorkspaceClientModule(module);
+for (const module of [forms, time, goals, checkins, crm, bookings, townhall, messages]) registerWorkspaceClientModule(module);
 
 export * from "./registry";
 export * from "./types";

@@ -10,7 +10,7 @@ import { MCP_PERMISSIONS, offeredMcpPermissions, type McpScope } from "../mcpPer
 
 export type GrantModule = "notes" | "files" | "tasks" | "today" | "calendar" | "collections" | "team" | "inbox" | "bin" | "whiteboards" | "agents" | "reports" | WorkspaceModuleId;
 export type KeyPermission = "read" | "comment" | "write" | "draft" | "publish" | "create" | "run";
-export type ResourceKind = "folder" | "note" | "document" | "board" | "task_view" | "collection" | "calendar" | "routine" | "whiteboard" | "agent" | "knowledge_base" | "report" | WorkspaceContainerKind;
+export type ResourceKind = "folder" | "note" | "document" | "board" | "task_view" | "collection" | "calendar" | "routine" | "whiteboard" | "agent" | "knowledge_base" | "report" | WorkspaceContainerKind | "channel";
 export type KeySurfaces = "mcp" | "rest" | "both";
 
 export const GRANT_MODULES: readonly GrantModule[] = ["notes", "files", "tasks", "today", "calendar", "collections", "team", "inbox", "bin", "whiteboards", "agents", "reports", ...WORKSPACE_MODULE_IDS];
@@ -69,7 +69,9 @@ export const SELECTOR_KINDS: Partial<Record<GrantModule, { kinds: readonly Resou
   checkins: { kinds: ["checkin"], one: "standup", many: "standups" },
   crm: { kinds: ["contact_book"], one: "contact book", many: "contact books" },
   bookings: { kinds: ["booking_type"], one: "booking type", many: "booking types" },
-  townhall: { kinds: ["townhall_session"], one: "townhall", many: "townhalls" }
+  townhall: { kinds: ["townhall_session"], one: "townhall", many: "townhalls" },
+  // Messages (D1501): chosen channels you are a member of (GET /api/messages/key-resources lists them).
+  messages: { kinds: ["channel"], one: "channel", many: "channels" }
 };
 
 /**
@@ -84,7 +86,7 @@ export const PERMISSION_SELECTORS: Readonly<Record<string, { kinds: readonly Res
 
 export const KIND_LABELS: Record<ResourceKind, string> = {
   folder: "Folder", note: "Note", document: "File", board: "Board", task_view: "View", collection: "Collection", calendar: "Calendar", routine: "Routine", whiteboard: "Whiteboard", agent: "Agent", knowledge_base: "Knowledge base", report: "Report",
-  form: "Form", time_project: "Time project", goal: "Goal", checkin: "Standup", contact_book: "Contact book", booking_type: "Booking type", townhall_session: "Townhall"
+  form: "Form", time_project: "Time project", goal: "Goal", checkin: "Standup", contact_book: "Contact book", booking_type: "Booking type", townhall_session: "Townhall", channel: "Channel"
 };
 
 /**
@@ -306,7 +308,7 @@ const KIND_NOUNS: Record<ResourceKind, readonly [string, string]> = {
   collection: ["collection", "collections"], calendar: ["calendar", "calendars"], routine: ["routine", "routines"], whiteboard: ["whiteboard", "whiteboards"],
   agent: ["agent", "agents"], knowledge_base: ["knowledge base", "knowledge bases"], report: ["report", "reports"],
   form: ["form", "forms"], time_project: ["time project", "time projects"], goal: ["goal", "goals"], checkin: ["standup", "standups"],
-  contact_book: ["contact book", "contact books"], booking_type: ["booking type", "booking types"], townhall_session: ["townhall", "townhalls"]
+  contact_book: ["contact book", "contact books"], booking_type: ["booking type", "booking types"], townhall_session: ["townhall", "townhalls"], channel: ["channel", "channels"]
 };
 
 /** One sentence under the builder: what the key can do, and what no key ever does (D265). */
