@@ -816,6 +816,15 @@ describe("emoji and layout: layout regressions (CSS)", () => {
     expect(css).toMatch(/\.msg-channel-pane\[data-active="false"\] \{ visibility: hidden; content-visibility: hidden; pointer-events: none; \}/);
   });
 
+  test("regression (QA 800): the thread's Back and Close are switched by rules stronger than .msg-icon-button's display", () => {
+    // `.msg-thread-back { display: none }` lost to `.msg-icon-button { display: grid }` (later, same weight): both showed.
+    expect(css).toContain(".msg-thread-header > .msg-thread-back { display: none; }");
+    const step3 = css.slice(css.indexOf("@container msg-app (max-width: 779px)"));
+    expect(step3).toContain(".msg-thread-header > .msg-thread-back { display: grid; }");
+    expect(step3).toContain(".msg-thread-header > .msg-thread-close { display: none; }");
+    expect(css).not.toMatch(/^\.msg-thread-(back|close) \{/m);
+  });
+
   test("regression (MSG-B trace): the jump pill stays mounted and is hidden by its attribute (no page relayout when it comes and goes)", () => {
     expect(css).toMatch(/\.msg-jump\[data-shown="false"\] \{ visibility: hidden;/);
   });

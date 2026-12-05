@@ -40,7 +40,7 @@
 .msg-channel-pane.msg-has-thread { grid-template-columns: minmax(0, 1fr) clamp(340px, 30cqi, 400px); }
 .msg-channel-pane.msg-has-thread > .msg-thread-pane { grid-column: 2; grid-row: 1 / -1; }
 .msg-show-channels { display: none; }
-.msg-thread-back { display: none; }
+.msg-thread-header > .msg-thread-back { display: none; }
 @container msg-app (max-width: 1011px) {
   .msg-thread-open > .msg-layout { grid-template-columns: minmax(0, 1fr); }
   .msg-thread-open > .msg-layout > .msg-list-pane { display: none; }
@@ -54,8 +54,8 @@
   .msg-channel-pane.msg-has-thread > .msg-thread-pane { grid-column: 1; border-left: 0; }
   /* Under the thread nothing is painted: the channel keeps its layout (and scroll) but is not drawn, focused or read out. */
   .msg-channel-pane.msg-has-thread > :is(.msg-channel-header, .msg-timeline-wrap, .msg-composer-slot) { visibility: hidden; }
-  .msg-thread-back { display: grid; }
-  .msg-thread-close { display: none; }
+  .msg-thread-header > .msg-thread-back { display: grid; }
+  .msg-thread-header > .msg-thread-close { display: none; }
   .msg-thread-header { padding-left: 4px; }
 }
 
