@@ -10,7 +10,11 @@ import { useSyncExternalStore } from "react";
 const listeners = new Set<() => void>();
 /** Told after a pushState / replaceState only (not Back or Forward): see `subscribeHistoryWrites`. */
 const writeListeners = new Set<() => void>();
-let installed = false;
+/**
+ * The history object that is wrapped. Kept per object, not as a flag: a page whose window gets a new
+ * history (each test file's fresh DOM in one process) must wrap that one, or no write would be told.
+ */
+let installedOn: History | null = null;
 let queued = false;
 let writeQueued = false;
 
@@ -28,9 +32,9 @@ function notify() {
 }
 
 function install() {
-  if (installed || typeof window === "undefined") return;
-  installed = true;
+  if (typeof window === "undefined" || installedOn === window.history) return;
   const history = window.history;
+  installedOn = history;
   for (const name of ["pushState", "replaceState"] as const) {
     const original = history[name];
     history[name] = function (this: History, ...args: Parameters<History["pushState"]>) {
