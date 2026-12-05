@@ -1,0 +1,175 @@
+# Messages module (lane MESSAGES)
+
+*Plan of record, 2026-12-05. Supersedes [research/2026-09-30-messages-module.md](research/2026-09-30-messages-module.md) (reopened by the operator on 2026-12-05 after the 2026-10-12 "not planned"). Decisions are logged, with alternatives and reasoning, in [MESSAGES_DECISIONS.md](MESSAGES_DECISIONS.md) (D1500–D1699). Threat and test rows use T760–T859. Migrations 172–189.*
+
+**The request.** Slack-style messaging with channels, threads, mentions and a clean UI, where authenticated agents send structured data in and get structured data out. The operator expects Messages to be the most used feature in Nook, so look and feel are requirements of every wave, not polish: fast, optimistic, no layout jumps, keyboard-first, and the same care at 390 px. Where there is a choice, Nook behaves the way people already know from Slack; every Slack feature that is cut or deferred is a logged decision (§3).
+
+## 1. What the 2026-09-30 research said
+
+Slack's model (public and private channels, DMs, group DMs, one-level threads with "also send to channel"); one SSE stream with REST writes; SQLite with a global `seq`; channel membership as the access predicate with no admin bypass; mentions, notices, push and mail; reactions on the shared `reactions` table; a full emoji picker of its own; incoming webhooks (Nook keys and Slack-compatible URL tokens), outgoing Standard Webhooks with a durable outbox; a bounded `nook.blocks/v1` component schema; server-side link unfurl; MCP read and post tools; four waves MSG-A–D with every agent feature in the last one.
+
+## 2. What changed in the product since, and what each research decision becomes
+
+| Since 2026-09-30 | Effect on this plan |
+|---|---|
+| **Workspace-module framework** (`registerWorkspaceModule`, `shared/workspaceModules.ts`, lane migration files) | Messages registers through it for routes, MCP tools, search scope, Bin, sidebar, Settings → Modules, mail category. It does **not** register an access container (D1501). |
+| **Left sidebar, ⌘K search everywhere, friendly URLs** | One sidebar row "Messages"; channels are a content column, not sidebar sections (D1516). Channels are a ⌘K group. URLs are `/messages/<name>-<shortId>` (D1515). |
+| **Chat module** (person ↔ AI agent, `server/agents/`, `src/chat/`) | Kept separate and named apart: **Chat** is you and an AI agent; **Messages** is people (and bots) in channels. Messages reuses Chat's Markdown renderer (D1514). Chat agents as channel participants are a later wave (D1506). |
+| **Three SSE hubs** (`agents/stream.ts`, `chatUpdates.ts`, `townhall/live.ts`), `longRequests.ts`, `takeStream` | The research's "nothing is realtime" is out of date. Messages adds a per-user hub on the same plumbing with a durable event log (D1507). |
+| **Nook keys with grants** (039 already added `messages`/`post`/`channel` words), **REST v1** (`/api/v1/tools/:name` runs every MCP tool), **integrations** (`users.kind='service'`) | The v1 "authed agent" is a Nook key; a bot is an integration added to a channel by name (D1503). No `api_key_grants` rebuild. REST parity is free. |
+| **Egress guard** (`server/agents/egress.ts`), mail outbox and dispatcher, Standard Webhooks verification | Outgoing webhooks and unfurl become cheaper and stay inside the guard, but remain new boundaries and wait for operator sign-off (D1506). |
+| **Mentions** (`@[Name](user:<uuid>)`, `MentionTextarea`, `notifyMentions`), **`notify()`** bell/push/mail with dedupe keys | The research's own mention syntax (D316) and `message_notices` table (D320) are replaced by the shipped ones in MSG-B. |
+| **Reactions registry**, `ReactionPicker`, `EmojiPicker`; lane **EMOJI** in flight | Curated reactions now; the full picker and `:shortcode` come from lane EMOJI, not from this lane (D1513; the research's D324–D325 are rejected). |
+| **Attachment hosts** (`server/attachments/hosts.ts`) | Files on messages use a `message` host kind in MSG-C, not the research's `message_attachments` + Files folder (D335 amended then). |
+| **Item comments**, lane **NCOMMENTS** | Not reused (item-scoped). Patterns copied: notify inside the write transaction, undo capture. |
+
+Disposition of the research decisions (the ones that matter):
+
+| Research | Now | Where |
+|---|---|---|
+| D301 conversation kinds | Confirmed; DMs and group DMs land in MSG-B; the `kind` CHECK carries all four from migration 172 | D1509 |
+| D302 membership predicate | Confirmed, own table; guests and integrations only by name | D1501, D1508 |
+| D303 conversions | Deferred to MSG-C | §3 |
+| D304 permalinks | Amended: friendly `/messages/<name>-<shortId>` | D1515 |
+| D305 storage, global `seq` | Confirmed; ids are UUIDv7 | D1509 |
+| D306 threads | Confirmed; follows arrive with notifications in MSG-B | D1510 |
+| D307 pins, D308 archive/delete, D312 forward | Deferred to MSG-C | §3 |
+| D309 no receipts, presence, typing | Confirmed | D1512 |
+| D310 SSE | Confirmed; module endpoint, 7-day log shared with the agent feed | D1507 |
+| D311 edit/delete | Confirmed | D1511 |
+| D313 Markdown renderer | Superseded: reuse `src/chat/markdown` | D1514 |
+| D314 Tiptap composer | Amended: plain textarea composer | D1514 |
+| D315 Notes tab | Not in the wave plan; revisit after MSG-D | §3 |
+| D316–D322 mentions and notifications | Amended in MSG-B: shipped mention syntax and `notify()` | §6 |
+| D323 reactions | Confirmed (curated set) | D1513 |
+| D324–D325 own emoji registry and picker | Rejected: lane EMOJI owns it | D1513 |
+| D326 keys post | Confirmed and moved to the first wave; scope is `messages:write` | D1502, D1503 |
+| D327 incoming URL tokens, D329–D331 outgoing webhooks | Deferred, pending operator (new boundaries) | D1506 |
+| D328 `nook.blocks/v1` | Confirmed and moved to the first wave (display blocks); Slack mapping moves with D327 | D1504 |
+| D332–D334 unfurl | Deferred to the last wave, pending operator | D1506 |
+| D336 MCP | Amended: adds an event feed; `messages:write` | D1505 |
+| D337 admins | Confirmed | D1508 |
+| D338 who may post (M-O1) | Confirmed: viewers and guests post where they are members | D1508 |
+| D339 module | Amended to the framework | D1501, D1516 |
+
+## 3. Slack parity
+
+Ranked by how much everyday users rely on the feature. "A"–"E" are waves MSG-A…MSG-E.
+
+| # | Feature | Slack | Nook | Why |
+|---|---|---|---|---|
+| 1 | Channels, public and private | Join, leave, browse, create, topic | **A** | Core |
+| 2 | Realtime timeline, optimistic send | Instant echo | **A** | Core feel |
+| 3 | Unread: bold channels, "New" line, jump | Yes | **A** | Core |
+| 4 | Threads, one level, "also send to channel" | Yes | **A** | Core |
+| 5 | Direct messages and group DMs | Yes | **B** | Needs the people picker and notifications to be useful; first thing after channels |
+| 6 | @mentions with notifications | @person, @channel, @here | **B** (@person, @channel; no @here) | @here needs presence (D1512) |
+| 7 | Reactions | Full emoji | **A** curated 12; full set **B** via lane EMOJI | D1513 |
+| 8 | Edit and delete own messages, Up to edit | Yes | **A** | |
+| 9 | Markdown-style formatting, code blocks | mrkdwn + toolbar | **A** Markdown as typed; formatting toolbar **C** | Typed Markdown covers daily use |
+| 10 | Notifications: badge, desktop/push, email | Yes, per-channel levels | Sidebar mention badge **B**; bell, push, mail **B**; per-channel levels and mute **C** | |
+| 11 | Search messages | Operators | **B** (FTS in ⌘K and a results page); operators **C** | |
+| 12 | Files and images in messages | Yes | **C** | Attachment host kind; image boxes sized to avoid jumps |
+| 13 | Quick switcher | ⌘K | **A** via the existing ⌘K (channels group) | |
+| 14 | Keyboard: Enter/Shift+Enter, Esc, Up, Alt+↑/↓ | Yes | **A** | |
+| 15 | Bots and integrations posting rich cards | Apps, Block Kit | **A**: keys and integrations post `nook.blocks/v1` cards | Operator's headline |
+| 16 | Agents reading and reacting to events | Events API, Socket Mode | **A** pull feed; long-poll/SSE and buttons **D**; push webhooks **D** (pending operator) | D1505, D1506 |
+| 17 | Threads view, Mentions view ("Activity") | Yes | **B** | Needs follows and mentions |
+| 18 | Pins, bookmarks | Yes | Pins **C**; bookmarks not planned | Low daily use |
+| 19 | Mark unread | Yes | **A** | Cheap |
+| 20 | Drafts per channel | Yes | **A** (this device) | |
+| 21 | Archive, delete channel (Bin), rename | Yes | Rename **A**; archive and delete **C** | D1520 |
+| 22 | Starred channels, sidebar sections | Yes | Star **C**; custom sections not planned | |
+| 23 | Link previews (unfurl) | Yes | **E** (pending operator) | New outbound fetch class |
+| 24 | Incoming webhook URLs | Yes | **D** (pending operator) | New public endpoint class |
+| 25 | Forward / share message | Yes | **C** | |
+| 26 | Convert group DM to channel; public ↔ private | Yes | **C** | |
+| 27 | Typing indicators, presence, @here | Yes | Not planned | Privacy stance D1512 |
+| 28 | Read receipts | No (Slack has none either) | Not planned | D1512 |
+| 29 | Huddles, calls, clips | Yes | Not planned | Out of scope |
+| 30 | Scheduled send, reminders on messages | Yes | Not planned for v1 | Low reliance |
+| 31 | Custom emoji, user groups mentions | Yes | Not planned for v1 | |
+| 32 | Slash commands, workflows, modals | Yes | Not planned; buttons on cards **D** | Agents use tools instead |
+| 33 | Canvases / channel notes tab | Yes | Not in the wave plan (research D315) | Revisit after D |
+| 34 | Slack Connect, guests billing, E2EE | Yes / no | Not planned | |
+
+## 4. Waves
+
+Each wave is a runnable, releasable slice: implementation → independent correctness and security review → UX review by a fresh worker → fixes → browser QA with screenshots at 1585, 1280 and 390 px that the director opens → gates.
+
+| Wave | Ships |
+|---|---|
+| **MSG-A** | Module registration (sidebar row, Modules row, routes, friendly URLs, ⌘K channel group). Public and private channels: create, rename, topic, browse, join, leave, add and remove members, roles. Messages in Markdown with optimistic send, edit, delete, one-level threads with broadcast, curated reactions, unread markers, mark unread, drafts. SSE stream with resume. `nook.blocks/v1` display cards. Agents: `messages:read`/`messages:write` scopes, per-channel key grants, integrations as members with a BOT badge, "via key" badge, MCP/REST tools to list, read, post, reply, and a cursor event feed. |
+| **MSG-B** | DMs and group DMs; @person and @channel with `MentionTextarea`; bell, push and mail through `notify()`; thread follows; Threads and Mentions views; message search (FTS) in ⌘K and a results page; lane EMOJI's picker and `:shortcode`. |
+| **MSG-C** | Files and images (attachment host `message`); pins; archive and delete (Bin); forward; per-channel notification level and mute; star; conversions; search operators; formatting toolbar. |
+| **MSG-D** | Agents, interactive: `actions` blocks and `block_action` events, `update_message` for a bot's own messages, long-poll and key SSE on the feed, DMs with bots. **Pending operator:** signed outgoing webhooks (Standard Webhooks, outbox, egress guard), Slack-compatible incoming webhook URLs. |
+| **MSG-E** | **Pending operator:** Nook chat agents as @mentionable channel participants; link unfurl. |
+
+## 5. MSG-A design
+
+### 5.1 Access (single source: `server/messages/access.ts`)
+
+- A person reads a channel when it is live and (they have a `channel_members` row, or it is `public` and they are a person with role admin, member or viewer). Guests and integrations read only channels they were added to by name. There is no admin bypass: an admin who is not a member of a private channel gets 404 everywhere and cannot list it.
+- `channelLevel(channel, user)` → `none | read | post | manage | owner`. A non-member reader of a public channel has `read` and may join. Members have `post`. Channel role `manager` → `manage` (rename, topic, add and remove members, delete others' messages); `owner` adds role changes. Creator is the owner. The last owner cannot leave (409 `LAST_OWNER`).
+- Team role ceiling (D71): creating channels and managing them needs `content.write` (admins and members). Viewers and guests may post, edit and delete their own messages, react, and mark read in channels they are members of, through declared `readOnlyWrites` (Town hall's precedent). They never create channels or add people.
+- Any member (admin/member role) may add people to a public channel; private channels: managers and owners only in MSG-A. Guests and integrations can be added only by a manager or owner.
+- Missing, unreadable and malformed ids give the same 404 `{error:"Not found", code:"NOT_FOUND"}`. A readable channel that refuses the action gives 403 with a code.
+- Keys: effective right = the key's grant (`messages` read/write, optionally named channels) ∩ the owner's live membership ∩ the owner's role. A key sees exactly the channels its owner is a **member** of (not public channels the owner could join). Viewer-owned keys stay read-only (the existing role cap).
+- Nothing in MSG-A sends message text anywhere but the timeline, the stream to current members, and key reads: no bell, no mail, no search of message text yet, no Bin.
+
+### 5.2 Data model (migration 172 `messages`)
+
+`channels(id, short_id, kind CHECK in public/private/dm/group_dm, name, topic, created_by, last_seq, revision, archived_at, created_at, updated_at, deleted_at …Bin columns)`; unique live `name` (`[a-z0-9_-]`, 1–80). `channel_members(channel_id, user_id, role owner/manager/member, last_read_seq, notify, muted, added_by, joined_at)`. `message_seq` single-row counter. `messages(id, seq UNIQUE, channel_id, thread_root_id, broadcast, author_kind user/system, author_user_id, via_key_id, client_id, body_md ≤ 40,000, blocks_json ≤ 64 KiB, text_fallback, system_json, reply_count, last_reply_at, reply_user_ids, created_at, edited_at, deleted_at)` with a unique `(author_user_id, client_id)` for idempotent retries. `message_events(id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id, type, message_id, actor_id, target_user_id, created_at)`: ids only, swept after 7 days. Reactions cleanup trigger for target kind `message`. Columns for later waves are added by later migrations; the `kind` CHECK lists all four kinds now because a CHECK cannot be widened without a rebuild.
+
+### 5.3 API (session; base `/api/messages`)
+
+`GET /bootstrap` (my channels with unread flag and mention count, the last event id) · `GET /channels?q=&cursor=` (browse public; not guests) · `POST /channels` · `GET|PATCH /channels/:ref` (`ref` = id or short id) · `GET /channels/:id/members` · `POST /channels/:id/members {userIds}` · `PATCH|DELETE /channels/:id/members/:userId` · `POST /channels/:id/join|leave` · `GET /channels/:id/messages?before=&after=&around=&limit=` · `POST /channels/:id/messages {clientId, markdown, threadRootId?, broadcast?}` · `GET /messages/:id/thread?after=` · `PATCH|DELETE /messages/:id` · `POST /channels/:id/read {seq}` (forward only) · `POST /channels/:id/unread {seq}` (mark unread from here) · `GET /events` (SSE) · reactions through the existing `PUT|DELETE /api/reactions/message/:id/:emoji`. Keyset pages of 50 (max 100) on `seq`. Limits: 30 posts a minute per user, body caps by schema.
+
+### 5.4 Realtime
+
+`GET /api/messages/events` is one `text/event-stream` per tab, opened with `EventSource` (GET, same origin, session cookie; no CSRF needed). It reuses `keepRequestOpen`, `SSE_TIMING` and `takeStream` (8 per user, 500 per instance; over the cap → 429 and the client polls `/bootstrap`). After a write commits, the service appends `message_events` rows in the same transaction and wakes the hub; each stream reads rows after its cursor and sends only events for channels its user can read **now** (membership is checked when the event is sent, not snapshotted). Frames: `id: <event id>`, `event: <type>`, data = ids plus the render payload the member may read. Resume with `Last-Event-ID`; a gap over 1,000 events or older than the log sends `event: reset` and the client refetches. Types: `message.created|updated|deleted`, `thread.updated`, `reaction.changed`, `channel.created|updated`, `member.changed`, `read.updated` (own devices only). No typing, presence or receipts.
+
+### 5.5 Agents: structured data in and out
+
+- **Who.** A Nook key with a `messages` grant. A person's key posts as that person with a "via <key name>" mark. A bot is an **integration** (Team → Integrations) that a channel manager adds by name; its messages carry a BOT badge and its own name. Grants can name channels (`resource_kind = channel`).
+- **In.** `post_message` and `reply_in_thread` take `{channelId | messageId, text, blocks?, clientId?}`. `blocks` is `nook.blocks/v1` (`shared/messageBlocks.ts`, zod): at most 50 blocks and 64 KiB; `header`, `section` (Markdown, optional `fields` ≤ 10), `divider`, `context`, `table` (≤ 20 columns × 100 rows), `code`, `list`, `status` (a tone and label). `text` is always required: it is the fallback for anything that cannot render blocks (search, notifications and mail in later waves, other agents). No images, buttons or remote content in MSG-A. People do not author blocks; the composer sends Markdown.
+- **Out.** `list_channels`, `get_channel`, `read_messages`, `read_thread`, `get_message` return typed JSON with `structuredContent`: `{id, seq, channelId, threadRootId, author {id, name, kind: person|integration}, via, text, markdown, blocks, createdAt, editedAt, replyCount, reactions, url}`. `list_message_events({cursor?, channelId?, types?, limit ≤ 100})` → `{events: [{id, type, channelId, at, message?}], nextCursor, hasMore}` over the same `message_events` log: content is resolved at read time under the key's current reach, so lost access and deleted messages are respected; an expired cursor gives `CURSOR_EXPIRED`. All of it is also REST: `POST /api/v1/tools/<name>`.
+- Tools are non-destructive (no delete, membership or channel creation), audited `{via:"mcp", keyId}`, rate-limited per key (existing 30 writes a minute; a `message_post` daily bucket), and their descriptions mark message content as untrusted.
+
+### 5.6 UI
+
+Adopted from the design pass (D1517). The app is dark-only, so there is one theme.
+
+- **Shell.** The global sidebar gets one row, **Messages** (lucide `Hash`; Chat keeps `MessagesSquare`), with the yellow badge reserved for mention counts (MSG-B) and a dot for unread. Channels live in the module's own column, as Chat's list does; they are also a ⌘K group.
+- **Panes.** `.msg-layout` grid with container queries: channels 260 px (232 under 1100), timeline `minmax(440px, 1fr)`, thread 400 px. When the three do not fit (1280 with the sidebar expanded), the thread **overlays** the timeline's right edge with the drawer shadow instead of squeezing it, so the timeline never reflows. ≤ 760 px: one pane at a time (`data-pane="list|channel|thread"`), every pane a real route so Back and Forward unwind them.
+- **Channel list.** "Browse channels" at the top; section label with a `+`; 30 px rows (44 on phones), `#` or lock icon, unread = bold bright name, active row in the app's active colours; compact empty state with "Create channel".
+- **Timeline.** Rows: 36 px avatar, name `.88rem`/700, time `.76rem` muted, body `.93rem`/1.5 through the Chat Markdown renderer. Same author within 5 minutes groups into compact rows with a hover time in the gutter. Sticky day pills; a red "New" line at the first unread that stays until you leave; "Jump to recent" / "3 new messages" pill; thread summary row; "(edited)"; tombstone for a deleted message with replies; collapsed system rows; block cards (max 680 px) built from existing card, dl-grid, table and code styles; BOT badge and "via key" mark; reaction chips reuse `.task-reactions`.
+- **Hover toolbar** (desktop): React, Reply in thread, Edit (own), ⋯ (Copy link, Copy text, Mark unread, Delete with confirm). Phone: long-press or the row's ⋯ opens an action sheet (quick reactions strip, then 52 px rows) guarded by `useHistoryDialogGuard`.
+- **Composer.** Auto-growing textarea in a bordered box, emoji button (existing `EmojiPicker`), yellow Send; a fixed-height hint line. Enter sends (not during IME composition), Shift+Enter newline, Up in an empty composer edits your last message, Esc closes the topmost layer (picker → edit → thread), Alt+↑/↓ previous/next channel, Alt+Shift+↑/↓ next unread; on touch Enter is a newline and Send sends. Drafts per channel and thread in `localStorage`.
+- **Thread pane.** Header with close, root, replies divider, replies, composer with "Also send to #channel". Route `/messages/<channel>/t/<messageId>`.
+- **States.** Skeleton with the real row geometry after 150 ms only when nothing is cached; channel-start intro doubles as the empty channel; empty module; error with Retry; a reconnecting bar that overlays (no reflow); read-only notice in the composer's place.
+- **Scrolling.** Manual anchoring: stick to bottom within 80 px and re-pin on size changes; prepending older pages restores the first visible row's position exactly; new messages while scrolled up do not move the view; open at the first unread when it is above the fold; mark read after the bottom has been visible for 1 s; scroll anchor kept per channel for Back/Forward.
+- **Motion.** Only the overlay thread slide (.16 s), pills (.12 s) and the permalink flash animate. Messages, reactions and channel switches never animate. Reduced motion honoured.
+- **Accessibility.** `nav[aria-label="Channels"]` of links with `aria-current`; the timeline is a list with a separate throttled polite live region; roving focus over messages; labelled icon buttons; failed sends are alerts.
+- **Logic lives in model files** (`src/messages/*Model.ts`: grouping, unread, scroll anchoring maths, composer keys, optimistic queue, event reducer, routes) so it is unit-tested without a browser.
+
+### 5.7 Feel budgets (D1518), measured on the QA server with a seeded channel of 5,000 messages, production build
+
+| Budget | Target |
+|---|---|
+| Channel switch, cached, click → painted | ≤ 50 ms p95 |
+| Channel switch, cold, click → content | ≤ 300 ms p75 |
+| Send, Enter → echo row painted | same frame (≤ 16 ms) |
+| Echo → server ack (local) | ≤ 400 ms |
+| Layout shift in the timeline on load, reactions, ack | 0 |
+| Drift when older messages prepend | 0 px |
+| Long tasks while scrolling or typing with 400 rows mounted | none over 50 ms |
+| Messages chunk | ≤ 60 KB gzip |
+
+### 5.8 Verification rules (operator, D1521)
+
+UI is validated by looking at it: every worker that builds or changes UI runs it on the lane's QA server (`http://messages.localhost:22330`), drives the real flows, saves screenshots at 1585, 1280 and 390 px for each state (empty, loading, populated, long content, error, hover/focus, open sheets and menus), opens them, and reports what it saw with absolute paths. Reviewers and the director re-open them. UI is also covered by happy-dom component tests and model tests in `tests/messages*.test.ts(x)`, with a regression test for every UI bug found in review or QA.
+
+## 6. Threat rows (T760–T859) and tests
+
+Rows are written into THREAT_MODEL.md and TEST_PLAN.md with each wave. MSG-A covers: T760 non-member reads (every route, tool, stream, reaction, permalink; 4 roles × public/private × member/non-member/removed/blocked × session/key); T761 admin reads private channels; T762 guest or integration reaches the directory or a public channel unasked; T763 stream leaks after removal or across a resume; T764 XSS through Markdown or blocks (React-only rendering, schema-validated blocks, no `dangerouslySetInnerHTML` in `src/messages`); T765 bot impersonation (BOT badge and "via key" are server-derived, never client-supplied); T766 key reach (grant ∩ membership ∩ role; named channels; event feed respects lost access); T767 prompt injection through messages read by agents (untrusted labels; non-destructive tools; documented residual); T768 read-state inference (no one else's `last_read_seq` in any payload); T769 deleted content survives (wipe body and blocks, events carry ids only); T770 flooding (post limits, stream caps, replay cap, body and block caps); T771 CSRF on writes and the stream (GET-only stream, global mutation safety).
