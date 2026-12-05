@@ -135,7 +135,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.49.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.50.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -147,11 +147,11 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.49.0):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.50.0):
 
-- **"A new version of Nook is available"**: when a new build goes live, a notice with Reload and Later appears; nothing reloads by itself.
-- **Reload is safe**: it saves an open note first and asks before cancelling uploads or leaving unsaved settings; ⌘K offers Reload to update.
-- No migration and no new settings. v0.48.0 added seven workspace modules, a sidebar on every app, and ⌘K search everywhere.
+- **Comments on notes, in threads**: comment on a whole note or on selected text, reply, @mention, react, and resolve; a new **Can comment** sharing level lets readers comment without editing.
+- **Emoji while you write**: type `:` and a name (`:tada:`) in notes and comments, or open the picker, with about 1,870 emoji, search, and skin tones.
+- Migration 165 runs on the first boot; back up first. Existing shares keep their level. No new settings.
 
 ## Documentation
 
