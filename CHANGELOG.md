@@ -2,7 +2,9 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.50.0 — 2026-12-05
+
+Threaded comments on notes, and emoji as you write.
 
 **Emoji**
 
@@ -21,6 +23,13 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - The note's owner hears about new threads, and everyone in a thread hears about replies, in the bell and in the **Comments on your cards and items** email. Notifications and email never contain the comment. Comments are hidden while a note is in the Bin and come back when it is restored.
 - **MCP and REST:** `list_note_comment_threads` and `get_note_comment_thread` (Read notes), `comment_on_note` and `resolve_note_comment_thread` (Write drafts). They work only on notes the key reaches and where you may comment. No key can edit or delete a comment.
 - Migration 165 adds the comment thread and read-marker tables, the Can comment level, and the "everyone signed in" level for notes and folders. No new settings.
+
+**Upgrading**
+
+- Back up first (`./scripts/backup.sh --force`). Migration 165 (`note_comments`) runs once on the first boot and is quick; it can only be undone by restoring that backup.
+- **Can comment** is a new level: every existing note and folder share stays at the level it had (view stays view), and "everyone signed in" starts at view. People who can only view a note can't comment on it until its owner raises them to Can comment.
+- No new settings. The new devDependency `emojibase-data` (pinned) is used only to build the emoji catalog that ships with the app; nothing new runs on the server.
+- Pull, rebuild with `APP_VERSION=0.50.0`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0500).
 
 ## v0.49.0 — 2026-11-18
 
