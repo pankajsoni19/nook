@@ -38,9 +38,18 @@ const EXPECTED: Record<string, string[]> = {
   bookings: ["Upcoming", "Past", "Cancelled", "Booking types", "Availability", "Insights", "Profile"],
   townhall: ["Sessions", "Insights"]
 };
+/** Ready modules with no sections of their own. */
+const NO_SECTIONS = ["messages"];
 
 test("every workspace module nests exactly its definition's sections, the same for every role that sees it", () => {
+  expect(readyWorkspaceModules().map((module) => module.id)).toContain("messages");
   for (const module of readyWorkspaceModules()) {
+    if (NO_SECTIONS.includes(module.id)) {
+      // Messages keeps its channels in its own column (MESSAGES.md §5.6): one sidebar row, nothing nested.
+      expect(module.sections).toBeUndefined();
+      for (const role of ["admin", "member", "viewer"] as Role[]) expect(app(tree("home", "/", "", role), module.id).children).toBeUndefined();
+      continue;
+    }
     expect(module.sections?.map((section) => section.label)).toEqual(EXPECTED[module.id]!);
     for (const role of ["admin", "member", "viewer"] as Role[]) {
       const children = app(tree("home", "/", "", role), module.id).children!;

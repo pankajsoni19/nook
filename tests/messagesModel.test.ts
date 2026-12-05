@@ -1,0 +1,414 @@
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ApiError } from "../src/api";
+import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseMessagesSegments, phonePane, routeSegments } from "../src/messages/routeModel";
+import { dayGroups, dayLabel, firstUnreadSeq, GROUP_WINDOW_MS, lastReplyLabel, repliesLabel, systemText, timelineItems, type PendingMessage } from "../src/messages/timelineModel";
+import {
+  addPending, adjacentChannel, applyChannelView, applyEvent, applyTimelinePage, applyThreadPage, channelIdForShortId, emptyThread, failPending, findPending, initialState,
+  insertMessage, lastOwnEditable, mergeMessages, newClientId, nextUnreadChannel, receiveMessage, removePending, renamePending, retryPending, trimCache, upsertSummary, type MessagesState
+} from "../src/messages/storeModel";
+import {
+  bottomVisible, captureAnchor, farFromBottom, isPinned, jumpPill, openTarget, readTarget, restoreScrollTop, rowOpenScrollTop, shouldLoadNewer, shouldLoadOlder, UNREAD_TOP_MARGIN_PX
+} from "../src/messages/scrollModel";
+import { composerHint, composerKeyAction, draftKey, editKeyAction, insertAt, navigationKeyAction, readDraft, sendableText, writeDraft } from "../src/messages/composerModel";
+import { failureText, retryAfterSeconds } from "../src/messages/api";
+import { MESSAGE_LIMITS } from "../shared/messages";
+import { BASE_TIME, BOT, CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
+
+/**
+ * The Messages client's pure logic (docs/plan/MESSAGES.md §5.6 "Logic lives in model files"):
+ * routes, timeline rows, the cache and event reducer with the optimistic send queue (D1522), the
+ * scroll maths, the composer's keys and drafts, and failures in words.
+ */
+
+const UUID = messageId(7);
+
+describe("routes (D1515)", () => {
+  test("parse: a channel, its thread, a permalink; anything malformed is the list", () => {
+    expect(parseMessagesSegments([])).toEqual([]);
+    expect(parseMessagesSegments([`engineering-${SHORT_ID}`])).toEqual([`engineering-${SHORT_ID}`]);
+    expect(parseMessagesSegments([`Engineering-${SHORT_ID.toUpperCase()}`])).toEqual([`engineering-${SHORT_ID}`]);
+    expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "t", UUID])).toEqual([`engineering-${SHORT_ID}`, "t", UUID]);
+    expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "m", UUID])).toEqual([`engineering-${SHORT_ID}`, "m", UUID]);
+    // A bad message id, an unknown kind, extra segments: the channel alone.
+    expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "t", "not-a-uuid"])).toEqual([`engineering-${SHORT_ID}`]);
+    expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "x", UUID])).toEqual([`engineering-${SHORT_ID}`]);
+    expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "t", UUID, "more"])).toEqual([`engineering-${SHORT_ID}`]);
+    expect(parseMessagesSegments(["<script>"])).toEqual([]);
+    expect(parseMessagesSegments(["a".repeat(200)])).toEqual([]);
+  });
+
+  test("route, segments and URL round-trip; the phone pane follows the route", () => {
+    const home = messagesRoute([]);
+    expect(home).toEqual({ view: "home" });
+    expect(phonePane(home)).toBe("list");
+    const channel = messagesRoute([`engineering-${SHORT_ID}`]);
+    expect(channel).toEqual({ view: "channel", segment: `engineering-${SHORT_ID}`, shortId: SHORT_ID, threadId: null, messageId: null });
+    expect(phonePane(channel)).toBe("channel");
+    const thread = messagesRoute([`engineering-${SHORT_ID}`, "t", UUID]);
+    expect(phonePane(thread)).toBe("thread");
+    expect(routeSegments(thread)).toEqual([`engineering-${SHORT_ID}`, "t", UUID]);
+    const permalink = messagesRoute([`engineering-${SHORT_ID}`, "m", UUID]);
+    expect(permalink).toMatchObject({ threadId: null, messageId: UUID });
+    expect(phonePane(permalink)).toBe("channel");
+    expect(formatMessagesPath([])).toBe("/messages");
+    expect(formatMessagesPath(routeSegments(thread))).toBe(`/messages/engineering-${SHORT_ID}/t/${UUID}`);
+  });
+
+  test("the short id decides, the name is cosmetic; links are absolute on this origin", () => {
+    expect(channelSegment({ name: "plan-budget", shortId: SHORT_ID })).toBe(`plan-budget-${SHORT_ID}`);
+    expect(messagesRoute([`old-name-${SHORT_ID}`])).toMatchObject({ shortId: SHORT_ID });
+    expect(absoluteHref("/messages/x", "http://nook.test/")).toBe("http://nook.test/messages/x");
+  });
+});
+
+describe("timeline rows", () => {
+  const now = new Date(BASE_TIME + 3 * 3600_000);
+
+  test("the same author within five minutes groups into compact rows", () => {
+    const rows = timelineItems([message(1), message(2), message(3, { author: ME }), message(4, { author: ME, createdAt: new Date(BASE_TIME + 4 * 60_000 + GROUP_WINDOW_MS).toISOString() })], [], { now });
+    const compact = rows.filter((row) => row.type === "message").map((row) => row.type === "message" && row.compact);
+    expect(compact).toEqual([false, true, false, false]);
+  });
+
+  test("a person through a key, an integration, a tombstone or a reply sent to the channel never groups", () => {
+    const rows = timelineItems([
+      message(1), message(2, { via: "ci-key" }), message(3, { via: "ci-key" }), message(4, { author: BOT }), message(5, { deleted: true }), message(6),
+      message(7, { threadRootId: messageId(1), broadcast: true }), message(8)
+    ], [], { now });
+    expect(rows.filter((row) => row.type === "message").map((row) => row.type === "message" && row.compact)).toEqual([false, false, true, false, false, false, false, false]);
+  });
+
+  test("day dividers split days, each its own group (its sticky band stays inside it)", () => {
+    const yesterday = new Date(BASE_TIME - 24 * 3600_000).toISOString();
+    const rows = timelineItems([message(1, { createdAt: yesterday }), message(2)], [], { now });
+    expect(rows.map((row) => row.type)).toEqual(["day", "message", "day", "message"]);
+    const groups = dayGroups(rows);
+    expect(groups.map((group) => [group.label, group.items.length])).toEqual([["Yesterday", 1], ["Today", 1]]);
+    expect(dayLabel(new Date(BASE_TIME).toISOString(), now)).toBe("Today");
+    expect(dayLabel("2025-03-04T12:00:00.000Z", now, "en-US")).toContain("2025");
+  });
+
+  test("the New line sits before the first unread message and breaks grouping", () => {
+    const rows = timelineItems([message(1), message(2), message(3)], [], { newLineSeq: 2, now });
+    expect(rows.map((row) => row.type)).toEqual(["day", "message", "new", "message", "message"]);
+    expect(rows[3]!.type === "message" && rows[3]!.compact).toBe(false);
+    expect(rows[4]!.type === "message" && rows[4]!.compact).toBe(true);
+  });
+
+  test("the first unread skips your own messages, system rows and tombstones (T768)", () => {
+    const list = [message(1), message(2, { author: ME }), message(3, { kind: "system", author: null }), message(4, { deleted: true }), message(5)];
+    expect(firstUnreadSeq(list, 1, ME.id)).toBe(5);
+    expect(firstUnreadSeq(list, 5, ME.id)).toBeNull();
+    expect(firstUnreadSeq(list, null, ME.id)).toBeNull();
+  });
+
+  test("consecutive system messages are one row; a message ends the run", () => {
+    const system = (seq: number) => message(seq, { kind: "system", author: null, system: { type: "joined", actor: PRIYA, users: [] } });
+    const rows = timelineItems([system(1), system(2), message(3), system(4)], [], { now });
+    expect(rows.filter((row) => row.type === "system").map((row) => row.type === "system" ? row.messages.length : 0)).toEqual([2, 1]);
+  });
+
+  test("pending sends follow the messages, keyed by clientId; a failed one stands alone", () => {
+    const pending = (clientId: string, status: PendingMessage["status"]): PendingMessage => ({ clientId, channelId: CHANNEL_ID, threadRootId: null, broadcast: false, markdown: "hi", status, error: null, createdAt: new Date(BASE_TIME + 3 * 60_000).toISOString(), author: ME });
+    const rows = timelineItems([message(2, { author: ME })], [pending("c1", "sending"), pending("c2", "failed"), pending("c3", "sending")], { now });
+    expect(rows.filter((row) => row.type === "pending").map((row) => [row.key, row.type === "pending" && row.compact])).toEqual([["c1", true], ["c2", false], ["c3", false]]);
+  });
+
+  test("system sentences, reply labels", () => {
+    expect(systemText({ type: "added", actor: ME, users: [PRIYA, BOT, { ...PRIYA, name: "Lena" }] })).toBe("Ada Admin added Priya Patel, Deploy Bot, and Lena.");
+    expect(systemText({ type: "renamed", actor: null, users: [], from: "a", to: "b" })).toBe("Someone renamed the channel from #a to #b.");
+    expect(systemText(null)).toBe("");
+    expect(repliesLabel(1)).toBe("1 reply");
+    expect(repliesLabel(12)).toBe("12 replies");
+    expect(lastReplyLabel(null)).toBe("");
+    expect(lastReplyLabel(new Date(BASE_TIME).toISOString(), new Date(BASE_TIME + 60_000))).toStartWith("Last reply today at ");
+  });
+});
+
+describe("the cache and the stream (D1507, D1522)", () => {
+  const loaded = (messages = [message(1), message(2)]): MessagesState => applyTimelinePage({ ...initialState(ME.id), channels: [summary()] }, CHANNEL_ID, { messages, hasMoreBefore: true, hasMoreAfter: false }, "latest");
+  const pending = (clientId: string, extra: Partial<PendingMessage> = {}): PendingMessage => ({ clientId, channelId: CHANNEL_ID, threadRootId: null, broadcast: false, markdown: "hello", status: "sending", error: null, createdAt: new Date().toISOString(), author: ME, ...extra });
+
+  test("insert and merge keep seq order and drop duplicates; an unchanged view keeps its object", () => {
+    const list = [message(1), message(3)];
+    expect(insertMessage(list, message(2)).map((item) => item.seq)).toEqual([1, 2, 3]);
+    expect(insertMessage(list, { ...message(3), markdown: "edited" })[1]!.markdown).toBe("edited");
+    const same = message(1);
+    const merged = mergeMessages([same, message(2)], [{ ...same }, message(4)]);
+    expect(merged.map((item) => item.seq)).toEqual([1, 2, 4]);
+    expect(merged[0]).toBe(same);
+  });
+
+  test("the own message's ack swaps the pending row in place: no duplicate whichever arrives first", () => {
+    let state = addPending(loaded(), pending("c1"));
+    expect(state.caches[CHANNEL_ID]!.pending).toHaveLength(1);
+    const acked = message(3, { author: ME, clientId: "c1" });
+    // The POST answer first, then the stream's frame.
+    state = receiveMessage(state, acked);
+    expect(state.caches[CHANNEL_ID]!.pending).toHaveLength(0);
+    expect(state.caches[CHANNEL_ID]!.messages.map((item) => item.seq)).toEqual([1, 2, 3]);
+    const again = applyEvent(state, { type: "message.created", channelId: CHANNEL_ID, messageId: acked.id, message: acked });
+    expect(again.caches[CHANNEL_ID]!.messages.map((item) => item.seq)).toEqual([1, 2, 3]);
+    // The stream first, then the POST answer.
+    let other = addPending(loaded(), pending("c2"));
+    const echo = message(3, { author: ME, clientId: "c2" });
+    other = applyEvent(other, { type: "message.created", channelId: CHANNEL_ID, messageId: echo.id, message: echo });
+    other = receiveMessage(other, echo);
+    expect(other.caches[CHANNEL_ID]!.messages.filter((item) => item.clientId === "c2")).toHaveLength(1);
+    expect(other.caches[CHANNEL_ID]!.pending).toHaveLength(0);
+    // The row's key is the clientId on both sides (timelineItems), so React keeps the element.
+    const items = timelineItems(other.caches[CHANNEL_ID]!.messages, []);
+    expect(items.some((item) => item.key === "c2")).toBe(true);
+  });
+
+  test("the queue: sending → failed → retry → sent; discard; a renamed send keeps its place", () => {
+    let state = addPending(loaded(), pending("c1"));
+    state = failPending(state, "c1", "Offline");
+    expect(findPending(state, "c1")).toMatchObject({ status: "failed", error: "Offline" });
+    state = retryPending(state, "c1");
+    expect(findPending(state, "c1")).toMatchObject({ status: "sending", error: null });
+    state = addPending(state, pending("c2"));
+    state = renamePending(state, "c1", "c9");
+    expect(state.caches[CHANNEL_ID]!.pending.map((item) => item.clientId)).toEqual(["c9", "c2"]);
+    state = removePending(state, "c2");
+    expect(findPending(state, "c2")).toBeNull();
+  });
+
+  test("a thread reply goes to its thread; one also sent to the channel goes to both", () => {
+    const root = message(2, { replyCount: 0 });
+    let state = applyThreadPage(loaded(), root.id, { root, replies: [], hasMore: false });
+    state = addPending(state, pending("r1", { threadRootId: root.id }));
+    expect(state.caches[CHANNEL_ID]!.pending).toHaveLength(0);
+    expect(state.threads[root.id]!.pending).toHaveLength(1);
+    state = addPending(state, pending("r2", { threadRootId: root.id, broadcast: true }));
+    expect(state.caches[CHANNEL_ID]!.pending).toHaveLength(1);
+    state = receiveMessage(state, message(3, { author: ME, clientId: "r1", threadRootId: root.id }));
+    state = receiveMessage(state, message(4, { author: ME, clientId: "r2", threadRootId: root.id, broadcast: true }));
+    expect(state.threads[root.id]!.replies.map((item) => item.seq)).toEqual([3, 4]);
+    expect(state.caches[CHANNEL_ID]!.messages.map((item) => item.seq)).toEqual([1, 2, 4]);
+    expect(state.caches[CHANNEL_ID]!.pending).toHaveLength(0);
+    expect(state.threads[root.id]!.pending).toHaveLength(0);
+  });
+
+  test("someone else's message makes the channel unread; yours and system rows do not", () => {
+    let state = loaded();
+    state = applyEvent(state, { type: "message.created", channelId: CHANNEL_ID, messageId: messageId(3), message: message(3, { author: ME }) });
+    expect(state.channels[0]!.unread).toBe(false);
+    state = applyEvent(state, { type: "message.created", channelId: CHANNEL_ID, messageId: messageId(4), message: message(4) });
+    expect(state.channels[0]!.unread).toBe(true);
+    state = applyEvent(state, { type: "read.updated", channelId: CHANNEL_ID, lastReadSeq: 4, unread: false });
+    expect(state.channels[0]).toMatchObject({ unread: false, lastReadSeq: 4 });
+  });
+
+  test("a window away from the newest page does not gain live messages (no gap)", () => {
+    const state = applyTimelinePage(initialState(ME.id), CHANNEL_ID, { messages: [message(1)], hasMoreBefore: false, hasMoreAfter: true }, "around");
+    const next = receiveMessage(state, message(50));
+    expect(next.caches[CHANNEL_ID]!.messages.map((item) => item.seq)).toEqual([1]);
+  });
+
+  test("updates, tombstones, deletes and reactions apply everywhere the message is cached", () => {
+    const root = message(2, { replyCount: 1 });
+    let state = applyThreadPage(loaded([message(1), root]), root.id, { root, replies: [message(3, { threadRootId: root.id })], hasMore: false });
+    state = applyEvent(state, { type: "message.updated", channelId: CHANNEL_ID, messageId: root.id, message: { ...root, markdown: "edited", editedAt: new Date().toISOString() } });
+    expect(state.caches[CHANNEL_ID]!.messages[1]!.markdown).toBe("edited");
+    expect(state.threads[root.id]!.root!.markdown).toBe("edited");
+    state = applyEvent(state, { type: "reaction.changed", channelId: CHANNEL_ID, messageId: root.id, reactions: [{ emoji: "thumbs_up", count: 1, reacted: true, users: [] }] as never });
+    expect(state.threads[root.id]!.root!.reactions).toHaveLength(1);
+    state = applyEvent(state, { type: "message.deleted", channelId: CHANNEL_ID, messageId: messageId(3) });
+    expect(state.threads[root.id]!.replies).toHaveLength(0);
+    state = applyEvent(state, { type: "message.deleted", channelId: CHANNEL_ID, messageId: root.id });
+    expect(state.caches[CHANNEL_ID]!.messages.map((item) => item.seq)).toEqual([1]);
+    expect(state.threads[root.id]!.gone).toBe(true);
+  });
+
+  test("leaving (or being removed) drops the channel and its cache; renames follow into the list", () => {
+    let state = applyChannelView(loaded(), channelView());
+    state = applyChannelView(state, channelView({ name: "eng", href: `/messages/eng-${SHORT_ID}` }));
+    expect(state.channels[0]!.name).toBe("eng");
+    state = applyEvent(state, { type: "channel.updated", channelId: CHANNEL_ID, channel: summary({ name: "builds", topic: "t" }) });
+    expect(state.caches[CHANNEL_ID]!.view!.name).toBe("builds");
+    state = applyEvent(state, { type: "member.changed", channelId: CHANNEL_ID, userId: PRIYA.id, memberCount: 9 });
+    expect(state.caches[CHANNEL_ID]!.view!.memberCount).toBe(9);
+    state = applyEvent(state, { type: "member.changed", channelId: CHANNEL_ID, userId: ME.id, removed: true });
+    expect(state.channels).toHaveLength(0);
+    expect(state.caches[CHANNEL_ID]).toBeUndefined();
+  });
+
+  test("a fresh newest page keeps touching older history; a trim keeps the newest; the thread page appends", () => {
+    let state = applyTimelinePage(initialState(ME.id), CHANNEL_ID, { messages: [message(1), message(2), message(3)], hasMoreBefore: false, hasMoreAfter: false }, "latest");
+    state = applyTimelinePage(state, CHANNEL_ID, { messages: [message(3), message(4)], hasMoreBefore: true, hasMoreAfter: false }, "latest");
+    expect(state.caches[CHANNEL_ID]!.messages.map((item) => item.seq)).toEqual([1, 2, 3, 4]);
+    expect(state.caches[CHANNEL_ID]!.hasMoreBefore).toBe(false);
+    state = trimCache(state, CHANNEL_ID, 2);
+    expect(state.caches[CHANNEL_ID]!.messages.map((item) => item.seq)).toEqual([3, 4]);
+    expect(state.caches[CHANNEL_ID]!.hasMoreBefore).toBe(true);
+    const root = message(9);
+    let threads = applyThreadPage(state, root.id, { root, replies: [message(10)], hasMore: true });
+    threads = applyThreadPage(threads, root.id, { root, replies: [message(11)], hasMore: false }, true);
+    expect(threads.threads[root.id]!.replies.map((item) => item.seq)).toEqual([10, 11]);
+    expect(emptyThread("x")).toMatchObject({ loaded: false, gone: false });
+  });
+
+  test("channel navigation (Alt+↑/↓, Alt+Shift+↑/↓) wraps; the last own editable message", () => {
+    const list = ["a", "b", "c"].map((name, index) => summary({ id: name, shortId: `${name}000000000`, name, unread: index === 0 }));
+    expect(adjacentChannel(list, "a", -1)!.id).toBe("c");
+    expect(adjacentChannel(list, "c", 1)!.id).toBe("a");
+    expect(adjacentChannel([], null, 1)).toBeNull();
+    expect(nextUnreadChannel(list, "b", 1)!.id).toBe("a");
+    expect(nextUnreadChannel(list, "a", 1)).toBeNull();
+    expect(channelIdForShortId({ ...initialState(ME.id), channels: list }, "b000000000")).toBe("b");
+    expect(upsertSummary(list, summary({ id: "0", name: "0" }))[0]!.id).toBe("0");
+    expect(lastOwnEditable([message(1, { author: ME }), message(2), message(3, { author: ME, deleted: true })], ME.id)!.seq).toBe(1);
+    expect(lastOwnEditable([message(2)], ME.id)).toBeNull();
+  });
+
+  test("clientIds fit the server's pattern", () => {
+    expect(newClientId(() => 0.5, 1_700_000_000_000)).toMatch(/^[A-Za-z0-9_:.-]{1,64}$/);
+    expect(newClientId()).not.toBe(newClientId());
+  });
+});
+
+describe("scrolling (D1518)", () => {
+  const metrics = (scrollTop: number, scrollHeight = 5000, clientHeight = 800) => ({ scrollTop, scrollHeight, clientHeight });
+
+  test("sticks within 80 px of the bottom; read only with the bottom on screen", () => {
+    expect(isPinned(metrics(4200))).toBe(true);
+    expect(isPinned(metrics(4119))).toBe(false);
+    expect(bottomVisible(metrics(4199))).toBe(true);
+    expect(bottomVisible(metrics(4190))).toBe(false);
+    expect(farFromBottom(metrics(2000))).toBe(true);
+  });
+
+  test("prepending keeps the first visible row exactly where it was (0 px drift)", () => {
+    const rows = [{ key: "a", top: 0, height: 100 }, { key: "b", top: 100, height: 60 }, { key: "c", top: 160, height: 80 }];
+    const anchor = captureAnchor(rows, 130)!;
+    expect(anchor).toEqual({ key: "b", offset: -30 });
+    // 2,000 px of older rows arrive above: b now starts at 2,100.
+    const restored = restoreScrollTop(anchor, 2100);
+    expect(restored).toBe(2130);
+    expect(2100 - restored).toBe(anchor.offset);
+    expect(captureAnchor([], 0)).toBeNull();
+  });
+
+  test("open target: a permalink, then where you left it, then the first unread, else the bottom", () => {
+    expect(openTarget({ saved: { key: "x", offset: 4 }, permalinkKey: "p", unreadKey: "new-line" })).toEqual({ kind: "row", key: "p" });
+    expect(openTarget({ saved: { key: "x", offset: 4 }, permalinkKey: null, unreadKey: "new-line" })).toEqual({ kind: "anchor", anchor: { key: "x", offset: 4 } });
+    expect(openTarget({ saved: "bottom", permalinkKey: null, unreadKey: "new-line" })).toEqual({ kind: "bottom" });
+    expect(openTarget({ saved: null, permalinkKey: null, unreadKey: "new-line" })).toEqual({ kind: "row", key: "new-line" });
+    expect(openTarget({ saved: null, permalinkKey: null, unreadKey: null })).toEqual({ kind: "bottom" });
+  });
+
+  test("opening at a row leaves room for the sticky day band above it, or the bottom when the rest fits", () => {
+    // Regression (QA 1585): the New line opened 24 px from the top, under the 36 px day band.
+    expect(UNREAD_TOP_MARGIN_PX).toBeGreaterThanOrEqual(36 + 8);
+    expect(rowOpenScrollTop(1000, metrics(0))).toBe(1000 - UNREAD_TOP_MARGIN_PX);
+    expect(rowOpenScrollTop(4900, metrics(0))).toBe(4200);
+    expect(rowOpenScrollTop(10, metrics(0))).toBe(0);
+  });
+
+  test("the pill: new messages while scrolled up, else the way back to the newest", () => {
+    expect(jumpPill({ pinned: false, hasMoreAfter: false, newBelow: 1, farFromBottom: false })).toEqual({ label: "1 new message" });
+    expect(jumpPill({ pinned: false, hasMoreAfter: false, newBelow: 150, farFromBottom: true })).toEqual({ label: "99+ new messages" });
+    expect(jumpPill({ pinned: true, hasMoreAfter: false, newBelow: 3, farFromBottom: false })).toBeNull();
+    expect(jumpPill({ pinned: true, hasMoreAfter: true, newBelow: 0, farFromBottom: false })).toEqual({ label: "Jump to recent" });
+    expect(jumpPill({ pinned: false, hasMoreAfter: false, newBelow: 0, farFromBottom: false })).toBeNull();
+  });
+
+  test("older and newer pages load near the edges; read targets move forward only", () => {
+    expect(shouldLoadOlder(metrics(500), true, false)).toBe(true);
+    expect(shouldLoadOlder(metrics(500), false, false)).toBe(false);
+    expect(shouldLoadOlder(metrics(500), true, true)).toBe(false);
+    expect(shouldLoadNewer(metrics(3700), true, false)).toBe(true);
+    expect(readTarget(10, 5, false)).toBe(10);
+    expect(readTarget(5, 5, false)).toBeNull();
+    expect(readTarget(5, 5, true)).toBe(5);
+    expect(readTarget(null, 5, true)).toBeNull();
+  });
+});
+
+describe("the composer's keys and drafts", () => {
+  const key = (input: Parameters<typeof composerKeyAction>[0], context = { touch: false, empty: false }) => composerKeyAction(input, context);
+
+  test("Enter sends, Shift+Enter is a new line, nothing during IME composition", () => {
+    expect(key({ key: "Enter" })).toBe("send");
+    expect(key({ key: "Enter", shiftKey: true })).toBeNull();
+    expect(key({ key: "Enter", isComposing: true })).toBeNull();
+    expect(key({ key: "Enter", keyCode: 229 })).toBeNull();
+    expect(key({ key: "Enter", ctrlKey: true })).toBe("send");
+    expect(key({ key: "Enter", altKey: true })).toBeNull();
+  });
+
+  test("on touch Enter is a new line (Send sends)", () => {
+    expect(key({ key: "Enter" }, { touch: true, empty: false })).toBeNull();
+    expect(key({ key: "Enter", metaKey: true }, { touch: true, empty: false })).toBe("send");
+  });
+
+  test("Up in an empty composer edits; Escape; Alt+arrows navigate channels", () => {
+    expect(key({ key: "ArrowUp" }, { touch: false, empty: true })).toBe("edit-last");
+    expect(key({ key: "ArrowUp" }, { touch: false, empty: false })).toBeNull();
+    expect(key({ key: "Escape" })).toBe("escape");
+    expect(key({ key: "ArrowUp", altKey: true })).toBe("channel-prev");
+    expect(key({ key: "ArrowDown", altKey: true, shiftKey: true })).toBe("unread-next");
+    expect(navigationKeyAction({ key: "ArrowUp", altKey: true, ctrlKey: true })).toBeNull();
+  });
+
+  test("inline edit: Enter saves (not on touch, not composing), Escape cancels", () => {
+    expect(editKeyAction({ key: "Enter" }, { touch: false })).toBe("save");
+    expect(editKeyAction({ key: "Enter" }, { touch: true })).toBeNull();
+    expect(editKeyAction({ key: "Enter", isComposing: true }, { touch: false })).toBeNull();
+    expect(editKeyAction({ key: "Enter", shiftKey: true }, { touch: false })).toBeNull();
+    expect(editKeyAction({ key: "Escape" }, { touch: false })).toBe("cancel");
+  });
+
+  test("sendable text, the hint, inserting at the caret", () => {
+    expect(sendableText("  \n ")).toBeNull();
+    expect(sendableText("hi  \n")).toBe("hi");
+    expect(sendableText("x".repeat(MESSAGE_LIMITS.body + 1))).toBeNull();
+    expect(composerHint({ touch: false, length: 0 })).toContain("Enter to send");
+    expect(composerHint({ touch: false, length: MESSAGE_LIMITS.body + 5 })).toBe("5 characters over the limit");
+    expect(insertAt("hello world", 5, 5, "!")).toEqual({ value: "hello! world", caret: 6 });
+    expect(insertAt("hello", 0, 5, "x")).toEqual({ value: "x", caret: 1 });
+  });
+
+  test("drafts per channel and per thread; empty ones are removed; refused storage is ignored", () => {
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
+    writeDraft({ channelId: "c" }, "channel draft", storage);
+    writeDraft({ channelId: "c", threadRootId: "r" }, "thread draft", storage);
+    expect(readDraft({ channelId: "c" }, storage)).toBe("channel draft");
+    expect(readDraft({ channelId: "c", threadRootId: "r" }, storage)).toBe("thread draft");
+    expect(draftKey({ channelId: "c", threadRootId: "r" })).not.toBe(draftKey({ channelId: "c" }));
+    writeDraft({ channelId: "c" }, "   ", storage);
+    expect(store.has(draftKey({ channelId: "c" }))).toBe(false);
+    const refusing = { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("no"); }, removeItem: () => { throw new Error("no"); } };
+    expect(readDraft({ channelId: "c" }, refusing)).toBe("");
+    expect(() => writeDraft({ channelId: "c" }, "x", refusing)).not.toThrow();
+  });
+});
+
+describe("failures in words", () => {
+  test("429 says how long to wait; known codes; offline", () => {
+    const limited = new ApiError("Slow down a little.", 429, { code: "RATE_LIMITED", retryAfter: 12 });
+    expect(retryAfterSeconds(limited)).toBe(12);
+    expect(failureText(limited, "x")).toBe("Slow down a little: try again in 12 seconds.");
+    expect(failureText(new ApiError("", 429, { code: "RATE_LIMITED" }), "x")).toBe("Slow down a little: try again in a moment.");
+    expect(failureText(new ApiError("", 409, { code: "LAST_OWNER" }), "x")).toContain("owner");
+    expect(failureText(new ApiError("", 404, {}), "x")).toBe("This is no longer available.");
+    expect(failureText(new ApiError("", 503, {}), "x")).toContain("server");
+    expect(failureText(new TypeError("fetch"), "x")).toBe("You appear to be offline.");
+    expect(failureText("odd", "fallback")).toBe("fallback");
+  });
+});
+
+test("no HTML strings anywhere in the Messages client (T764): no dangerouslySetInnerHTML, innerHTML or eval", () => {
+  const dir = join(import.meta.dir, "../src/messages");
+  const files = readdirSync(dir).filter((name) => /\.(tsx?|css)$/.test(name));
+  expect(files.length).toBeGreaterThan(10);
+  for (const name of files) {
+    const source = readFileSync(join(dir, name), "utf8");
+    expect(source).not.toContain("dangerouslySetInnerHTML");
+    expect(source).not.toMatch(/\.innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|\beval\(|new Function\(/);
+  }
+});

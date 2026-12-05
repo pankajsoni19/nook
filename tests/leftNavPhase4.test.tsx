@@ -61,7 +61,7 @@ test("order and pins arrange the tree; apps it does not list keep their default 
   const plain = buildNavTree({ disabledModules: [], features, role: "member", active: "home" });
   expect(plain.pinned).toEqual([]);
   expect(ids(plain.apps)).toEqual([...DEFAULT_APP_ORDER]);
-  expect(plain.apps.map((item) => item.label)).toEqual(["Bookings", "Calendar", "Chat", "Collections", "Contacts", "Files", "Forms", "Goals", "Notes", "Reports", "Standups", "Tasks", "Time", "Townhall", "Vault", "Whiteboards"]);
+  expect(plain.apps.map((item) => item.label)).toEqual(["Bookings", "Calendar", "Chat", "Collections", "Contacts", "Files", "Forms", "Goals", "Messages", "Notes", "Reports", "Standups", "Tasks", "Time", "Townhall", "Vault", "Whiteboards"]);
 });
 
 test("D1305: A–Z is by the shown name, case-insensitive; Reset to A–Z drops the custom order and keeps the pins in their order", () => {
