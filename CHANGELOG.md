@@ -2,6 +2,13 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+- **Emoji while you write.** Type `:` and two letters (`:ta`) in a note, a card description, or a comment box and a short list of matching emoji appears by the cursor; ↑ ↓ and Enter or Tab add one, Esc closes it. GitHub and Slack names work (`:tada:`, `:+1:`, `:rocket:`), and typing the closing colon of a whole name (`:tada:`) turns it into the emoji. Nothing opens inside code or in text like `10:30` or `https://…`, and pasted text is never changed. See [Emoji](docs/USING.md#emoji).
+- **An emoji picker in notes and comments.** `/emoji` and the new **Insert emoji** button in the note toolbar (⋯ on a phone) open the picker at the cursor; comment boxes on cards and workspace items have a smiley button next to the paperclip. The picker now has about 1,870 emoji (up to Emoji 15.0) including a **Flags** category, search by name, keyword, or `:name:`, and a **skin tone** choice. Skin tone and Recently used are kept in this browser.
+- The agent editor's emoji picker uses the same, larger set (only emoji that fit an agent icon).
+- Emoji stay plain text: no migration, no new settings, no server change.
+
 ## v0.49.0 — 2026-11-18
 
 - **"A new version of Nook is available."** When a new build goes live while you have Nook open, a notice with **Reload** and **Later** appears at the bottom of the window, above the toasts and, on a phone, above the bottom bar. Nothing reloads by itself. Reload saves an open note first and asks before cancelling uploads or leaving unsaved settings, as switching apps does. Later hides the notice for that version for the rest of the session. ⌘K offers **Reload to update** while an update is waiting.

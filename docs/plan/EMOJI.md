@@ -35,7 +35,7 @@ Emoji are stored as plain Unicode text (D1400). Nothing on the server changes.
   - Never during IME composition, never in a read-only editor.
   - Escape dismisses that `:` until a new one is typed.
   - Ranking: exact shortcode, shortcode prefix, name-word prefix, then substring of shortcode, name, or tags. At most 8 rows (5 at phone width).
-- **D1407 Closing-colon conversion is typing only.** It runs when the person types the final `:` of `:name:` (same position and code rules as D1406) and `name` is an exact shortcode. Pasted text is never converted. In the rich editor it is an input rule, so Backspace right after it restores the typed text.
+- **D1407 Closing-colon conversion is typing only.** It runs when the person types the final `:` of `:name:` (same position and code rules as D1406) and `name` is an exact shortcode. Pasted text is never converted. In the rich editor it is an input rule, so Backspace right after it restores the typed text. *As built:* a one-character name converts too (`:x:` → ❌, `:o:`), since only an exact shortcode converts; the list still needs two characters.
 - **D1408 Shared pieces, not per-screen copies.** There are two composer implementations that people write prose in:
   1. the rich editor `NoteEditor` (Tiptap): notes and task card descriptions (card composer and card dialog);
   2. `MentionTextarea` (a `<textarea>`): task card comments (new and edit), workspace item comments (`ItemTimeline`'s comment box, used by every workspace item and by the notes Comments panel the NCOMMENTS lane is adding), goal check-in notes, CRM record notes, and long-text answers in question sets.
@@ -47,7 +47,7 @@ Emoji are stored as plain Unicode text (D1400). Nothing on the server changes.
   - **Reports "Ask for a change"** and other AI instruction boxes, SQL, form builders, settings fields, titles (note titles, `CardTitleField`): plain inputs. Emoji typed from the OS keyboard or pasted work there as before; no list.
   The hook is generic over a textarea, so any of these can adopt it later with one line.
 - **D1411 The picker is the existing one, extended.** `EmojiPickerPanel` keeps its layout, keyboard model, and history layer (`DropdownSurface`). Changes: it reads the generated catalog (loaded on demand), has a ninth category (Flags), a skin tone control in its head, and an insert mode (no current value, focus returns to the composer, anchor may be the caret). The **agent editor's trigger button is unchanged** in markup and style; its panel shows the larger set, limited to glyphs that fit the agent icon's 16-unit limit.
-- **D1412 Loading.** The catalog is a separate chunk loaded the first time a `:` could start a shortcode, or a picker opens. Until it arrives the list simply does not show; a conversion typed before it loads is skipped. The main chunk gains only the trigger code.
+- **D1412 Loading.** The catalog is a separate chunk loaded the first time a `:` could start a shortcode, or a picker opens. Until it arrives the list simply does not show; a conversion typed before it loads is skipped. The main chunk gains only the trigger code. *As built:* the lazy chunk is `emojiRuntime.ts` (the JSON plus the ranking, skin tone, recents, and the list component); composers load the picker panel lazily too (`emojiPickerLazy.ts`), so the main chunk carries the trigger rule, the loader, the textarea hook, the editor extension's shell, and the insert button (about 11 kB raw, 4 kB gzip).
 - **D1413 Phones.** The OS keyboard already has emoji, so the list stays small (5 rows), sits by the caret, never takes focus, opens no sheet and no history entry, and never reacts during composition. The picker at ≤ 760 px is the existing bottom sheet (targets ≥ 44 px) and closes with browser Back.
 - **D1414 Accessibility.** The list is a `listbox` of `option`s named "name, :shortcode:" (the glyph is `aria-hidden`), with `aria-selected` on the active row; the textarea points at it with `aria-controls` / `aria-activedescendant` as the mention picker does. Picker cells keep their names. The skin tone control is a labelled radio group.
 - **D1415 Rendering.** Emoji are text in the surrounding font stack; no wrapper spans. Line boxes in notes, lists, and comments must not grow (they use a numeric or fixed `line-height`; QA measures a line with and without emoji). No font is bundled.
@@ -66,13 +66,17 @@ New (owned by this lane):
 | `src/ui/emojiTextarea.tsx` | `useEmojiTextarea`: autocomplete and conversion for a `<textarea>`. |
 | `src/ui/EmojiInsertButton.tsx` | The comment-box picker button. |
 | `src/editor/emoji.tsx` | Tiptap extension: suggestion, input rule, `openEmojiPicker` command. |
+| `src/ui/emojiRuntime.ts` | The lazy chunk: imports the JSON; rows for the list, `:name:` lookup, recents (D1412). |
+| `src/ui/emojiPickerLazy.ts` | The picker panel loaded on first open, for composers. |
+| `src/ui/emojiSuggest.css` | The list and the comment-box button. |
 
 Changed:
 
 | File | Change |
 | --- | --- |
-| `src/ui/emojiData.ts` | Replaced: types, category metadata, lazy catalog loader and hook. The hand-written table is removed. |
-| `src/ui/emojiModel.ts` | Search, shortcode ranking, skin tone, recents, over a loaded catalog. |
+| `src/ui/emojiData.ts` | Replaced: types, lazy loader and hooks (the only part in the main chunk). The hand-written table is removed. |
+| `src/ui/emojiModel.ts` | Category metadata, building the catalog from the file, search, shortcode ranking, skin tone, recents. The Symbols jump icon is now 🔣 (Unicode files ❤️ under Smileys). |
+| `src/ui/Listbox.tsx` | The popup's anchor type loosened to "anything with a bounding box" (the caret), no behaviour change. |
 | `src/ui/EmojiPicker.tsx`, `emojiPicker.css` | D1411. |
 | `src/ui/mentions/MentionTextarea.tsx` | Uses `useEmojiTextarea`; the emoji list takes the keys while it is open. |
 | `src/ui/activity/ItemTimeline.tsx`, `src/tasks/CardDialog.tsx` | The emoji button in the comment composer. |
@@ -111,7 +115,9 @@ Changed:
 | T728 | Agent icon picker: every offered glyph fits 16 UTF-16 units; trigger markup unchanged. |
 | T729 | Insert button: inserts at the textarea's caret and restores focus and caret. |
 | T730 | Server pass-through: a comment and a note with emoji (a ZWJ sequence and a toned one) are stored and returned unchanged, and note search still finds the words around them. |
-| T731 | Mail: a notification whose text carries emoji renders them unchanged (existing goldens unchanged). |
+| T731 | Mail: a notification whose text carries emoji renders them unchanged (existing goldens unchanged). *As built:* mail removes zero-width characters (U+200D included, T222), so a ZWJ sequence arrives as its parts; the test pins that (see §6). |
+
+Test files: `tests/emojiCatalog.test.ts` (T707–T709, T714, T716, T717), `tests/emojiTrigger.test.ts` (T710–T713, T715), `tests/emojiEditor.test.tsx` (T718–T721, a Tiptap editor with this lane's extensions rendered through `@tiptap/react`, not the whole `NoteEditor`), `tests/emojiClient.test.tsx` (T722–T727, T729), `tests/emojiPicker.test.tsx` (T726 search, T727 markup, T728), `tests/emojiServer.test.ts` (T730, T731).
 
 T732–T736 are spare for review fixes.
 
@@ -125,3 +131,4 @@ On `http://emoji.localhost:22320`, at 1585, 1280, and 390 px: the list in a note
 - The autocomplete in titles, the chat composer, and other plain textareas (D1410).
 - Emoticon conversion (`:)` → 🙂): not planned; it surprises people who type code and punctuation.
 - Raising the Unicode cap (D1402).
+- Mail splits ZWJ emoji (👨‍👩‍👧 arrives as 👨 👩 👧): `UNSAFE_CHARS` in `server/mail/html.ts` removes U+200D with the other zero-width marks. Keeping a ZWJ between two pictographs would fix it (a server change, outside this lane).
