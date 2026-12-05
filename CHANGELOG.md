@@ -2,13 +2,79 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.52.0 — 2026-12-06
 
-- **Messages (wave MSG-B, first part).** The last three channels you opened stay ready, so switching back is instant and exactly where you were. The thread never covers the channel any more: three columns when they fit, else the channel list steps aside while a thread is open (**Channels** brings it back), else the thread replaces the channel with a back arrow, as on a phone; wide cards and tables are no longer cut off. The sidebar's Messages row shows a dot for unread channels (polled from the new counts-only `GET /api/messages/unread` outside Messages, live inside it), in the rail and the phone menu too; modules can now give their sidebar row a badge. A channel left without an owner offers its longest-standing manager (else member) **Become owner** in its details (`ChannelView.you.canClaimOwnership`). ⌘K heads channel results **Channels**. Loading a channel no longer shifts its layout, and scrolling a long channel no longer stalls when "Jump to recent" comes or goes.
-- **Messages (wave MSG-B, server).** Direct messages and group DMs (up to nine people, or just you): one conversation per set of people, visible to its members only (admins included: nobody else can tell it exists), with fixed membership and "Close conversation" until the next message (`POST /api/messages/dms`, `GET /api/messages/dm-candidates`, `POST …/hide`). @mentions and `@channel` (up to 30 members anyone, above that managers; never keys or bots), with the author told who is not in the conversation. Notifications through the bell, push and a new **Messages** email category (on by default): mentions, every DM message, and replies in threads you follow; titles name the person and the conversation only, one bell row per conversation or thread, and reading clears it; mail waits ten minutes and is skipped if you read it meanwhile. Thread follows with unread counts, a Threads view and a Mentions view (`GET /api/messages/threads`, `/mentions`). Message search (`GET /api/messages/search`, a **Messages** group in ⌘K, and the `search_messages` agent tool) over only what you can read. Any emoji as a message reaction (at most 20 different ones per message); other reactions stay on the twelve. Slack-style emoji names (`:thumbsup:`, `:thinking_face:`) now work everywhere, and the emoji picker ranks names that start with what you typed first. Migrations 173 and 174.
-- **Messages (wave MSG-B, in the app).** A **Direct messages** section (newest first, a yellow count of unread messages, **×** to close one) and **New message**: pick one person or up to eight as chips (or **Note to self**); a direct message shows its people instead of a topic, a people sheet without roles, and an intro. Type `@` in the message box, the thread box or while editing for the people in the conversation (others marked "Not in this channel") and `@channel`; mentions show as chips with current names (yours highlighted), a message that mentions you is tinted, and after posting a note says who was not notified, with **Add to channel**. **Threads** and **Mentions** views above the channels (with counts), **Follow** / **Following** in a thread and in the message menu, "N new" on a thread's replies, and a thread is marked read after a second on screen. **Search messages** (also `/` and Ctrl+Shift+F, Ctrl+F stays the browser's) with conversation and person filters; ⌘K adds a **Messages** group with **See all message results**. Reactions: **More emoji…** opens the full picker for any emoji; chips keep their size while the emoji set loads, and the 20-emoji limit is said under the message. Channel rows show a yellow count for mentions, and the sidebar badge counts mentions and direct messages.
-- **Messages (wave MSG-B, review fixes).** Posting, editing and deleting no longer slow down as the message index grows, and emptying a large channel from the Bin takes milliseconds instead of seconds. Search ignores one-letter words, matches two-letter words exactly and caps a query at eight words, so no search can stall the server; ⌘K and the agent tool share the 20-per-10-seconds search limit, and a stray control character no longer fails a search. An `@channel` in a thread reply now stops counting (and its email is skipped) once you read the thread, even if you do not follow it. A mention of someone outside the conversation no longer reveals their name. Starting a direct message tells the other person nothing until the first message (at most 20 new conversations a minute). Reactions from blocked accounts no longer use up a message's 20 emoji. The sidebar badge's poll is cheaper and lightly rate-limited.
-- **Messages (wave MSG-B, review fixes in the app).** Opening a notification from the bell (or ⌘K, or a link elsewhere) while Messages is on screen now goes to the message, highlighted, and marks it read. Mentions show as `@Name` and `@channel` in the message box, the thread box and the edit box (never a code), and become mentions when you send or save; typing `@channel` yourself works where you may use it. Only mentions Nook recorded show as chips: a hand-written link to a person stays plain text. The `@` list closes when what you type matches nobody, Enter then sends, and it lists the people who wrote last first, you last. Search keeps looking while a page comes back empty and only says "No messages match" when there is nothing more. A mention in a thread reply clears once you read the thread, even if you do not follow it. Outside Messages the sidebar badge checks every 15 seconds while the tab is in front (every 60 seconds after a refusal; tabs share each check). A conversation you just opened goes to the top of Direct messages. On phones no stray reaction buttons show through the thread, the emoji sheet's tabs fade at the edge, and the people picker's long names, Escape and field sizes are fixed. A direct-message search hit reads "Priya Patel · Direct message". A reaction picked on a phone goes through the same 20-emoji check and says a refusal under the message; a reaction picked while the emoji set is still loading is added once it has loaded. The Mentions view has one link per card (links inside a message open themselves), and a closed or removed conversation leaves no thread or notice counts behind. Signing out and in as someone else without reloading no longer reuses the previous person's `@` list or badge counts.
+Messages: direct messages, @mentions, notifications, and search.
+
+This release makes Messages a place where people reach you: direct messages, mentions that notify, threads you follow, and search across everything you can read. It also makes switching channels instant and stops the thread from covering the channel. The rest of the plan ([docs/plan/MESSAGES.md](docs/plan/MESSAGES.md)) comes in later releases.
+
+**Direct messages**
+
+- **One-to-one and group conversations.** **+** next to **Direct messages** (or **New message** while you have none) opens a people picker: add one person, or up to eight as chips, or pick **Note to self** for a space only you see. The same people always open the same conversation, and a conversation can have at most nine people.
+- **Private to the people in it.** Only its people see a direct message. Nobody else, admins included, can see it, find it, search it, or even tell that it exists.
+- **Fixed people.** Nobody joins, is added or removed, leaves, or renames a direct message. Instead of a topic it shows its people, with a people sheet (no roles) and an intro at the start.
+- **The list.** Direct messages are newest first, each with a yellow count of unread messages; one you just opened goes to the top. **Close conversation** (the **×** on its row) takes it off your list until the next message brings it back.
+- **Who you can pick.** Viewers can start a conversation with anyone on the team; guests only with people they already share a conversation with. Blocked people and integrations cannot be picked. Starting a conversation tells the other person nothing until the first message, and you can start at most 20 new ones a minute.
+
+**Mentions and notifications**
+
+- **@mentions.** Type `@` in the message box, the thread box, or while editing. The list shows the people in the conversation first (those who wrote last first, you last), then people who could read a public channel, marked "Not in this channel", and **@channel** where you may use it. It closes when what you type matches nobody, and Enter then sends.
+- **How mentions look.** While you write, a mention shows as `@Name` or `@channel` (never a code) and becomes a mention when you send or save; typing `@channel` yourself also works where you may use it. In the timeline mentions are chips with the person's current name (yours highlighted), and a message that mentions you is tinted. Only mentions Nook recorded become chips: a link written by hand to a person stays plain text.
+- **Who is notified.** Only people in the conversation. If you mention someone who is not, a note under your message says so, with **Add to channel** where you may add people (or **Dismiss**). **@channel** is open to anyone in conversations of up to 30 people and to managers and owners in bigger ones. Keys and integrations cannot use it.
+- **Notifications.** You hear about mentions of you, **@channel** in conversations you are in, every message in your direct messages, and replies in threads you follow, never your own messages. They come through the bell, push (if you turned it on), and a new **Messages** email category in Settings → Notifications, on by default. A notification names the person and the conversation, never the message's words. There is one bell row per conversation or thread, and reading the conversation clears it. Email waits ten minutes and is skipped if you read the messages meanwhile.
+- **Opening a notification** from the bell, ⌘K, or a link elsewhere goes straight to the message, highlighted, and marks it read, also while Messages is already on screen.
+
+**Threads and Mentions views**
+
+- **Threads** and **Mentions** sit above the channels, each with a count. **Threads** lists the threads you follow, newest activity first, each with its first message, the latest replies, "N new", and a reply box. You follow a thread you started, replied to, or were mentioned in; **Follow** / **Following** in an open thread, or the message's menu, changes that. A thread with new replies says "N new" under its message, and an open thread is marked read after a second on screen.
+- **Mentions** lists the messages that mention you, newest first, each opening the message.
+- A mention or **@channel** in a thread reply stops counting once you read the thread, even if you do not follow it, and its email is then skipped.
+
+**Search**
+
+- **Search messages** at the top of the list, `/` when you are not typing, or Ctrl+Shift+F (⌘+Shift+F on a Mac) opens the search page; Ctrl+F stays your browser's own find. Results are newest first with the matching words marked, and you can narrow them by conversation and by person. Each result opens the message, highlighted.
+- ⌘K adds a **Messages** group under **Channels**, ending with **See all message results**. A direct-message hit reads like "Priya Patel · Direct message".
+- Search only ever covers what you can read: your conversations, and public channels if you may browse them. It ignores one-letter words, matches two-letter words exactly, and uses at most eight words of a query. Searching more than 20 times in 10 seconds asks you to wait a moment.
+
+**Reactions and emoji**
+
+- **Any emoji as a reaction** on a message: **More emoji…** opens the full picker (on a phone, as a sheet). A message can have at most 20 different emoji, and a note under it says so when the limit is reached; reactions from blocked accounts do not count toward it. Reactions elsewhere in Nook keep the twelve quick ones.
+- **Slack-style emoji names** such as `:thumbsup:` and `:thinking_face:` now work everywhere you can type `:`, and the emoji list and picker show names that start with what you typed first.
+
+**Layout and speed**
+
+- **Instant switching.** The last three channels you opened stay ready, so switching back to one is instant and exactly where you were.
+- **The thread never covers the channel.** When there is room, the channel list, the channel, and the thread sit side by side. In a narrower window the channel list steps aside while a thread is open (**Channels** brings it back); narrower still, the thread takes the channel's place with a back arrow, as on a phone. Wide cards and tables are no longer cut off.
+- **Unread everywhere.** The sidebar's Messages row shows a dot for unread channels and a yellow count for mentions and direct messages, also in the narrow sidebar and the phone menu. Inside Messages it is live; elsewhere it checks every 15 seconds while the tab is in front (every 60 seconds after a refusal), and open tabs share each check. That check is cheap and lightly rate-limited. Channel rows show a yellow count for mentions. Any module can now give its sidebar row such a badge.
+- Loading a channel no longer shifts its layout, and scrolling a long channel no longer stalls when "Jump to recent" comes or goes. Posting, editing, and deleting stay fast as the search index grows, and emptying a large channel from the Bin takes milliseconds instead of seconds.
+
+**For agents**
+
+- **`search_messages`** (MCP, and REST at `POST /api/v1/tools/search_messages`, with **Read messages**): a `query`, an optional `channelId`, and a `limit` of up to 50 return hits with a snippet, only in the conversations the key reaches. It shares the 20-searches-in-10-seconds limit with ⌘K.
+- **Direct messages and keys.** A key reaches a direct message only when its grant names it (the picker lists yours as "DM: Asha, Bo"); a grant for every channel does not include them.
+- **New endpoints** for the web app, under `/api/messages`: `POST /dms` and `GET /dm-candidates` to open direct messages, `POST /channels/:ref/hide` to close one, `GET /channels/:ref/mentionable` for the `@` list, `GET /threads` and `GET /mentions` for the two views, `PUT` and `DELETE /messages/:id/follow` and `POST /messages/:id/thread/read` for thread follows, `GET /search`, and `GET /unread`, which returns counts only, for the sidebar.
+
+**Fixes worth knowing**
+
+- A channel left without an owner offers its longest-standing manager (else member) **Become owner** in its details.
+- ⌘K heads channel results **Channels**.
+- Search keeps looking while a page comes back empty and only says "No messages match" when there is nothing more; a stray control character no longer fails a search.
+- On phones no stray reaction buttons show through the thread, the emoji sheet's tabs fade at the edge, and the people picker's long names, Escape, and field sizes are fixed. A reaction picked on a phone goes through the same 20-emoji check, and one picked while the emoji set is still loading is added once it has loaded. Reaction chips keep their size while the emoji set loads.
+- The Mentions view has one link per card (links inside a message open themselves), and a closed or removed conversation leaves no thread or notice counts behind.
+- A mention of someone outside the conversation no longer reveals their name.
+- Signing out and in as someone else without reloading no longer reuses the previous person's `@` list or badge counts.
+
+**Not in this release (planned for later releases)**
+
+- Files and images in messages, pins, archiving or deleting a channel, forwarding, per-conversation notification levels and mute, and a formatting toolbar.
+- Webhooks (incoming webhook URLs and signed outgoing webhooks) wait on an operator decision.
+
+**Upgrading**
+
+- Back up first (`./scripts/backup.sh --force`). Migrations 173 and 174 run once on the first boot. 173 adds direct messages, mentions, thread follows, and the message search index, which it fills from your existing messages; 174 lets reactions use any emoji name, keeping every reaction. They can only be undone by restoring that backup.
+- A development or test database that ran an early, unreleased draft of migration 173 already lists 173 as applied: delete its row from `schema_migrations` (`DELETE FROM schema_migrations WHERE id = 173;`) or rebuild the database, then restart. Released databases are not affected.
+- The new **Messages** email category is on for everyone after the upgrade; each person can turn it off in Settings → Notifications or from the link in any such email.
+- No new settings. Pull, rebuild with `APP_VERSION=0.52.0`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0520).
 
 ## v0.51.0 — 2026-12-05
 

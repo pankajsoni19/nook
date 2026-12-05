@@ -135,7 +135,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.51.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.52.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -147,11 +147,11 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.51.0):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.52.0):
 
-- **Messages, first wave**: team chat in public and private channels, with threads, reactions, unread markers, and live updates (sidebar → Messages). DMs, @mentions and notifications, and message search come in later waves.
-- **Agents in channels**: Nook keys and integrations can read and post, including structured `nook.blocks/v1` cards, and follow a channel's events through new MCP and REST tools (`messages:read` / `messages:write`).
-- Migration 172 runs on the first boot; back up first. No new settings.
+- **Messages: direct messages, @mentions, and search**: one-to-one and group conversations and a note to self; @mentions and `@channel`; bell, push and email notifications; Threads and Mentions views; message search in Messages and ⌘K; any emoji as a reaction.
+- **Faster and roomier Messages**: switching back to a recent channel is instant, the thread never covers the channel, and the sidebar shows unread and mention counts. Agents get a `search_messages` tool.
+- Migrations 173 and 174 run on the first boot; back up first. A new Messages email category is on by default. No new settings.
 
 ## Documentation
 
