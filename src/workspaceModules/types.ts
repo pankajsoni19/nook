@@ -95,6 +95,8 @@ export type SearchRendererDef = {
   icon: LucideIcon;
   /** One result's row: title, a short second line, and its in-app href. */
   row: (result: Record<string, unknown>) => { key: string; title: string; meta?: string; href: string };
+  /** Optional: a last row in the group that opens the module's own results page for the query (Messages' "See all results"). */
+  seeAll?: { label: string; href: (query: string) => string };
 };
 
 /** A public page a module renders under /p/… (§B.8): no session; it fetches /api/public/… itself. */
@@ -158,6 +160,11 @@ export type WorkspaceClientModule = {
   slashItems?: readonly SlashItemDef[];
   activityRenderers?: Readonly<Record<string, ActivityRendererDef>>;
   searchRenderer?: SearchRendererDef;
+  /**
+   * More than one search scope (Messages: Channels, then Messages, D1541): one palette group each, in
+   * this order. When present it is used instead of `searchRenderer`.
+   */
+  searchRenderers?: readonly SearchRendererDef[];
   cardSections?: readonly CardSectionDef[];
   cardFaceBadges?: readonly CardFaceBadgeDef[];
   cardHeaderActions?: readonly CardHeaderActionDef[];

@@ -47,7 +47,9 @@ export const CATEGORY_LABELS: Record<string, string> = {
   sprints: "Sprints",
   bin: "Bin clean-up",
   reminders: "Reminders by email",
-  digest: "Digest"
+  digest: "Digest",
+  // Messages' mail (D1539): mentions, direct messages and replies in threads you follow.
+  messages: "Messages"
 };
 
 /** The category an unsubscribe token names, for the confirmation text only (the server verifies it). */

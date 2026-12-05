@@ -38,7 +38,12 @@ import "./markdown.css";
  */
 
 export type LinkHandler = (href: string) => void;
-export type RenderContext = { onExternalLink: LinkHandler; onNookLink: LinkHandler; images?: ImagePolicy };
+/**
+ * `renderLink` (optional, used by Messages for @mention chips, D1538): a host may draw a link itself.
+ * It gets the link's target and its label as written, and returns what to draw, or null to leave the
+ * link to the renderer. Absent (Chat), every link renders as before.
+ */
+export type RenderContext = { onExternalLink: LinkHandler; onNookLink: LinkHandler; images?: ImagePolicy; renderLink?: (href: string, label: string) => ReactNode | null };
 export type { ImagePolicy } from "./MarkdownImage";
 
 /** What every element of one message shares: the handlers, the footnote ids' prefix, and the defined footnotes. */
@@ -132,6 +137,8 @@ function inline(tokens: Token[] | undefined, scope: Scope, keyPrefix = "i"): Rea
 
 function MarkdownLink({ token, scope }: { token: Tokens.Link; scope: Scope }) {
   const { context } = scope;
+  const custom = context.renderLink ? context.renderLink(token.href, token.text) : null;
+  if (custom !== null && custom !== undefined) return <>{custom}</>;
   const target = classifyLink(token.href);
   // A linked image (`[![alt](src)](href)`) shows the image with its own viewer, and the link after it:
   // a button inside a link would be two controls in one.

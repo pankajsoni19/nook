@@ -11,7 +11,18 @@ import { channelNameProblem, normalizeChannelName } from "../../shared/messages"
 
 export type MessagesRoute =
   | { view: "home" }
+  | { view: "threads" }
+  | { view: "mentions" }
+  | { view: "search"; query: SearchQuery }
   | { view: "channel"; segment: string; shortId: string; threadId: string | null; messageId: string | null };
+
+/** The search page's query (`/messages/search?q=&channel=&from=`): the words, a conversation's ref, a person's id. */
+export type SearchQuery = { q: string; channel: string; from: string };
+
+/** The module's own views that are not a conversation (MSG-B, D1540, D1541): real routes, so Back and Forward reach them. */
+export const VIEW_SEGMENTS = ["threads", "mentions", "search"] as const;
+type ViewSegment = typeof VIEW_SEGMENTS[number];
+const isViewSegment = (value: string | undefined): value is ViewSegment => (VIEW_SEGMENTS as readonly string[]).includes(value ?? "");
 
 const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SEGMENT = /^[a-z0-9_-]{1,140}$/;
@@ -21,14 +32,17 @@ export const isMessageId = (value: string | undefined): value is string => typeo
 /** The module's canonical segments for a URL's segments after `/messages` (anything malformed is the list). */
 export function parseMessagesSegments(segments: readonly string[]): string[] {
   const [first, kind, id] = segments.map((segment) => segment.toLowerCase());
+  if (isViewSegment(first)) return segments.length === 1 ? [first] : [];
   if (!first || !SEGMENT.test(first) || !shortIdOfSegment(first)) return [];
   if ((kind === "t" || kind === "m") && isMessageId(id) && segments.length === 3) return [first, kind, id];
   return [first];
 }
 
 /** A route from the module's canonical segments. */
-export function messagesRoute(path: readonly string[]): MessagesRoute {
+export function messagesRoute(path: readonly string[], search = ""): MessagesRoute {
   const [segment, kind, id] = path;
+  if (segment === "threads" || segment === "mentions") return { view: segment };
+  if (segment === "search") return { view: "search", query: parseSearchQuery(search) };
   const shortId = shortIdOfSegment(segment);
   if (!segment || !shortId) return { view: "home" };
   return { view: "channel", segment, shortId, threadId: kind === "t" && isMessageId(id) ? id : null, messageId: kind === "m" && isMessageId(id) ? id : null };
@@ -37,22 +51,53 @@ export function messagesRoute(path: readonly string[]): MessagesRoute {
 /** A route's segments (what WorkspaceRoute.path holds). */
 export function routeSegments(route: MessagesRoute): string[] {
   if (route.view === "home") return [];
+  if (route.view !== "channel") return [route.view];
   if (route.threadId) return [route.segment, "t", route.threadId];
   if (route.messageId) return [route.segment, "m", route.messageId];
   return [route.segment];
 }
 
-/** The URL of a route. */
-export function formatMessagesPath(path: readonly string[]): string {
-  return `/messages${path.length ? `/${path.join("/")}` : ""}`;
+/** The URL of a route (`search`: the search page's query string, "" or "?…"; ignored on every other route). */
+export function formatMessagesPath(path: readonly string[], search = ""): string {
+  return `/messages${path.length ? `/${path.join("/")}` : ""}${path[0] === "search" && search && search !== "?" ? search : ""}`;
 }
 
-/** A channel's segment from its current name (the short id decides; the name is cosmetic). */
-export const channelSegment = (channel: { name: string; shortId: string }) => slugSegment(channel.name, channel.shortId);
+/** The search page's query from a URL's query string (bounded: the server takes at most 200 characters). */
+export function parseSearchQuery(search: string): SearchQuery {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const value = (name: string, max: number) => (params.get(name) ?? "").slice(0, max);
+  return { q: value("q", 200), channel: value("channel", 140), from: value("from", 64) };
+}
 
-/** Which pane a phone shows (≤ 760 px: one pane at a time). */
-export function phonePane(route: MessagesRoute): "list" | "channel" | "thread" {
+/** The query string for a search (only the parts that are set; "" when none). */
+export function formatSearchQuery(query: Partial<SearchQuery>): string {
+  const params = new URLSearchParams();
+  if (query.q?.trim()) params.set("q", query.q.trim());
+  if (query.channel) params.set("channel", query.channel);
+  if (query.from) params.set("from", query.from);
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+/**
+ * The module's route part for the shell (WorkspaceClientModule.parseRoute): the segments, and the query
+ * only for the search page (every other route drops it).
+ */
+export function parseMessagesRoute(segments: readonly string[], search: string): { path: string[]; search: string } {
+  const path = parseMessagesSegments(segments);
+  return { path, search: path[0] === "search" ? formatSearchQuery(parseSearchQuery(search)) : "" };
+}
+
+/**
+ * A conversation's segment: a channel's from its current name (the short id decides; the name is
+ * cosmetic); a DM's or group DM's is `dm-<shortId>` (they have no name, D1537).
+ */
+export const channelSegment = (channel: { name: string; shortId: string }) => channel.name ? slugSegment(channel.name, channel.shortId) : `dm-${channel.shortId}`;
+
+/** Which pane a phone shows (≤ 760 px: one pane at a time); Threads, Mentions and Search are full panes ("view"). */
+export function phonePane(route: MessagesRoute): "list" | "channel" | "thread" | "view" {
   if (route.view === "home") return "list";
+  if (route.view !== "channel") return "view";
   return route.threadId ? "thread" : "channel";
 }
 

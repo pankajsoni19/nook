@@ -1,7 +1,8 @@
 import { api, ApiError } from "../api";
 import type { ReactionAggregate } from "../../shared/reactions";
 import type {
-  AddableUser, BootstrapResponse, BrowseChannel, ChannelMemberView, ChannelView, MemberRole, MessageView, ReadUpdatedData, ThreadPage, TimelinePage
+  AddableUser, BootstrapResponse, BrowseChannel, ChannelMemberView, ChannelView, MemberRole, MentionableResponse, MentionsPage, MessageAuthor, MessageView, PostResult,
+  ReadUpdatedData, SearchPage, ThreadPage, ThreadsPage, TimelinePage
 } from "../../shared/messages";
 
 /** The Messages API (docs/plan/MESSAGES.md §5.3), base `/api/messages`. */
@@ -31,12 +32,31 @@ export function loadTimeline(channel: string, query: PageQuery = {}) {
   return api<TimelinePage>(`${base}/channels/${ref(channel)}/messages${params.size ? `?${params}` : ""}`);
 }
 export const postMessage = (channel: string, input: { markdown: string; clientId: string; threadRootId?: string; broadcast?: boolean }) =>
-  api<{ message: MessageView; duplicate: boolean }>(`${base}/channels/${ref(channel)}/messages`, json("POST", input));
+  api<PostResult & { duplicate: boolean }>(`${base}/channels/${ref(channel)}/messages`, json("POST", input));
 export const markRead = (channel: string, seq: number) => api<ReadState>(`${base}/channels/${ref(channel)}/read`, json("POST", { seq }));
 export const markUnread = (channel: string, seq: number) => api<ReadState>(`${base}/channels/${ref(channel)}/unread`, json("POST", { seq }));
 export const loadMessage = (id: string) => api<{ message: MessageView }>(`${base}/messages/${ref(id)}`);
 export const loadThread = (id: string, after?: number) => api<ThreadPage>(`${base}/messages/${ref(id)}/thread${after !== undefined ? `?after=${after}` : ""}`);
-export const editMessage = (id: string, markdown: string) => api<{ message: MessageView }>(`${base}/messages/${ref(id)}`, json("PATCH", { markdown }));
+export const editMessage = (id: string, markdown: string) => api<PostResult>(`${base}/messages/${ref(id)}`, json("PATCH", { markdown }));
+
+// MSG-B (docs/plan/MESSAGES.md §7.2–7.6): DMs, the mention list, thread follows, the Threads and Mentions views, search.
+export type ThreadState = { threadRootId: string; following: boolean; threadUnread: number; lastReadSeq: number };
+export const openDm = (userIds: string[]) => api<{ channel: ChannelView; created: boolean }>(`${base}/dms`, json("POST", { userIds }));
+export const dmCandidates = (q: string, signal?: AbortSignal) => api<{ people: MessageAuthor[] }>(`${base}/dm-candidates?${new URLSearchParams(q ? { q } : {})}`, { signal });
+export const hideConversation = (channel: string) => api<{ hidden: true }>(`${base}/channels/${ref(channel)}/hide`, json("POST"));
+export const mentionable = (channel: string, q: string, signal?: AbortSignal) => api<MentionableResponse>(`${base}/channels/${ref(channel)}/mentionable?${new URLSearchParams(q ? { q } : {})}`, { signal });
+export const setFollow = (messageId: string, on: boolean) => api<ThreadState>(`${base}/messages/${ref(messageId)}/follow`, on ? json("PUT") : { method: "DELETE" });
+export const markThreadRead = (messageId: string, seq: number) => api<ThreadState>(`${base}/messages/${ref(messageId)}/thread/read`, json("POST", { seq }));
+export const loadThreads = (cursor: string | null = null) => api<ThreadsPage>(`${base}/threads${cursor ? `?${new URLSearchParams({ cursor })}` : ""}`);
+export const loadMentions = (cursor: string | null = null) => api<MentionsPage>(`${base}/mentions${cursor ? `?${new URLSearchParams({ cursor })}` : ""}`);
+export const searchMessages = (query: { q: string; channel?: string; from?: string; cursor?: string | null; limit?: number }, signal?: AbortSignal) => {
+  const params = new URLSearchParams({ q: query.q });
+  if (query.channel) params.set("channel", query.channel);
+  if (query.from) params.set("from", query.from);
+  if (query.cursor) params.set("cursor", query.cursor);
+  if (query.limit) params.set("limit", String(query.limit));
+  return api<SearchPage>(`${base}/search?${params}`, { signal });
+};
 export const deleteMessage = (id: string) => api<{ deleted: true }>(`${base}/messages/${ref(id)}`, { method: "DELETE" });
 export const setMessageReaction = (id: string, emoji: string, on: boolean) =>
   api<{ reactions: ReactionAggregate<string>[] }>(`/reactions/message/${ref(id)}/${ref(emoji)}`, { method: on ? "PUT" : "DELETE" });
@@ -65,6 +85,9 @@ export function failureText(reason: unknown, fallback: string): string {
   }
   if (code === "LAST_OWNER") return "Make someone else an owner before you leave.";
   if (code === "NAME_TAKEN") return "That name is taken.";
+  if (code === "TOO_MANY_REACTIONS") return "A message can have at most 20 different emoji.";
+  if (code === "INVALID_EMOJI") return "That emoji can't be used as a reaction.";
+  if (code === "TOO_MANY_PEOPLE") return "A conversation can have at most 8 other people.";
   if (errorStatus(reason) === 404) return "This is no longer available.";
   if ((errorStatus(reason) ?? 0) >= 500) return "The server did not answer. Try again in a moment.";
   if (reason instanceof ApiError && reason.message) return reason.message;

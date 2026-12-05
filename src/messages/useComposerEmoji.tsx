@@ -17,13 +17,19 @@ import { pickerAnchorBox } from "./composerModel";
  * `read`, `keyDown` and `close` are, and every text the hook writes (a pick, a conversion) is written
  * into the textarea directly before the host's mirror state is told. React never owns the value.
  */
-export function useUncontrolledEmoji({ ref, value, onText }: { ref: RefObject<HTMLTextAreaElement | null>; value: string; onText: (text: string) => void }) {
+export function useUncontrolledEmoji({ ref, value, onText, competingStart = null, onDone }: {
+  ref: RefObject<HTMLTextAreaElement | null>; value: string; onText: (text: string) => void;
+  /** Where the @mention list's query starts (MSG-B): the trigger nearer the caret wins, as in MentionTextarea. */
+  competingStart?: number | null;
+  /** After an emoji went in, or Escape closed the list: an open @mention query closes too. */
+  onDone?: () => void;
+}) {
   const write = (next: string) => {
     const element = ref.current;
     if (element && element.value !== next) element.value = next;
     onText(next);
   };
-  const emoji = useEmojiTextarea({ ref, value, onValueChange: write });
+  const emoji = useEmojiTextarea({ ref, value, onValueChange: write, competingStart, onDone });
   return {
     open: emoji.open,
     list: emoji.list,

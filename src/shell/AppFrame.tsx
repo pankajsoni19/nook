@@ -207,7 +207,7 @@ export function AppFrame({ tree, displayName, avatarUrl, onNavigate, onAccount, 
     if (!paletteOpen || !searchAll) return undefined;
     const renderers = paletteResultRenderers();
     const apps = shownApps(tree);
-    return { run: searchAll, groups: (sections: readonly SearchSection[]) => resultGroups(sections, renderers, apps) };
+    return { run: searchAll, groups: (sections: readonly SearchSection[], query?: string) => resultGroups(sections, renderers, apps, query) };
   }, [paletteOpen, searchAll, tree]);
 
   const runEntry = (entry: PaletteEntry) => {

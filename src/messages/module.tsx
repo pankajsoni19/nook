@@ -1,9 +1,15 @@
 import { lazy } from "react";
-import { Hash } from "lucide-react";
+import { Hash, MessageSquareText } from "lucide-react";
 import { WORKSPACE_MODULE_LABELS } from "../../shared/workspaceModules";
-import type { WorkspaceClientModule } from "../workspaceModules/types";
-import { formatMessagesPath, parseMessagesSegments } from "./routeModel";
+import type { SearchRendererDef, WorkspaceClientModule } from "../workspaceModules/types";
+import { formatMessagesPath, formatSearchQuery, parseMessagesRoute } from "./routeModel";
+import { plainMentions } from "./messageMentionsModel";
 import { useMessagesSidebarBadge } from "./sidebarBadge";
+
+const CHANNELS_RENDERER: SearchRendererDef = {
+  scope: "channels", label: "Channels", icon: Hash,
+  row: (result) => ({ key: String(result.id), title: String(result.title), meta: typeof result.snippet === "string" && result.snippet ? result.snippet : "Channel", href: String(result.href) })
+};
 
 /**
  * Messages (lane MESSAGES, docs/plan/MESSAGES.md, D1500–D1522): public and private channels, threads,
@@ -23,17 +29,28 @@ export const module: WorkspaceClientModule = {
   app: lazy(() => import("./MessagesApp")),
   // D1536: a dot for unread channels, a yellow count for mentions (live inside Messages, polled elsewhere).
   sidebarBadge: useMessagesSidebarBadge,
-  parseRoute: (segments) => ({ path: parseMessagesSegments(segments) }),
-  formatRoute: (route) => formatMessagesPath(route.path),
-  searchRenderer: {
-    scope: "channels", label: "Channels", icon: Hash,
-    row: (result) => ({ key: String(result.id), title: String(result.title), meta: typeof result.snippet === "string" && result.snippet ? result.snippet : "Channel", href: String(result.href) })
-  },
+  parseRoute: (segments, search) => parseMessagesRoute(segments, search),
+  formatRoute: (route) => formatMessagesPath(route.path, route.search),
+  searchRenderer: CHANNELS_RENDERER,
+  // D1541: message hits are a second group, under Channels, with "See all results" (the search page).
+  searchRenderers: [CHANNELS_RENDERER, {
+    scope: "messages", label: "Messages", icon: MessageSquareText,
+    row: (result) => ({ key: String(result.id), title: String(result.title), meta: typeof result.snippet === "string" && result.snippet ? plainMentions(result.snippet, null) : undefined, href: String(result.href) }),
+    seeAll: { label: "See all message results", href: (query) => `/messages/search${formatSearchQuery({ q: query })}` }
+  }],
+  // D1539: Settings → Notifications (and the mail category "Messages").
+  notificationTopics: [
+    { id: "messages.mention", label: "Mentions", description: "When someone @mentions you, or uses @channel in a conversation you are in" },
+    { id: "messages.dm", label: "Direct messages", description: "Each new message in a direct message or a group conversation you are in" },
+    { id: "messages.thread", label: "Thread replies", description: "A reply in a thread you follow" }
+  ],
   shortcuts: [
-    { keys: "Alt+↑ / Alt+↓", label: "Previous or next channel" },
-    { keys: "Alt+Shift+↑ / Alt+Shift+↓", label: "Previous or next unread channel" },
+    { keys: "Alt+↑ / Alt+↓", label: "Previous or next conversation" },
+    { keys: "Alt+Shift+↑ / Alt+Shift+↓", label: "Previous or next unread conversation" },
     { keys: "Enter / Shift+Enter", label: "Send, or a new line" },
     { keys: "↑", label: "Edit your last message, in an empty message box" },
+    { keys: "@ / :", label: "Mention someone, or pick an emoji, as you type" },
+    { keys: "/ or Ctrl+Shift+F", label: "Search messages (⌘+Shift+F on a Mac)" },
     { keys: "Esc", label: "Close the picker, the edit, or the thread" }
   ]
 };

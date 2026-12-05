@@ -6,7 +6,8 @@ import { useSheet } from "../ui/Listbox";
 import { composerHint, composerKeyAction, isTouchDevice, readDraft, sendableText, writeDraft, type ComposerAction, type DraftScope } from "./composerModel";
 import { grow } from "./MessageRow";
 import { beginSend } from "./perf";
-import { useComposerPicker, useUncontrolledEmoji } from "./useComposerEmoji";
+import { useComposerPicker } from "./useComposerEmoji";
+import { useComposerSuggest } from "./useComposerMentions";
 
 /**
  * The composer (docs/plan/MESSAGES.md §5.6 "Composer", D1514): an auto-growing textarea in a bordered
@@ -93,13 +94,13 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     textRef.current?.focus({ preventScroll: true });
   };
 
-  const emoji = useUncontrolledEmoji({ ref: textRef, value, onText: change });
+  const emoji = useComposerSuggest({ ref: textRef, value, onText: change, channelId: scope.channelId });
   const picker = useComposerPicker({ textRef, boxRef, buttonRef: emojiRef, rootRef: pickerRoot, value, write: emoji.write });
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    // The `:shortcode` list first: Enter or Tab picks, Escape closes only the list (not the thread).
+    // The `@` and `:shortcode` lists first: Enter or Tab picks, Escape closes only the list (not the thread).
     if (emoji.keyDown(event)) return;
-    // Any Enter while the list is open (Ctrl/⌘+Enter too) never sends: the list is what the key is about.
+    // Any Enter while a list is open (Ctrl/⌘+Enter too) never sends: the list is what the key is about.
     if (emoji.open && event.key === "Enter") { event.preventDefault(); return; }
     const action = composerKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch, empty: value.length === 0 });
     if (!action) return;
@@ -136,7 +137,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
       </div>
     </div>
     <div className="msg-composer-foot">
-      {broadcastTo && <label className="msg-broadcast"><input type="checkbox" checked={broadcast} onChange={(event) => setBroadcast(event.target.checked)} />Also send to #{broadcastTo}</label>}
+      {broadcastTo && <label className="msg-broadcast"><input type="checkbox" checked={broadcast} onChange={(event) => setBroadcast(event.target.checked)} />Also send to {broadcastTo}</label>}
       {/* The thread pane is narrow: next to "Also send to #channel" the hint shows only when it matters (over the limit). */}
       {(!broadcastTo || value.length > MESSAGE_LIMITS.body) && <span className="msg-composer-hint" aria-live="off">{composerHint({ touch, length: value.length })}</span>}
     </div>

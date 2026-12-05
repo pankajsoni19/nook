@@ -19,7 +19,11 @@ export type ResultRow = { key: string; title: string; meta?: string; href: strin
  * `label`: the group's heading when it is not the app's name (a module's scope, such as Messages'
  * "Channels", which keeps it apart from a later scope of the same app); absent, the app's label.
  */
-export type ResultRenderer = { scope: string; app: string; label?: string; row: (result: Record<string, unknown>) => ResultRow | null };
+export type ResultRenderer = {
+  scope: string; app: string; label?: string; row: (result: Record<string, unknown>) => ResultRow | null;
+  /** A last row opening the module's own results page for the query (absent: none; only Messages has one). */
+  seeAll?: { label: string; href: (query: string) => string };
+};
 
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const segmentsText = (value: unknown) => Array.isArray(value) ? value.map((segment) => text((segment as { text?: unknown })?.text)).join("") : text(value);
@@ -63,13 +67,18 @@ export const moduleResultRenderer = (app: string, def: SearchRendererDef): Resul
   row: (result) => {
     const drawn = def.row(result);
     return drawn.href.startsWith("/") && !drawn.href.startsWith("//") ? drawn : null;
-  }
+  },
+  ...(def.seeAll ? { seeAll: def.seeAll } : {})
 });
 
-/** The built-in renderers and every registered workspace module's `searchRenderer`. */
+/** A module's renderers: its `searchRenderers` (several scopes, in order), else its one `searchRenderer`. */
+export const moduleRenderers = (module: { searchRenderer?: SearchRendererDef; searchRenderers?: readonly SearchRendererDef[] }): readonly SearchRendererDef[] =>
+  module.searchRenderers ?? (module.searchRenderer ? [module.searchRenderer] : []);
+
+/** The built-in renderers and every registered workspace module's. */
 export const paletteResultRenderers = (): ResultRenderer[] => [
   ...CORE_RESULT_RENDERERS,
-  ...workspaceModules().flatMap((module) => module.searchRenderer ? [moduleResultRenderer(module.id, module.searchRenderer)] : [])
+  ...workspaceModules().flatMap((module) => moduleRenderers(module).map((def) => moduleResultRenderer(module.id, def)))
 ];
 
 /** Every app the person's sidebar shows, by id, with its label and icon. */
@@ -85,7 +94,7 @@ export const PALETTE_RESULTS_PER_APP = 5;
  * with results, its rows drawn by the scope's renderer. A section with no renderer, an app not in the
  * sidebar, a failed section, or a row without a safe in-app href is left out.
  */
-export function resultGroups(sections: readonly SearchSection[], renderers: readonly ResultRenderer[], apps: ReadonlyMap<string, { label: string; icon: LucideIcon }>): PaletteGroup[] {
+export function resultGroups(sections: readonly SearchSection[], renderers: readonly ResultRenderer[], apps: ReadonlyMap<string, { label: string; icon: LucideIcon }>, query = ""): PaletteGroup[] {
   const byScope = new Map(renderers.map((renderer) => [renderer.scope, renderer]));
   return sections.flatMap((section) => {
     const renderer = byScope.get(section.scope);
@@ -101,6 +110,11 @@ export function resultGroups(sections: readonly SearchSection[], renderers: read
       const named = itemOf(result as Record<string, unknown>);
       return [{ id: `result:${section.scope}:${drawn.key}`, group: "results", label: drawn.title || "Untitled", context: app.label, icon: app.icon, hint: drawn.meta, browse: false, ...(named ? { item: named } : {}), action: { kind: "path", href: drawn.href } } satisfies PaletteEntry];
     }).slice(0, PALETTE_RESULTS_PER_APP);
+    // A renderer with its own results page ends its group with "See all…" for the query (when it found something).
+    const seeAll = renderer.seeAll && query.trim() && entries.length ? renderer.seeAll.href(query.trim()) : null;
+    if (renderer.seeAll && seeAll && seeAll.startsWith("/") && !seeAll.startsWith("//")) {
+      entries.push({ id: `result:${section.scope}:see-all`, group: "results", label: renderer.seeAll.label, context: app.label, icon: app.icon, hint: "Results page", browse: false, action: { kind: "path", href: seeAll } });
+    }
     return entries.length ? [{ id: "results", key: `results:${section.scope}`, label: renderer.label ?? app.label, entries }] : [];
   });
 }

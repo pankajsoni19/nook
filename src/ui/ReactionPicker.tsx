@@ -41,9 +41,15 @@ type ReactionPickerProps = {
   /** Shown under the sheet's heading (the current reactions with names, the phone answer to tooltips). */
   sheetSummary?: ReactNode;
   presentation?: Presentation;
+  /**
+   * A button after the grid that opens a fuller picker (Messages' "More emoji", D1542). Optional and
+   * absent everywhere else, so every other picker is the grid alone. Choosing it does not close this
+   * picker: the host swaps it for the fuller one.
+   */
+  more?: { label: string; onSelect: () => void };
 };
 
-export function ReactionPicker({ choices, anchorRef, containerRef, onPick, onClose, title = "Add reaction", sheetSummary, presentation = "auto" }: ReactionPickerProps) {
+export function ReactionPicker({ choices, anchorRef, containerRef, onPick, onClose, title = "Add reaction", sheetSummary, presentation = "auto", more }: ReactionPickerProps) {
   const sheet = useSheet(presentation);
   const [active, setActive] = useState(0);
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
@@ -75,7 +81,12 @@ export function ReactionPicker({ choices, anchorRef, containerRef, onPick, onClo
       close();
       return;
     }
-    const next = reactionGridMove(choices.length, active, event.key);
+    // The "More" button sits under the grid as one more cell: ↓ from the last row, ↑ back, End.
+    const cells = choices.length + (more ? 1 : 0);
+    const next = more && active === choices.length
+      ? (event.key === "ArrowUp" || event.key === "ArrowLeft" ? choices.length - 1 : event.key === "Home" ? 0 : null)
+      : more && event.key === "ArrowDown" && active + REACTION_GRID_COLUMNS >= choices.length ? choices.length
+        : reactionGridMove(more && event.key === "End" ? cells : choices.length, active, event.key);
     if (next === null) return;
     event.preventDefault();
     setActive(next);
@@ -91,6 +102,8 @@ export function ReactionPicker({ choices, anchorRef, containerRef, onPick, onClo
         onClick={() => { onPick(choice.key); close(); }}>
         <span aria-hidden="true">{choice.glyph}</span>
       </button>)}
+      {more && <button ref={(node) => { buttons.current[choices.length] = node; }} type="button" className="ui-reaction-more" tabIndex={active === choices.length ? 0 : -1}
+        onFocus={() => setActive(choices.length)} onClick={more.onSelect}>{more.label}</button>}
     </div>
   </DropdownSurface>;
 }

@@ -1,6 +1,7 @@
 import type { ReactionAggregate } from "../../shared/reactions";
-import type { ChannelSummary, ChannelView, MessageEventData, MessageView, ThreadPage, TimelinePage } from "../../shared/messages";
+import type { ChannelSummary, ChannelView, MessageAuthor, MessageEventData, MessageView, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
 import type { PendingMessage } from "./timelineModel";
+import { trackThreadBadge } from "./viewsModel";
 
 /**
  * The Messages client cache and the pure functions that change it (docs/plan/MESSAGES.md §5.4, §5.6):
@@ -57,9 +58,46 @@ export type MessagesState = {
    * never brings back what you may no longer read (MSG-A review A2).
    */
   dropped: Record<string, number>;
+  /**
+   * What the author should know after a post or an edit (D1538), by message id: people the message
+   * mentions who are not in the conversation, and refused `@channel`s. Shown under that message, to
+   * its author only, until dismissed.
+   */
+  notices: Record<string, PostNotice>;
+  /** Your followed threads with unread replies, by root id (the Threads row's count, D1540). */
+  threadBadges: Record<string, number>;
 };
 
-export const initialState = (me: string): MessagesState => ({ me, channels: [], ready: false, caches: {}, threads: {}, dropped: {} });
+export type PostNotice = { notInChannel: MessageAuthor[]; warnings: PostWarning[] };
+
+export const initialState = (me: string): MessagesState => ({ me, channels: [], ready: false, caches: {}, threads: {}, dropped: {}, notices: {}, threadBadges: {} });
+
+/** A root seen in a frame or an answer keeps the Threads row's count current. */
+export function withThreadBadge(state: MessagesState, root: MessageView): MessagesState {
+  const current = state.threadBadges ?? {};
+  const next = trackThreadBadge(current, root);
+  return next === current ? state : { ...state, threadBadges: next };
+}
+
+/** Keeps (or clears, when there is nothing to say) a message's post notice. */
+export function setNotice(state: MessagesState, messageId: string, notice: PostNotice | null): MessagesState {
+  const empty = !notice || (!notice.notInChannel.length && !notice.warnings.length);
+  const current = state.notices ?? {};
+  if (empty) {
+    if (!current[messageId]) return state;
+    const notices = { ...current };
+    delete notices[messageId];
+    return { ...state, notices };
+  }
+  return { ...state, notices: { ...current, [messageId]: notice } };
+}
+
+/** Drops people from a notice (they were added to the conversation). */
+export function removeFromNotice(state: MessagesState, messageId: string, userIds: readonly string[]): MessagesState {
+  const notice = state.notices?.[messageId];
+  if (!notice) return state;
+  return setNotice(state, messageId, { ...notice, notInChannel: notice.notInChannel.filter((person) => !userIds.includes(person.id)) });
+}
 
 export const emptyCache = (channelId: string): ChannelCache => ({ channelId, view: null, messages: [], pending: [], hasMoreBefore: false, hasMoreAfter: false, loaded: false, stale: false, newLineSeq: null });
 export const emptyThread = (rootId: string, channelId: string | null = null): ThreadCache => ({ rootId, channelId, root: null, replies: [], pending: [], hasMore: false, loaded: false, gone: false, failed: false });
@@ -276,11 +314,16 @@ export function applyEvent(state: MessagesState, event: MessageEventData): Messa
         const summary = next.channels.find((item) => item.id === message.channelId);
         if (summary && !summary.unread && message.seq > summary.lastReadSeq) next = { ...next, channels: next.channels.map((item) => item.id === summary.id ? { ...item, unread: true } : item) };
       }
+      // The conversation's newest sequence (DMs are listed by recent activity).
+      if (isTimelineMessage(message)) {
+        const summary = next.channels.find((item) => item.id === message.channelId);
+        if (summary && (summary.lastSeq ?? 0) < message.seq) next = { ...next, channels: next.channels.map((item) => item.id === summary.id ? { ...item, lastSeq: message.seq } : item) };
+      }
       return next;
     }
     case "message.updated":
     case "thread.updated":
-      return event.message ? replaceMessage(state, event.message) : state;
+      return event.message ? withThreadBadge(replaceMessage(state, event.message), event.message) : state;
     case "message.deleted":
       return event.message ? replaceMessage(state, event.message) : removeMessage(state, event.channelId, event.messageId);
     case "reaction.changed":
@@ -308,12 +351,50 @@ export function applyEvent(state: MessagesState, event: MessageEventData): Messa
       return withCache(state, event.channelId, (cache) => cache.view && typeof event.memberCount === "number" && cache.view.memberCount !== event.memberCount
         ? { ...cache, view: { ...cache.view, memberCount: event.memberCount } } : cache);
     }
-    case "read.updated": {
-      const channels = state.channels.map((item) => item.id === event.channelId && (item.lastReadSeq !== event.lastReadSeq || item.unread !== event.unread) ? { ...item, lastReadSeq: event.lastReadSeq, unread: event.unread } : item);
-      const next = channels.some((item, index) => item !== state.channels[index]) ? { ...state, channels } : state;
-      return withCache(next, event.channelId, (cache) => cache.view && cache.view.you.lastReadSeq !== event.lastReadSeq ? { ...cache, view: { ...cache.view, you: { ...cache.view.you, lastReadSeq: event.lastReadSeq } } } : cache);
+    case "read.updated":
+      return applyReadUpdated(state, event);
+  }
+}
+
+/**
+ * Your own state in one conversation (D1539, D1540): the read position, unread, the mention count (the
+ * badges), hidden (a closed DM leaves your list; one that gets a new message comes back with its
+ * `channel` summary), and, with `threadRootId`, your follow and unread replies in one of its threads.
+ */
+export function applyReadUpdated(state: MessagesState, event: ReadUpdatedData): MessagesState {
+  let next = state;
+  const listed = state.channels.find((item) => item.id === event.channelId);
+  if (event.hidden) {
+    if (listed) next = { ...next, channels: next.channels.filter((item) => item.id !== event.channelId) };
+  } else if (event.channel) {
+    const summary = { ...event.channel, lastReadSeq: event.lastReadSeq, unread: event.unread, mentionCount: event.mentionCount };
+    if (!listed || JSON.stringify(listed) !== JSON.stringify(summary)) next = { ...next, channels: upsertSummary(next.channels, summary) };
+  } else if (listed && (listed.lastReadSeq !== event.lastReadSeq || listed.unread !== event.unread || listed.mentionCount !== event.mentionCount)) {
+    next = { ...next, channels: next.channels.map((item) => item.id === event.channelId ? { ...item, lastReadSeq: event.lastReadSeq, unread: event.unread, mentionCount: event.mentionCount } : item) };
+  }
+  next = withCache(next, event.channelId, (cache) => cache.view && cache.view.you.lastReadSeq !== event.lastReadSeq ? { ...cache, view: { ...cache.view, you: { ...cache.view.you, lastReadSeq: event.lastReadSeq } } } : cache);
+  if (event.threadRootId) next = applyThreadState(next, event.threadRootId, { following: event.following, threadUnread: event.threadUnread });
+  return next;
+}
+
+/** Your follow and unread replies on a thread's root, wherever the root is cached (a timeline row, a thread pane's head). */
+export function applyThreadState(state: MessagesState, rootId: string, change: { following?: boolean; threadUnread?: number }): MessagesState {
+  const badges = state.threadBadges ?? {};
+  if (change.following !== undefined || change.threadUnread !== undefined) {
+    const known = badges[rootId] ?? 0;
+    const unread = change.following === false ? 0 : change.threadUnread ?? known;
+    if (unread !== known) {
+      const next = { ...badges };
+      if (unread > 0) next[rootId] = unread;
+      else delete next[rootId];
+      state = { ...state, threadBadges: next };
     }
   }
+  return patchFound(state, rootId, (message) => {
+    const following = change.following ?? message.following;
+    const threadUnread = change.threadUnread ?? message.threadUnread;
+    return following === message.following && threadUnread === message.threadUnread ? null : { ...message, following, threadUnread };
+  });
 }
 
 // ---------------------------------------------------------------- access ending (A2)
