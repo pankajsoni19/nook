@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { db, type Session } from "./support/harness";
-import { api, bellRows, mention, newChannel, openDm, openStream, person, post, setRole, type Json } from "./support/messagesKit";
+import { api, bareUser, bellRows, mention, newChannel, openDm, openStream, person, post, setRole, type Json } from "./support/messagesKit";
 
 const { resetMessagePostLimit } = await import("../server/messages/routes");
 const { resetMessageSearchLimit } = await import("../server/messages/search");
@@ -40,7 +40,7 @@ beforeAll(async () => {
   vic = await person("Dm Vic", "viewer");
   gus = await person("Dm Gus", "guest");
   ada = await person("Dm Ada", "admin");
-  blocked = await person("Dm Blocked");
+  blocked = bareUser("Dm Blocked");
   db.query("UPDATE users SET disabled_at = ? WHERE id = ?").run(new Date().toISOString(), blocked.userId);
   resetMessagePostLimit();
   dm = await openDm(asha, [bo]);
@@ -72,7 +72,7 @@ describe("opening (D1537)", () => {
     expect(group.people.map((p: Json) => p.id).sort()).toEqual([bo.userId, vic.userId].sort());
     // Order of the ids does not matter: one conversation per set.
     expect((await api(vic, "POST", "/messages/dms", { userIds: [bo.userId, asha.userId] })).body.channel.id).toBe(group.id);
-    const many = await Promise.all(Array.from({ length: 9 }, (_, n) => person(`Dm many ${n}`)));
+    const many = Array.from({ length: 9 }, (_, n) => bareUser(`Dm many ${n}`));
     const tooMany = await api(asha, "POST", "/messages/dms", { userIds: many.map((p) => p.userId) });
     expect(tooMany.status).toBe(400);
     expect(tooMany.body.code).toBe("TOO_MANY_PEOPLE");
@@ -289,7 +289,7 @@ describe("T776 the DM people picker", () => {
   });
 
   test("a guest is offered to members only while the workspace shares with guests, unless they already share a conversation", async () => {
-    const lone = await person("Dm Policy guest", "guest");
+    const lone = bareUser("Dm Policy guest", "guest");
     const picks = async () => ((await api(bo, "GET", `/messages/dm-candidates?q=${encodeURIComponent("Dm Policy")}`)).body.people as Json[]).map((p) => p.id);
     // Whatever the policy is now, the rule holds both ways.
     const shareOn = (await picks()).includes(lone.userId);

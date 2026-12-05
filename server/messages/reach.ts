@@ -167,13 +167,16 @@ function briefsFor(rows: readonly MessageRow[], userId: string) {
   return { channels: new Map(channels.map((channel) => [channel.id, channel])), briefs: channelBriefs(channels, userId) };
 }
 
-/** `GET /threads?cursor=`: threads the caller follows in conversations they can read now, newest activity first, each with its latest replies and the caller's unread count. */
+/**
+ * `GET /threads?cursor=`: threads (messages with replies) the caller follows in conversations they can
+ * read now, newest activity first, each with its latest replies and the caller's unread count.
+ */
 export function followedThreads(userId: string, cursor: string | null): ThreadsPage {
   const parsed = cursor ? THREAD_CURSOR.exec(cursor) : null;
   if (cursor && !parsed) throw invalid("Invalid cursor", "INVALID_CURSOR");
   const limit = MESSAGE_LIMITS.threadsPage;
   const rows = db.query(`SELECT r.*, COALESCE(r.last_reply_at, r.created_at) AS activity FROM thread_follows tf JOIN messages r ON r.id = tf.root_id JOIN channels c ON c.id = r.channel_id
-    WHERE tf.user_id = $userId AND tf.following = 1 AND ${readableChannelSql("c")} AND (r.deleted_at IS NULL OR r.reply_count > 0)
+    WHERE tf.user_id = $userId AND tf.following = 1 AND ${readableChannelSql("c")} AND r.reply_count > 0
       AND ($at = '' OR COALESCE(r.last_reply_at, r.created_at) < $at OR (COALESCE(r.last_reply_at, r.created_at) = $at AND r.id < $id))
     ORDER BY activity DESC, r.id DESC LIMIT $limit`).all({ userId, at: parsed?.[1] ?? "", id: parsed?.[2] ?? "", limit: limit + 1 }) as Array<MessageRow & { activity: string }>;
   const page = rows.slice(0, limit);

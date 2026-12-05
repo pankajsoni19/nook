@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { db, type Session } from "./support/harness";
-import { api, bellRows, channelMention, mention, newChannel, openDm, openStream, person, post, type Json } from "./support/messagesKit";
+import { api, bareUser, bellRows, channelMention, mention, newChannel, openDm, openStream, person, post, type Json } from "./support/messagesKit";
 
 const { resetMessagePostLimit } = await import("../server/messages/routes");
 const { setSseTimingForTests } = await import("../server/longRequests");
@@ -141,7 +141,7 @@ describe("T774 @channel and flooding", () => {
     expect(bellRows(viewer.userId).some((row) => row.title.includes("mentioned @channel in #"))).toBe(true);
     // A big channel: 31 members.
     const big = await newChannel(asha);
-    const crowd = await Promise.all(Array.from({ length: 30 }, (_, n) => person(`Men crowd ${n}`)));
+    const crowd = [await person("Men crowd 0"), ...Array.from({ length: 29 }, (_, n) => bareUser(`Men crowd ${n + 1}`))];
     await api(asha, "POST", `/messages/channels/${big.id}/members`, { userIds: crowd.map((p) => p.userId) });
     const plain = await posts(crowd[0]!, big.id, `all ${channelMention(big.id)}`);
     expect(plain.warnings.map((item: Json) => item.code)).toEqual(["CHANNEL_MENTION_NOT_ALLOWED"]);
@@ -164,7 +164,7 @@ describe("T774 @channel and flooding", () => {
     expect(viaKey.error).toBe(false);
     const rows = db.query("SELECT user_id, kind FROM message_mentions WHERE message_id = ?").all(viaKey.body.message.id);
     expect(rows).toEqual([{ user_id: bo.userId, kind: "user" }]);
-    const admin = await person("Men admin", "admin");
+    const admin = bareUser("Men admin", "admin");
     const bot = createIntegration({ id: admin.userId, role: "admin" }, { name: `Men bot ${Math.random().toString(36).slice(2, 6)}`, role: "member" });
     await api(asha, "POST", `/messages/channels/${channel.id}/members`, { userIds: [bot.id] });
     const botKey = createApiKey(bot.id, { name: "bot", surfaces: "both", expiresInDays: 30, grants: [{ module: "messages", permission: "write", resourceKind: null, resourceId: null }] }, { actorId: admin.userId });

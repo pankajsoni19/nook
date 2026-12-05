@@ -1,5 +1,6 @@
 import { expect } from "bun:test";
-import { createUser, db, origin, request, type Session } from "./harness";
+import { createHash } from "node:crypto";
+import { db, origin, request, spareEmail, type Session } from "./harness";
 
 /** Shared helpers for the Messages MSG-B tests (tests/messagesDms|Mentions|Search|Reactions.test.ts). */
 
@@ -19,10 +20,32 @@ export const uniqueName = (base: string) => `${base}-${++counter}-${Math.random(
 
 export const setRole = (session: Session, role: string) => db.query("UPDATE users SET role = ? WHERE id = ?").run(role, session.userId);
 
-export async function person(label: string, role: "admin" | "member" | "viewer" | "guest" = "member") {
-  const session = await createUser(`${label} ${Math.random().toString(36).slice(2, 6)}`);
-  setRole(session, role);
-  return session;
+/**
+ * A signed-in person with a session, made like the harness's createUser() but with an email from the
+ * spare end of the allowlist, so these files do not use up the run's shared sequential block (nothing
+ * here signs in or invites by email).
+ */
+export async function person(label: string, role: "admin" | "member" | "viewer" | "guest" = "member"): Promise<Session> {
+  const { ensureDefaultFolder } = await import("../../server/db");
+  const user = bareUser(label, role, spareEmail());
+  ensureDefaultFolder(user.userId);
+  const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+  const csrf = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+  const at = new Date().toISOString();
+  db.query("INSERT INTO sessions (id, user_id, token_hash, csrf_token, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(crypto.randomUUID(), user.userId, createHash("sha256").update(token).digest("hex"), csrf, at, at, new Date(Date.now() + 86_400_000).toISOString());
+  return { ...user, cookie: `mynotes_session=${token}`, setCookie: `mynotes_session=${token}`, csrf };
+}
+
+/**
+ * A person row without a session or an allowlisted email (the run's 3,000 test emails are shared by
+ * every file): for people who are only added, mentioned, or picked, never signed in.
+ */
+export function bareUser(label: string, role: "admin" | "member" | "viewer" | "guest" = "member", email?: string): Session {
+  const userId = crypto.randomUUID();
+  db.query("INSERT INTO users (id, email, display_name, password_hash, role, created_at) VALUES (?, ?, ?, 'x', ?, ?)")
+    .run(userId, email ?? `${userId}@bare.example.test`, `${label} ${userId.slice(0, 4)}`, role, new Date().toISOString());
+  return { userId, cookie: "", setCookie: "", csrf: "", email: "", password: "" };
 }
 
 export async function newChannel(session: Session, body: Json = {}) {
