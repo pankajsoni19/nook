@@ -15,7 +15,11 @@ import type { PaletteEntry, PaletteGroup } from "./paletteModel";
  */
 
 export type ResultRow = { key: string; title: string; meta?: string; href: string };
-export type ResultRenderer = { scope: string; app: string; row: (result: Record<string, unknown>) => ResultRow | null };
+/**
+ * `label`: the group's heading when it is not the app's name (a module's scope, such as Messages'
+ * "Channels", which keeps it apart from a later scope of the same app); absent, the app's label.
+ */
+export type ResultRenderer = { scope: string; app: string; label?: string; row: (result: Record<string, unknown>) => ResultRow | null };
 
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const segmentsText = (value: unknown) => Array.isArray(value) ? value.map((segment) => text((segment as { text?: unknown })?.text)).join("") : text(value);
@@ -55,6 +59,7 @@ export const CORE_RESULT_RENDERERS: readonly ResultRenderer[] = [
 export const moduleResultRenderer = (app: string, def: SearchRendererDef): ResultRenderer => ({
   scope: def.scope,
   app,
+  label: def.label,
   row: (result) => {
     const drawn = def.row(result);
     return drawn.href.startsWith("/") && !drawn.href.startsWith("//") ? drawn : null;
@@ -96,6 +101,6 @@ export function resultGroups(sections: readonly SearchSection[], renderers: read
       const named = itemOf(result as Record<string, unknown>);
       return [{ id: `result:${section.scope}:${drawn.key}`, group: "results", label: drawn.title || "Untitled", context: app.label, icon: app.icon, hint: drawn.meta, browse: false, ...(named ? { item: named } : {}), action: { kind: "path", href: drawn.href } } satisfies PaletteEntry];
     }).slice(0, PALETTE_RESULTS_PER_APP);
-    return entries.length ? [{ id: "results", key: `results:${section.scope}`, label: app.label, entries }] : [];
+    return entries.length ? [{ id: "results", key: `results:${section.scope}`, label: renderer.label ?? app.label, entries }] : [];
   });
 }
