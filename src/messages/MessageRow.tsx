@@ -336,7 +336,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
     ? <p className="msg-tombstone">This message was deleted.</p>
     : editing ? <EditForm message={message} />
       : <>
-        {message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={actions.context} host={host} />
+        {message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={actions.context} host={host} choiceId={message.id} updatedAt={message.updatedAt ?? null} />
           // A card made only of block types this client does not know (a newer schema): its text, as plain text (A9).
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
             // A files-only message (or a forward without a comment) has no text to draw.

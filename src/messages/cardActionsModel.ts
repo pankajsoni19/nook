@@ -24,6 +24,17 @@ export function cardBlockedReason(state: { archived: boolean; member: boolean; c
   return null;
 }
 
+/**
+ * A card in the Threads, Mentions or Search view (review MSG-D B6): its conversation's brief does not
+ * carry `you`, so where the channel is known not to take clicks here (not in your list: archived, left
+ * or never joined) the buttons are off with a reason; a DM, or a channel in your list, works. Unknown
+ * (no brief): the server decides.
+ */
+export function viewCardBlocked(channel: { id: string; kind: string } | null, listed: readonly { id: string }[]): string | null {
+  if (!channel || channel.kind === "dm" || channel.kind === "group_dm") return null;
+  return listed.some((item) => item.id === channel.id) ? null : "Open the conversation to use its buttons: it is archived or you are not in it.";
+}
+
 /** A link button's address when it may open (https only, no credentials), else null (drawn as plain text). */
 export function linkTarget(url: string): string | null {
   try {

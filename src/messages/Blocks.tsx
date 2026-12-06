@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useMemo } from "react";
+import { lazy, memo, Suspense, useLayoutEffect, useMemo, useRef } from "react";
 import { ExternalLink } from "lucide-react";
 import type { ActionElement, MessageBlock } from "../../shared/messageBlocks";
 import { Markdown, type RenderContext } from "../chat/markdown/render";
@@ -33,6 +33,9 @@ export function useCardHost(message: { id: string; updatedAt?: string | null; bl
 
 const loadCardActions = () => import("./CardActions");
 const CardActions = lazy(() => loadCardActions().then((module) => ({ default: module.CardActions })));
+const CardChoiceLine = lazy(() => loadCardActions().then((module) => ({ default: module.CardChoiceLine })));
+/** The signed-in person: click states and "You chose" lines are theirs alone (another person in the tab starts empty, D1578). */
+export const setCardUser = (userId: string | null) => { void loadCardActions().then((module) => module.cardClicks.forUser(userId)).catch(() => undefined); };
 // Fetched with Messages (a few KB): the first card with buttons usually finds it there.
 if (typeof window !== "undefined") window.setTimeout(() => { void loadCardActions().catch(() => undefined); }, 0);
 
@@ -90,10 +93,32 @@ function Block({ block, context, host, first }: { block: MessageBlock; context: 
   }
 }
 
-/** The card: the blocks in order, at most 680 px wide. */
-export const BlockCard = memo(function BlockCard({ blocks, context, host = null }: { blocks: readonly MessageBlock[]; context: RenderContext; host?: CardHost | null }) {
+/**
+ * The card: the blocks in order, at most 680 px wide. `choiceId` (a live message): the clicker's "You
+ * chose …" line under it (D1578). When the bot replaces a card whose button had focus, focus goes to the
+ * new card's first usable button (or the card), not the page (review MSG-D B6).
+ */
+export const BlockCard = memo(function BlockCard({ blocks, context, host = null, choiceId = null, updatedAt = null }: { blocks: readonly MessageBlock[]; context: RenderContext; host?: CardHost | null; choiceId?: string | null; updatedAt?: string | null }) {
   const firstActions = blocks.findIndex((block) => block.type === "actions");
-  return <div className="msg-card chat-md">
+  const ref = useRef<HTMLDivElement>(null);
+  const focusInside = useRef(false);
+  useLayoutEffect(() => {
+    const card = ref.current;
+    if (!focusInside.current || !card) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && card.contains(active)) return;
+    if (active && active !== document.body) { focusInside.current = false; return; }
+    const target = card.querySelector<HTMLElement>("button:not([aria-disabled='true']):not([disabled]), a[href]") ?? card;
+    target.focus({ preventScroll: true });
+  }, [blocks]);
+  return <div ref={ref} className="msg-card chat-md" tabIndex={-1}
+    onFocus={() => { focusInside.current = true; }}
+    onBlur={(event) => {
+      const left = event.target;
+      // A button removed by the bot's update blurs as it goes: that focus is moved on, not dropped.
+      queueMicrotask(() => { if (left.isConnected && !ref.current?.contains(document.activeElement)) focusInside.current = false; });
+    }}>
     {blocks.map((block, index) => <Block key={index} block={block} context={context} host={host} first={index === firstActions} />)}
+    {choiceId && <Suspense fallback={null}><CardChoiceLine messageId={choiceId} blocks={blocks} updatedAt={updatedAt} /></Suspense>}
   </div>;
 });
