@@ -248,7 +248,8 @@ describe("T791: payloads", () => {
 
 describe("the Slack mapping (pure)", () => {
   const options = { allowChannelMention: false, channelId: "0190c3d2-7b1e-7000-8000-000000000001" };
-  const context = () => ({ ...options, dropped: 0, truncated: 0, mentioned: false });
+  // mrkdwnToMarkdown alone writes the sentinel where the allowed @channel goes (mapSlackPayload puts the token in after neutralising).
+  const context = () => ({ ...options, dropped: 0, truncated: 0, mentioned: false, sentinel: `@[channel](channel:${options.channelId})` });
   const md = (text: string, allow = false) => mrkdwnToMarkdown(text, { ...context(), allowChannelMention: allow });
 
   test("mrkdwn", () => {
@@ -313,8 +314,8 @@ describe("the Slack mapping (pure)", () => {
     ] }, options)!;
     expect(mapped.markdown).toBe("Alert");
     expect(mapped.blocks).toEqual([
-      { type: "status", tone: "danger", label: "CPU high" },
       { type: "section", text: "From Grafana" },
+      { type: "status", tone: "danger", label: "Danger" },
       { type: "section", text: "**[CPU high](https://g.test/d)**" },
       { type: "section", text: "load is **9**" },
       { type: "section", fields: [{ label: "Host", value: "db1" }, { label: "Value", value: "97%" }] },

@@ -124,7 +124,7 @@ describe("T785 each operator", () => {
   });
 
   test("suggestions: readable conversations (private flagged) and people the caller may see", async () => {
-    const asBob = (await api(bob, "GET", `/messages/search/suggest?q=${encodeURIComponent(`in:${secret.name.slice(0, 6)}`)}`)).body.suggestions as Json[];
+    const asBob = (await api(bob, "GET", `/messages/search/suggest?q=${encodeURIComponent(`in:${secret.name.slice(0, -2)}`)}`)).body.suggestions as Json[];
     expect(asBob.find((item) => item.id === secret.id)).toEqual({ kind: "channel", operator: `in:#${secret.name}`, label: `#${secret.name}`, id: secret.id, private: true });
     const asCarol = (await api(carol, "GET", `/messages/search/suggest?q=${encodeURIComponent(`in:${secret.name}`)}`)).body.suggestions as Json[];
     expect(asCarol.map((item) => item.id)).not.toContain(secret.id);

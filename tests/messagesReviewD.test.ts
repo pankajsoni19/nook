@@ -179,8 +179,8 @@ describe("review MSG-D M3: a grant narrowed mid-stream", () => {
     const restoreSse = setSseTimingForTests({ pingMs: 50, accessCheckMs: 60_000 });
     try {
       const owner = await person("Narrow owner");
-      const kept = await newChannel(owner);
-      const dropped = await newChannel(owner);
+      const kept = await newChannel(owner, { kind: "private" });
+      const dropped = await newChannel(owner, { kind: "private" });
       const key = createApiKey(owner.userId, { name: uniqueName("narrow"), surfaces: "both", expiresInDays: 30, grants: [{ module: "messages", permission: "read", resourceKind: null, resourceId: null }] });
       const controller = new AbortController();
       const response = await fetch(`${origin}/api/v1/messages/events`, { headers: { Authorization: `Bearer ${key.token}` }, signal: controller.signal });
@@ -301,5 +301,203 @@ describe("review MSG-D M4 (T796): a deleted or edited message's old text never l
     // A Test ping made for the new URL can be sent again.
     const ping = await api(manager, "POST", `/messages/webhooks/${hook.id}/test`);
     expect((await api(manager, "POST", `/messages/webhook-deliveries/${ping.body.delivery.id}/resend`, {})).status).toBe(200);
+  });
+});
+
+describe("review MSG-D M5: a fair pool, not lockstep batches", () => {
+  test("10 slow webhooks of one creator do not hold back another creator's fast webhook; at most 2 of theirs are in flight", async () => {
+    const slowOwner = await createUser("Slow owner");
+    const fastOwner = await createUser("Fast owner");
+    const slowChannel = await newChannel(slowOwner, { kind: "private" });
+    for (let count = 0; count < 10; count += 1) await outgoing(slowOwner, slowChannel.id, { name: `Slow ${count}`, url: `${receiverUrl}/slow` });
+    await post(slowOwner, slowChannel.id, "SLOW-ROW");
+    const fastChannel = await newChannel(fastOwner, { kind: "private" });
+    await outgoing(fastOwner, fastChannel.id, { name: "Fast", url: `${receiverUrl}/fast` });
+    await post(fastOwner, fastChannel.id, "FAST-ROW");
+    let slowInFlight = 0;
+    let slowPeak = 0;
+    let fastAt = 0;
+    reply = async () => {
+      const last = received.at(-1)!;
+      if (last.path === "/fast") { fastAt = performance.now(); return new Response("ok"); }
+      if (last.path !== "/slow") return new Response("ok");
+      slowInFlight += 1;
+      slowPeak = Math.max(slowPeak, slowInFlight);
+      await Bun.sleep(400);
+      slowInFlight -= 1;
+      return new Response("ok");
+    };
+    const started = performance.now();
+    await runWebhookDispatch({ nowMs: Date.now() + 1000 });
+    expect(received.filter((item) => item.body.includes("SLOW-ROW")).length).toBe(10);
+    expect(received.filter((item) => item.body.includes("FAST-ROW")).length).toBe(1);
+    // The fast webhook went at once, not after the slow ones' rounds (lockstep would be 800 ms or more).
+    expect(fastAt - started).toBeLessThan(300);
+    expect(slowPeak).toBeLessThanOrEqual(2);
+  });
+
+  test("a webhook slower than the threshold waits a cool-down before its next send", async () => {
+    const { DISPATCH_FAIRNESS } = await import("../server/messages/webhookDispatch");
+    const before = { ...DISPATCH_FAIRNESS };
+    Object.assign(DISPATCH_FAIRNESS, { slowMs: 50, slowCooldownMs: 10_000 });
+    try {
+      const owner = await createUser("Sluggish owner");
+      const channel = await newChannel(owner, { kind: "private" });
+      const hook = await outgoing(owner, channel.id, { name: "Sluggish" });
+      await post(owner, channel.id, "first");
+      await post(owner, channel.id, "second");
+      reply = async () => { await Bun.sleep(120); return new Response("ok"); };
+      const now = Date.now() + 1000;
+      expect(await runWebhookDispatch({ nowMs: now })).toMatchObject({ sent: 1 });
+      expect(deliveries(hook.id).map((row) => row.status)).toEqual(["sent", "queued"]);
+      expect(await runWebhookDispatch({ nowMs: now + 5_000 })).toMatchObject({ sent: 0 });
+      expect(await runWebhookDispatch({ nowMs: now + 11_000 })).toMatchObject({ sent: 1 });
+    } finally {
+      Object.assign(DISPATCH_FAIRNESS, before);
+    }
+  });
+});
+
+describe("review MSG-D L6: never this Nook, as the host resolves when sending", () => {
+  test("a listed name resolving to a loopback address on Nook's port or an origin's port is refused; other private hosts are not", async () => {
+    const { agentNet } = await import("../server/agents/egress");
+    const { pointsAtThisNook } = await import("../server/messages/webhooks");
+    const { port } = await import("./support/harness");
+    const resolve = agentNet.resolve;
+    const addresses: Record<string, string[]> = { "selfie.test": ["127.0.0.1"], "inside.test": ["10.0.0.5"] };
+    agentNet.resolve = async (host: string) => addresses[host] ?? [];
+    try {
+      expect(await pointsAtThisNook(`http://selfie.test:${port}/x`)).toBe(true);
+      expect(await pointsAtThisNook(`http://inside.test:${port}/x`)).toBe(true);
+      // 443 is the port of one of this Nook's origins (https): loopback there is this Nook's proxy; another private host is not.
+      expect(await pointsAtThisNook("https://selfie.test/x")).toBe(true);
+      expect(await pointsAtThisNook("https://inside.test/x")).toBe(false);
+      expect(await pointsAtThisNook(`http://selfie.test:${receiver.port}/x`)).toBe(false);
+      // At send time, whatever the allowlist says: failed as URL_REFUSED, nothing reaches Nook.
+      config.messages.webhookAllowedHosts = ["127.0.0.1", "selfie.test"];
+      const owner = await createUser("Selfie owner");
+      const channel = await newChannel(owner, { kind: "private" });
+      const hook = await outgoing(owner, channel.id, { url: "https://selfie.test/hook" });
+      await post(owner, channel.id, "to myself");
+      expect(await runWebhookDispatch({ nowMs: Date.now() + 1000 })).toMatchObject({ failed: 1 });
+      expect(deliveries(hook.id)[0]).toMatchObject({ status: "failed", error_code: "URL_REFUSED" });
+      // Saved as an address literal on an origin's port: refused when saved.
+      const literal = await api(owner, "POST", `/messages/channels/${channel.id}/webhooks`, { direction: "outgoing", name: "Literal", url: "https://127.0.0.1/hook", password: owner.password });
+      expect([literal.status, literal.body.code]).toEqual([400, "URL_REFUSED"]);
+    } finally {
+      agentNet.resolve = resolve;
+      config.messages.webhookAllowedHosts = ["127.0.0.1"];
+    }
+  });
+});
+
+describe("review MSG-D L7: webhook usernames", () => {
+  test("look-alike letters, NFKC forms, zero-width and bidi characters, reserved names and the channel's other webhooks are refused", async () => {
+    const { vetUsername } = await import("../server/messages/webhooks");
+    const member = await person(uniqueName("Pankaj"));
+    const name = (db.query("SELECT display_name FROM users WHERE id = ?").get(member.userId) as { display_name: string }).display_name;
+    const owner = await createUser("Names owner");
+    const channel = await newChannel(owner, { kind: "private" });
+    const sibling = await outgoing(owner, channel.id, { name: "Deploy Relay" });
+    const cyrillic = name.replace("a", "а");
+    expect(cyrillic).not.toBe(name);
+    for (const attempt of [cyrillic, name.replace("P", "Ｐ"), `${name.slice(0, 2)}​${name.slice(2)}`, `‮${name}`, "System", "Ѕуѕtеm", "ADMIN", "N00k", "deploy relay", "Deploy Relay"]) {
+      expect([attempt, vetUsername(attempt, { channelId: channel.id })]).toEqual([attempt, null]);
+    }
+    // Its own name, and ordinary names, are fine.
+    expect(vetUsername("Deploy Relay", { channelId: channel.id, webhookId: sibling.id })).toBe("Deploy Relay");
+    expect(vetUsername("Grafana alerts", { channelId: channel.id })).toBe("Grafana alerts");
+  });
+});
+
+describe("review MSG-D L8: mention syntax never comes out of the Slack mapping", () => {
+  test("segment joins, entities and invisible characters cannot rebuild @[..](user:..) or @[..](channel:..); the mapper's own @channel stays", async () => {
+    const { mapSlackPayload } = await import("../server/messages/slackPayload");
+    const { MENTION_PATTERN } = await import("../shared/itemActivity");
+    const { CHANNEL_MENTION_PATTERN } = await import("../shared/messages");
+    const id = "0190a0a0-0000-7000-8000-000000000001";
+    const channelId = "0190a0a0-0000-7000-8000-000000000002";
+    const texts = [
+      "@<https://x.test|y>", `&#64;[a](user:${id})`, `&#x40;[a](user:${id})`, `&commat;[a](channel:${channelId})`, `@​[a](user:${id})`, `@‮[a](user:${id})`,
+      `＠[a](user:${id})`, `@[a](user:${id})`, `@*[a](user:${id})*`, `<mailto:x@y.test|@>[a](user:${id})`, `[a](User:${id})`, `@[a](<user:${id}>)`, `@[a]​(user:${id})`
+    ];
+    for (const text of texts) {
+      for (const payload of [{ text }, { blocks: [{ type: "section", text: { type: "mrkdwn", text } }] }, { attachments: [{ text, title: text, fields: [{ title: text, value: text }] }] }]) {
+        const mapped = mapSlackPayload(payload, { allowChannelMention: true, channelId })!;
+        const all = `${mapped.markdown}\n${JSON.stringify(mapped.blocks)}`;
+        expect([text, all.match(MENTION_PATTERN)]).toEqual([text, null]);
+        expect([text, all.match(CHANNEL_MENTION_PATTERN)]).toEqual([text, null]);
+        expect([text, /\]\((?:\s*<)?\s*(?:user|channel):/i.test(all)]).toEqual([text, false]);
+      }
+    }
+    // The one token the mapper writes itself, when the webhook may use @channel.
+    const allowed = mapSlackPayload({ text: `<!channel> deploy &#64;[a](user:${id})` }, { allowChannelMention: true, channelId })!;
+    expect(allowed.markdown.match(CHANNEL_MENTION_PATTERN)).toEqual([`@[channel](channel:${channelId})`]);
+    expect(allowed.markdown.match(MENTION_PATTERN)).toBeNull();
+    expect(allowed.channelMention).toBe(true);
+  });
+
+  test("a legacy attachment's title shows once (the header), the colour as a status pill above it", async () => {
+    const { mapSlackPayload } = await import("../server/messages/slackPayload");
+    const mapped = mapSlackPayload({ attachments: [{ color: "danger", pretext: "Heads up", title: "Build failed", text: "main is red" }] }, { allowChannelMention: false, channelId: "c" })!;
+    expect(mapped.blocks).toEqual([
+      { type: "section", text: "Heads up" },
+      { type: "status", tone: "danger", label: "Danger" },
+      { type: "header", text: "Build failed" },
+      { type: "section", text: "main is red" }
+    ]);
+  });
+});
+
+describe("review MSG-D L9: who may DM a bot is checked first", () => {
+  test("a guest or viewer cannot tell an integration's id from an unknown one", async () => {
+    const { createIntegration } = await import("../server/team/serviceAccounts");
+    const admin = await person("Probe admin", "admin");
+    const member = await person("Probe member");
+    const viewer = await person("Probe viewer", "viewer");
+    const guest = await person("Probe guest", "guest");
+    const bot = createIntegration({ id: admin.userId, role: "admin" }, { name: uniqueName("Probe bot"), role: "member" });
+    const unknown = crypto.randomUUID();
+    for (const caller of [viewer, guest]) {
+      const asGroup = await api(caller, "POST", "/messages/dms", { userIds: [bot.id, member.userId] });
+      const asUnknown = await api(caller, "POST", "/messages/dms", { userIds: [unknown, member.userId] });
+      expect([asGroup.status, asGroup.body.code]).toEqual([asUnknown.status, asUnknown.body.code]);
+      expect(asGroup.body.code).toBe("UNKNOWN_USER");
+    }
+    // A member may DM bots: the one-to-one rule still says so.
+    expect((await api(member, "POST", "/messages/dms", { userIds: [bot.id, admin.userId] })).body.code).toBe("BOT_DM_ONE_TO_ONE");
+  });
+});
+
+describe("review MSG-D L10: allowing @channel asks for re-authentication", () => {
+  test("turning it on needs the re-auth fields; turning it off, renaming and pausing do not", async () => {
+    const manager = await createUser("Mention manager");
+    const channel = await newChannel(manager, { kind: "private" });
+    const created = await api(manager, "POST", `/messages/channels/${channel.id}/webhooks`, { direction: "incoming", name: "Quiet", password: manager.password });
+    const id = created.body.webhook.id;
+    const bare = await api(manager, "PATCH", `/messages/webhooks/${id}`, { allowChannelMention: true });
+    expect([bare.status, bare.body.code]).toEqual([401, "REAUTH_FAILED"]);
+    expect((await api(manager, "PATCH", `/messages/webhooks/${id}`, { allowChannelMention: true, password: manager.password })).body.webhook.allowChannelMention).toBe(true);
+    expect((await api(manager, "PATCH", `/messages/webhooks/${id}`, { name: "Loud" })).status).toBe(200);
+    expect((await api(manager, "PATCH", `/messages/webhooks/${id}`, { paused: true })).status).toBe(200);
+    expect((await api(manager, "PATCH", `/messages/webhooks/${id}`, { allowChannelMention: false })).body.webhook.allowChannelMention).toBe(false);
+  });
+});
+
+describe("a workspace webhook switch reaches open banners", () => {
+  test("turning outgoing off and on writes channel.updated for channels with outgoing webhooks", async () => {
+    const admin = await person("Switch admin", "admin");
+    const manager = await createUser("Switch manager");
+    const withHook = await newChannel(manager, { kind: "private" });
+    const without = await newChannel(manager, { kind: "private" });
+    await outgoing(manager, withHook.id);
+    const updates = (channelId: string, after: number) => (db.query("SELECT COUNT(*) AS n FROM message_events WHERE channel_id = ? AND type = 'channel.updated' AND id > ?").get(channelId, after) as { n: number }).n;
+    for (const value of [false, true]) {
+      const after = (db.query("SELECT COALESCE(MAX(id), 0) AS id FROM message_events").get() as { id: number }).id;
+      const current = await api(admin, "GET", "/workspace/settings");
+      expect((await api(admin, "PUT", "/workspace/settings", { settings: { messagesOutgoingWebhooks: value }, revision: current.body.revision })).status).toBe(200);
+      expect(updates(withHook.id, after)).toBe(1);
+      expect(updates(without.id, after)).toBe(0);
+    }
   });
 });
