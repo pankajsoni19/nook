@@ -1,4 +1,4 @@
-import type { DeliveryView, OutgoingEvent, WebhookView } from "../../shared/messageWebhooks";
+import { OUTGOING_BREAKER_FAILURES, type DeliveryExpiredReason, type DeliveryView, type OutgoingEvent, type UrlRefusedReason, type WebhookView } from "../../shared/messageWebhooks";
 import { hostList, outgoingBannerText } from "./bannerModel";
 
 export { hostList, outgoingBannerText, showsOutgoingBanner } from "./bannerModel";
@@ -50,13 +50,48 @@ export function switchOffText(direction: "incoming" | "outgoing", admin: boolean
   return admin ? `${what} switched off for this workspace. You can switch them on in Settings → Workspace.` : `${what} switched off for this workspace. An admin can switch them on in Settings → Workspace.`;
 }
 
+/**
+ * Copies text: the clipboard when this page may use it (https, localhost), else "manual" (plain http has
+ * no `navigator.clipboard`): the caller selects the text and says "Press Ctrl+C" (review MSG-D C).
+ */
+export async function copyText(value: string): Promise<"copied" | "manual"> {
+  const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard as Clipboard | undefined;
+  if (!clipboard?.writeText) return "manual";
+  try { await clipboard.writeText(value); return "copied"; } catch { return "manual"; }
+}
+/** "Ctrl" or "⌘", for the copy hint. */
+export const shortcutKey = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl";
+
 /** The curl example on the incoming URL's screen (the URL is shown once; the example uses it as given). */
 export const curlExample = (url: string) => `curl -X POST -H 'Content-Type: application/json' \\\n  -d '{"text": "Hello"}' \\\n  '${url}'`;
 
-/** The plain statement on the outgoing form: what is sent, and to whom. */
+/** The plain statement on the outgoing form: what is sent (all of it, review MSG-D B3), and to whom. */
 export function outgoingStatement(channelName: string, host: string | null): string {
-  return `Every matching message in #${channelName}, including its text and the names of its files, is sent to ${host ?? "the address above"}. Members will see a notice.`;
+  return `Every matching message in #${channelName} is sent to ${host ?? "the address above"}: its text, who wrote it, the channel's name, and the names, types and sizes of its files (not the files themselves). Members will see a notice.`;
 }
+
+/** URL_REFUSED's reasons in words (the server sends the same; the client words them when it has the reason). */
+export const URL_REFUSED_TEXT: Record<UrlRefusedReason, string> = {
+  not_https: "Use an https:// address.",
+  private_address: "This address is inside your network. An admin must allow it first.",
+  this_instance: "This address points at this Nook.",
+  invalid: "Enter a full address, starting with https://",
+  credentials: "Leave the name and password out of the address."
+};
+/**
+ * What an admin is told under "How to allow it" (managers never see configuration names): the server's
+ * operator lists the host, as docs/OPERATIONS.md says (linked: Nook serves no docs pages of its own).
+ */
+export const ALLOW_INTERNAL_HELP = "The server's operator lists the host in MESSAGES_WEBHOOK_ALLOWED_HOSTS and restarts Nook.";
+export const ALLOW_INTERNAL_DOCS = "https://github.com/pankajsoni19/nook/blob/main/docs/OPERATIONS.md#messages-outgoing-webhooks-to-internal-addresses";
+
+/** DELIVERY_EXPIRED's reasons in words (review MSG-D B2). */
+export const DELIVERY_EXPIRED_TEXT: Record<DeliveryExpiredReason, string> = {
+  too_old: "Not sent again: it is older than 7 days.",
+  message_deleted: "Not sent again: the message was deleted.",
+  message_edited: "Not sent again: the message was edited.",
+  url_changed: "Not sent again: the address changed since."
+};
 
 /** A destination URL as typed: its host when it looks usable, else why not (the server checks it again). */
 export function checkDestination(value: string): { host: string | null; problem: string | null } {
@@ -88,21 +123,63 @@ export function addWords(current: readonly string[], typed: string): { words: st
 
 export const EVENT_LABELS: Record<OutgoingEvent, string> = { "message.created": "New messages", "message.updated": "Edited messages", "message.deleted": "Deleted messages" };
 
-/** A delivery's status in words: "Sent 200", "Retrying (attempt 3, next in 9 min)", "Failed 500", "Dead". */
-export function deliveryStatusLabel(delivery: Pick<DeliveryView, "status" | "attempts" | "lastStatus" | "errorCode" | "nextAt">, now = Date.now(), held = false): { text: string; tone: "ok" | "wait" | "error" } {
-  const code = delivery.lastStatus ? ` ${delivery.lastStatus}` : delivery.errorCode ? ` (${errorWords(delivery.errorCode)})` : "";
-  if (delivery.status === "sent") return { text: `Sent${code}`, tone: "ok" };
-  if (delivery.status === "dead") return { text: `Dead${code}`, tone: "error" };
-  if (delivery.status === "failed") return { text: `Failed${code}`, tone: "error" };
+/** What the webhook's state means for its queued deliveries (the log's context). */
+export type DeliveryContext = { paused: boolean; failureStreak: number };
+
+/**
+ * A delivery's status in plain words (review MSG-D B1, B2): "Sent (answer 200)", "Waiting to retry
+ * (attempt 2, next in 9 min) · last answer 500", "Waiting for an earlier delivery" (the short breaker,
+ * D1577), "Waiting: the webhook is paused", "Gave up after 6 attempts (last answer 500)", "Not sent:
+ * the message was deleted".
+ */
+export function deliveryStatusLabel(delivery: Pick<DeliveryView, "status" | "attempts" | "lastStatus" | "errorCode" | "nextAt">, now = Date.now(), context: DeliveryContext | boolean = false): { text: string; tone: "ok" | "wait" | "error" } {
+  const { paused, failureStreak } = typeof context === "boolean" ? { paused: context, failureStreak: 0 } : context;
+  const last = delivery.lastStatus ? `last answer ${delivery.lastStatus}` : delivery.errorCode ? `last: ${errorWords(delivery.errorCode)}` : "";
+  if (delivery.status === "sent") return { text: delivery.lastStatus ? `Sent (answer ${delivery.lastStatus})` : "Sent", tone: "ok" };
+  if (delivery.status === "dead") {
+    if (delivery.lastStatus === 410) return { text: "Stopped: the receiver answered 410 Gone", tone: "error" };
+    return { text: `Gave up after ${delivery.attempts} ${delivery.attempts === 1 ? "attempt" : "attempts"}${last ? ` (${last})` : ""}`, tone: "error" };
+  }
+  if (delivery.status === "failed") {
+    const words = delivery.errorCode ? FAILED_WORDS[delivery.errorCode] : undefined;
+    if (words) return { text: words, tone: "error" };
+    if (delivery.lastStatus) return { text: `Refused (answer ${delivery.lastStatus})`, tone: "error" };
+    return { text: `Failed${delivery.errorCode ? ` (${errorWords(delivery.errorCode)})` : ""}`, tone: "error" };
+  }
   if (delivery.status === "sending") return { text: "Sending…", tone: "wait" };
   // The webhook is paused (by you, after failures, a 410, or its switch is off): queued deliveries wait, untried.
-  if (held) return { text: delivery.attempts ? `Held while paused · last${code || " failed"}` : "Held while paused", tone: "wait" };
-  if (delivery.attempts === 0) return { text: "Queued", tone: "wait" };
+  if (paused) return { text: `Waiting: the webhook is paused${last ? ` · ${last}` : ""}`, tone: "wait" };
   const due = delivery.nextAt ? Date.parse(delivery.nextAt) - now : 0;
-  return { text: `Retrying (attempt ${delivery.attempts + 1}, ${due > 1000 ? `next in ${untilLabel(delivery.nextAt!, now)}` : "now"})${code ? ` · last${code}` : ""}`, tone: "wait" };
+  if (delivery.attempts === 0) {
+    // D1577: after 3 failures in a row, new deliveries wait behind the oldest failing one's next retry.
+    if (failureStreak >= OUTGOING_BREAKER_FAILURES) return { text: "Waiting for an earlier delivery", tone: "wait" };
+    return { text: due > 1000 ? `Queued (next in ${untilLabel(delivery.nextAt!, now)})` : "Queued", tone: "wait" };
+  }
+  return { text: `Waiting to retry (attempt ${delivery.attempts + 1}, ${due > 1000 ? `next in ${untilLabel(delivery.nextAt!, now)}` : "now"})${last ? ` · ${last}` : ""}`, tone: "wait" };
 }
 
-const errorWords = (code: string) => code === "timeout" ? "timed out" : code === "revoked" ? "removed" : code.replace(/_/g, " ").toLowerCase();
+/** Failed rows whose code says it all. */
+const FAILED_WORDS: Record<string, string> = {
+  message_deleted: "Not sent: the message was deleted",
+  superseded: "Not sent: the message was edited",
+  revoked: "Not sent: the webhook was removed",
+  secret_unreadable: "Not sent: the signing secret could not be read",
+  URL_REFUSED: "Not sent: the address was refused",
+  PRIVATE_ADDRESS: "Not sent: the address is inside the network and not allowed"
+};
+
+const errorWords = (code: string) => code === "timeout" || code === "TIMEOUT" ? "timed out" : code === "NETWORK" ? "no connection" : code === "DNS_FAILED" ? "address not found" : code.replace(/^http_/, "answer ").replace(/_/g, " ").toLowerCase();
+
+/** Whether a row waits for something (Retry now makes it due at once). */
+export const deliveryWaits = (delivery: Pick<DeliveryView, "status" | "attempts" | "nextAt">, now = Date.now()) =>
+  delivery.status === "queued" && (delivery.attempts > 0 || (delivery.nextAt !== null && Date.parse(delivery.nextAt) - now > 1000));
+
+/** The log row's time: date and time ("6 Dec, 10:05"); `sentAt` too when it was sent. */
+export function deliveryTimeLabel(iso: string, now = Date.now()): string {
+  const date = new Date(iso);
+  const sameYear = date.getFullYear() === new Date(now).getFullYear();
+  return date.toLocaleString(undefined, { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }), hour: "numeric", minute: "2-digit" });
+}
 
 /** "in 9 min", "in 40 s", "in 2 h". */
 export function untilLabel(at: string, now = Date.now()): string {
@@ -119,7 +196,10 @@ export const DELIVERY_EVENT_LABELS: Record<DeliveryView["type"], string> = { "me
 export const DELIVERY_POLL_MS = 10_000;
 
 /** A management request refused, in words (the re-auth codes are the dialog's own). */
-export function webhookErrorText(code: string | null, status: number | null, message: string | null, retryAfter: number | null = null): string {
+export function webhookErrorText(code: string | null, status: number | null, message: string | null, retryAfter: number | null = null, reason: string | null = null): string {
+  if (code === "DELIVERY_EXPIRED" && reason && reason in DELIVERY_EXPIRED_TEXT) return DELIVERY_EXPIRED_TEXT[reason as DeliveryExpiredReason];
+  if (code === "URL_REFUSED" && reason && reason in URL_REFUSED_TEXT) return URL_REFUSED_TEXT[reason as UrlRefusedReason];
+  if (code === "INVALID_NAME" && reason && reason !== "length" && message) return message;
   switch (code) {
     case "REAUTH_FAILED": return "That password or code is not right. Try again.";
     case "GOOGLE_REAUTH_REQUIRED": return "Confirm with Google first, then try again.";
@@ -130,11 +210,12 @@ export function webhookErrorText(code: string | null, status: number | null, mes
     case "WEBHOOKS_OFF": return "An admin switched this kind of webhook off for the workspace (Settings → Workspace).";
     case "CHANNEL_ARCHIVED": return "This channel is archived: unarchive it to change its integrations.";
     case "TOO_MANY_WEBHOOKS": return "A channel can have at most 10 webhooks of each kind. Remove one first.";
-    case "DELIVERY_EXPIRED": return "This delivery is older than 7 days and can no longer be sent again.";
+    case "DELIVERY_EXPIRED": return "This delivery can no longer be sent again.";
     case "INVALID_NAME": return "Give it a name of 1 to 80 characters.";
     case "INVALID_WORDS": return `Up to ${WORDS_MAX} words of at most ${WORD_LENGTH_MAX} characters.`;
     case "URL_REQUIRED": return "Enter the address to send to.";
-    case "URL_REFUSED": return message ?? "That address can't be used.";
+    // An older server's words may name configuration: never shown to a manager.
+    case "URL_REFUSED": return message && !/[A-Z]{2,}_[A-Z_]+/.test(message) ? message : "That address can't be used.";
     case "RATE_LIMITED": return retryAfter ? `Too many tries. Try again in ${retryAfter} ${retryAfter === 1 ? "second" : "seconds"}.` : "Too many tries. Try again in a moment.";
     default:
       if (status === 404) return "This webhook is no longer available.";

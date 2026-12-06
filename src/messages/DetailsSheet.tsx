@@ -42,14 +42,18 @@ type DetailsProps = {
   onOpenSettings?: () => void;
   /** The history layer's name (Sheets.tsx LAYER.details + the channel id), so Forward can reopen it. */
   layerKey: string;
-  /** Opened at a section (the outgoing banner's "See which": Integrations). */
+  /** Opened at a section (the outgoing banner's "See which", a webhook's bell row: Integrations). */
   at?: "integrations";
+  /** A webhook to highlight there (from its bell row, review MSG-D B4). */
+  webhookId?: string | null;
+  /** The channel's channel.updated frames: Integrations reload on each (an admin's switch change, review MSG-D B9). */
+  frame?: number;
 };
 
-export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm, onArchive, onDelete, onConvert, hidden = false, admin = false, onOpenSettings, layerKey, at }: DetailsProps) {
+export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm, onArchive, onDelete, onConvert, hidden = false, admin = false, onOpenSettings, layerKey, at, webhookId = null, frame = 0 }: DetailsProps) {
   useHistoryDialogGuard(true, onClose, { layerKey });
   // MSG-D: the channel's webhooks (managers) or what leaves it (everyone); the dialogs open over the sheet.
-  const webhooks = useChannelWebhooks(channel.id, `${channel.outgoing?.hosts.join(",")}|${channel.archivedAt}`);
+  const webhooks = useChannelWebhooks(channel.id, `${frame}|${channel.outgoing?.hosts.join(",")}|${channel.archivedAt}`);
   const [hookDialog, setHookDialog] = useState<HookDialog | null>(null);
   const hookDialogs = useHookDialogReopen(channel.id, setHookDialog);
   const you = channel.you;
@@ -66,8 +70,10 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
   useEffect(() => {
     if (at !== "integrations" || scrolledTo.current || !webhooks.data) return;
     scrolledTo.current = true;
+    // The webhook's own row is scrolled to (and highlighted) by the section.
+    if (webhookId && webhooks.data.webhooks.some((hook) => hook.id === webhookId)) return;
     document.getElementById(`${fieldId}-integrations`)?.closest("section")?.scrollIntoView({ block: "start" });
-  }, [at, webhooks.data, fieldId]);
+  }, [at, webhooks.data, fieldId, webhookId]);
   const normalized = normalizeChannelName(name);
   const nameProblem = channelNameProblem(normalized);
   const loadMembers = useCallback(async () => {
@@ -124,7 +130,7 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
 
   if (hidden) return null;
   // An integrations dialog is on top: the sheet steps aside (its history layer stays: Back returns to it).
-  if (hookDialog) return <HistoryDialogReopen.Provider value={hookDialogs.reopen}><IntegrationDialog channel={channel} dialog={hookDialog} onClose={() => setHookDialog(null)} onChanged={webhooks.reload} reopen={hookDialogs.reopen} /></HistoryDialogReopen.Provider>;
+  if (hookDialog) return <HistoryDialogReopen.Provider value={hookDialogs.reopen}><IntegrationDialog channel={channel} dialog={hookDialog} onClose={() => setHookDialog(null)} onChanged={webhooks.reload} reopen={hookDialogs.reopen} admin={admin} /></HistoryDialogReopen.Provider>;
   return <ModalDialog title={`#${channel.name}`} eyebrow={channel.kind === "private" ? "Private channel" : "Public channel"} onClose={onClose} variant="sheet" className="msg-dialog msg-details">
     <div className="file-dialog-body msg-sheet-body">
       {you.canClaimOwnership && <div className="msg-claim" role="note">
@@ -167,7 +173,7 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
           </ul>}
       </section>
       {/* MSG-D (D1574, D1575): what other tools post here and where its messages are sent. */}
-      <IntegrationsSection channel={channel} state={webhooks} admin={admin} onDialog={hookDialogs.open} onOpenSettings={onOpenSettings} labelId={`${fieldId}-integrations`} />
+      <IntegrationsSection channel={channel} state={webhooks} admin={admin} onDialog={hookDialogs.open} onOpenSettings={onOpenSettings} labelId={`${fieldId}-integrations`} highlight={webhookId} />
       {(you.canArchive || you.canDelete || you.canConvertTo?.length > 0) && <section className="msg-details-section" aria-labelledby={`${fieldId}-settings`}>
         <h3 id={`${fieldId}-settings`} className="msg-section-label">Settings</h3>
         <ul className="msg-settings-list">

@@ -75,11 +75,30 @@
 .msg-hook-howto p { margin: 0; }
 .msg-hook-howto-title { color: #ededee; font-weight: 700; }
 .msg-hook-code { margin: 0; overflow-x: auto; border: 1px solid #2c2c31; border-radius: 10px; padding: 10px 12px; background: #0b0b0d; color: #e1e1e3; font: .78rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
+/* The curl example wraps (the URL anywhere): readable at every width, copied in one piece by its button (review MSG-D C). */
+.msg-hook-code-wrap { overflow-x: visible; white-space: pre-wrap; word-break: break-all; }
+.msg-hook-copy-example { justify-self: start; min-height: 36px; }
+.msg-hook-copy-status { color: #9ad5a0; font-size: .8rem; }
+.msg-hook-copy-status.msg-hook-copy-manual { color: #e7cf94; }
+.msg-hook-copy-status:empty { display: none; }
+/* "Close without copying?" in place of the footer. */
+.msg-hook-ask-close { flex-wrap: wrap; align-items: center; }
+.msg-hook-ask-close p { flex: 1 1 220px; margin: 0; color: #f3c1c8; font-size: .86rem; line-height: 1.45; }
+.msg-hook-allow-help { color: #b7b7bd; font-size: .8rem; line-height: 1.5; }
+.msg-hook-allow-help summary { width: fit-content; color: #c9a85c; cursor: pointer; }
+.msg-hook-allow-help p { margin: 4px 0 0; }
+.msg-hook-allow-help a { color: #c9a85c; text-underline-offset: 2px; }
+/* A row opened from its bell row, for a moment (review MSG-D B4). */
+.msg-hook-row.msg-hook-flash { background: #2a2414; box-shadow: inset 0 0 0 1px #6b582f; transition: background .6s ease, box-shadow .6s ease; }
+.msg-hook-note .msg-broadcast-link { margin-left: 4px; }
+.msg-hook-log-waiting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid #3a3020; border-radius: 10px; padding: 8px 10px 8px 12px; background: #19150d; color: #e7cf94; font-size: .84rem; }
+.msg-hook-log-when { display: grid; gap: 1px; min-width: 0; }
+.msg-hook-log-sent { color: #77777e; font-size: .72rem; white-space: nowrap; }
 /* The delivery log. */
 .msg-hook-log { display: grid; align-content: start; gap: 10px; padding: 4px 20px 12px; }
 .msg-hook-log-empty { margin: 8px 0; border: 1px dashed #303035; border-radius: 12px; padding: 18px 16px; color: #9a9aa1; font-size: .86rem; text-align: center; }
 .msg-hook-log-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.msg-hook-log-row { display: grid; grid-template-columns: 88px 96px minmax(0, 1fr) 76px auto; align-items: center; gap: 4px 10px; min-height: 44px; border-bottom: 1px solid #1f1f22; padding: 6px 0; font-size: .82rem; }
+.msg-hook-log-row { display: grid; grid-template-columns: 116px 92px minmax(0, 1fr) 76px auto; align-items: center; gap: 4px 10px; min-height: 44px; border-bottom: 1px solid #1f1f22; padding: 6px 0; font-size: .82rem; }
 .msg-hook-log-row time { color: #a9a9b0; white-space: nowrap; }
 .msg-hook-log-event { color: #ededee; }
 .msg-hook-log-status { min-width: 0; overflow-wrap: anywhere; font-weight: 650; }
@@ -95,10 +114,16 @@
   .msg-hook-add { min-height: 44px; }
   .msg-hook-check { min-height: 44px; }
   .msg-hook-events .msg-hook-check { min-height: 44px; }
-  .msg-hook-chip button { width: 36px; height: 36px; }
+  /* 44 px targets (review MSG-D C): the chip and its remove button. */
+  .msg-hook-chip { min-height: 44px; }
+  .msg-hook-chip button { width: 44px; height: 44px; }
+  .file-dialog-form .msg-hook-chips input { min-height: 44px; }
+  .msg-hook-copy-example { min-height: 44px; }
+  .msg-hook-log-waiting .msg-button { min-height: 44px; }
+  .msg-hook-note .msg-broadcast-link { min-height: 44px; display: inline-flex; align-items: center; }
   .msg-hook-copy { min-height: 44px; }
   .msg-hook-log-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "time event" "status status" "attempts resend"; }
-  .msg-hook-log-row time { grid-area: time; }
+  .msg-hook-log-when { grid-area: time; }
   .msg-hook-log-event { grid-area: event; justify-self: end; }
   .msg-hook-log-status { grid-area: status; }
   .msg-hook-log-attempts { grid-area: attempts; }
