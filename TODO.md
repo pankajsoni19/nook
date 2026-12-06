@@ -43,6 +43,13 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (lane MESSAGES; plan in docs/plan/MESSAGES.md)
 
+- [ ] MSG-D server (LOW): an incoming webhook's `username` is folded for case and diacritics only; look-alike letters from other scripts (Cyrillic "а" for Latin "a") can still imitate a member's name (the BOT badge always shows).
+- [ ] MSG-D server (LOW): the per-webhook outgoing cap (60 a minute), the incoming 60 a minute, Send again / Test (10 a minute) and card clicks are counted in memory: a restart resets them.
+- [ ] MSG-D server (LOW): outgoing deliveries go one at a time per webhook, in order, so a failing delivery holds the webhook's later ones through its retries (up to about 7 h) unless it is paused first (20 failed attempts).
+- [ ] MSG-D server (LOW): a message deleted after its delivery left the 7-day log sends no `message.deleted` (deletes go only to webhooks that were sent the message within the log).
+- [ ] MSG-D server (LOW): a `Content-Length` over 64 KiB on the incoming URL gets the public middleware's JSON 413 (`TOO_LARGE`), not the word `too_large` a chunked body gets.
+- [ ] MSG-D server (LOW): a username override is checked against the team's names when the message is posted; a member renamed later to that name is not caught retroactively.
+
 - [ ] Found in MSG-C QA, belongs to Files: `GET /api/search?scope=files` took about 12 s on the QA data (many 105 KB text files), before and after the wave, so ⌘K shows "Searching your apps…" that long. Not caused by Messages; needs a look by the Files owner.
 - [ ] The shell's `app-sidebar-foot` shifts by about 0.0005 on page load (outside Messages; not checked on older builds).
 - [ ] The image viewer has a fixed height and leaves empty space under a wide image (shared `AttachmentPreview`, same outside Messages); an archived channel's intro still shows the "#" box.
