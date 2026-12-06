@@ -389,13 +389,12 @@ function mapAttachment(attachment: unknown, context: Context): MessageBlock[] {
   const tone = color ? COLOR_TONES[color] : undefined;
   const pretext = str(attachment.pretext);
   if (pretext) { const section = rawSection(mrkdwnToMarkdown(pretext, context, true), context); if (section) out.push(section); }
-  // The colour as a status pill: labelled with the title when there is one that fits (the title then
-  // shows once, coloured: "Danger" alone read oddly above it), else with its own word above the title.
+  // The colour as a status pill with its own word ("Danger") only when there is no title: a titled
+  // attachment shows its title once, as a header or link, and no pill (the card schema has no edge tone).
   const link = str(attachment.title_link);
   const toned = tone && (STATUS_TONES as readonly string[]).includes(tone.tone) ? tone : undefined;
-  const titledPill = Boolean(toned && title && !(link && SAFE_LINK.test(link)) && title.length <= BLOCK_LIMITS.statusLabel);
-  if (toned) out.push({ type: "status", tone: toned.tone, label: titledPill ? title! : toned.word });
-  if (title && !titledPill) {
+  if (toned && !title) out.push({ type: "status", tone: toned.tone, label: toned.word });
+  if (title) {
     if (link && SAFE_LINK.test(link)) out.push({ type: "section", text: cut(context, `**[${title.replace(/[[\]]/g, (char) => `\\${char}`)}](${linkTarget(link)})**`, BLOCK_LIMITS.text) });
     else out.push({ type: "header", text: title });
   }
