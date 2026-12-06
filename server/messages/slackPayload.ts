@@ -22,8 +22,14 @@ import { MESSAGE_LIMITS } from "../../shared/messages";
  * | `actions`                                | link buttons for buttons with a url; the rest dropped         |
  * | `rich_text`                              | a `section` of Markdown (lists, quotes, preformatted)         |
  * | `image`, anything else                   | dropped (counted)                                             |
- * | legacy `attachments[]`                   | colour → `status`, pretext/title/text → sections, fields,     |
+ * | legacy `attachments[]`                   | pretext → section; colour good/warning/danger → a `status`    |
+ * |                                          | pill "Good"/"Warning"/"Danger"; title → `header` (once; a     |
+ * |                                          | linked title → a bold link section); text → section, fields,  |
  * |                                          | footer → `context`; images dropped                            |
+ *
+ * The whole output is then neutralised once: nothing in it can read as Nook's mention syntax
+ * (`@[…](user:…)` / `@[…](channel:…)`), except the one @channel token the mapper puts in itself when
+ * the webhook may use it (review MSG-D L8).
  *
  * When `blocks` yield anything, `text` is only the fallback (Slack shows the blocks, not the text);
  * otherwise `text` is the message, with `attachments` under it. `username` and `icon_emoji` are
@@ -67,7 +73,8 @@ export function jsonTooDeep(text: string, max = MAX_JSON_DEPTH) {
   return false;
 }
 
-type Context = SlackMapOptions & { dropped: number; truncated: number; mentioned: boolean };
+/** `sentinel`: stands for the allowed @channel token until the whole output is neutralised. */
+type Context = SlackMapOptions & { dropped: number; truncated: number; mentioned: boolean; sentinel: string };
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const str = (value: unknown): string | null => typeof value === "string" ? value : null;
@@ -86,6 +93,27 @@ export const escapeMarkdown = (value: string) => value.replace(/[\\`*_~[\]<>#|]/
 /** A Nook mention token must never come from outside (D1574): `@[` is written as `@\[`. */
 const neutralizeMentions = (value: string) => value.replace(/@\[/g, "@\\[");
 
+/** Characters nobody sees (zero-width, bidi controls, joiners), which may sit between `@` and `[`. */
+const UNSEEN = "\\u00ad\\u034f\\u061c\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufeff";
+const AT_BRACKET = new RegExp(`(@|\\uff20|\\ufe6b|&#0*64;|&#x0*40;|&commat;)([${UNSEEN}]*)\\[`, "gi");
+const MENTION_TARGET = new RegExp(`\\]([${UNSEEN}]*)\\((\\s*<?\\s*(?:user|channel)\\s*:)`, "gi");
+
+/**
+ * The whole mapped output, once (review MSG-D L8): nothing in it may read as Nook's mention syntax
+ * (`@[name](user:…)`, `@[name](channel:…)`) however it was put together from segments, entities
+ * (`&#64;`) or invisible characters: every `@`-like sign before `[` gets its `[` escaped, and every
+ * `](user:` / `](channel:` link target its `(`. The one `@channel` token the mapper emits itself is
+ * put in afterwards, from a per-call sentinel no input can know.
+ */
+export const neutralizeMentionSyntax = (value: string) => value.replace(AT_BRACKET, "$1$2\\[").replace(MENTION_TARGET, "]$1\\($2");
+
+function neutralizeBlocks(value: unknown): unknown {
+  if (typeof value === "string") return neutralizeMentionSyntax(value);
+  if (Array.isArray(value)) return value.map(neutralizeBlocks);
+  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "url" ? item : neutralizeBlocks(item)]));
+  return value;
+}
+
 const SAFE_LINK = /^(https?:\/\/|mailto:)/i;
 const linkTarget = (value: string) => value.replace(/[()\s<>]/g, (char) => encodeURIComponent(char));
 
@@ -99,7 +127,7 @@ function angleToken(inner: string, context: Context, forBlocks: boolean): string
     if (command === "channel" || command === "here" || command === "everyone") {
       if (context.allowChannelMention) {
         context.mentioned = true;
-        return forBlocks ? "@channel" : `@[channel](channel:${context.channelId})`;
+        return forBlocks ? "@channel" : context.sentinel;
       }
       return escapeMarkdown(`@${command}`);
     }
@@ -349,9 +377,10 @@ function mapAttachment(attachment: unknown, context: Context): MessageBlock[] {
   const title = plainText(attachment.title, context, BLOCK_LIMITS.header);
   const color = str(attachment.color)?.toLowerCase() ?? null;
   const tone = color ? COLOR_TONES[color] : undefined;
-  if (tone && (STATUS_TONES as readonly string[]).includes(tone.tone)) out.push({ type: "status", tone: tone.tone, label: cut(context, title ?? tone.word, BLOCK_LIMITS.statusLabel) });
   const pretext = str(attachment.pretext);
   if (pretext) { const section = rawSection(mrkdwnToMarkdown(pretext, context, true), context); if (section) out.push(section); }
+  // The colour as a status pill with its own word, just above the title (the title shows once, as the header).
+  if (tone && (STATUS_TONES as readonly string[]).includes(tone.tone)) out.push({ type: "status", tone: tone.tone, label: tone.word });
   const link = str(attachment.title_link);
   if (title) {
     if (link && SAFE_LINK.test(link)) out.push({ type: "section", text: cut(context, `**[${title.replace(/[[\]]/g, (char) => `\\${char}`)}](${linkTarget(link)})**`, BLOCK_LIMITS.text) });
@@ -413,19 +442,20 @@ function fitBlocks(blocks: MessageBlock[], context: Context): MessageBlock[] {
  */
 export function mapSlackPayload(payload: unknown, options: SlackMapOptions): SlackMapResult | null {
   if (!isObject(payload)) return null;
-  const context: Context = { ...options, dropped: 0, truncated: 0, mentioned: false };
+  const context: Context = { ...options, dropped: 0, truncated: 0, mentioned: false, sentinel: `\u0000${crypto.randomUUID()}\u0000` };
   const fromBlocks = Array.isArray(payload.blocks) ? payload.blocks.slice(0, 200).flatMap((block) => mapBlock(block, context)) : [];
   if (Array.isArray(payload.blocks) && payload.blocks.length > 200) context.dropped += payload.blocks.length - 200;
   const fromAttachments = Array.isArray(payload.attachments) ? payload.attachments.slice(0, 50).flatMap((attachment) => mapAttachment(attachment, context)) : [];
   if (Array.isArray(payload.attachments) && payload.attachments.length > 50) context.dropped += payload.attachments.length - 50;
-  const blocks = fitBlocks([...fromBlocks, ...(fromBlocks.length && fromAttachments.length ? [{ type: "divider" } as MessageBlock] : []), ...fromAttachments], context);
+  const blocks = fitBlocks(neutralizeBlocks([...fromBlocks, ...(fromBlocks.length && fromAttachments.length ? [{ type: "divider" } as MessageBlock] : []), ...fromAttachments]) as MessageBlock[], context);
   const raw = str(payload.text) ?? "";
   // With blocks shown, `text` is only Slack's notification fallback (not shown, as in Slack).
   const showText = !fromBlocks.length;
   let markdown = "";
   if (showText && raw.trim()) {
     const converted = mrkdwnToMarkdown(cut(context, raw, MESSAGE_LIMITS.body), context, false).trim();
-    markdown = cut(context, converted, MESSAGE_LIMITS.body);
+    // Neutralised as a whole, then the mapper's own @channel token (and nothing else) put back.
+    markdown = cut(context, neutralizeMentionSyntax(converted).split(context.sentinel).join(`@[channel](channel:${context.channelId})`), MESSAGE_LIMITS.body);
   }
   const username = str(payload.username);
   const icon = str(payload.icon_emoji);

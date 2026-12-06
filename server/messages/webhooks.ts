@@ -17,6 +17,7 @@ import { checkReauth, type ReauthInput } from "../reauth";
 import { fullSetKey } from "../reactions/emojiSet";
 import { canWriteContent } from "../team/userRole";
 import { readBoundedBody } from "../validation";
+import { onWorkspaceSettingsChanged } from "../workspaceSettings";
 import { isDmKind, MESSAGE_LIMITS } from "../../shared/messages";
 import {
   DELIVERY_RETENTION_DAYS, OUTGOING_EVENTS,
@@ -205,6 +206,19 @@ export async function pointsAtThisNook(value: string): Promise<boolean> {
  */
 export const outgoingChanged = (channelId: string, actorId: string | null) => write((events) => { events.push({ channelId, type: "channel.updated", actorId }); });
 
+const WEBHOOK_SWITCH_FIELDS = [["messagesIncomingWebhooks", "incoming"], ["messagesOutgoingWebhooks", "outgoing"]] as const;
+/**
+ * An admin turned a direction's switch off or on (D1576): every channel with a live webhook of that
+ * direction gets a `channel.updated`, so members' open banners and managers' Integrations follow at once.
+ */
+onWorkspaceSettingsChanged((changed, actorId) => {
+  const directions = WEBHOOK_SWITCH_FIELDS.filter(([field]) => changed.includes(field)).map(([, direction]) => direction);
+  if (!directions.length) return;
+  const rows = db.query(`SELECT DISTINCT w.channel_id FROM message_webhooks w JOIN channels c ON c.id = w.channel_id
+    WHERE w.revoked_at IS NULL AND c.deleted_at IS NULL AND w.direction IN (SELECT value FROM json_each(?))`).all(JSON.stringify(directions)) as Array<{ channel_id: string }>;
+  if (rows.length) write((events) => { for (const row of rows) events.push({ channelId: row.channel_id, type: "channel.updated", actorId }); });
+});
+
 const cleanWords = (words: readonly string[]) => {
   const list = [...new Set(words.map((word) => word.trim().toLowerCase()).filter(Boolean))];
   if (list.length > MESSAGE_LIMITS.outgoingWords || list.some((word) => word.length > MESSAGE_LIMITS.outgoingWordLength)) {
@@ -293,8 +307,10 @@ export async function updateWebhook(id: string, userId: string, input: PatchInpu
   const words = input.words === undefined ? null : cleanWords(input.words);
   // Turning it back on needs its switch (D1576).
   if (input.paused === false && webhook.paused_at !== null) requireSwitch(webhook.direction);
-  // A new destination is as sensitive as a new webhook (T793).
-  if (url !== null && url !== webhook.url) await requireReauth(userId, input, "messages_webhook_update", sessionId);
+  // A new destination is as sensitive as a new webhook (T793); so is letting the URL's holder notify the
+  // whole channel (turning "May use @channel" on, review MSG-D L10). Turning it off, pausing and renaming need none.
+  const mentionOn = input.allowChannelMention === true && webhook.allow_channel_mention === 0;
+  if ((url !== null && url !== webhook.url) || mentionOn) await requireReauth(userId, input, "messages_webhook_update", sessionId);
   const at = now();
   db.transaction(() => {
     db.query(`UPDATE message_webhooks SET name = ?, allow_channel_mention = ?, url = COALESCE(?, url), events_json = COALESCE(?, events_json), words_json = COALESCE(?, words_json), updated_at = ? WHERE id = ?`)
@@ -473,24 +489,48 @@ export const INCOMING_BODY_MAX_BYTES = 64 * 1024;
 const word = (c: Context<AppEnv>, status: 200 | 400 | 413 | 429, text: string, headers: Record<string, string> = {}) =>
   new Response(text, { status, headers: { "Content-Type": "text/plain; charset=utf-8", ...headers } });
 
-/** Folded for comparison: diacritics and case gone, separators as one space. */
-const fold = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[\s._-]+/g, " ").trim();
-const INVISIBLE = /[\u0000-\u001f\u007f-\u009f­​-‏‪-‮⁠-⁯﻿]/g;
+/**
+ * Look-alike letters from other scripts as the Latin letter they imitate (after lower-casing), and the
+ * digits and marks that pass for letters: a small skeleton table in the spirit of Unicode's
+ * confusables (review MSG-D L7), enough that "Аdmin" (Cyrillic А) or "Pаnkaj" fold to a Latin name.
+ */
+const CONFUSABLES: Record<string, string> = {
+  // Cyrillic
+  "а": "a", "в": "b", "е": "e", "ё": "e", "г": "r", "һ": "h", "н": "h", "і": "l", "ї": "l", "ј": "j", "к": "k", "ӏ": "l", "м": "m", "о": "o", "р": "p",
+  "с": "c", "ԁ": "d", "т": "t", "у": "y", "ү": "y", "х": "x", "ѕ": "s", "ԛ": "q", "ԝ": "w", "ь": "b", "п": "n", "з": "3", "ɡ": "g",
+  // Greek
+  "α": "a", "β": "b", "γ": "y", "ε": "e", "ζ": "z", "η": "n", "ι": "l", "κ": "k", "μ": "m", "ν": "v", "ο": "o", "ρ": "p", "τ": "t", "υ": "u",
+  "χ": "x", "ω": "w", "ϲ": "c", "ϳ": "j",
+  // Latin look-alikes and digits
+  "ı": "l", "ɩ": "l", "i": "l", "|": "l", "1": "l", "0": "o", "ø": "o", "ß": "ss", "ł": "l", "đ": "d", "ħ": "h"
+};
+/** Folded for comparison: NFKC, diacritics and case gone, look-alikes as Latin, separators as one space. */
+const fold = (value: string) => value.normalize("NFKC").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+  .replace(/./gu, (char) => CONFUSABLES[char] ?? char).replace(/rn/g, "m").replace(/vv/g, "w").replace(/[\s._-]+/g, " ").trim();
+/** Controls, zero-width characters, bidi controls, fillers and joiners (stripped before anything else). */
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f­͏؜ᅟᅠ឴឵᠋-᠏​-‏‪-‮⁠-⁯ㅤ︀-️﻿ﾠ]/g;
 const BADGES = /[✓✔☑✅\u{1F916}\u{1F6E1}]/u;
+/** Names a webhook may never post under (folded), besides people's, integrations' and the channel's other webhooks'. */
+const RESERVED = ["system", "nook", "admin", "administrator", "moderator", "support", "security", "everyone", "channel", "here"].map(fold);
 
 /**
- * A `username` override (D1574, T791): trimmed, at most 80 characters, no invisible characters, never
- * a team member's or integration's name (case and diacritics folded), never "bot" or a badge glyph.
+ * A `username` override (D1574, T791, review MSG-D L7): trimmed, at most 80 characters, no invisible
+ * or bidi characters, never a team member's or integration's name, another webhook's of the channel,
+ * a reserved name ("System", "Nook", "Admin"… and this instance's name), "bot" or a badge glyph, all
+ * compared folded (case, diacritics, NFKC, look-alike letters). The BOT badge stays the main control.
  * Null: use the webhook's own name.
  */
-export function vetUsername(raw: string | null): string | null {
+export function vetUsername(raw: string | null, scope: { channelId?: string; webhookId?: string } = {}): string | null {
   if (!raw) return null;
-  const name = raw.replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
+  const name = raw.normalize("NFKC").replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
   if (!name || name.length > MESSAGE_LIMITS.webhookName) return null;
   const folded = fold(name);
   if (!folded || /(^| )bot( |$)/.test(folded) || /\[bot\]/i.test(name) || BADGES.test(name)) return null;
+  if (RESERVED.includes(folded) || folded === fold(config.mail.instanceName)) return null;
   const taken = (db.query("SELECT display_name FROM users").all() as Array<{ display_name: string }>).some((row) => fold(row.display_name) === folded);
-  return taken ? null : name;
+  if (taken) return null;
+  const hooks = scope.channelId ? db.query("SELECT name FROM message_webhooks WHERE channel_id = ? AND id <> ? AND revoked_at IS NULL").all(scope.channelId, scope.webhookId ?? "") as Array<{ name: string }> : [];
+  return hooks.some((row) => fold(row.name) === folded) ? null : name;
 }
 
 type IncomingRow = WebhookRow & { channel_kind: string };
@@ -553,7 +593,7 @@ export async function incomingHook(c: Context<AppEnv>): Promise<Response> {
   if (!mapped.markdown.trim() && !mapped.blocks.length) return word(c, 400, "no_text");
   const channel = channelRow(row.channel_id);
   if (!channel) return hidden();
-  const name = vetUsername(mapped.username) ?? row.name;
+  const name = vetUsername(mapped.username, { channelId: row.channel_id, webhookId: row.id }) ?? row.name;
   const emoji = mapped.iconEmoji ? fullSetKey(mapped.iconEmoji) : null;
   postAsWebhook(row, channel, { markdown: mapped.markdown, blocks: mapped.blocks.length ? mapped.blocks : null, droppedParts: mapped.droppedParts, channelMention: mapped.channelMention, name, emoji });
   return word(c, 200, "ok");

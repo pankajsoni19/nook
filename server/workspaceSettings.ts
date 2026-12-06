@@ -64,11 +64,24 @@ export const workspaceSettingsPutSchema = z.object({
 
 export class SettingsChangedError extends Error {}
 
+type SettingsListener = (changed: ReadonlyArray<keyof WorkspaceSettings>, actorId: string) => void;
+const listeners: SettingsListener[] = [];
+/** Runs after a settings change commits (Messages: a webhook switch changes what channels' banners show). */
+export const onWorkspaceSettingsChanged = (listener: SettingsListener) => { listeners.push(listener); };
+
 export function writeWorkspaceSettings(actorId: string, change: Partial<WorkspaceSettings>, expectedRevision: number) {
+  const changed: Array<keyof WorkspaceSettings> = [];
+  const result = write(actorId, change, expectedRevision, changed);
+  for (const listener of changed.length ? listeners : []) {
+    try { listener(changed, actorId); } catch { /* a listener never undoes the change */ }
+  }
+  return result;
+}
+
+function write(actorId: string, change: Partial<WorkspaceSettings>, expectedRevision: number, changed: Array<keyof WorkspaceSettings>) {
   return db.transaction(() => {
     if (revision() !== expectedRevision) throw new SettingsChangedError("The settings were changed by someone else. Review them and try again.");
     const current = readWorkspaceSettings();
-    const changed: string[] = [];
     const timestamp = now();
     for (const field of Object.keys(change) as Array<keyof WorkspaceSettings>) {
       const value = change[field];
