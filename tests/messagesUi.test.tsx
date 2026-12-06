@@ -396,7 +396,8 @@ describe("access follows ChannelView.you", () => {
     expect(composer()).toBeNull();
     const row = rowWith("Latest from Priya")!;
     expect(toolbarLabels(row)).toEqual([]);
-    expect(await menuLabels(view, row)).toEqual(["Follow thread", "Forward message…", "Copy link", "Copy text"]);
+    // In no conversation of their own: nowhere to forward to, so no Forward (review C).
+    expect(await menuLabels(view, row)).toEqual(["Follow thread", "Copy link", "Copy text"]);
     // Reactions read-only: no Add reaction on a chip row.
     await view.click(view.button("Join channel")!);
     await view.waitFor(() => composer());

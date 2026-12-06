@@ -83,7 +83,7 @@ describe("DMs: the list, titles, the picker", () => {
 
   test("composer placeholder and the intro's words", () => {
     expect(composerPlaceholder({ kind: "public", name: "general" }, ME.id)).toBe("Message #general");
-    expect(composerPlaceholder({ kind: "dm", name: "", people: [ASHA] }, ME.id)).toBe("Message Asha Patel");
+    expect(composerPlaceholder({ kind: "dm", name: "", people: [ASHA] }, ME.id)).toBe("Message Asha");
     expect(composerPlaceholder({ kind: "dm", name: "", people: [ME] }, ME.id)).toBe("Jot something down");
     expect(composerPlaceholder({ kind: "group_dm", name: "", people: [ASHA, BO, PRIYA, BOT] }, ME.id)).toBe("Message 4 people");
     expect(dmIntroText({ kind: "dm", name: "", people: [ASHA] }, ME.id).text).toBe("This is the very beginning of your direct message history with Asha Patel.");

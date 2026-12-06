@@ -323,7 +323,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
             // A files-only message (or a forward without a comment) has no text to draw.
             : message.markdown || (!files.length && !message.forward) ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={actions.me} context={actions.context} /></div> : null}
-        {message.forward ? <ForwardCard message={message} /> : <MessageFiles files={files} />}
+        {message.forward ? <ForwardCard message={message} /> : <MessageFiles files={files} caption={`${message.author?.name ?? "Someone"} · ${fullTimeLabel(message.createdAt)}`} />}
         {message.editedAt && <span className="msg-edited" title={`Edited ${fullTimeLabel(message.editedAt)}`}>(edited)</span>}
       </>;
   const mentionsMe = Boolean(message.mentions?.me) && !message.deleted && !own;

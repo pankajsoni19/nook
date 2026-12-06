@@ -1,5 +1,6 @@
 import type { ChannelSummary, FollowedThread, MessageView } from "../../shared/messages";
 import { isDmKind } from "../../shared/messages";
+import { timeLabel } from "./timelineModel";
 
 /**
  * The Threads, Mentions and Search views (docs/plan/MESSAGES.md §7.5, §7.6, D1540, D1541). Pure: paging
@@ -41,7 +42,8 @@ export const threadsRowCount = (badges: Record<string, number>) => Object.values
 export function whenLabel(iso: string, now = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  // The timeline's one time format ("6:03 AM", not "06:03"; review C).
+  const time = timeLabel(iso);
   const day = (value: Date) => `${value.getFullYear()}-${value.getMonth()}-${value.getDate()}`;
   if (day(date) === day(now)) return time;
   const yesterday = new Date(now);

@@ -264,6 +264,8 @@ export default function MessagesApp(props: WorkspaceAppProps) {
     [store, me.id, phone, context, go, confirm.ask, navigateChannels, streamState, openForward, openHref, props.role]);
 
   const canCreate = props.role === "admin" || props.role === "member";
+  // Browse reloads when one of your conversations is created or changes (its revision; review C).
+  const browseVersion = useMemo(() => channels.reduce((sum, channel) => sum + (channel.revision ?? 0) + (channel.kind === "public" ? 1 : 0), channels.length * 1000), [channels]);
   const canBrowse = props.role !== "guest";
   const pane = phonePane(route);
   const threadOpen = route.view === "channel" && (route.threadId !== null || route.panel === "pins");
@@ -364,7 +366,7 @@ export default function MessagesApp(props: WorkspaceAppProps) {
         route={pane.shortId === activeShortId && route.view === "channel" ? route : pane.route} />)}
     </div>
     {/* Each layer is reopened by Forward after Back closed it (the history stays symmetric). */}
-    {browsing && <HistoryDialogReopen.Provider value={reopenBrowse}><BrowseSheet onClose={() => setBrowsing(false)} onJoin={join} onOpen={(channel) => { setBrowsing(false); window.setTimeout(() => openChannel(channel), 0); }} /></HistoryDialogReopen.Provider>}
+    {browsing && <HistoryDialogReopen.Provider value={reopenBrowse}><BrowseSheet version={browseVersion} onClose={() => setBrowsing(false)} onJoin={join} onOpen={(channel) => { setBrowsing(false); window.setTimeout(() => openChannel(channel), 0); }} /></HistoryDialogReopen.Provider>}
     {creating && <HistoryDialogReopen.Provider value={reopenCreate}><CreateChannelDialog onClose={() => setCreating(false)} onCreate={async (input) => {
       const channel = await store.create(input);
       setCreating(false);
@@ -716,8 +718,10 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   useLayoutEffect(() => { if (activeRef.current && cache?.loaded && view) endSwitch(); }, [cache?.loaded, view !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The header's pin count (D1555): loaded once the channel is painted (not inside the switch), then kept live.
-  const pinCount = useMessagesState(store, (state) => channelId ? state.pins?.[channelId]?.length ?? null : null);
-  const pinsLoaded = pinCount !== null;
+  // Until the pins load, the count the channel came with (drawn at once: no shift in the header, review C).
+  const loadedPins = useMessagesState(store, (state) => channelId ? state.pins?.[channelId]?.length ?? null : null);
+  const pinCount = loadedPins ?? view?.pinCount ?? null;
+  const pinsLoaded = loadedPins !== null;
   useEffect(() => {
     if (!active || !channelId || !cache?.loaded || pinsLoaded) return undefined;
     const timer = window.setTimeout(() => { void store.loadPins(channelId).catch(() => undefined); }, 400);

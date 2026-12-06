@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
 import { Download, FileX, X } from "lucide-react";
 import type { MessageFile } from "../../shared/messages";
 import { formatBytes } from "../files/filesApi";
@@ -17,36 +17,55 @@ const AttachmentPreview = lazy(() => import("../ui/attachments/AttachmentPreview
  * an image opens the app's viewer (Back closes it on a phone, Escape on a computer) with Download.
  * `pending`: an optimistic row's files (local previews, no Download yet). `onRemove`: the inline edit's ×.
  */
-export const MessageFiles = memo(function MessageFiles({ files, pending = false, onRemove, removing }: {
+export const MessageFiles = memo(function MessageFiles({ files, pending = false, onRemove, removing, caption }: {
   files: readonly MessageFile[];
   pending?: boolean;
   onRemove?: (file: MessageFile) => void;
   /** Files the edit will remove (struck through until saved). */
   removing?: ReadonlySet<string>;
+  /** The viewer's line: who sent it and when (review C). */
+  caption?: string;
 }) {
   const [viewing, setViewing] = useState<MessageFile | null>(null);
+  // The thumbnail that opened the viewer gets focus back when it closes (review C).
+  const opener = useRef<HTMLElement | null>(null);
+  // While the viewer is open the rows' hover toolbars stay hidden (they sat above its scrim).
+  useEffect(() => {
+    if (!viewing) return undefined;
+    document.body.classList.add("msg-viewing");
+    return () => document.body.classList.remove("msg-viewing");
+  }, [viewing !== null]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!files.length) return null;
   const images = files.filter(isPreviewImage);
+  const at = viewing ? images.findIndex((file) => file.id === viewing.id) : -1;
+  const open = (file: MessageFile, from?: HTMLElement) => { if (from) opener.current = from; setViewing(file); };
+  const close = () => {
+    setViewing(null);
+    const target = opener.current;
+    window.setTimeout(() => { if (target?.isConnected) target.focus({ preventScroll: true }); }, 0);
+  };
   const others = files.filter((file) => !isPreviewImage(file));
   const editing = Boolean(onRemove);
   return <div className={`msg-files${pending ? " msg-files-pending" : ""}`}>
-    {images.length > 0 && (editing ? null : <ImageSet images={images} pending={pending} onOpen={setViewing} />)}
+    {images.length > 0 && (editing ? null : <ImageSet images={images} pending={pending} onOpen={open} />)}
     {(editing ? files : others).length > 0 && <ul className="msg-file-rows" aria-label="Files">
       {(editing ? files : others).map((file) => <FileRow key={file.id} file={file} pending={pending} onRemove={onRemove} removing={removing?.has(file.id) ?? false} />)}
     </ul>}
     {/* Back closes the viewer; Forward opens it again (the history stays symmetric). */}
-    {viewing && <HistoryDialogReopen.Provider value={() => setViewing(viewing)}><Suspense fallback={null}><AttachmentPreview documentId={viewing.id} name={viewing.name ?? "File"} onClose={() => setViewing(null)} /></Suspense></HistoryDialogReopen.Provider>}
+    {viewing && <HistoryDialogReopen.Provider value={() => setViewing(viewing)}><Suspense fallback={null}><AttachmentPreview documentId={viewing.id} name={viewing.name ?? "File"} onClose={close}
+      caption={caption} className="msg-viewer"
+      nav={at >= 0 && images.length > 1 ? { position: `${at + 1} of ${images.length}`, onPrev: at > 0 ? () => setViewing(images[at - 1]!) : null, onNext: at < images.length - 1 ? () => setViewing(images[at + 1]!) : null } : undefined} /></Suspense></HistoryDialogReopen.Provider>}
   </div>;
 });
 
 /** One image in its box, or several in a grid; each a button that opens the viewer. */
-function ImageSet({ images, pending, onOpen }: { images: readonly MessageFile[]; pending: boolean; onOpen: (file: MessageFile) => void }) {
+function ImageSet({ images, pending, onOpen }: { images: readonly MessageFile[]; pending: boolean; onOpen: (file: MessageFile, from?: HTMLElement) => void }) {
   if (images.length === 1) {
     const file = images[0]!;
     const box = imageBox(file.width, file.height);
     const phone = imageBox(file.width, file.height, { width: IMAGE_MAX_PHONE_WIDTH, height: IMAGE_MAX.height });
     return <div className="msg-image-set msg-image-single">
-      <ImageButton file={file} pending={pending} onOpen={onOpen}
+      <ImageButton file={file} pending={pending} onOpen={onOpen} small={smallerThan(file, box.width, box.height)}
         style={{ "--msg-img-w": `${box.width}px`, "--msg-img-h": `${box.height}px`, "--msg-img-pw": `${phone.width}px`, "--msg-img-ph": `${phone.height}px` } as React.CSSProperties} />
     </div>;
   }
@@ -54,17 +73,20 @@ function ImageSet({ images, pending, onOpen }: { images: readonly MessageFile[];
   const phone = imageGrid(images.length, IMAGE_MAX_PHONE_WIDTH);
   return <div className="msg-image-set msg-image-grid" role="group" aria-label={`${images.length} images`}
     style={{ "--msg-cols": grid.columns, "--msg-cell": `${grid.cell}px`, "--msg-cell-p": `${phone.cell}px` } as React.CSSProperties}>
-    {images.map((file) => <ImageButton key={file.id} file={file} pending={pending} onOpen={onOpen} />)}
+    {images.map((file) => <ImageButton key={file.id} file={file} pending={pending} onOpen={onOpen} small={smallerThan(file, grid.cell, grid.cell)} />)}
   </div>;
 }
 
-function ImageButton({ file, pending, onOpen, style }: { file: MessageFile; pending: boolean; onOpen: (file: MessageFile) => void; style?: React.CSSProperties }) {
+/** An image smaller than its box is shown at its own size, centred, never blown up (review C: a 12 px icon in a 178 px cell). */
+const smallerThan = (file: MessageFile, width: number, height: number) => Boolean(file.width && file.height && (file.width < width || file.height < height));
+
+function ImageButton({ file, pending, onOpen, style, small = false }: { file: MessageFile; pending: boolean; onOpen: (file: MessageFile, from?: HTMLElement) => void; style?: React.CSSProperties; small?: boolean }) {
   // The bytes this tab uploaded are shown at once (no flash when the sent message replaces the optimistic row).
   const src = localPreview(file.id) ?? file.url;
   const label = `${file.name ?? "Image"}${file.size !== null ? `, ${formatBytes(file.size)}` : ""}`;
   const image = src ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} /> : null;
-  if (pending) return <span className="msg-image msg-image-pending" style={style} role="img" aria-label={`${label}, sending`}>{image}</span>;
-  return <button type="button" className="msg-image" style={style} aria-label={`Open ${label}`} aria-haspopup="dialog" title={file.name ?? undefined} onClick={() => onOpen(file)}>{image}</button>;
+  if (pending) return <span className={`msg-image msg-image-pending${small ? " msg-image-small" : ""}`} style={style} role="img" aria-label={`${label}, sending`}>{image}</span>;
+  return <button type="button" className={`msg-image${small ? " msg-image-small" : ""}`} style={style} aria-label={`Open ${label}`} aria-haspopup="dialog" title={file.name ?? undefined} onClick={(event) => onOpen(file, event.currentTarget)}>{image}</button>;
 }
 
 /** A file row: icon, name (the extension kept when the name is cut), size, Download; or "File removed". */

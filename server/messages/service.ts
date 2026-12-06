@@ -337,6 +337,10 @@ export function mayMentionChannel(channel: ChannelRow, userId: string, level: Ch
   return memberCount(channel.id) <= MESSAGE_LIMITS.channelMentionOpenMax || levelAtLeast(level, "manage");
 }
 
+const pinCountQuery = db.query(`SELECT COUNT(*) AS count FROM message_pins p JOIN messages m ON m.id = p.message_id AND m.deleted_at IS NULL WHERE p.channel_id = ?`);
+/** A conversation's live pins (the Pins panel's list, capped as it is). */
+const pinCountOf = (channelId: string) => Math.min(MESSAGE_LIMITS.pinsPerChannel, (pinCountQuery.get(channelId) as { count: number }).count);
+
 export function channelView(channel: ChannelRow, userId: string, level = channelLevel(channel, userId)): ChannelView {
   const member = memberRow(channel.id, userId);
   const writer = canWriteContent(userId);
@@ -345,7 +349,7 @@ export function channelView(channel: ChannelRow, userId: string, level = channel
   const people = conversationPeople([channel], userId).get(channel.id) ?? [];
   return {
     id: channel.id, shortId: channel.short_id, kind: channel.kind, name: channel.name ?? "", title: titleOf(channel, people), people, topic: channel.topic, href: channelHref(channel), revision: channel.revision,
-    memberCount: memberCount(channel.id), createdAt: channel.created_at, updatedAt: channel.updated_at, archivedAt: channel.archived_at,
+    memberCount: memberCount(channel.id), pinCount: pinCountOf(channel.id), createdAt: channel.created_at, updatedAt: channel.updated_at, archivedAt: channel.archived_at,
     you: {
       level, role: dm ? null : member?.role ?? null,
       // An archived conversation is read-only (D1556): nothing below that writes is offered.

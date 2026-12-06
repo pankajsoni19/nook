@@ -80,7 +80,9 @@ export function CreateChannelDialog({ onClose, onCreate }: { onClose: () => void
 
 // ---------------------------------------------------------------- browse
 
-export function BrowseSheet({ onClose, onOpen, onJoin, initialTab = "channels" }: { onClose: () => void; onOpen: (channel: BrowseChannel) => void; onJoin: (channel: BrowseChannel) => Promise<void>; initialTab?: "channels" | "archived" }) {
+export function BrowseSheet({ onClose, onOpen, onJoin, initialTab = "channels", version = 0 }: { onClose: () => void; onOpen: (channel: BrowseChannel) => void; onJoin: (channel: BrowseChannel) => Promise<void>; initialTab?: "channels" | "archived";
+  /** Changes when one of your conversations is created or changed (a stream event): the list loads again (review C). */
+  version?: number }) {
   // MSG-C (D1556): an "Archived" tab lists archived channels (public ones, and private ones you are in).
   const [tab, setTab] = useState<"channels" | "archived">(initialTab);
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.browse}:${tab === "archived" ? "archived" : "all"}` });
@@ -103,6 +105,13 @@ export function BrowseSheet({ onClose, onOpen, onJoin, initialTab = "channels" }
     const timer = window.setTimeout(() => { void load(query.trim()); }, query ? 200 : 0);
     return () => window.clearTimeout(timer);
   }, [query, load]);
+  // A conversation of yours made public, renamed, archived: the open list follows (quietly, keeping what is shown meanwhile).
+  const seenVersion = useRef(version);
+  useEffect(() => {
+    if (seenVersion.current === version) return;
+    seenVersion.current = version;
+    void load(query.trim());
+  }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
   return <ModalDialog title="Browse channels" eyebrow="Messages" onClose={onClose} variant="sheet" className="msg-dialog msg-browse">
     <div className="msg-tabs" role="tablist" aria-label="Which channels">
       <button type="button" role="tab" aria-selected={!archived} className={!archived ? "active" : ""} onClick={() => setTab("channels")}><Hash aria-hidden="true" />Channels</button>

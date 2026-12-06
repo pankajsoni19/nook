@@ -112,8 +112,8 @@
 .msg-channel-title h1 svg { width: 17px; height: 17px; flex: none; color: #8f8f96; }
 .msg-topic { min-width: 0; flex: 1 1 0; margin: 0; overflow: hidden; border-left: 1px solid #2c2c31; padding-left: 12px; color: #8d8d94; font-size: .84rem; text-overflow: ellipsis; white-space: nowrap; }
 .msg-title-skeleton { width: 140px; height: 12px; border-radius: 6px; background: #1c1c1f; }
-.msg-members-button { flex: none; min-height: 32px; min-width: 64px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #333338; border-radius: 8px; padding: 0 12px; background: transparent; color: #c9c9ce; font-size: .82rem; font-weight: 650; font-variant-numeric: tabular-nums; cursor: pointer; }
-.msg-members-button:hover { border-color: #45454b; background: var(--panel-hover); color: #fff; }
+.msg-members-button { flex: none; min-height: 32px; min-width: 64px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid transparent; border-radius: 8px; padding: 0 12px; background: transparent; color: #a1a1a8; font-size: .82rem; font-weight: 650; font-variant-numeric: tabular-nums; cursor: pointer; }
+.msg-members-button:hover { background: var(--panel-hover); color: #fff; }
 .msg-members-button svg { width: 15px; height: 15px; }
 
 /* ---------------------------------------------------------------- the timeline */
@@ -720,6 +720,20 @@
 .msg-image { position: relative; display: block; overflow: hidden; border: 1px solid #26262b; border-radius: 10px; padding: 0; background: #17171a; cursor: zoom-in; }
 .msg-image-single .msg-image { width: var(--msg-img-w); height: var(--msg-img-h); max-width: 100%; }
 .msg-image img { display: block; width: 100%; height: 100%; object-fit: cover; image-orientation: from-image; }
+.msg-image-small img { object-fit: scale-down; }
+/* The image viewer (the attach kit's, with Messages' previous/next and caption; review C). */
+body.msg-viewing .msg-toolbar { visibility: hidden; }
+.msg-viewer .attachment-preview-actions { align-items: center; }
+.msg-viewer .attachment-preview-nav { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: #a1a1aa; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.msg-viewer .attachment-preview-caption { margin: 0; padding: 0 20px 10px; color: #a1a1aa; font-size: .82rem; }
+.msg-viewer .file-media img { max-height: calc(100dvh - 240px); }
+@media (max-width: 760px) {
+  .file-dialog.attachment-preview.msg-viewer { height: 100dvh; }
+  .msg-viewer .attachment-preview-body { display: flex; flex-direction: column; }
+  .msg-viewer .attachment-preview-body .file-media { flex: 1 1 auto; min-height: 0; }
+  .msg-viewer .file-media img { max-height: calc(100dvh - 210px); }
+  .msg-viewer .attachment-preview-nav .icon-button { width: 44px; height: 44px; }
+}
 .msg-image:hover { border-color: #3a3a40; }
 .msg-image:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 span.msg-image { cursor: default; }
@@ -990,6 +1004,9 @@ span.msg-image { cursor: default; }
   .msg-link-prompt input { height: 44px; }
   .msg-header-tools .msg-icon-button { width: 44px; height: 44px; }
   .msg-pins-button { min-width: 44px; }
+  /* Review C: 44 px targets for the small text links (the text keeps its size; negative margins keep the lines where they were). */
+  .msg-forward-view, .msg-system-text .msg-broadcast-link { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; margin-block: -12px; vertical-align: middle; }
+  .msg-forward-view { margin-block: -8px -12px; }
   .msg-row-item > .msg-row-menu { display: none; }
   .msg-row-item:hover > .msg-channel-row, .msg-row-item:focus-within > .msg-channel-row { padding-right: 10px; }
   .msg-row-item:hover > .msg-channel-row .msg-mention-badge, .msg-row-item:focus-within > .msg-channel-row .msg-mention-badge { visibility: visible; }

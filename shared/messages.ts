@@ -362,6 +362,8 @@ export type ChannelView = {
   href: string;
   revision: number;
   memberCount: number;
+  /** How many messages are pinned here (D1555), so the header's count is drawn with the channel (no shift when the pins load; review C). */
+  pinCount?: number;
   createdAt: string;
   updatedAt: string;
   /** When it was archived (D1556): read-only, out of members' lists, still readable by URL. */
