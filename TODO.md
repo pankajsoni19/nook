@@ -73,8 +73,18 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-D client (LOW): a card button's pending line under the buttons appears with the click and moves the rows below by one line (user-initiated: not counted as layout shift; the card's own size changes when the bot answers).
 - [ ] MSG-D client (LOW): Integrations shows managers the incoming count, but members only what leaves the channel (the server sends members no webhook list, by design); a member's summary therefore never mentions incoming webhooks.
 - [ ] MSG-D client (LOW): switching a direction off in Settings → Workspace does not send `channel.updated`, so an open private channel's banner goes on its next load (the server already reports no hosts while the switch is off).
-- [ ] MSG-D client (LOW): the Slack mapping turns an attachment's title into both a status pill and a header ("[FIRING:1] High error rate" twice); a status label from the colour word alone would read better (server `slackPayload.ts`).
-- [ ] MSG-D client (LOW): at 390 the New message chip's × is 32 px (MSG-B's chip, unchanged), and Markdown links inside webhook text are 38–39 px tall (the shared renderer, as in Chat).
+- [x] MSG-D client (LOW): the Slack mapping turned an attachment's title into both a status pill and a header: fixed in the MSG-D fix round (the pill only without a title). Still open: a titled attachment's colour is not shown at all, since cards have no edge tone.
+- [ ] MSG-D client (LOW): at 390 the New message chip's × is now 44 px (MSG-D fix round); Markdown links inside webhook text are still 38–39 px tall (the shared renderer, as in Chat).
+- [ ] MSG-D fix round: a public channel shows its outgoing notice only in its details (no banner); decide whether public channels need the line too.
+- [ ] MSG-D fix round: a member (not a manager) never sees who set a webhook up; only managers see "added by" in Integrations (a webhook's posts do show it).
+- [ ] MSG-D fix round: a lazy chunk (details, Integrations, card actions, the picker) that fails to load in Messages shows nothing inline; a small "Couldn't load. Retry" notice would help on flaky networks.
+- [ ] MSG-D fix round: the Threads view's copy of a card does not get the bot's update live (it keeps its own copy until the view reloads); the timeline and the thread pane update at once.
+- [ ] MSG-D fix round: the in-memory rate windows (incoming posts, Send again and Retry now, re-auth failures at the webhook routes, card clicks) reset when the server restarts.
+- [ ] MSG-D fix round: deletes are not sent to outgoing webhooks for messages older than the 7-day delivery log (Nook no longer knows whether the receiver had them).
+- [ ] MSG-D fix round: the incoming `username` check (fold, look-alikes, reserved names) and its limits are not documented for tool authors beyond USING.md; an "Unknown name was replaced" hint in the response is not offered (Slack answers `ok`).
+- [ ] MSG-D fix round: a real GitHub (or other tool's own) event payload posted to an incoming webhook is refused `no_text` because it is not Slack format; a per-webhook "template" or GitHub mapping would be a feature of its own.
+- [ ] MSG-D fix round: "You chose …" (D1578) lives in the tab only: a reload, another device or another tab does not show it.
+- [ ] MSG-D fix round: "How to allow it" links to OPERATIONS.md on GitHub (Nook serves no docs pages); a self-hosted docs URL setting would let operators point it at their own copy.
 - [ ] MSG-C server (LOW): agent cards indexed for search before migration 175 keep their Markdown in the index (and in snippets) until edited.
 - [ ] MSG-C server (LOW): the names of files that did not travel with a forward ("File not shared") are visible to the target conversation's readers.
 - [ ] MSG-C server (LOW): `has:pin` alone on a large instance pages through many empty windows (each page checks at most 2,000 candidates); the client keeps paging on request ("Search older messages").

@@ -754,3 +754,23 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Reasoning:** incoming only lets the outside write into one channel under a BOT badge; outgoing moves content out, so an admin opts in once. Switching either off stops it at once and keeps the configuration.
 - **Fit:** the prefer-ease-of-use rule; workspace settings as `public_townhall` (D1382); T797.
 - **Status:** reversible (defaults apply to new installs and to upgrades alike, since neither feature existed before).
+
+## D1577: Outgoing delivery order is best-effort, with a short breaker and Retry now
+
+- **Date:** 2026-12-07. **Decided by:** feature director (MSG-D review fix round).
+- **Context:** deliveries of one webhook went strictly in order, so one delivery waiting for its retry (up to 6 h) held back every later message of that webhook.
+- **Alternatives:** keep strict order (a single 500 delays everything for hours); send everything at once regardless of failures (a receiver that is down is flooded with retries and new deliveries); per-message ordering keys (more state for little gain, since receivers can order by timestamp).
+- **Decision detail:** one send at a time per webhook, oldest due first; a delivery waiting for its retry time steps aside and later ones go meanwhile. After 3 failed attempts in a row across the webhook (`OUTGOING_BREAKER_FAILURES`), new deliveries wait behind the oldest failing one's next retry. `POST /webhooks/:id/retry` ("Retry now", managers, the Send again limit), a new URL and Resume make waiting deliveries due at once. 20 failures in a row still pause it. The delivery log says "Waiting to retry (attempt N, next in …)" and "Waiting for an earlier delivery".
+- **Reasoning:** most receivers (chat relays, ticket bots) care that messages arrive, not their exact order; the Standard Webhooks timestamp and the message's own times let a receiver order or drop stale edits; the breaker keeps the "don't hammer a dead endpoint" property.
+- **Fit:** D1575; T795; docs/USING.md (receivers), docs/OPERATIONS.md.
+- **Status:** reversible (no stored format depends on it).
+
+## D1578: The person who clicked a card button sees "You chose …" under the card
+
+- **Date:** 2026-12-07. **Decided by:** feature director (MSG-D review fix round; UX review).
+- **Context:** after a click the bot usually replaces the card; when two people click, or the bot's update does not say who acted, the clicker cannot tell whether their click counted.
+- **Alternatives:** a server-stored "chosen by" line on the card for everyone (a new write path and a privacy question: Slack does not show who clicked unless the app says so); a toast (gone before the bot answers).
+- **Decision detail:** client-side only: when the server accepts a click, the clicking person's tab keeps the button's text and the time, and every copy of that card in the tab shows "You chose Reject · 1:45" under it, even after the bot replaced it. Kept for the session, cleared when the signed-in user changes or signs out; never sent to the server or to others. What everyone sees is the bot's update of the card, so docs/USING.md advises bot authors to state who acted.
+- **Reasoning:** answers "did my click count?" without new server state or showing anyone else's choices.
+- **Fit:** D1570; `src/messages/cardClicksModel.ts`.
+- **Status:** reversible.
