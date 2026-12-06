@@ -585,6 +585,53 @@ describe("levels, mute, star (D1557, D1558)", () => {
     await view.waitFor(() => server.callsTo("PATCH", /\/membership$/).length === 1);
     expect(server.callsTo("PATCH", /\/membership$/)[0]!.body).toEqual({ starred: true });
   });
+
+  test("closing QA C: list rows, memoized so a switch does not re-render them all, still show a changed summary and call the latest handlers", async () => {
+    const fake = data();
+    const { view, server } = await open(fake);
+    // The fake keeps what you set, so a refresh of the list agrees with it.
+    let starred = false;
+    server.override("PATCH", /^\/messages\/channels\/([^/]+)\/membership$/, (_m, call) => {
+      starred = Boolean(call.body.starred);
+      fake.channels = fake.channels.map((item) => ({ ...item, starred }));
+      return { notify: "mentions", notifyIsDefault: true, muted: false, starred };
+    });
+    const row = () => q(".msg-channel-rows .msg-channel-row")!;
+    const before = row();
+    // A star changes the row's summary: the (memoized) row re-renders, so its ⋯ now offers "Remove from Starred" and a second pick sends it.
+    await view.click(q(".msg-channel-rows .msg-row-settings")!);
+    await view.click(qa(".msg-row-menu .ui-menu-item").find((item) => item.textContent?.includes("Star"))!);
+    await view.waitFor(() => server.callsTo("PATCH", /\/membership$/).length === 1);
+    await view.waitFor(() => q(".msg-starred-rows .msg-row-settings"));
+    await view.click(q(".msg-starred-rows .msg-row-settings")!);
+    await view.waitFor(() => qa(".msg-row-menu .ui-menu-item").some((item) => item.textContent?.includes("Remove from Starred")));
+    await view.click(qa(".msg-row-menu .ui-menu-item").find((item) => item.textContent?.includes("Remove from Starred"))!);
+    await view.waitFor(() => server.callsTo("PATCH", /\/membership$/).length === 2);
+    expect(server.callsTo("PATCH", /\/membership$/)[1]!.body).toEqual({ starred: false });
+    await view.waitFor(() => !q(".msg-starred-rows"));
+    expect(row().getAttribute("href")).toBe(before.getAttribute("href"));
+    expect(row().classList.contains("active")).toBe(true);
+  });
+
+  test("regression (closing QA C): the finger lifting after the long press does not pick the choice under it", async () => {
+    const { view, server } = await open(data(), { phone: true });
+    const row = await view.waitFor(() => q(".msg-channel-rows .msg-channel-row"));
+    await act(async () => { row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: 40, clientY: 20 })); });
+    await wait(520);
+    await view.waitFor(() => q(".msg-settings-sheet"));
+    // The lift's click lands on whatever the sheet put under the finger (Mute, at 390 px): ignored, the sheet stays.
+    await act(async () => { row.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" })); });
+    await view.click(qa(".msg-settings-sheet .msg-action-list button").find((item) => item.textContent?.includes("Mute"))!);
+    await view.click(q(".file-dialog-scrim")!);
+    await wait(30);
+    expect(server.callsTo("PATCH", /\/membership$/)).toHaveLength(0);
+    expect(q(".msg-settings-sheet")).not.toBeNull();
+    // A tap after the first moment is a choice.
+    await wait(420);
+    await view.click(qa(".msg-settings-sheet .msg-action-list button").find((item) => item.textContent?.includes("Mute"))!);
+    await view.waitFor(() => server.callsTo("PATCH", /\/membership$/).length === 1);
+    expect(server.callsTo("PATCH", /\/membership$/)[0]!.body).toEqual({ muted: true });
+  });
 });
 
 // ---------------------------------------------------------------- search operators
@@ -667,5 +714,41 @@ describe("formatting row (D1561)", () => {
     await key(box, { key: "b", ctrlKey: true });
     if (listOpen) expect(box.value).toBe("hi :ta");
     void view;
+  });
+});
+
+describe("closing QA C: a group DM's header", () => {
+  test("regression: the pins and bell sit at the right, next to the people button, not halfway across the header", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/messages/messages.css", import.meta.url), "utf8");
+    // The tools take the free space; a second auto margin on the people button split it and left the tools mid-header.
+    expect(css).toMatch(/\.msg-header-tools \{[^}]*margin-left: auto;/);
+    expect(css).not.toMatch(/\.msg-members-button \{[^}]*margin-left: auto/);
+  });
+
+  test("regression: an image in a narrow pane (the thread at 1280) stays inside it; grid cells shrink as squares", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/messages/messages.css", import.meta.url), "utf8");
+    // An auto grid column grew to the image's fixed width (280 px in a 261 px message), so the image ran past the pane's edge.
+    expect(css).toMatch(/\.msg-files \{[^}]*grid-template-columns: minmax\(0, 100%\);/);
+    expect(css).toMatch(/\.msg-image-grid \{[^}]*grid-template-columns: repeat\(var\(--msg-cols\), minmax\(0, var\(--msg-cell\)\)\);/);
+    expect(css).toMatch(/\.msg-image-grid \{ grid-template-columns: repeat\(var\(--msg-cols\), minmax\(0, var\(--msg-cell-p\)\)\); \}/);
+    expect(css).toMatch(/\.msg-image-grid \.msg-image \{ width: 100%; aspect-ratio: 1;/);
+  });
+
+  test("regression: a list row's ⋯ menu fits the 232 px list at 1280 (it was 230 px wide and cut at the list's left edge)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/messages/messages.css", import.meta.url), "utf8");
+    const width = Number(/\.msg-row-menu \.ui-menu \{[^}]*min-width: (\d+)px;/.exec(css)?.[1]);
+    // The list is 232 px with 8 px padding each side, the button 4 px in from the right: the menu must start inside the padding box.
+    expect(width).toBeLessThanOrEqual(232 - 8 - 8 - 4 - 2);
+    expect(css).toMatch(/\.msg-dm-item > \.msg-row-menu \.ui-menu \{ right: -26px; \}/);
+  });
+
+  test("regression: a large image fits the viewer at 1280 x 900 (its bottom was cut by the dialog: 100dvh - 240 px ignored the 760 px dialog)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/messages/messages.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\n\.msg-viewer \.file-media img \{ max-height: calc\(min\(760px, 100dvh - 48px\) - 210px\); \}/);
+    expect(css).not.toMatch(/\n\.msg-viewer \.file-media img \{ max-height: calc\(100dvh - 240px\); \}/);
   });
 });
