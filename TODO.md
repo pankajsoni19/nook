@@ -45,7 +45,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 - [ ] Chat's code-block Copy button is under 44 px at 390 px (shared renderer, also in Messages); intentional existing design or a fix for Chat's owner?
 - [ ] Townhall's `useLiveState` EventSource may hold a connection across reloads as Messages' stream did before its pagehide fix (not checked).
-- [ ] Any controlled `<textarea>` under the shell's `:has()` rules pays a whole-page style recalculation per key (Messages keeps its textareas uncontrolled; other composers have not been measured).
+- [ ] The shell's `.app-page:has(> .split-layout)` rules became the `app-page-split` class in MSG-C (D1550: the ~100 ms task after a popup closed is gone); other modules' composers were never measured for per-key recalculation and may now be cheaper too (Messages keeps its textareas uncontrolled anyway).
 - [ ] Each message write wakes every open stream, which re-queries the log (bounded by 500 streams); a per-channel wake list would cut it.
 - [ ] `list_message_events` without a cursor replays up to 7 days of events (paged by 100); consider starting at the head unless asked.
 - [ ] The web app's 30 posts a minute does not apply to keys (the per-key MCP/REST write limits and the `message_post` daily bucket do).
@@ -58,7 +58,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-B: the phone header's ☰ dot (`attention`) follows only the Inbox and the bell; a module badge (Messages' unread dot) shows inside the drawer but does not light the ☰ dot. Wiring it means AppFrame reading every module's badge hook outside the sidebar.
 - [ ] MSG-B: the sidebar badge polls `GET /api/messages/unread` only while its row is mounted, so on a phone it fetches when the drawer opens (the drawer's sidebar is not mounted while closed).
 - [ ] MSG-B: a channel evicted from the three kept panes and opened again with more than 120 cached rows still paints progressively (newest 30 first) and can shift its top day by the row-height estimate (40 px a row reserved); a first page (≤ 100 rows) never does. Measured load shift is 0 in the budget run.
-- [ ] MSG-B: other `:has()` costs: any element added or removed under `.app-page` re-runs `.app-page:has(> .split-layout) > :not(.split-layout)` over the whole page and lays out everything (Messages now keeps its jump pill mounted; the reconnect bar, "Loading older…" and the toolbar menus still mount and unmount). The shell's owner could scope that rule (`:has()` on a class set by JS instead).
 - [ ] Later waves (MSG-D, MSG-E, docs/plan/MESSAGES.md §4): keywords, do-not-disturb and quiet hours for push, forwarding a whole thread, scheduled send, bookmarks, custom sidebar sections, bots in DMs, webhooks.
 - [ ] MSG-C server (LOW): agent cards indexed for search before migration 175 keep their Markdown in the index (and in snippets) until edited.
 - [ ] MSG-C server (LOW): the names of files that did not travel with a forward ("File not shared") are visible to the target conversation's readers.
