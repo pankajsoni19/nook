@@ -172,11 +172,18 @@ function textObject(value: unknown, context: Context, max: number): string | nul
   return cut(context, value.type === "plain_text" ? escapeMarkdown(unescapeEntities(text)) : mrkdwnToMarkdown(text, context, true), max);
 }
 
+/** `*b*`, `_i_`, `~s~` as their words (plain-text places: headers, labels, context lines). Linear as `marks`. */
+const stripMarks = (value: string) => value
+  .replace(/(^|[^\w*])\*([^*\s\n][^*\n]*)\*(?![\w*])/g, "$1$2")
+  .replace(/(^|[^\w~])~([^~\s\n][^~\n]*)~(?![\w~])/g, "$1$2")
+  .replace(/(^|[^\w_])_([^_\s\n][^_\n]*)_(?![\w_])/g, "$1$2");
+
 /** A text object as plain text (headers, labels, context lines): marks and links reduced to words. */
 function plainText(value: unknown, context: Context, max: number): string | null {
   const raw = isObject(value) ? str(value.text) : str(value);
   if (raw === null) return null;
-  const text = unescapeEntities(raw.replace(/<([^<>\n]{1,2100})>/g, (_all, inner: string) => {
+  const marked = isObject(value) && value.type === "plain_text" ? raw : stripMarks(raw);
+  const text = unescapeEntities(marked.replace(/<([^<>\n]{1,2100})>/g, (_all, inner: string) => {
     const bar = inner.indexOf("|");
     return bar >= 0 ? inner.slice(bar + 1) : inner.startsWith("!") ? `@${inner.slice(1)}` : inner;
   })).trim();
