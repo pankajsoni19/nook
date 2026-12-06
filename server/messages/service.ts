@@ -18,6 +18,7 @@ import { appendEvent, lastEventId, wakeStreams, type EventInput } from "./events
 import { pickablePeople } from "./people";
 import { bellKey, clearBell, notifyMessage } from "./notifications";
 import { indexMessage, unindexMessage } from "./search";
+import { setMessageFileWithdrawn } from "../attachments/hosts";
 
 /**
  * The Messages service (docs/plan/MESSAGES.md §5, D1500–D1522). Every write runs in one transaction
@@ -59,11 +60,20 @@ type StoredSystem = { type: SystemEventType; actorId?: string | null; userIds?: 
 /**
  * A forward's stored snapshot (D1554, migration 175): never changed after the post. The source's
  * conversation id is kept (never sent) so each reader's view can tell whether they may follow the link.
+ * The plain text is not stored (review C finding 2: with it, a large multi-byte message passed the
+ * column's 256 KiB cap): it is derived from the Markdown and blocks when read (`forwardText`).
+ * Snapshots written before that keep their stored `text`.
  */
 export type StoredForward = {
   v: 1; sourceMessageId: string; sourceChannelId: string; author: { name: string; kind: "person" | "integration" }; createdAt: string;
-  text: string; markdown: string; blocks: MessageBlock[] | null; source: { kind: ForwardSource["kind"]; name?: string }; files: Array<{ name: string; notShared: true }>;
+  text?: string; markdown: string; blocks: MessageBlock[] | null; source: { kind: ForwardSource["kind"]; name?: string }; files: Array<{ name: string; notShared: true }>;
 };
+
+/** A forward snapshot's plain text: as stored by an older snapshot, else from its Markdown and blocks. */
+export const forwardText = (stored: Pick<StoredForward, "text" | "markdown" | "blocks">) => stored.text ?? fallbackText(stored.markdown, stored.blocks);
+
+/** The byte cap of `messages.forward_json` (migration 175's CHECK). */
+export const FORWARD_SNAPSHOT_MAX_BYTES = 262_144;
 
 // ---------------------------------------------------------------- reading rows
 
@@ -152,7 +162,7 @@ function forwardView(stored: StoredForward, viewerId: string, readable: Map<stri
   const showName = stored.source.kind === "public" && stored.source.name !== undefined && (source === null || source.kind === "public");
   return {
     ...(href ? { sourceMessageId: stored.sourceMessageId } : {}),
-    author: stored.author, createdAt: stored.createdAt, text: stored.text, markdown: stored.markdown, blocks: stored.blocks,
+    author: stored.author, createdAt: stored.createdAt, text: forwardText(stored), markdown: stored.markdown, blocks: stored.blocks,
     source: { kind: stored.source.kind, ...(showName ? { name: stored.source.name } : {}), ...(href ? { href } : {}) },
     files: stored.files
   };
@@ -829,7 +839,7 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
       const seq = nextSeq();
       const at = now();
       // A forward's snapshot text is searchable where it was forwarded to (its readers see it there).
-      const text = [fallbackText(markdown, blocks), forward ? forward.text : ""].filter(Boolean).join("\n\n").slice(0, 110_000);
+      const text = [fallbackText(markdown, blocks), forward ? forwardText(forward) : ""].filter(Boolean).join("\n\n").slice(0, 110_000);
       db.query(`INSERT INTO messages (id, seq, channel_id, thread_root_id, broadcast, author_kind, author_user_id, via_key_id, client_id, body_md, blocks_json, text_fallback, created_at, forward_json, has_link)
         VALUES (?, ?, ?, ?, ?, 'user', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(id, seq, channel.id, root?.id ?? null, broadcast ? 1 : 0, actor.userId, actor.keyId ?? null, clientId, markdown, blocks ? JSON.stringify(blocks) : null, text, at,
@@ -961,7 +971,7 @@ export function editMessage(userId: string, messageId: string, input: { markdown
       if (!markdown.trim() && fileCount(message.id) === 0 && !message.forward_json) throw invalid("Write a message first, or delete it", "EMPTY");
       if (markdown === message.body_md && !removed.length) return;
       const forward = parseForward(message.forward_json);
-      const text = [fallbackText(markdown, parseBlocks(message.blocks_json)), forward ? forward.text : ""].filter(Boolean).join("\n\n").slice(0, 110_000);
+      const text = [fallbackText(markdown, parseBlocks(message.blocks_json)), forward ? forwardText(forward) : ""].filter(Boolean).join("\n\n").slice(0, 110_000);
       db.query("UPDATE messages SET body_md = ?, text_fallback = ?, has_link = ?, edited_at = ? WHERE id = ?").run(markdown, text, hasLink(markdown, text, forward?.markdown ?? "") ? 1 : 0, now(), message.id);
       if (markdown === message.body_md) {
         events.push({ channelId: message.channel_id, type: "message.updated", messageId: message.id, actorId: userId });
@@ -1002,36 +1012,67 @@ export function deleteMessage(userId: string, messageId: string): { deleted: tru
   }
   refuseArchived(channel);
   write((events) => {
-    const channelId = message.channel_id;
-    // Its files go with it (D1553): the links, so nobody reads them through it; the documents stay in their owner's Files.
-    unlinkFiles(message.id);
-    db.query("DELETE FROM message_pins WHERE message_id = ?").run(message.id);
-    // Its mentions go with its text (badges drop, D1539), and so does its search entry (T775).
-    const mentioned = (db.query("DELETE FROM message_mentions WHERE message_id = ? RETURNING user_id").all(message.id) as Array<{ user_id: string }>).map((row) => row.user_id);
-    unindexMessage(message.seq);
-    const dmOthers = isDmKind(channel.kind) ? (db.query("SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id <> ?").all(channelId, userId) as Array<{ user_id: string }>).map((row) => row.user_id) : [];
-    for (const target of new Set([...mentioned, ...dmOthers])) events.push({ channelId, type: "read.updated", actorId: userId, targetUserId: target });
-    if (message.reply_count > 0) {
-      db.query("UPDATE messages SET body_md = '', blocks_json = NULL, text_fallback = '', forward_json = NULL, has_link = 0, system_json = CASE WHEN author_kind = 'system' THEN system_json ELSE NULL END, deleted_at = ? WHERE id = ?").run(now(), message.id);
-      db.query("DELETE FROM reactions WHERE target_kind = 'message' AND target_id = ?").run(message.id);
-    } else {
-      db.query("DELETE FROM messages WHERE id = ?").run(message.id);
-    }
-    events.push({ channelId, type: "message.deleted", messageId: message.id, actorId: userId });
-    if (message.thread_root_id) {
-      const remaining = recountThread(message.thread_root_id);
-      const root = messageRow(message.thread_root_id);
-      if (root && root.deleted_at !== null && remaining === 0) {
-        db.query("DELETE FROM messages WHERE id = ?").run(root.id);
-        events.push({ channelId, type: "message.deleted", messageId: root.id, actorId: userId });
-      } else if (root) {
-        events.push({ channelId, type: "thread.updated", messageId: root.id, actorId: userId });
-      }
-    }
-    if (!own) audit(userId, null, "messages.message_deleted", { channelId, messageId: message.id });
+    removeMessage(message, channel, userId, events);
+    if (!own) audit(userId, null, "messages.message_deleted", { channelId: message.channel_id, messageId: message.id });
   });
   return { deleted: true };
 }
+
+/**
+ * The delete itself (call inside a write): its files, pins, mentions and search entry go; it becomes a
+ * tombstone while replies hang from it, else it is removed; a tombstone root whose last reply this was
+ * goes too. Events for its readers are pushed to `events`.
+ */
+function removeMessage(message: MessageRow, channel: ChannelRow, userId: string, events: EventInput[]) {
+  const channelId = message.channel_id;
+  // Its files go with it (D1553): the links, so nobody reads them through it; the documents stay in their owner's Files.
+  unlinkFiles(message.id);
+  db.query("DELETE FROM message_pins WHERE message_id = ?").run(message.id);
+  // Its mentions go with its text (badges drop, D1539), and so does its search entry (T775).
+  const mentioned = (db.query("DELETE FROM message_mentions WHERE message_id = ? RETURNING user_id").all(message.id) as Array<{ user_id: string }>).map((row) => row.user_id);
+  unindexMessage(message.seq);
+  const dmOthers = isDmKind(channel.kind) ? (db.query("SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id <> ?").all(channelId, userId) as Array<{ user_id: string }>).map((row) => row.user_id) : [];
+  for (const target of new Set([...mentioned, ...dmOthers])) events.push({ channelId, type: "read.updated", actorId: userId, targetUserId: target });
+  if (message.reply_count > 0) {
+    db.query("UPDATE messages SET body_md = '', blocks_json = NULL, text_fallback = '', forward_json = NULL, has_link = 0, system_json = CASE WHEN author_kind = 'system' THEN system_json ELSE NULL END, deleted_at = ? WHERE id = ?").run(now(), message.id);
+    db.query("DELETE FROM reactions WHERE target_kind = 'message' AND target_id = ?").run(message.id);
+  } else {
+    db.query("DELETE FROM messages WHERE id = ?").run(message.id);
+  }
+  events.push({ channelId, type: "message.deleted", messageId: message.id, actorId: userId });
+  if (message.thread_root_id) {
+    const remaining = recountThread(message.thread_root_id);
+    const root = messageRow(message.thread_root_id);
+    if (root && root.deleted_at !== null && remaining === 0) {
+      db.query("DELETE FROM messages WHERE id = ?").run(root.id);
+      events.push({ channelId, type: "message.deleted", messageId: root.id, actorId: userId });
+    } else if (root) {
+      events.push({ channelId, type: "thread.updated", messageId: root.id, actorId: userId });
+    }
+  }
+}
+
+/**
+ * A file's owner withdrew it from a message through the generic attachments route (review C finding 4;
+ * registered with the host registry, called inside that route's transaction after the link is gone).
+ * Readers hear `message.updated`; a message that held only files and is now empty takes the normal
+ * deleted state (a tombstone while it has replies, else removed, with the usual events). Works whatever
+ * the owner's access to the conversation is now (they may always withdraw their own file, review M1).
+ */
+export function fileWithdrawn(messageId: string, _documentId: string, userId: string) {
+  const message = messageRow(messageId);
+  if (!message || message.deleted_at !== null) return;
+  const channel = db.query("SELECT * FROM channels WHERE id = ?").get(message.channel_id) as ChannelRow | null;
+  if (!channel) return;
+  const events: EventInput[] = [];
+  const empty = message.author_kind === "user" && !message.body_md.trim() && message.blocks_json === null && !message.forward_json && fileCount(message.id) === 0;
+  if (empty) removeMessage(message, channel, userId, events);
+  else events.push({ channelId: message.channel_id, type: "message.updated", messageId: message.id, actorId: userId });
+  const at = now();
+  for (const event of events) appendEvent(event, at);
+  wakeStreams();
+}
+setMessageFileWithdrawn(fileWithdrawn);
 
 export function readMessage(messageId: string, userId: string): { message: MessageView } {
   const { message } = requireMessage(messageId, userId);

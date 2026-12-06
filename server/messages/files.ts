@@ -52,12 +52,8 @@ export function keyReachesChannel(key: McpKeyContext, channel: Pick<ChannelRow, 
   return levelAtLeast(channelLevel(channel, key.userId), "post");
 }
 
+// Who may read a message's files is SQL in the registry (hosts.ts, from `readableChannelSql`, the one predicate, T779).
 setMessageHostAccess({
-  // Whoever can read the message's conversation now (members; a public channel's readers): the one predicate (T779).
-  readable: (messageId, userId) => {
-    const channel = messageChannel(messageId);
-    return channel !== null && channelLevel(channel, userId) !== "none";
-  },
   ownerOf: (messageId) => messageChannel(messageId)?.author_user_id ?? null,
   title: (messageId) => {
     const channel = messageChannel(messageId);
@@ -213,10 +209,12 @@ export function filesOf(messageIds: readonly string[]): Map<string, MessageFile[
 }
 
 /** The live documents a message carries that `userId` owns, with their stored dimensions (forwarding, D1554). */
-export function ownedFilesOf(messageId: string, userId: string): Array<{ documentId: string; name: string; owned: boolean; width: number | null; height: number | null }> {
-  return (db.query(`SELECT l.document_id, d.name, d.owner_id, d.deleted_at, mf.width, mf.height FROM attachment_links l JOIN documents d ON d.id = l.document_id
+export function ownedFilesOf(messageId: string, userId: string): Array<{ documentId: string; name: string; owned: boolean; fromFiles: boolean; width: number | null; height: number | null }> {
+  return (db.query(`SELECT l.document_id, d.name, d.owner_id, d.deleted_at, f.system_kind, mf.width, mf.height FROM attachment_links l JOIN documents d ON d.id = l.document_id
+    LEFT JOIN folders f ON f.id = d.folder_id
     LEFT JOIN message_files mf ON mf.message_id = l.host_id AND mf.document_id = l.document_id
-    WHERE l.host_kind = 'message' AND l.host_id = ? ORDER BY l.position, l.created_at, l.document_id`).all(messageId) as Array<{ document_id: string; name: string; owner_id: string; deleted_at: string | null; width: number | null; height: number | null }>)
+    WHERE l.host_kind = 'message' AND l.host_id = ? ORDER BY l.position, l.created_at, l.document_id`).all(messageId) as Array<{ document_id: string; name: string; owner_id: string; deleted_at: string | null; system_kind: string | null; width: number | null; height: number | null }>)
     .filter((row) => row.deleted_at === null)
-    .map((row) => ({ documentId: row.document_id, name: row.name, owned: row.owner_id === userId, width: row.width, height: row.height }));
+    // `fromFiles`: a Files item (not an Attachments-folder upload), which needs the D396 confirm wherever it goes.
+    .map((row) => ({ documentId: row.document_id, name: row.name, owned: row.owner_id === userId, fromFiles: row.system_kind !== ATTACHMENTS_FOLDER_KIND, width: row.width, height: row.height }));
 }

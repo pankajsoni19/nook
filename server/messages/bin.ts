@@ -4,6 +4,7 @@ import { withResourceLock } from "../storage";
 import { logger } from "../log";
 import { messagesPath } from "../../shared/messages";
 import { appendEvent, wakeStreams } from "./events";
+import { isUniqueViolation } from "./service";
 
 const slog = logger("messages");
 
@@ -11,8 +12,8 @@ const slog = logger("messages");
  * Channels in the Bin (docs/plan/MESSAGES.md §8.4, D1556, T782): listed, restored and purged only by
  * the channel's OWNERS (live accounts with the channel role owner); retention purges after 30 days.
  * While binned the channel is NOT_FOUND everywhere (access.ts: a binned channel reads as `none`), so its
- * name is never shown to anyone else. Purging deletes the channel: members, messages, events and pins
- * go by cascade; 172's, 173's and 175's triggers remove reactions, links, key grants, index rows,
+ * name is never shown to anyone else. Purging deletes the channel in bounded batches (`purgeNow`):
+ * messages and events first, then the row (members and pins by cascade); 172's, 173's and 175's triggers remove reactions, links, key grants, index rows,
  * attachment links and their Undo records with each message. Its bell rows are removed here. A restore
  * whose name another live channel took meanwhile answers NAME_TAKEN (409), as the Vault's do.
  */
@@ -26,18 +27,47 @@ const lock = (id: string) => `channel:${id}`;
 const isOwner = (channelId: string, userId: string) => db.query(`SELECT 1 FROM channel_members m JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL
   WHERE m.channel_id = ? AND m.user_id = ? AND m.role = 'owner'`).get(channelId, userId) !== null;
 
-function purgeNow(id: string, options: { reason: PurgeReason; actorId: string | null; dueBy?: string }): PurgeOutcome {
-  return db.transaction((): PurgeOutcome => {
+/** Messages (and event rows) removed per write transaction while a channel is purged (review C finding 6). */
+export const CHANNEL_PURGE_BATCH = 500;
+
+/** Lets other work (requests, other writers) run between two purge batches. */
+const yieldTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/**
+ * Purges a binned channel in bounded steps, so SQLite's write lock is never held for a whole large
+ * channel (each message fires several triggers): (1) one transaction marks it (`purge_started_at`, which
+ * makes restore answer "purging" and the sweep's resumed pass pick it up after a crash) and removes its
+ * bell rows; (2) its messages go newest first, `CHANNEL_PURGE_BATCH` per transaction (replies before
+ * their roots, so no cascade makes a batch larger), yielding between batches; then its event rows the
+ * same way; (3) one transaction removes the channel row (members, pins and the rest by cascade). A
+ * pass that stops anywhere is finished by the next one (the sweep's resumed pass, or purge now).
+ */
+async function purgeNow(id: string, options: { reason: PurgeReason; actorId: string | null; dueBy?: string }): Promise<PurgeOutcome> {
+  const marked = db.transaction(() => {
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const marked = db.query(`UPDATE channels SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const changed = db.query(`UPDATE channels SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
+      .run({ startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) }).changes;
+    if (changed === 0) return false;
+    // Thread bell rows name their root message: removed while the roots are still there.
     db.query(`DELETE FROM notifications WHERE module = 'messages' AND (dedupe_key = ? OR dedupe_key IN (
       SELECT 'messages:t:' || m.id FROM messages m WHERE m.channel_id = ? AND m.thread_root_id IS NULL))`).run(`messages:c:${id}`, id);
-    db.query("DELETE FROM channels WHERE id = ?").run(id);
-    audit(options.actorId, null, "messages.channel_purged", { channelId: id, reason: options.reason });
-    return "purged";
+    return true;
   })();
+  if (!marked) return "not_found";
+  const batches = [
+    db.query("DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE channel_id = ? ORDER BY seq DESC LIMIT ?)"),
+    db.query("DELETE FROM message_events WHERE id IN (SELECT id FROM message_events WHERE channel_id = ? ORDER BY id LIMIT ?)")
+  ];
+  for (const batch of batches) {
+    while (db.transaction(() => batch.run(id, CHANNEL_PURGE_BATCH).changes)() > 0) await yieldTurn();
+  }
+  const purged = db.transaction(() => {
+    if (db.query("DELETE FROM channels WHERE id = ? AND purge_started_at IS NOT NULL").run(id).changes === 0) return false;
+    db.query("DELETE FROM notifications WHERE module = 'messages' AND dedupe_key = ?").run(`messages:c:${id}`);
+    audit(options.actorId, null, "messages.channel_purged", { channelId: id, reason: options.reason });
+    return true;
+  })();
+  return purged ? "purged" : "not_found";
 }
 
 async function sweep(cutoff: string): Promise<BinSweepCounts> {
@@ -74,17 +104,25 @@ export const channelBinProvider: BinProvider = {
       if (!row || !isOwner(id, userId)) return { status: "not_found" };
       if (row.purge_started_at !== null) return { status: "purging" };
       if (row.deleted_at === null) return { status: "already_restored", folderId: null, folderName: "Messages" };
-      if (row.name !== null && db.query("SELECT 1 FROM channels WHERE name = ? AND deleted_at IS NULL AND id <> ?").get(row.name, id)) {
-        return { status: "name_taken", message: `Another channel is called #${row.name} now. Rename it, then restore this one.` };
+      const nameTaken: RestoreOutcome = { status: "name_taken", message: `Another channel is called #${row.name} now. Rename it, then restore this one.` };
+      // The name is checked inside the write, and the live-name index's refusal is the same answer
+      // (review C finding 5: a channel that takes the name between a check and the write is never a 500).
+      try {
+        const restored = db.transaction(() => {
+          if (row.name !== null && db.query("SELECT 1 FROM channels WHERE name = ? AND deleted_at IS NULL AND id <> ?").get(row.name, id)) return false;
+          const members = (db.query("SELECT user_id FROM channel_members WHERE channel_id = ?").all(id) as Array<{ user_id: string }>).map((member) => member.user_id);
+          const at = now();
+          db.query("UPDATE channels SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ?, revision = revision + 1 WHERE id = ?").run(at, id);
+          // Each member's list gains it back (their own summary, server/messages/stream.ts).
+          for (const member of members) appendEvent({ channelId: id, type: "member.changed", actorId: userId, targetUserId: member }, at);
+          audit(userId, null, "messages.channel_restored", { channelId: id });
+          return true;
+        })();
+        if (!restored) return nameTaken;
+      } catch (error) {
+        if (isUniqueViolation(error)) return nameTaken;
+        throw error;
       }
-      const members = (db.query("SELECT user_id FROM channel_members WHERE channel_id = ?").all(id) as Array<{ user_id: string }>).map((member) => member.user_id);
-      db.transaction(() => {
-        const at = now();
-        db.query("UPDATE channels SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ?, revision = revision + 1 WHERE id = ?").run(at, id);
-        // Each member's list gains it back (their own summary, server/messages/stream.ts).
-        for (const member of members) appendEvent({ channelId: id, type: "member.changed", actorId: userId, targetUserId: member }, at);
-        audit(userId, null, "messages.channel_restored", { channelId: id });
-      })();
       wakeStreams();
       return { status: "restored", folderId: null, folderName: "Messages", visibility: row.kind === "public" ? "all_users" : "selected" };
     });

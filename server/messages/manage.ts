@@ -8,7 +8,7 @@ import {
 import { account, channelLevel, channelRow, levelAtLeast, memberRow, type ChannelRow } from "./access";
 import { mayAttach, ownedFilesOf, type PreparedFile } from "./files";
 import {
-  checkName, invalid, isUniqueViolation, messageView, messageViews, MessagesError, nameTaken, notFound, parseForward, postMessage, readChannel, readOnly, refuseArchived,
+  checkName, FORWARD_SNAPSHOT_MAX_BYTES, invalid, isUniqueViolation, messageView, messageViews, MessagesError, nameTaken, notFound, parseForward, postMessage, readChannel, readOnly, refuseArchived,
   requireChannel, requireMessage, systemMessage, usersById, write, type Actor, type MessageRow, type StoredForward
 } from "./service";
 
@@ -68,10 +68,13 @@ const sourceKind = (channel: ChannelRow) => channel.kind;
  * target; any refused target refuses the whole request (`FORWARD_REFUSED` with a code per target) and
  * nothing is posted. System lines and deleted messages are refused; forwarding a forward forwards its
  * original snapshot. Files travel only when the forwarder uploaded them (new links on each new
- * message); the rest are named as not shared. Mentions in the snapshot notify nobody (only the
- * comment's mentions are read). The snapshot never changes afterwards (T780).
+ * message); the rest are named as not shared. A Files item of theirs (not an Attachments-folder
+ * upload) travels only with `confirmFiles: true` (D396; else 409 CONFIRM_REQUIRED naming each file, and
+ * nothing is posted). Mentions in the snapshot notify nobody (only the comment's mentions are read).
+ * The snapshot never changes afterwards (T780); one that would pass the column's 256 KiB is refused
+ * with 400 FORWARD_TOO_LARGE before anything is written.
  */
-export function forwardMessage(actor: Actor, messageId: string, input: { targets: readonly string[]; comment?: string }): ForwardResult {
+export function forwardMessage(actor: Actor, messageId: string, input: { targets: readonly string[]; comment?: string; confirmFiles?: boolean }): ForwardResult {
   const { message, channel } = requireMessage(messageId, actor.userId);
   if (message.author_kind === "system" || message.deleted_at !== null) throw invalid("System lines and deleted messages cannot be forwarded", "FORWARD_NOT_ALLOWED");
   const refs = [...new Set(input.targets.map((ref) => ref.trim().toLowerCase()))];
@@ -91,27 +94,46 @@ export function forwardMessage(actor: Actor, messageId: string, input: { targets
   }
   if (refused.length) throw new MessagesError(400, "FORWARD_REFUSED", "This message cannot be forwarded to every conversation you chose", { targets: refused });
   const snapshot = snapshotOf(message, channel, actor.userId);
+  // Within the column's cap, checked here so nothing is posted when it cannot be stored (review C finding 2).
+  if (Buffer.byteLength(JSON.stringify(snapshot.stored), "utf8") > FORWARD_SNAPSHOT_MAX_BYTES) {
+    throw invalid("This message is too large to forward; copy the part you need instead", "FORWARD_TOO_LARGE");
+  }
   const carried: PreparedFile[] = snapshot.carried;
+  // The D396 rule (review C finding 3): the forwarder's Files items (not Attachments-folder uploads) open to a new audience only when confirmed.
+  const unconfirmed = carried.filter((file) => file.fromFiles);
+  if (unconfirmed.length && input.confirmFiles !== true) {
+    const names = new Map(snapshot.names);
+    throw new MessagesError(409, "CONFIRM_REQUIRED", "People who can read the conversations you chose will be able to open these files", {
+      files: unconfirmed.map((file) => ({ id: file.documentId, name: names.get(file.documentId) ?? "" }))
+    });
+  }
   const views = db.transaction(() => targets.map((target) => postMessage(actor, target.id, { markdown: comment, forward: snapshot.stored, files: carried }).message))();
   return { messages: views };
 }
 
-/** The snapshot a forward stores, and the forwarder's own files that travel with it. */
-function snapshotOf(message: MessageRow, channel: ChannelRow, forwarderId: string): { stored: StoredForward; carried: PreparedFile[] } {
+/** The snapshot a forward stores, and the forwarder's own files that travel with it (with their names, for a confirm). */
+function snapshotOf(message: MessageRow, channel: ChannelRow, forwarderId: string): { stored: StoredForward; carried: PreparedFile[]; names: Array<[string, string]> } {
   const earlier = parseForward(message.forward_json);
   const canAttach = mayAttach(forwarderId);
   const files = ownedFilesOf(message.id, forwarderId);
-  const carried: PreparedFile[] = canAttach ? files.filter((file) => file.owned).map((file) => ({ documentId: file.documentId, width: file.width, height: file.height, fromFiles: false })) : [];
+  const carried: PreparedFile[] = canAttach ? files.filter((file) => file.owned).map((file) => ({ documentId: file.documentId, width: file.width, height: file.height, fromFiles: file.fromFiles })) : [];
+  const names = files.map((file): [string, string] => [file.documentId, file.name]);
   const notShared = files.filter((file) => !carried.some((item) => item.documentId === file.documentId)).map((file) => ({ name: file.name, notShared: true as const }));
   // A forward of a forward is the original snapshot (flattened), with this message's own files sorted the same way.
-  if (earlier) return { stored: { ...earlier, files: [...earlier.files, ...notShared] }, carried };
+  // Its plain text is derived when read (an older snapshot's stored `text` is dropped here).
+  if (earlier) {
+    const { text: _derived, ...rest } = earlier;
+    return { stored: { ...rest, files: [...earlier.files, ...notShared] }, carried, names };
+  }
   const author = message.author_user_id ? usersById([message.author_user_id]).get(message.author_user_id) ?? null : null;
   const kind = sourceKind(channel);
   return {
+    names,
     stored: {
       v: 1, sourceMessageId: message.id, sourceChannelId: channel.id,
       author: { name: author?.name ?? "Someone", kind: author?.kind ?? "person" }, createdAt: message.created_at,
-      text: message.text_fallback, markdown: message.body_md, blocks: message.blocks_json ? JSON.parse(message.blocks_json) : null,
+      // No `text`: it is derived from the Markdown and blocks when read (forwardText; review C finding 2).
+      markdown: message.body_md, blocks: message.blocks_json ? JSON.parse(message.blocks_json) : null,
       // The name travels only for a public channel (D1554): never a private channel's or a DM's people.
       source: { kind, ...(kind === "public" && channel.name ? { name: channel.name } : {}) },
       files: notShared

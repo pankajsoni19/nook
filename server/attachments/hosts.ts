@@ -9,6 +9,7 @@ import { canWriteContent } from "../team/userRole";
 import type { McpScope } from "../mcpScopes";
 import type { McpKeyContext } from "../mcpToolKit";
 import type { ItemKind } from "../keyResources";
+import { readableChannelSql } from "../messages/access";
 
 /**
  * The attachment host registry (uploads everywhere plan D393, D394; the reactions D182 pattern).
@@ -77,6 +78,14 @@ export type HostSpec = {
    * document reads (server/documentAccess.ts) ask this instead, for single reads only (never lists).
    */
   readable?: (hostId: string, userId: string) => boolean;
+  /**
+   * Called inside the transaction of a file owner's withdrawal (DELETE /api/attachments/…, the owner
+   * path), after the link is gone: a `module` host that keeps state of its own about its files tells
+   * its readers and tidies up (Messages: `message.updated`, a files-only message left empty is deleted).
+   */
+  ownerWithdrew?: (hostId: string, documentId: string, userId: string) => void;
+  /** False: removing a link writes no Undo record (a host with no relink path). Default true. */
+  undoable?: boolean;
   /** False keeps the kind out of the MCP attachment tools (their scope is per module, D402). */
   mcp?: boolean;
   /**
@@ -256,21 +265,28 @@ const itemCommentHost: HostSpec = {
 
 /**
  * A message in Messages (docs/plan/MESSAGES.md §8.2, D1553, T779): files a person attached when they
- * posted. Readable by whoever can read the message's conversation now (server/messages/access.ts, the
- * module's one predicate: members, and readers of a public channel who are not members; never while
- * the conversation is in the Bin or after the message is deleted). The rules are code, registered by
- * server/messages/files.ts (`setMessageHostAccess`) to keep this file out of the module's import
- * graph. Links are made by the Messages service when a message is posted (`module` linking: no
- * generic POST, no Undo); the file's owner may still withdraw one here, as on every host.
+ * posted. Readable by whoever can read the message's conversation now: a live message in a
+ * conversation `readableChannelSql` lets them read (server/messages/access.ts, the module's one
+ * predicate: members, and readers of a public channel who are not members; never while the
+ * conversation is in the Bin, never a disabled account). It is SQL, so the generated branch of the
+ * single document reads weighs every link of a document at once, whatever their number or order
+ * (review C finding 1: a code rule saw only the first 20 links). Like every host branch it is used for
+ * single reads only, never for lists. The other rules are code, registered by
+ * server/messages/files.ts (`setMessageHostAccess`) and service.ts (`setMessageFileWithdrawn`) to keep
+ * this file out of the module's import graph. Links are made by the Messages service when a message is
+ * posted (`module` linking: no generic POST, no Undo); the file's owner may still withdraw one here,
+ * as on every host, and the conversation is told (`ownerWithdrew`).
  */
 type MessageHostAccess = {
-  readable: (messageId: string, userId: string) => boolean;
   ownerOf: (messageId: string) => string | null;
   title: (messageId: string) => string | null;
   keyReaches: (key: McpKeyContext, messageId: string) => boolean;
 };
 let messageAccess: MessageHostAccess | null = null;
 export function setMessageHostAccess(access: MessageHostAccess) { messageAccess = access; }
+type MessageFileWithdrawn = (messageId: string, documentId: string, userId: string) => void;
+let messageFileWithdrawn: MessageFileWithdrawn | null = null;
+export function setMessageFileWithdrawn(handler: MessageFileWithdrawn) { messageFileWithdrawn = handler; }
 
 const messageHost: HostSpec = {
   kind: "message",
@@ -281,11 +297,14 @@ const messageHost: HostSpec = {
   itemKind: "message",
   caps: { perHost: 10 },
   hasParts: false,
-  readableSql: () => "0",
-  readable: (hostId, userId) => messageAccess?.readable(hostId, userId) ?? false,
+  readableSql: (hostId) => `EXISTS (SELECT 1 FROM messages hmsg JOIN channels hch ON hch.id = hmsg.channel_id
+    WHERE hmsg.id = ${hostId} AND hmsg.deleted_at IS NULL AND ${readableChannelSql("hch")})`,
   ownerOf: (hostId) => messageAccess?.ownerOf(hostId) ?? null,
   title: (hostId) => messageAccess?.title(hostId) ?? null,
-  keyReaches: (key, hostId) => messageAccess?.keyReaches(key, hostId) ?? false
+  keyReaches: (key, hostId) => messageAccess?.keyReaches(key, hostId) ?? false,
+  // Messages has no relink path (only cards and rows of the `module` hosts do): no Undo record.
+  undoable: false,
+  ownerWithdrew: (hostId, documentId, userId) => messageFileWithdrawn?.(hostId, documentId, userId)
 };
 
 export const HOSTS: Readonly<Record<HostKind, HostSpec>> = {

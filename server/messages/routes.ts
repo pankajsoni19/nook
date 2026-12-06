@@ -80,7 +80,9 @@ const editSchema = z.object({
 }).strict().refine((value) => value.markdown !== undefined || (value.removeFileIds?.length ?? 0) > 0, "Send markdown or removeFileIds");
 const forwardSchema = z.object({
   targets: z.array(z.string().min(1).max(200)).min(1).max(MESSAGE_LIMITS.forwardTargets),
-  comment: z.string().max(MESSAGE_LIMITS.forwardComment).optional()
+  comment: z.string().max(MESSAGE_LIMITS.forwardComment).optional(),
+  // D396: the forwarder's own Files items (not Attachments-folder uploads) travel only when confirmed.
+  confirmFiles: z.boolean().optional()
 }).strict();
 const convertSchema = z.object({
   to: z.enum(["public", "private"]),
