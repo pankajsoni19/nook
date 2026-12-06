@@ -651,7 +651,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   useEffect(() => {
     if (!view || !active) return;
     const segment = channelSegment(view);
-    if (segment !== route.segment) shared.go([segment, ...(route.threadId ? ["t", route.threadId] : route.messageId ? ["m", route.messageId] : [])], { replace: true });
+    if (segment !== route.segment) shared.go([segment, ...(route.threadId ? ["t", route.threadId] : route.messageId ? ["m", route.messageId] : route.panel === "pins" ? ["pins"] : [])], { replace: true });
   }, [view?.name, view?.shortId, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A permalink: the page around the message, then a short highlight.

@@ -434,6 +434,9 @@ export function applyReadUpdated(state: MessagesState, event: ReadUpdatedData): 
   const listed = state.channels.find((item) => item.id === event.channelId);
   if (event.hidden) {
     if (listed) next = { ...next, channels: next.channels.filter((item) => item.id !== event.channelId) };
+  } else if (event.channel?.archivedAt) {
+    // An archived conversation stays out of your list (D1556); reading it does not bring it back.
+    if (listed) next = { ...next, channels: next.channels.filter((item) => item.id !== event.channelId) };
   } else if (event.channel) {
     const summary = { ...event.channel, lastReadSeq: event.lastReadSeq, unread: event.unread, mentionCount: event.mentionCount };
     if (!listed || JSON.stringify(listed) !== JSON.stringify(summary)) next = { ...next, channels: upsertSummary(next.channels, summary) };

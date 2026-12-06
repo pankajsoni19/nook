@@ -224,11 +224,13 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
   const queryRef = useRef(query);
   queryRef.current = query;
   const apply = (next: Partial<SearchQuery>, replace = true) => shared.go(["search"], { replace, search: formatSearchQuery({ ...queryRef.current, ...next }) });
+  // While an operator's value is being picked from the list (`in:fi…`), nothing is searched yet (no "No messages match" flashing).
+  const [operatorOpen, setOperatorOpen] = useState(false);
   useEffect(() => {
-    if (text.trim() === query.q.trim()) return undefined;
+    if (text.trim() === query.q.trim() || operatorOpen) return undefined;
     const timer = window.setTimeout(() => apply({ q: text }), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [text, operatorOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Writes the field (a pick, a filter) and searches it at once. */
   const writeField = (next: string, caret?: number) => {
     const input = inputRef.current;
@@ -267,12 +269,12 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
     named.sort((left, right) => Number(left.dm) - Number(right.dm) || left.label.localeCompare(right.label));
     return [...options, ...named.map(({ value, label }) => ({ value, label }))];
   }, [shared.channels, dmPeople]);
-  const inValue = readOperator(text, "in") ?? "";
+  const inValue = readOperator(query.q, "in") ?? "";
   const conversationOptions = inValue && !conversations.some((option) => option.value === inValue) ? [...conversations, { value: inValue, label: inValue.replace(/^in:/, "") }] : conversations;
   const [people, setPeople] = useState<MessageAuthor[]>([]);
   const findPeople = useCallback((q: string) => { dmCandidates(q).then((result) => setPeople(result.people), () => undefined); }, []);
   useEffect(() => { findPeople(""); }, [findPeople]);
-  const fromValue = readOperator(text, "from") ?? "";
+  const fromValue = readOperator(query.q, "from") ?? "";
   const personOptions = useMemo(() => {
     const options = [{ value: "", label: "Anyone" }, { value: "from:me", label: "You" }, ...people.filter((person) => person.id !== shared.me).map((person) => ({ value: personOperator("from", person.name), label: person.name }))];
     if (fromValue && !options.some((option) => option.value === fromValue)) options.push({ value: fromValue, label: fromValue.replace(/^from:/, "").replace(/"/g, "").replace(/^@/, "") });
@@ -303,6 +305,8 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
   }, [local.remote, listOpen, token.text, token.start, token.operator, caret]);
   const suggestions = local.remote ? (remote?.items ?? []) : local.items;
   const showList = listOpen && suggestions.length > 0;
+  const pickingValue = showList && token.operator !== null;
+  useEffect(() => { setOperatorOpen(pickingValue); }, [pickingValue]);
   useEffect(() => { setActiveRow(0); }, [token.text]);
   const readCaret = () => { const input = inputRef.current; if (input) setCaret(input.selectionStart ?? input.value.length); };
   const pick = (suggestion: Suggestion) => {

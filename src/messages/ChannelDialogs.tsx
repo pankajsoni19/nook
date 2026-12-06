@@ -90,7 +90,8 @@ export function ForwardDialog({ message, channels, me, onClose, onForward }: {
             onKeyDown={(event) => {
               if (event.key === "ArrowDown" && results.length) { event.preventDefault(); setActive((value) => (value + 1) % results.length); }
               else if (event.key === "ArrowUp" && results.length) { event.preventDefault(); setActive((value) => (value - 1 + results.length) % results.length); }
-              else if (event.key === "Enter" && query.trim() && results.length) { event.preventDefault(); pick(results[Math.min(active, results.length - 1)]!); }
+              // Enter picks the highlighted conversation; it never sends the forward from the search box.
+              else if (event.key === "Enter") { event.preventDefault(); if (query.trim() && results.length) pick(results[Math.min(active, results.length - 1)]!); }
               else if (event.key === "Backspace" && !query && chosen.length) setChosen((current) => current.slice(0, -1));
             }} />
         </div>

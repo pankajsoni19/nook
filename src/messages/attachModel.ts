@@ -21,7 +21,7 @@ export type QueuedFile = {
   /** The stored document's id once uploaded (or the picked document's). */
   documentId: string | null;
   error: string | null;
-  /** A local preview for images (an object URL), null otherwise. */
+  /** A local preview for images (a data URL: the CSP allows `data:` images, not `blob:`), null otherwise. */
   previewUrl: string | null;
   width: number | null;
   height: number | null;
@@ -142,9 +142,7 @@ export function rememberLocalPreview(documentId: string, url: string) {
   localPreviews.set(documentId, url);
   while (localPreviews.size > LOCAL_PREVIEWS_MAX) {
     const oldest = localPreviews.keys().next().value as string;
-    const stale = localPreviews.get(oldest);
     localPreviews.delete(oldest);
-    if (stale && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") { try { URL.revokeObjectURL(stale); } catch { /* not a blob URL */ } }
   }
 }
 export const localPreview = (documentId: string) => localPreviews.get(documentId) ?? null;

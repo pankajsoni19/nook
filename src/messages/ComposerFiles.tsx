@@ -20,10 +20,17 @@ const FromFilesSheet = lazy(() => import("../ui/attachments/AttachSheet").then((
 let sequence = 0;
 const newKey = () => { sequence += 1; return `f${Date.now().toString(36)}-${sequence}`; };
 
-const objectUrl = (file: File) => {
-  try { return typeof URL !== "undefined" && typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : null; } catch { return null; }
-};
-const revoke = (url: string | null) => { if (url) { try { URL.revokeObjectURL(url); } catch { /* not a blob URL */ } } };
+/** Previews are read as data URLs: the app's CSP allows `img-src 'self' data:` (never `blob:`). Large images get none until sent. */
+export const PREVIEW_MAX_BYTES = 6 * 1024 * 1024;
+function dataUrl(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (typeof FileReader === "undefined" || file.size > PREVIEW_MAX_BYTES) { resolve(null); return; }
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
 
 /** An image's natural size, read locally (the optimistic row's box; the server reads its own from the bytes). */
 function measure(url: string): Promise<{ width: number; height: number } | null> {
@@ -44,6 +51,8 @@ export function useAttachQueue({ canAttach }: { canAttach: boolean }) {
   const queueRef = useRef(queue);
   queueRef.current = queue;
   const sources = useRef(new Map<string, File>());
+  /** One idempotency key per queued upload (a retry reuses it, so the file is never stored twice). */
+  const keys = useRef(new Map<string, string>());
   const controllers = useRef(new Map<string, AbortController>());
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; for (const controller of controllers.current.values()) controller.abort(); }; }, []);
@@ -60,7 +69,7 @@ export function useAttachQueue({ canAttach }: { canAttach: boolean }) {
     controllers.current.get(key)?.abort();
     controllers.current.set(key, controller);
     uploadForHost(file, "message", {
-      signal: controller.signal, idempotencyKey: `msg-${key}`,
+      signal: controller.signal, idempotencyKey: keys.current.get(key),
       onProgress: (loaded, total) => update((current) => patchQueued(current, key, { progress: total ? Math.min(0.99, loaded / total) : 0 }))
     }).then((result) => {
       controllers.current.delete(key);
@@ -82,9 +91,9 @@ export function useAttachQueue({ canAttach }: { canAttach: boolean }) {
     const result = addToQueue(queueRef.current, files, (file) => {
       const key = newKey();
       sources.current.set(key, file);
-      const image = isImageMime(file.type);
+      keys.current.set(key, typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now().toString(16)}-0000-4000-8000-${Math.random().toString(16).slice(2, 14).padEnd(12, "0")}`);
       return { key, name: file.name || "Pasted file", size: file.size, mime: file.type || "application/octet-stream", status: "uploading", progress: 0, documentId: null, error: null,
-        previewUrl: image ? objectUrl(file) : null, width: null, height: null, confirmed: false, source: "upload" };
+        previewUrl: null, width: null, height: null, confirmed: false, source: "upload" };
     }, canAttach);
     if (result.refused) setNotice(result.refused);
     if (!result.added.length) return;
@@ -92,7 +101,16 @@ export function useAttachQueue({ canAttach }: { canAttach: boolean }) {
     setQueue(result.queue);
     for (const item of result.added) {
       upload(item.key);
-      if (item.previewUrl) void measure(item.previewUrl).then((size) => { if (size) update((current) => patchQueued(current, item.key, size)); });
+      const file = sources.current.get(item.key);
+      if (!file || !isImageMime(file.type)) continue;
+      void dataUrl(file).then(async (url) => {
+        if (!url) return;
+        const size = await measure(url);
+        update((current) => patchQueued(current, item.key, { previewUrl: url, ...(size ?? {}) }));
+        // Uploaded before the preview was read: the sent message still shows these bytes at once.
+        const done = queueRef.current.find((entry) => entry.key === item.key)?.documentId;
+        if (done) rememberLocalPreview(done, url);
+      });
     }
   }, [canAttach, upload, update]);
 
@@ -113,8 +131,7 @@ export function useAttachQueue({ canAttach }: { canAttach: boolean }) {
     controllers.current.get(key)?.abort();
     controllers.current.delete(key);
     sources.current.delete(key);
-    const item = queueRef.current.find((entry) => entry.key === key);
-    if (item?.previewUrl && !item.documentId) revoke(item.previewUrl);
+    keys.current.delete(key);
     setNotice(null);
     update((current) => removeFromQueue(current, key));
   }, [update]);
@@ -126,8 +143,8 @@ export function useAttachQueue({ canAttach }: { canAttach: boolean }) {
 
   /** After a send (the previews of sent images stay remembered for the sent message). */
   const clear = useCallback(() => {
-    for (const item of queueRef.current) if (item.previewUrl && !item.documentId) revoke(item.previewUrl);
     sources.current.clear();
+    keys.current.clear();
     controllers.current.clear();
     setNotice(null);
     update(() => []);
@@ -145,6 +162,8 @@ export function useAttachQueue({ canAttach }: { canAttach: boolean }) {
 /** The pending files as chips above the textarea: thumbnail or icon, name, size or progress, Retry, remove (keyboard reachable). */
 export function FileChips({ files }: { files: AttachQueue }) {
   if (!files.queue.length && !files.notice) return null;
+  // A failed upload's reason in full under the chips (the chip itself is narrow on a phone).
+  const failed = files.queue.find((item) => item.status === "failed");
   return <div className="msg-chips-wrap">
     {files.queue.length > 0 && <ul className="msg-chips" aria-label="Files to send">
       {files.queue.map((item) => {
@@ -157,7 +176,7 @@ export function FileChips({ files }: { files: AttachQueue }) {
             <span className="msg-chip-name" title={item.name}><span className="msg-file-stem">{stem}</span>{ext && <span className="msg-file-ext">{ext}</span>}</span>
             <span className="msg-chip-meta" role={item.status === "failed" ? "alert" : undefined}>
               {item.status === "uploading" ? <><span className="msg-chip-bar" aria-hidden="true"><span style={{ width: `${percent}%` }} /></span><span>{percent}%</span></>
-                : item.status === "failed" ? <><CircleAlert aria-hidden="true" /><span>{item.error ?? "Upload failed"}</span></>
+                : item.status === "failed" ? <><CircleAlert aria-hidden="true" /><span title={item.error ?? undefined}>Not uploaded</span></>
                   : <span>{formatBytes(item.size)}</span>}
             </span>
           </span>
@@ -166,6 +185,7 @@ export function FileChips({ files }: { files: AttachQueue }) {
         </li>;
       })}
     </ul>}
+    {!files.notice && failed && <p className="msg-chips-notice msg-chips-failed" role="alert"><CircleAlert aria-hidden="true" /><span>{failed.name} did not upload: {failed.error ?? "Upload failed"}. Retry it or remove it.</span></p>}
     {files.notice && <p className="msg-chips-notice" role="status"><CircleAlert aria-hidden="true" /><span>{files.notice}</span>
       <button type="button" className="msg-chip-button msg-notice-close" aria-label="Dismiss" onClick={() => files.setNotice(null)}><X /></button></p>}
   </div>;
