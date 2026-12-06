@@ -159,12 +159,14 @@ export const ChannelList = memo(function ChannelList({ channels, preview = null,
       </div>
       <ul className="msg-channel-rows msg-starred-rows">{starred.map((row) => isDmKind(row.kind) ? dmRow(row) : channelRow(row))}</ul>
     </>}
-    <div className="msg-channels-head">
+    {/* Review C: while the list loads only a skeleton shows (its own element); the heading and rows arrive
+        new with the list, so a Starred section above them moves nothing that was painted (load shift 0). */}
+    {(ready || failed) && <div className="msg-channels-head">
       <h2 className="msg-section-label">Channels</h2>
       {canCreate && <button type="button" className="msg-icon-button msg-create" aria-label="Create a channel" title="Create a channel" onClick={onCreate}><Plus /></button>}
-    </div>
+    </div>}
     {failed && !ready ? <p className="msg-muted msg-list-note">Your channels could not load.</p>
-      : !ready ? <ul className="msg-channel-rows" aria-hidden="true">{[64, 48, 72].map((width) => <li key={width} className="msg-channel-skeleton"><span style={{ width: `${width}%` }} /></li>)}</ul>
+      : !ready ? <ul key="loading" className="msg-channel-rows msg-channel-loading" aria-hidden="true">{[64, 48, 72].map((width) => <li key={width} className="msg-channel-skeleton"><span style={{ width: `${width}%` }} /></li>)}</ul>
       : channelRows.length === 0 && starred.length > 0 ? <p className="msg-muted msg-list-note">All your channels are starred.</p>
       : channelRows.length === 0 ? (emptyAction && !dms.length ? <EmptyState compact as="h3" icon={Hash} title="No channels yet"
         action={canCreate ? { label: "Create channel", icon: Plus, onClick: onCreate } : canBrowse ? { label: "Browse channels", icon: Compass, onClick: onBrowse } : undefined}>
@@ -172,7 +174,7 @@ export const ChannelList = memo(function ChannelList({ channels, preview = null,
       </EmptyState>
         // The page beside it already says what to do (a computer at /messages): one quiet line, not a second empty state.
         : <p className="msg-muted msg-list-note">No channels yet.</p>)
-        : <ul className="msg-channel-rows">{channelRows.map(channelRow)}</ul>}
+        : <ul key="rows" className="msg-channel-rows">{channelRows.map(channelRow)}</ul>}
     {ready && (onNewMessage || dms.length > 0) && <>
       <div className="msg-channels-head msg-dms-head">
         <h2 className="msg-section-label">Direct messages</h2>

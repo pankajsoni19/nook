@@ -617,7 +617,11 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
       if (channelId) store.setNewLine(channelId, null);
       return;
     }
-    setVisit((value) => value + 1);
+    // The visit's revalidation waits until the switch is painted (review C: a state change here
+    // re-rendered the pane before the paint the 50 ms budget measures).
+    let visitTimer: number | null = null;
+    const visitFrame = requestAnimationFrame(() => { visitTimer = window.setTimeout(() => { if (activeRef.current) setVisit((value) => value + 1); }, 0); });
+    const cancelVisit = () => { cancelAnimationFrame(visitFrame); if (visitTimer !== null) window.clearTimeout(visitTimer); };
     const cached = channelId ? store.state.caches[channelId] : null;
     const listed = store.state.channels.find((item) => item.id === channelId);
     if (channelId && cached?.loaded && !cached.hasMoreAfter && listed?.unread) {
@@ -627,10 +631,10 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     if (cached?.loaded) endSwitch();
     // The composer takes focus once the channel is painted: focusing restyles the page, which is not
     // to happen inside the switch (D1518's 50 ms).
-    if (phone || route.threadId) return undefined;
+    if (phone || route.threadId) return cancelVisit;
     let timer: number | null = null;
     const frame = requestAnimationFrame(() => { timer = window.setTimeout(() => { if (activeRef.current) refocus(); }, 0); });
-    return () => { cancelAnimationFrame(frame); if (timer !== null) window.clearTimeout(timer); };
+    return () => { cancelVisit(); cancelAnimationFrame(frame); if (timer !== null) window.clearTimeout(timer); };
   }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Each visit: the channel (with your access now), then its messages: the first page, or a revalidation of the cache.
