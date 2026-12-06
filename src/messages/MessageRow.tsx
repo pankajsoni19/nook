@@ -327,6 +327,9 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
         {message.editedAt && <span className="msg-edited" title={`Edited ${fullTimeLabel(message.editedAt)}`}>(edited)</span>}
       </>;
   const mentionsMe = Boolean(message.mentions?.me) && !message.deleted && !own;
+  // Pinned (D1555): a marker that never changes the row's height (layout shift 0 when a pin arrives live):
+  // in the name line of a full row, in the gutter of a compact one; and a quiet tint on the row.
+  const pinnedBy = message.pinned && !message.deleted ? `Pinned by ${message.pinned.by?.id === actions.me ? "you" : message.pinned.by?.name ?? "someone"}` : null;
   // Pin and unpin from the toolbar or the phone sheet: a refusal (100 pins) is said under the message.
   const pin = (on: boolean) => {
     setReactError(null);
@@ -351,12 +354,13 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
     window.addEventListener(ROW_NOTE_EVENT, listener);
     return () => window.removeEventListener(ROW_NOTE_EVENT, listener);
   }, [message.id, actions.inThread]);
-  return <li ref={rowRef} className={`msg-row${showCompact ? " msg-compact" : ""}${message.deleted ? " msg-deleted" : ""}${editing ? " msg-editing" : ""}${flash ? " msg-flash" : ""}${picking ? " msg-picking" : ""}${mentionsMe ? " msg-mentions-me" : ""}`}
+  return <li ref={rowRef} className={`msg-row${showCompact ? " msg-compact" : ""}${message.deleted ? " msg-deleted" : ""}${editing ? " msg-editing" : ""}${flash ? " msg-flash" : ""}${picking ? " msg-picking" : ""}${mentionsMe ? " msg-mentions-me" : ""}${pinnedBy ? " msg-pinned" : ""}`}
     data-key={rowKey} data-anchor="1" data-message-id={message.id} tabIndex={focusable ? 0 : -1}
     aria-label={message.deleted ? "Deleted message" : `${message.author?.name ?? "Unknown"}, ${timeLabel(message.createdAt)}${mentionsMe ? ", mentions you" : ""}`}
     onContextMenu={(event) => { if (isTouchDevice() && !message.deleted) { event.preventDefault(); actions.onActionSheet(message); } }}
     {...longPress}>
     <div className="msg-gutter">
+      {showCompact && pinnedBy && <span className="msg-pin-gutter" title={pinnedBy} role="img" aria-label={pinnedBy}><Pin aria-hidden="true" /></span>}
       {showCompact ? <span className="msg-hover-time">{time}</span>
         : <Avatar name={message.author?.name ?? "?"} url={message.author?.avatarUrl} integration={integration} className="msg-avatar" />}
     </div>
@@ -364,9 +368,9 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
       {!showCompact && <div className="msg-meta">
         <Author message={message} />
         <span className="msg-time">{time}</span>
+        {pinnedBy && <span className="msg-pin-marker"><Pin aria-hidden="true" /><span>{pinnedBy}</span></span>}
         {!message.deleted && <button type="button" className="msg-row-more" aria-label="Message actions" onClick={() => actions.onActionSheet(message)}><MoreHorizontal /></button>}
       </div>}
-      {message.pinned && !message.deleted && <p className="msg-pin-marker"><Pin aria-hidden="true" /><span>Pinned by {message.pinned.by?.id === actions.me ? "you" : message.pinned.by?.name ?? "someone"}</span></p>}
       {message.threadRootId && message.broadcast && !actions.inThread && <p className="msg-broadcast-note">
         <button type="button" className="msg-broadcast-link" onClick={() => actions.onOpenThread(message)}>Replied to a thread</button>
       </p>}

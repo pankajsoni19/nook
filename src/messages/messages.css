@@ -809,8 +809,14 @@ span.msg-image { cursor: default; }
 
 /* ---------------------------------------------------------------- pins (D1555) */
 
-.msg-pin-marker { display: flex; align-items: center; gap: 5px; margin: 0 0 1px; color: #c9a85c; font-size: .72rem; font-weight: 650; }
+.msg-pin-marker { min-width: 0; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; color: #c9a85c; font-size: .72rem; font-weight: 650; white-space: nowrap; }
 .msg-pin-marker svg { width: 12px; height: 12px; flex: none; }
+.msg-pin-marker > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.msg-row.msg-pinned { background: rgb(246 196 83 / 4%); }
+.msg-row.msg-pinned:hover, .msg-row.msg-pinned:focus-within { background: rgb(246 196 83 / 6%); }
+.msg-gutter { position: relative; }
+.msg-pin-gutter { position: absolute; top: 3px; left: 2px; display: grid; place-items: center; color: #c9a85c; }
+.msg-pin-gutter svg { width: 12px; height: 12px; }
 .msg-pins-pane { grid-template-rows: auto minmax(0, 1fr); }
 .msg-pins-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .msg-pins-loading { padding: 18px 16px; }
