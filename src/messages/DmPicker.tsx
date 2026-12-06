@@ -1,11 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { ChannelView, MessageAuthor } from "../../shared/messages";
 import { ModalDialog } from "../files/Dialog";
 import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
 import { Avatar } from "../ui/Avatar";
 import { dmCandidates, errorCode, failureText } from "./api";
-import { chooseWithBots, DM_LAYER, PICKER_MAX, pickerHint, pickerKeyAction, pickerResults, removeChosen } from "./dmModel";
+import { chooseWithBots, DM_LAYER, PICKER_MAX, pickerHint, pickerKeyAction, pickerList, pickerResults, removeChosen } from "./dmModel";
 
 /**
  * "New message" (docs/plan/MESSAGES.md §7.2, D1537): a people picker. Type to search (`/dm-candidates`:
@@ -45,7 +45,10 @@ export function DmPicker({ me, onClose, onOpen }: { me: string; onClose: () => v
 
   const personResults = pickerResults(people ?? [], chosen);
   const botResults = pickerResults(bots, chosen);
-  const results = [...personResults, ...botResults];
+  // Review MSG-D B7: bots first with nothing typed (three, then "Show all"); typing, one list by match quality.
+  const [allBots, setAllBots] = useState(false);
+  const list = pickerList(personResults, botResults, query, allBots);
+  const results = list.order;
   const add = (person: MessageAuthor) => {
     const next = chooseWithBots(chosen, person);
     setChosen(next.chosen);
@@ -113,9 +116,16 @@ export function DmPicker({ me, onClose, onOpen }: { me: string; onClose: () => v
       {!people ? <p className="msg-muted" role="status">Loading…</p>
         : !results.length ? <p className="msg-muted" role="status">{query ? "Nobody matches." : chosen.length ? "Everyone listed is already chosen." : "No one to message yet."}</p>
           : <ul id={listId} role="listbox" aria-label="People and bots" className="msg-dm-list">
-            {personResults.map((person, index) => option(person, index))}
-            {botResults.length > 0 && <li role="presentation" className="msg-dm-group-label" aria-hidden="true">Bots</li>}
-            {botResults.map((bot, index) => option(bot, personResults.length + index))}
+            {list.groups.map((group, groupIndex) => {
+              const offset = list.groups.slice(0, groupIndex).reduce((sum, item) => sum + item.items.length, 0);
+              return <Fragment key={group.label ?? `group-${groupIndex}`}>
+                {group.label && <li role="presentation" className="msg-dm-group-label" aria-hidden="true">{group.label}</li>}
+                {group.items.map((person, index) => option(person, offset + index))}
+                {group.label === "Bots" && list.hiddenBots > 0 && <li role="presentation" className="msg-dm-show-all">
+                  <button type="button" className="msg-broadcast-link" onMouseDown={(event) => event.preventDefault()} onClick={() => { setAllBots(true); inputRef.current?.focus(); }}>Show all {list.hiddenBots + group.items.length} bots</button>
+                </li>}
+              </Fragment>;
+            })}
           </ul>}
     </div>
     <footer className="file-dialog-actions">

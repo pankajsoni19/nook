@@ -130,6 +130,36 @@ export function chooseWithBots(chosen: readonly MessageAuthor[], pick: MessageAu
 /** The search results without the people already chosen. */
 export const pickerResults = (people: readonly MessageAuthor[], chosen: readonly MessageAuthor[]) => people.filter((person) => !chosen.some((item) => item.id === person.id));
 
+/** With nothing typed, at most this many bots before "Show all". */
+export const PICKER_BOTS_SHOWN = 3;
+
+/** How well a name matches what was typed: 0 exact, 1 starts with it, 2 a word starts with it, 3 contains it, 4 matched by the server otherwise. */
+export function matchRank(name: string, query: string): number {
+  const text = name.toLowerCase();
+  const typed = query.trim().toLowerCase();
+  if (!typed) return 4;
+  if (text === typed) return 0;
+  if (text.startsWith(typed)) return 1;
+  if (text.split(/[\s._-]+/).some((word) => word.startsWith(typed))) return 2;
+  return text.includes(typed) ? 3 : 4;
+}
+
+/**
+ * The picker's list (review MSG-D B7): with nothing typed, the Bots group FIRST (at most 3 until "Show
+ * all") and people after; typing, one list merged by match quality (the server's order breaks ties),
+ * bots marked by their badge. `order` is the keyboard order.
+ */
+export function pickerList(people: readonly MessageAuthor[], bots: readonly MessageAuthor[], query: string, allBots: boolean): { groups: Array<{ label: string | null; items: MessageAuthor[] }>; order: MessageAuthor[]; hiddenBots: number } {
+  if (!query.trim()) {
+    const shownBots = allBots ? [...bots] : bots.slice(0, PICKER_BOTS_SHOWN);
+    const groups = [...(shownBots.length ? [{ label: "Bots", items: shownBots }] : []), ...(people.length ? [{ label: shownBots.length ? "People" : null, items: [...people] }] : [])];
+    return { groups, order: groups.flatMap((group) => group.items), hiddenBots: bots.length - shownBots.length };
+  }
+  const merged = [...people, ...bots].map((item, index) => ({ item, index, rank: matchRank(item.name, query) }))
+    .sort((left, right) => left.rank - right.rank || left.index - right.index).map((entry) => entry.item);
+  return { groups: merged.length ? [{ label: null, items: merged }] : [], order: merged, hiddenBots: 0 };
+}
+
 /**
  * What a key in the picker's search box does: move the highlight, add the highlighted person, open the
  * conversation (Enter with nothing typed and someone chosen), remove the last chip (Backspace in an

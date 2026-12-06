@@ -101,7 +101,8 @@ function pause(webhook: WebhookRow, reason: "gone" | "failures", nowMs: number) 
   notify({
     userIds: [webhook.created_by], module: "messages", topic: "messages.webhook", includeActor: true,
     title: reason === "gone" ? `The outgoing webhook "${webhook.name}" in #${channel.name ?? ""} was turned off: its receiver answered 410 Gone` : `The outgoing webhook "${webhook.name}" in #${channel.name ?? ""} was paused after ${OUTGOING_FAILURES_TO_PAUSE} failed deliveries`,
-    href: messagesPath(channel.name, channel.short_id), dedupeKey: `messages:w:${webhook.id}`, push: true
+    // Opens the channel's details at Integrations with this webhook highlighted (review MSG-D B4).
+    href: `${messagesPath(channel.name, channel.short_id)}/integrations/${webhook.id}`, dedupeKey: `messages:w:${webhook.id}`, push: true
   });
 }
 

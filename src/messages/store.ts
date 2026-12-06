@@ -32,6 +32,9 @@ export class MessagesStore {
 
   /** Per message, how many `reaction.changed` frames arrived: an answer from before a later frame is stale (A7). */
   private reactionFrames = new Map<string, number>();
+  private channelFrames = new Map<string, number>();
+  /** How many channel.updated frames a channel has had (a version for what reloads on any of them). */
+  channelFrame(channelId: string) { return this.channelFrames.get(channelId) ?? 0; }
 
   constructor(readonly me: MessageAuthor) {
     this.state = initialState(me.id);
@@ -270,6 +273,8 @@ export class MessagesStore {
     const refetch = Boolean(known && event.type === "channel.updated" && event.channel && ((known.archivedAt ?? null) !== (event.channel.archivedAt ?? null) || known.kind !== event.channel.kind || quiet));
     if (event.type === "message.created" && event.message?.clientId) acked(event.message.clientId);
     if (event.type === "reaction.changed") this.reactionFrames.set(event.messageId, (this.reactionFrames.get(event.messageId) ?? 0) + 1);
+    // Every channel.updated, even one that changes nothing shown (an admin's webhook switch): open Integrations reload (review MSG-D B9).
+    if (event.type === "channel.updated") this.channelFrames.set(event.channelId, (this.channelFrames.get(event.channelId) ?? 0) + 1);
     this.update((state) => applyEvent(state, event));
     if (refetch) void this.loadChannel(event.channelId).catch(() => undefined);
     // Your own role changed (promoted, demoted): every control follows `you`, so the channel is fetched again (A5).
@@ -371,6 +376,9 @@ export class MessagesStore {
       throw reason;
     }
   }
+
+  /** A card whose button answered 404 (replaced or removed since drawn): the message as it is now (review MSG-D B6). */
+  refreshMessage(messageId: string) { void this.refetchMessage(messageId, () => null); }
 
   /** The message as the server has it now; when it cannot be fetched, `fallback` decides (null: leave it). */
   private async refetchMessage(messageId: string, fallback: (current: MessageView) => MessageView | null) {

@@ -38,6 +38,7 @@ import { channelKeysAllowed, lastChannelKey, navigationKeyAction, type ComposerA
 import { useMessageStream, type StreamState } from "./useMessageStream";
 import { beginSwitch, endSwitch } from "./perf";
 import { cardBlockedReason } from "./cardActionsModel";
+import { setCardUser } from "./Blocks";
 import { outgoingBannerText, showsOutgoingBanner } from "./bannerModel";
 import { keepPane, prunePanes, type KeptPane } from "./layoutModel";
 import type { MessagesState } from "./storeModel";
@@ -117,6 +118,14 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   claimMentionCaches(me.id);
   claimLocalPreviews(me.id);
   forgetLiveUnread(me.id);
+  // MSG-D (D1578, review B6): card click states and "You chose" lines are this person's; a card whose
+  // button answered 404 (replaced since drawn) is fetched again so the current one shows.
+  useEffect(() => { setCardUser(me.id); }, [me.id]);
+  useEffect(() => {
+    const stale = (event: Event) => { const id = (event as CustomEvent<{ messageId?: string }>).detail?.messageId; if (id) store.refreshMessage(id); };
+    window.addEventListener("msg:card-stale", stale);
+    return () => window.removeEventListener("msg:card-stale", stale);
+  }, [store]);
   const route = messagesRoute(props.route.path, props.route.search);
   const phone = useIsPhone();
   const channels = useMessagesState(store, (state) => state.channels);
@@ -601,6 +610,9 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   const [pickingId, setPickingId] = useState<string | null>(null);
   // `"integrations"`: opened from the outgoing banner, at its Integrations section (MSG-D).
   const [details, setDetails] = useState<boolean | "integrations">(false);
+  // A webhook's bell row (`…/integrations/<id>`, review MSG-D B4): the details at Integrations, that row highlighted.
+  const [hookHighlight, setHookHighlight] = useState<string | null>(null);
+  const channelFrame = useMessagesState(store, () => channelId ? store.channelFrame(channelId) : 0);
   const reopenDetails = useCallback(() => setDetails(true), []);
   useLayerOpener(LAYER.details, (id) => { if (id === channelId) setDetails(true); });
   // MSG-C (D1559): a conversion dialog (from the details sheet or a group DM's people sheet).
@@ -695,6 +707,18 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     const segment = channelSegment(view);
     if (segment !== route.segment) shared.go([segment, ...(route.threadId ? ["t", route.threadId] : route.messageId ? ["m", route.messageId] : route.panel === "pins" ? ["pins"] : [])], { replace: true });
   }, [view?.name, view?.shortId, active]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // `…/integrations[/<webhookId>]` is an entry point (a bell row): the address becomes the channel's (the
+  // entry stays in history), then the details sheet opens at Integrations as its own layer, so Back closes
+  // it and lands on the channel. Someone who cannot read the channel gets the pane's "not available".
+  useEffect(() => {
+    if (route.panel !== "integrations" || !view || !active) return;
+    const webhookId = route.webhookId ?? null;
+    const section = isDmKind(view.kind) ? true : "integrations" as const;
+    shared.go([channelSegment(view)], { replace: true });
+    // Not cleared when the route changes: that change is the replace just above.
+    window.setTimeout(() => whenHistorySettled(() => { if (!activeRef.current) return; setHookHighlight(webhookId); setDetails(section); }), 0);
+  }, [route.panel, route.webhookId, view !== null, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A permalink: the page around the message, then a short highlight.
   useEffect(() => {
@@ -806,7 +830,8 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
         </>
         : view ? <>
         <div className="msg-channel-title">
-          <h1>{archived ? <Archive aria-hidden="true" /> : <Icon aria-hidden="true" />}<span>{view.name}</span>{view.you.muted && <BellOff className="msg-title-muted" aria-label="Muted" />}</h1>
+          {/* The name opens the channel's details (review MSG-D B8, as in Slack); the members button stays. */}
+          <h1><button type="button" className="msg-title-button" onClick={() => setDetails(true)} title="Channel details">{archived ? <Archive aria-hidden="true" /> : <Icon aria-hidden="true" />}<span>{view.name}</span></button>{view.you.muted && <BellOff className="msg-title-muted" aria-label="Muted" />}</h1>
           {view.topic && <p className="msg-topic" title={view.topic}>{view.topic}</p>}
         </div>
         {headerTools}
@@ -868,7 +893,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
         // The sheet's history layer goes first, then the address moves to the list.
         window.setTimeout(() => { whenHistorySettled(() => shared.go([], { replace: true })); }, 0);
       }} /></Suspense></HistoryDialogReopen.Provider>}
-    {details && view && !dm && <HistoryDialogReopen.Provider value={reopenDetails}><Suspense fallback={null}><DetailsSheet layerKey={`${LAYER.details}:${view.id}`} at={details === "integrations" ? "integrations" : undefined} channel={view} me={shared.me} onClose={() => setDetails(false)} askConfirm={shared.confirm}
+    {details && view && !dm && <HistoryDialogReopen.Provider value={reopenDetails}><Suspense fallback={null}><DetailsSheet layerKey={`${LAYER.details}:${view.id}`} at={details === "integrations" ? "integrations" : undefined} webhookId={hookHighlight} frame={channelFrame} channel={view} me={shared.me} onClose={() => { setDetails(false); setHookHighlight(null); }} askConfirm={shared.confirm}
       admin={shared.role === "admin"} onOpenSettings={() => { setDetails(false); window.setTimeout(() => whenHistorySettled(() => shared.openHref("/settings/workspace")), 0); }}
       onRename={async (patch) => { await store.rename(view.id, patch); }}
       onJoin={async () => { await store.join(view.id); }}
