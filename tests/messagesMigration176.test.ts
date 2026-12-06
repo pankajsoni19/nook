@@ -62,6 +62,15 @@ describe("migration 176", () => {
     expect(db.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
   });
 
+  test("a database that ran the earlier 176 (no url_hash, no message index) gets them when 176 runs again", () => {
+    const db = migrated(176);
+    db.exec("DROP INDEX message_webhook_deliveries_message");
+    db.exec("ALTER TABLE message_webhook_deliveries DROP COLUMN url_hash");
+    db.transaction(() => messagesWebhooksMigration.up(db))();
+    expect((db.query("PRAGMA table_info(message_webhook_deliveries)").all() as Array<{ name: string }>).map((row) => row.name)).toContain("url_hash");
+    expect(db.query("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'message_webhook_deliveries_message'").get()).not.toBeNull();
+  });
+
   test("block_action needs an addressee, a message and a detail; the setting keys are accepted; tables refuse bad rows", () => {
     const db = migrated(176);
     seed(db);
