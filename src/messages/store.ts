@@ -588,9 +588,12 @@ export class MessagesStore {
     return result;
   }
 
-  /** Forwards one message (D1554); the new messages arrive in their conversations through the stream too. */
-  async forward(messageId: string, targets: string[], comment: string) {
-    const result = await messagesApi.forwardMessage(messageId, targets, comment);
+  /**
+   * Forwards one message (D1554); the new messages arrive in their conversations through the stream too.
+   * `confirmFiles`: you agreed that your Files items on it open to the targets (after 409 CONFIRM_REQUIRED).
+   */
+  async forward(messageId: string, targets: string[], comment: string, confirmFiles = false) {
+    const result = await messagesApi.forwardMessage(messageId, targets, comment, confirmFiles);
     this.update((state) => result.messages.reduce((next, message) => receiveMessage(next, message), state));
     return result;
   }

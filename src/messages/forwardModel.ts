@@ -53,3 +53,26 @@ export function forwardedText(labels: readonly string[]): string {
   if (labels.length === 1) return `Forwarded to ${labels[0]}`;
   return `Forwarded to ${labels[0]} and ${labels.length - 1} more`;
 }
+
+/** A file the forward would open to new people (409 CONFIRM_REQUIRED: your Files item outside the Attachments folder). */
+export type ShareFile = { id: string; name: string };
+
+/** The files a 409 CONFIRM_REQUIRED names, or null when the answer is something else. */
+export function filesToConfirm(code: string | null, payload: unknown): ShareFile[] | null {
+  if (code !== "CONFIRM_REQUIRED") return null;
+  const files = (payload as { files?: unknown } | null | undefined)?.files;
+  if (!Array.isArray(files)) return [];
+  return files.flatMap((file: unknown) => {
+    const item = file as Partial<ShareFile> | null;
+    return item && typeof item === "object" && typeof item.id === "string" ? [{ id: item.id, name: typeof item.name === "string" ? item.name : "" }] : [];
+  });
+}
+
+/** The inline confirmation: "People in the conversations you picked will be able to open: report.pdf". */
+export function shareFilesText(files: readonly ShareFile[]): string {
+  const names = files.map((file) => file.name.trim() || "an untitled file");
+  return `People in the conversations you picked will be able to open: ${names.length ? names.join(", ") : "your files"}`;
+}
+
+/** 400 FORWARD_TOO_LARGE in words. */
+export const FORWARD_TOO_LARGE_TEXT = "This message is too long to forward.";

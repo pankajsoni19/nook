@@ -371,8 +371,8 @@ export default function MessagesApp(props: WorkspaceAppProps) {
       onFail={(error) => window.dispatchEvent(new CustomEvent(ROW_REACT_EVENT, { detail: { id: fullPick.message.id, error, inThread: fullPick.inThread } }))} />}
     {forwarding && <HistoryDialogReopen.Provider value={() => setForwarding(forwarding)}><Suspense fallback={null}>
       <ForwardDialog message={findMessage(store, forwarding.message.id) ?? forwarding.message} channels={channels} me={me.id} onClose={() => setForwarding(null)}
-        onForward={async (targets, comment) => {
-          const result = await store.forward(forwarding.message.id, targets.map((target) => target.id), comment);
+        onForward={async (targets, comment, confirmFiles) => {
+          const result = await store.forward(forwarding.message.id, targets.map((target) => target.id), comment, confirmFiles);
           setForwarding(null);
           // A quiet note under the message, with "View" on the first new one (no toast over the composer).
           const first = result.messages[0];

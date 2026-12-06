@@ -43,8 +43,8 @@ export const editMessage = (id: string, markdown: string, removeFileIds: string[
 // MSG-C (docs/plan/MESSAGES.md §8, D1552–D1562): pins, forward, archive, Bin, conversions, your settings, search suggestions.
 export const setPin = (id: string, on: boolean) => api<{ message: MessageView }>(`${base}/messages/${ref(id)}/pin`, on ? json("PUT") : { method: "DELETE" });
 export const loadPins = (channel: string) => api<PinsPage>(`${base}/channels/${ref(channel)}/pins`);
-export const forwardMessage = (id: string, targets: string[], comment: string) =>
-  api<ForwardResult>(`${base}/messages/${ref(id)}/forward`, json("POST", { targets, ...(comment.trim() ? { comment } : {}) }));
+export const forwardMessage = (id: string, targets: string[], comment: string, confirmFiles = false) =>
+  api<ForwardResult>(`${base}/messages/${ref(id)}/forward`, json("POST", { targets, ...(comment.trim() ? { comment } : {}), ...(confirmFiles ? { confirmFiles: true } : {}) }));
 export const archiveChannel = (channel: string, on: boolean) => api<{ channel: ChannelView }>(`${base}/channels/${ref(channel)}/${on ? "archive" : "unarchive"}`, json("POST"));
 export const binChannel = (channel: string) => api<{ deleted: true; purgeAfter: string }>(`${base}/channels/${ref(channel)}`, { method: "DELETE" });
 export const convertChannel = (channel: string, body: { to: "public" | "private"; name?: string; confirmName?: string }) => api<ConvertResult>(`${base}/channels/${ref(channel)}/convert`, json("POST", body));

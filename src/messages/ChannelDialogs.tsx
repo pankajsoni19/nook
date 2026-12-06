@@ -6,7 +6,7 @@ import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
 import { errorCode, failureText } from "./api";
 import { DmAvatar } from "./ChannelList";
 import { conversationTitle } from "./dmModel";
-import { addTarget, FORWARD_MAX, forwardHint, forwardTargets, refusalText, removeTarget, type ForwardTarget } from "./forwardModel";
+import { addTarget, FORWARD_MAX, FORWARD_TOO_LARGE_TEXT, filesToConfirm, forwardHint, forwardTargets, refusalText, removeTarget, shareFilesText, type ForwardTarget, type ShareFile } from "./forwardModel";
 import { plainMentions } from "./messageMentionsModel";
 import { channelNameHint, tidyChannelName } from "./routeModel";
 import { LAYER } from "./Sheets";
@@ -24,8 +24,11 @@ export function ForwardDialog({ message, channels, me, onClose, onForward }: {
   channels: readonly ChannelSummary[];
   me: string;
   onClose: () => void;
-  /** Sends; rejects with the server's refusal (FORWARD_REFUSED names each target). */
-  onForward: (targets: ForwardTarget[], comment: string) => Promise<void>;
+  /**
+   * Sends; rejects with the server's refusal (FORWARD_REFUSED names each target; CONFIRM_REQUIRED names
+   * your Files items that would open to new people, sent again with `confirmFiles` once you agree).
+   */
+  onForward: (targets: ForwardTarget[], comment: string, confirmFiles: boolean) => Promise<void>;
 }) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.forward}:${message.id}` });
   const [query, setQuery] = useState("");
@@ -33,6 +36,8 @@ export function ForwardDialog({ message, channels, me, onClose, onForward }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refused, setRefused] = useState<Record<string, string>>({});
+  /** 409 CONFIRM_REQUIRED: the files the person is asked about, for the conversations chosen now. */
+  const [confirming, setConfirming] = useState<ShareFile[] | null>(null);
   const [active, setActive] = useState(0);
   const comment = useRef<HTMLTextAreaElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -47,21 +52,28 @@ export function ForwardDialog({ message, channels, me, onClose, onForward }: {
     setChosen((current) => addTarget(current, target));
     setQuery("");
     setRefused({});
+    setConfirming(null);
     searchRef.current?.focus();
   };
-  const submit = async () => {
+  const submit = async (confirmFiles = false) => {
     if (!chosen.length || busy) return;
     setBusy(true);
     setError(null);
     setRefused({});
     try {
-      await onForward(chosen, comment.current?.value ?? "");
+      await onForward(chosen, comment.current?.value ?? "", confirmFiles);
     } catch (reason) {
+      const code = errorCode(reason);
       const payload = (reason as { payload?: { targets?: Array<{ target: string; code: string }> } }).payload;
-      if (errorCode(reason) === "FORWARD_REFUSED" && payload?.targets) {
+      // CONFIRM_REQUIRED asks inline (below, with "Share and forward"); any other answer ends the question.
+      const files = filesToConfirm(code, payload);
+      setConfirming(files);
+      if (files) setError(null);
+      else if (code === "FORWARD_REFUSED" && payload?.targets) {
         setRefused(Object.fromEntries(payload.targets.map((item) => [item.target, refusalText(item.code)])));
         setError("Nothing was sent. Remove the conversations marked below, then forward again.");
-      } else setError(failureText(reason, "Could not forward the message"));
+      } else if (code === "FORWARD_TOO_LARGE") setError(FORWARD_TOO_LARGE_TEXT);
+      else setError(failureText(reason, "Could not forward the message"));
       setBusy(false);
     }
   };
@@ -77,7 +89,7 @@ export function ForwardDialog({ message, channels, me, onClose, onForward }: {
               <TargetIcon target={target} channel={byId.get(target.id)} me={me} />
               <span className="msg-target-label">{target.label}</span>
               {why && <span className="msg-target-why">{why}</span>}
-              <button type="button" className="msg-chip-button" aria-label={`Remove ${target.label}${why ? ` (${why})` : ""}`} onClick={() => { setChosen((current) => removeTarget(current, target.id)); setRefused((current) => { const next = { ...current }; delete next[target.id]; return next; }); }}><X /></button>
+              <button type="button" className="msg-chip-button" aria-label={`Remove ${target.label}${why ? ` (${why})` : ""}`} onClick={() => { setChosen((current) => removeTarget(current, target.id)); setConfirming(null); setRefused((current) => { const next = { ...current }; delete next[target.id]; return next; }); }}><X /></button>
             </li>;
           })}
         </ul>}
@@ -92,7 +104,7 @@ export function ForwardDialog({ message, channels, me, onClose, onForward }: {
               else if (event.key === "ArrowUp" && results.length) { event.preventDefault(); setActive((value) => (value - 1 + results.length) % results.length); }
               // Enter picks the highlighted conversation; it never sends the forward from the search box.
               else if (event.key === "Enter") { event.preventDefault(); if (query.trim() && results.length) pick(results[Math.min(active, results.length - 1)]!); }
-              else if (event.key === "Backspace" && !query && chosen.length) setChosen((current) => current.slice(0, -1));
+              else if (event.key === "Backspace" && !query && chosen.length) { setChosen((current) => current.slice(0, -1)); setConfirming(null); }
             }} />
         </div>
       </div>
@@ -113,10 +125,17 @@ export function ForwardDialog({ message, channels, me, onClose, onForward }: {
         <span><strong>{message.author?.name ?? "Unknown"}</strong> <span className="msg-forward-preview-text">{preview}</span></span>
       </div>
       {error && <p className="file-dialog-error" role="alert"><CircleAlert aria-hidden="true" /> {error}</p>}
-      <footer className="file-dialog-actions">
+      {confirming ? <>
+        {/* 409 CONFIRM_REQUIRED (the D396 rule): your Files items open to new people only when you agree. */}
+        <p className="msg-convert-warning msg-forward-confirm" role="alert"><TriangleAlert aria-hidden="true" /><span>{shareFilesText(confirming)}</span></p>
+        <footer className="file-dialog-actions">
+          <button type="button" className="secondary-button" onClick={() => setConfirming(null)} disabled={busy}>Cancel</button>
+          <button type="button" className="primary-button" onClick={() => void submit(true)} disabled={busy || !chosen.length}>{busy ? "Forwarding…" : "Share and forward"}</button>
+        </footer>
+      </> : <footer className="file-dialog-actions">
         <button type="button" className="secondary-button" onClick={onClose} disabled={busy}>Cancel</button>
         <button type="submit" className="primary-button" disabled={busy || !chosen.length}>{busy ? "Forwarding…" : "Forward"}</button>
-      </footer>
+      </footer>}
     </form>
   </ModalDialog>;
 }
