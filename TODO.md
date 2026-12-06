@@ -43,6 +43,9 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (lane MESSAGES; plan in docs/plan/MESSAGES.md)
 
+- [ ] Found in MSG-C QA, belongs to Files: `GET /api/search?scope=files` took about 12 s on the QA data (many 105 KB text files), before and after the wave, so ⌘K shows "Searching your apps…" that long. Not caused by Messages; needs a look by the Files owner.
+- [ ] The shell's `app-sidebar-foot` shifts by about 0.0005 on page load (outside Messages; not checked on older builds).
+- [ ] The image viewer has a fixed height and leaves empty space under a wide image (shared `AttachmentPreview`, same outside Messages); an archived channel's intro still shows the "#" box.
 - [ ] Chat's code-block Copy button is under 44 px at 390 px (shared renderer, also in Messages); intentional existing design or a fix for Chat's owner?
 - [ ] Townhall's `useLiveState` EventSource may hold a connection across reloads as Messages' stream did before its pagehide fix (not checked).
 - [ ] The shell's `.app-page:has(> .split-layout)` rules became the `app-page-split` class in MSG-C (D1550: the ~100 ms task after a popup closed is gone); other modules' composers were never measured for per-key recalculation and may now be cheaper too (Messages keeps its textareas uncontrolled anyway).
