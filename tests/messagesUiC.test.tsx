@@ -745,6 +745,16 @@ describe("closing QA C: a group DM's header", () => {
     expect(css).toMatch(/\.msg-dm-item > \.msg-row-menu \.ui-menu \{ right: -26px; \}/);
   });
 
+  test("regression: a failed chip on a phone leaves room for \"Not uploaded\" beside its two 44 px buttons (it read \"Not uploa…\")", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/messages/messages.css", import.meta.url), "utf8");
+    const phone = css.slice(css.indexOf(".msg-image-single .msg-image { width: var(--msg-img-pw)"));
+    expect(phone).toMatch(/\.msg-chip-button \{ width: 44px; height: 44px; \}/);
+    const width = Number(/\.msg-chip-failed \{ max-width: (\d+)px; \}/.exec(phone)?.[1]);
+    // 4 + 38 thumb + 8 + text + 8 + 44 + 8 + 44 + 4: 290 px leaves 132 px for the name and "Not uploaded".
+    expect(width).toBeGreaterThanOrEqual(280);
+  });
+
   test("regression: a large image fits the viewer at 1280 x 900 (its bottom was cut by the dialog: 100dvh - 240 px ignored the 760 px dialog)", async () => {
     const { readFileSync } = await import("node:fs");
     const css = readFileSync(new URL("../src/messages/messages.css", import.meta.url), "utf8");
