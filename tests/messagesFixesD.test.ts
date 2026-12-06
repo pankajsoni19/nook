@@ -342,6 +342,20 @@ describe("B12: plain-text card fields keep their characters; a delete racing a s
   });
 });
 
+describe("C: the searchable text of a card", () => {
+  test("leaves button labels out and does not repeat a header that is the text's first line", async () => {
+    const { fallbackText } = await import("../server/messages/service");
+    const blocks = [
+      { type: "header", text: "Deploy api to production?" },
+      { type: "section", text: "Build 1234 passed." },
+      { type: "actions", elements: [{ type: "button", actionId: "approve", text: "Approve", value: "a" }, { type: "button", actionId: "reject", text: "Reject", value: "r" }] }
+    ] as never;
+    const text = fallbackText("Deploy api to production?", blocks);
+    expect(text).toBe("Deploy api to production?\n\nBuild 1234 passed.");
+    expect(fallbackText("Heads up", blocks)).toBe("Heads up\n\nDeploy api to production?\n\nBuild 1234 passed.");
+  });
+});
+
 describe("C: Slack quotes and strict tool arguments", () => {
   test("`> quote` and `&gt; quote` lines become Markdown quotes; other `>` stay text", () => {
     const options = { allowChannelMention: false, channelId: "c" };
