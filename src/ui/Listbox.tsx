@@ -134,6 +134,8 @@ type SurfaceProps = {
   children: ReactNode;
   /** Desktop: below this much room under the trigger the popup flips above when there is more there (placePopover). */
   minRoom?: number;
+  /** The phone sheet's history layer: a key and a reopen so Forward shows it again after Back closed it (default: never reopened). */
+  history?: { layerKey?: string; reopen?: () => void };
 };
 
 /** The popup (desktop) or the bottom sheet (phones) around a ListboxOptions. */
@@ -200,9 +202,9 @@ function DropdownPopup({ anchorRef, onClose, search, footer, children, minRoom }
   </div>;
 }
 
-function DropdownSheet({ title, onClose, search, footer, children }: SurfaceProps) {
+function DropdownSheet({ title, onClose, search, footer, children, history }: SurfaceProps) {
   // D69: Back closes only this sheet; on the entry the page was loaded on it holds the sentinel entry.
-  useHistoryDialogGuard(true, onClose, { reopen: null });
+  useHistoryDialogGuard(true, onClose, { reopen: history?.reopen ?? null, layerKey: history?.layerKey });
   // Rendered on the body (Wave 40 QA Q3): a `position: fixed` layer inside a sticky or blurred host
   // (the chat thread header) would be sized by that host and clip the options. Inline without a
   // document (server rendering in tests), where React events still reach the host through the tree.

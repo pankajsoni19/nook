@@ -7,7 +7,14 @@ import { isDmKind, MESSAGE_LIMITS, type ChannelKind, type ChannelSummary, type M
  * picker's chips, limit and keys live here.
  */
 
-type Listed = Pick<ChannelSummary, "id" | "kind" | "name"> & { lastSeq?: number };
+type Listed = Pick<ChannelSummary, "id" | "kind" | "name"> & { lastSeq?: number; activitySeq?: number; starred?: boolean };
+
+/**
+ * A DM's place in the list (D1562): the newest of its last message and the moment you opened it, so a
+ * just-opened empty DM keeps its place after a reload (the server's `activitySeq`; `lastSeq` carries a
+ * local bump made before the server knew, bumpOpened).
+ */
+export const dmActivity = (item: { lastSeq?: number; activitySeq?: number }) => Math.max(item.activitySeq ?? 0, item.lastSeq ?? 0);
 
 /** Your conversations as the list shows them: channels by name, then DMs by newest activity (ties: newest created first). */
 export function splitConversations<T extends Listed>(list: readonly T[]): { channels: T[]; dms: T[] } {
@@ -15,14 +22,24 @@ export function splitConversations<T extends Listed>(list: readonly T[]): { chan
   const dms: T[] = [];
   for (const item of list) (isDmKind(item.kind) ? dms : channels).push(item);
   // Ties (no activity yet): the newer conversation first (ids are time-ordered UUIDv7s).
-  dms.sort((left, right) => (right.lastSeq ?? 0) - (left.lastSeq ?? 0) || right.id.localeCompare(left.id));
+  dms.sort((left, right) => dmActivity(right) - dmActivity(left) || right.id.localeCompare(left.id));
   return { channels, dms };
 }
 
-/** The list's order (Alt+↑/↓ walks it): channels, then DMs. */
+/**
+ * The list's sections (D1558): Starred (channels and DMs together, channels first by name, then DMs by
+ * activity) only when something is starred, then Channels and Direct messages without the starred ones.
+ */
+export function listSections<T extends Listed>(list: readonly T[]): { starred: T[]; channels: T[]; dms: T[] } {
+  const starred = splitConversations(list.filter((item) => item.starred));
+  const rest = splitConversations(list.filter((item) => !item.starred));
+  return { starred: [...starred.channels, ...starred.dms], channels: rest.channels, dms: rest.dms };
+}
+
+/** The list's order (Alt+↑/↓ walks it): starred, channels, then DMs. */
 export function conversationOrder<T extends Listed>(list: readonly T[]): T[] {
-  const { channels, dms } = splitConversations(list);
-  return [...channels, ...dms];
+  const { starred, channels, dms } = listSections(list);
+  return [...starred, ...channels, ...dms];
 }
 
 /**
@@ -46,6 +63,9 @@ export const isSelfDm = (conversation: { kind: ChannelKind; people?: readonly Me
 export function composerPlaceholder(conversation: { kind: ChannelKind; name: string; title?: string; people?: readonly MessageAuthor[] }, me: string): string {
   if (!isDmKind(conversation.kind)) return `Message #${conversation.name}`;
   if (isSelfDm(conversation, me)) return "Jot something down";
+  // A 1:1 DM: the first name ("Message Priya"), so the placeholder fits a phone's box (review C).
+  const others = (conversation.people ?? []).filter((person) => person.id !== me);
+  if (conversation.kind === "dm" && others.length === 1) return `Message ${others[0]!.name.trim().split(/\s+/)[0] || others[0]!.name}`;
   return `Message ${conversation.people && conversation.people.length > 3 ? `${conversation.people.length} people` : conversationTitle(conversation, me)}`;
 }
 

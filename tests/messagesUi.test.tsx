@@ -151,7 +151,7 @@ describe("states", () => {
     server.override("GET", /\/messages\/channels\/9zzzz00000$/, () => answer(404, { code: "NOT_FOUND" }));
     window.history.pushState(null, "", "/messages/gone-9zzzz00000");
     window.dispatchEvent(new PopStateEvent("popstate"));
-    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This channel is not available"));
+    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This conversation isn't available any more."));
   });
 
   test("a channel whose messages fail shows the error and Retry", async () => {
@@ -345,7 +345,7 @@ describe("access follows ChannelView.you", () => {
     const own = await view.waitFor(() => rowWith("My own words"));
     expect(toolbarLabels(own)).toEqual(["Add reaction", "Reply in thread", "Edit message"]);
     expect(toolbarLabels(rowWith("Latest from Priya")!)).toEqual(["Add reaction", "Reply in thread"]);
-    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Follow thread", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
+    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Follow thread", "Forward message…", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
     await view.click(q(".msg-members-button")!);
     await view.waitFor(() => qa(".msg-member").length === 3);
     expect(q('.msg-details input[id$="-name"]')).not.toBeNull();
@@ -369,8 +369,8 @@ describe("access follows ChannelView.you", () => {
   test("member: posts, edits and deletes only their own; no rename, no remove", async () => {
     const { view } = await openChannel(data({}, ACCESS.member));
     await view.waitFor(() => rowWith("Latest from Priya"));
-    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Follow thread", "Copy link", "Copy text", "Mark unread"]);
-    expect(await menuLabels(view, rowWith("My own words")!)).toEqual(["Follow thread", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
+    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Follow thread", "Forward message…", "Copy link", "Copy text", "Mark unread"]);
+    expect(await menuLabels(view, rowWith("My own words")!)).toEqual(["Follow thread", "Forward message…", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
     await view.click(q(".msg-members-button")!);
     await view.waitFor(() => qa(".msg-member").length === 3);
     expect(q('.msg-details input[id$="-name"]')).toBeNull();
@@ -396,6 +396,7 @@ describe("access follows ChannelView.you", () => {
     expect(composer()).toBeNull();
     const row = rowWith("Latest from Priya")!;
     expect(toolbarLabels(row)).toEqual([]);
+    // In no conversation of their own: nowhere to forward to, so no Forward (review C).
     expect(await menuLabels(view, row)).toEqual(["Follow thread", "Copy link", "Copy text"]);
     // Reactions read-only: no Add reaction on a chip row.
     await view.click(view.button("Join channel")!);
@@ -499,7 +500,7 @@ describe("threads, sheets and Back", () => {
     expect(q(".msg-app")?.getAttribute("data-pane")).toBe("channel");
     await view.click(rowWith("Latest from Priya")!.querySelector(".msg-row-more")!);
     const sheet = await view.waitFor(() => q(".msg-action-sheet"));
-    expect([...sheet.querySelectorAll(".msg-action-list button")].map((button) => button.textContent?.trim())).toEqual(["Reply in thread", "Follow thread", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
+    expect([...sheet.querySelectorAll(".msg-action-list button")].map((button) => button.textContent?.trim())).toEqual(["Reply in thread", "Follow thread", "Forward message…", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
     expect(sheet.querySelectorAll(".msg-quick-reactions button")).toHaveLength(7);
     await wait(50);
     await browser(view, "back");
@@ -765,6 +766,8 @@ describe("emoji: the thread composer", () => {
     expect(q(".msg-thread-pane")).not.toBeNull();
     await key(box, { key: "Escape" });
     await view.waitFor(() => !q(".msg-thread-pane"));
+    // Closing the thread gives focus back to its row a moment later (closeThread): let it land in this test, not the next.
+    await wait(100);
   });
 });
 
@@ -876,7 +879,7 @@ describe("MSG-A review fixes", () => {
     await view.waitFor(() => q(".msg-thread-pane")?.textContent?.includes("Secret reply"));
     server.override("GET", /^\/messages\/channels\/[^/?]+$/, () => answer(404, { error: "Not found", code: "NOT_FOUND" }));
     await emit("member.changed", { type: "member.changed", channelId: CHANNEL_ID, userId: ME.id, removed: true });
-    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This channel is not available"));
+    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This conversation isn't available any more."));
     expect(q(".msg-thread-pane")).toBeNull();
     expect(document.body.textContent).not.toContain("Secret reply");
     expect(document.body.textContent).not.toContain("Latest from Priya");
@@ -889,7 +892,7 @@ describe("MSG-A review fixes", () => {
     server.override("GET", /^\/messages\/channels\/[^/?]+$/, () => answer(404, { error: "Not found", code: "NOT_FOUND" }));
     server.override("GET", /^\/messages\/channels\/[^/]+\/messages/, () => answer(404, { error: "Not found", code: "NOT_FOUND" }));
     await emit("reset", {}, 60);
-    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This channel is not available"));
+    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This conversation isn't available any more."));
     expect(rowWith("Latest from Priya")).toBeNull();
     expect(q(".msg-channel-rows .msg-channel-row")).toBeNull();
   });

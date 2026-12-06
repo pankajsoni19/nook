@@ -1,5 +1,5 @@
 import { lazy } from "react";
-import { Hash, MessageSquareText } from "lucide-react";
+import { Hash, Lock, MessageSquareText } from "lucide-react";
 import { WORKSPACE_MODULE_LABELS } from "../../shared/workspaceModules";
 import type { SearchRendererDef, WorkspaceClientModule } from "../workspaceModules/types";
 import { formatMessagesPath, formatSearchQuery, parseMessagesRoute } from "./routeModel";
@@ -8,7 +8,8 @@ import { useMessagesSidebarBadge } from "./sidebarBadge";
 
 const CHANNELS_RENDERER: SearchRendererDef = {
   scope: "channels", label: "Channels", icon: Hash,
-  row: (result) => ({ key: String(result.id), title: String(result.title), meta: typeof result.snippet === "string" && result.snippet ? result.snippet : "Channel", href: String(result.href) })
+  // D1562: a private channel's row shows the lock (the server marks it `private: true`).
+  row: (result) => ({ key: String(result.id), title: String(result.title), meta: typeof result.snippet === "string" && result.snippet ? result.snippet : result.private === true ? "Private channel" : "Channel", href: String(result.href), ...(result.private === true ? { icon: Lock } : {}) })
 };
 
 /**
@@ -42,7 +43,8 @@ export const module: WorkspaceClientModule = {
   notificationTopics: [
     { id: "messages.mention", label: "Mentions", description: "When someone @mentions you, or uses @channel in a conversation you are in" },
     { id: "messages.dm", label: "Direct messages", description: "Each new message in a direct message or a group conversation you are in" },
-    { id: "messages.thread", label: "Thread replies", description: "A reply in a thread you follow" }
+    { id: "messages.thread", label: "Thread replies", description: "A reply in a thread you follow" },
+    { id: "messages.message", label: "New messages in channels", description: "Each new message in a channel you set to “All new messages” (from its bell menu)" }
   ],
   shortcuts: [
     { keys: "Alt+↑ / Alt+↓", label: "Previous or next conversation" },
@@ -51,6 +53,9 @@ export const module: WorkspaceClientModule = {
     { keys: "↑", label: "Edit your last message, in an empty message box" },
     { keys: "@ / :", label: "Mention someone, or pick an emoji, as you type" },
     { keys: "/ or Ctrl+Shift+F", label: "Search messages (⌘+Shift+F on a Mac)" },
-    { keys: "Esc", label: "Close the picker, the edit, or the thread" }
+    { keys: "Esc", label: "Close the picker, the edit, or the thread" },
+    { keys: "Ctrl+B / I / Shift+X / Shift+C", label: "Bold, italic, strikethrough, code (⌘ on a Mac)" },
+    { keys: "Ctrl+Shift+7 / 8 / 9", label: "Numbered list, bulleted list, quote" },
+    { keys: "Ctrl+K", label: "Link the selected text (with nothing selected: search)" }
   ]
 };

@@ -1,4 +1,4 @@
-import type { MessageAuthor, MessageView, SystemMessage } from "../../shared/messages";
+import type { MessageAuthor, MessageFile, MessageView, SystemMessage } from "../../shared/messages";
 
 /**
  * The timeline's rows (docs/plan/MESSAGES.md §5.6): day dividers, the "New" line, messages grouped
@@ -28,6 +28,12 @@ export type PendingMessage = {
   retryable?: boolean;
   createdAt: string;
   author: MessageAuthor;
+  /** MSG-C (D1553): the files sent with it, drawn as the sent message will draw them (same boxes). */
+  files?: MessageFile[];
+  /** Picked from Files after a confirm (sent as `confirmFiles`). */
+  confirmFiles?: boolean;
+  /** 409 CONFIRM_REQUIRED: the document the person must agree to share before it goes. */
+  confirmName?: string | null;
 };
 
 export type TimelineItem =
@@ -232,6 +238,14 @@ export function systemText(system: SystemMessage | null): string {
     case "added": return `${actor} added ${names(system.users)}.`;
     case "removed": return `${actor} removed ${names(system.users)}.`;
     case "renamed": return system.from && system.to ? `${actor} renamed the channel from #${system.from} to #${system.to}.` : `${actor} renamed the channel.`;
+    // MSG-C system lines (D1555, D1556, D1559, D1543), final wording (review C).
+    case "pinned": return `${actor} pinned a message.`;
+    case "archived": return `${actor} archived this channel. It is read-only now.`;
+    case "unarchived": return `${actor} unarchived this channel.`;
+    case "converted": return system.from === "group_dm" ? `${actor} turned this conversation into a private channel.`
+      : system.to === "public" ? `${actor} made this channel public.` : `${actor} made this channel private.`;
+    case "owner": return `${actor} is now the owner of this channel.`;
+    default: return "";
   }
 }
 

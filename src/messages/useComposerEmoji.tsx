@@ -4,6 +4,7 @@ import { useEmojiTextarea } from "../ui/emojiTextarea";
 import { preloadEmojiPicker } from "../ui/emojiPickerLazy";
 import type { PopupAnchor } from "../ui/Listbox";
 import { pickerAnchorBox } from "./composerModel";
+import { writeUndoable } from "./textEdit";
 
 /**
  * Emoji in the Messages composer and the inline edit, on lane EMOJI's shared pieces
@@ -24,9 +25,15 @@ export function useUncontrolledEmoji({ ref, value, onText, competingStart = null
   /** After an emoji went in, or Escape closed the list: an open @mention query closes too. */
   onDone?: () => void;
 }) {
+  /** True while `write` puts text in: the input event that edit fires is ours, not typing (no list opens from it). */
+  const writing = useRef(false);
   const write = (next: string) => {
     const element = ref.current;
-    if (element && element.value !== next) element.value = next;
+    if (element && element.value !== next) {
+      // One undoable edit (review C): Ctrl/⌘+Z takes back a format, an emoji or a mention pick.
+      writing.current = true;
+      try { writeUndoable(element, next); } finally { writing.current = false; }
+    }
     onText(next);
   };
   const emoji = useEmojiTextarea({ ref, value, onValueChange: write, competingStart, onDone });
@@ -36,8 +43,10 @@ export function useUncontrolledEmoji({ ref, value, onText, competingStart = null
     /** First in the host's onKeyDown: true when the list took the key (Enter, Tab, Escape, arrows); the host must then do nothing. */
     keyDown: emoji.keyDown,
     write,
+    writing,
     props: {
       onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
+        if (writing.current) return;
         const text = emoji.change(event);
         // A typed `:name:` became its emoji: the hook puts the caret back once the mirror re-renders.
         if (text !== event.target.value) event.target.value = text;

@@ -24,14 +24,15 @@ const READ_SCOPES = [...new Set(MCP_HOST_KINDS.map((kind) => HOSTS[kind].readSco
 const hostKindInput = z.enum(MCP_HOST_KINDS).describe(`The kind of item the files are attached to: ${MCP_HOST_KINDS.join(", ")}`);
 const uuid = z.string().uuid();
 /** The containers a key can choose that hold hosts (events by calendar, cards by board, and so on). */
-const HOST_CONTAINERS: ResourceKind[] = ["calendar", "note", "folder", "board", "collection", "whiteboard"];
+const HOST_CONTAINERS: ResourceKind[] = ["calendar", "note", "folder", "board", "collection", "whiteboard", "channel"];
 const HOST_ACCESS = (related: string[]): McpToolSpec["access"] => ({ mode: "list", lists: HOST_CONTAINERS, listsNeedReach: true, related });
 
 /** The host, if the key's grants reach it for its module's read scope; otherwise NOT_FOUND. */
 function requireKeyReach(key: McpKeyContext, hostKind: HostKind, hostId: string) {
   const spec = HOSTS[hostKind];
   const reach = keyReach(key, spec.readScope);
-  const covered = spec.itemKind === null ? reach === "all" : reachCovers(reach, anchorsOf(spec.itemKind, hostId));
+  // Messages (D1553): the module's own key reach (member conversations ∩ the grant; DMs only when named).
+  const covered = spec.keyReaches ? spec.keyReaches(key, hostId) : spec.itemKind === null ? reach === "all" : reachCovers(reach, anchorsOf(spec.itemKind, hostId));
   if (!covered) throw new McpToolError("NOT_FOUND", `${spec.noun[0]!.toUpperCase()}${spec.noun.slice(1)} not found`);
   return spec;
 }

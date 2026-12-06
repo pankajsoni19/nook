@@ -8,11 +8,11 @@ export type BinFilter = "all" | "note" | "document" | "tasks" | "collections" | 
 
 /** The module each workspace Bin type belongs to (D1380). */
 export const BIN_TYPE_MODULE: Record<WorkspaceBinType, WorkspaceModuleId> = {
-  form: "forms", goal: "goals", checkin: "checkins", contact_book: "crm", contact: "crm", company: "crm", deal: "crm", time_project: "time", booking_type: "bookings", townhall_session: "townhall"
+  form: "forms", goal: "goals", checkin: "checkins", contact_book: "crm", contact: "crm", company: "crm", deal: "crm", time_project: "time", booking_type: "bookings", townhall_session: "townhall", channel: "messages"
 };
 /** What a person reads for each workspace Bin type (D1380); before, every one of them read "Item". */
 export const WORKSPACE_BIN_KIND_LABELS: Record<WorkspaceBinType, string> = {
-  form: "Form", goal: "Goal", checkin: "Standup", contact_book: "Contact book", contact: "Contact", company: "Company", deal: "Deal", time_project: "Time project", booking_type: "Booking type", townhall_session: "Townhall session"
+  form: "Form", goal: "Goal", checkin: "Standup", contact_book: "Contact book", contact: "Contact", company: "Company", deal: "Deal", time_project: "Time project", booking_type: "Booking type", townhall_session: "Townhall session", channel: "Channel"
 };
 const isWorkspaceBinType = (type: string): type is WorkspaceBinType => Object.prototype.hasOwnProperty.call(BIN_TYPE_MODULE, type);
 /** The workspace module a Bin item belongs to, or null for a core item. */
@@ -88,7 +88,7 @@ export function filterBinItems(items: BinItem[], filter: BinFilter) {
 }
 
 const untitled: Record<BinItem["type"], string> = { note: "Untitled note", document: "Untitled file", card: "Untitled card", board: "Untitled board", collection: "Untitled collection", collection_row: "Untitled row", calendar: "Untitled calendar", event: "Untitled event", vault: "Untitled vault", vault_environment: "Untitled environment", vault_secret: "Untitled secret", chat: "Untitled chat", agent: "Untitled agent", knowledge_base: "Untitled knowledge base", report: "Untitled report", report_folder: "Untitled folder", report_list: "Untitled list",
-  form: "Untitled form", goal: "Untitled goal", checkin: "Untitled standup", contact_book: "Untitled contact book", contact: "Unnamed contact", company: "Unnamed company", deal: "Untitled deal", time_project: "Untitled project", booking_type: "Untitled booking type", townhall_session: "Untitled session" };
+  form: "Untitled form", goal: "Untitled goal", checkin: "Untitled standup", contact_book: "Untitled contact book", contact: "Unnamed contact", company: "Unnamed company", deal: "Untitled deal", time_project: "Untitled project", booking_type: "Untitled booking type", townhall_session: "Untitled session", channel: "Untitled channel" };
 
 export function binItemLabel(item: Pick<BinItem, "title" | "type"> & Partial<Pick<BinItem, "kind">>) {
   // QA L6: a whiteboard reads by its name, without the ".excalidraw" of its file.
@@ -155,6 +155,7 @@ export function restoreResultMessage(item: Pick<BinItem, "type"> & Partial<Pick<
   }
   if (item.type === "calendar" || item.type === "event") return restoredCalendarMessage({ type: item.type, title: "" }, result.calendarName, Boolean(result.alreadyRestored));
   if (item.type === "vault") return result.alreadyRestored ? "The vault was already restored" : "Restored the vault";
+  if (item.type === "channel") return result.alreadyRestored ? "The channel was already restored" : "Restored the channel to Messages";
   if (item.type === "report") return result.alreadyRestored ? "The report was already restored" : "Restored the report";
   if (item.type === "report_folder") return result.alreadyRestored ? "The folder was already restored" : "Restored the folder and put its reports back";
   if (item.type === "report_list") return result.alreadyRestored ? "The list was already restored" : "Restored the list";

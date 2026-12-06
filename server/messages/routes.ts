@@ -3,7 +3,10 @@ import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { parseJson } from "../validation";
 import type { ModuleRouter } from "../workspaceRegistry";
-import { CREATABLE_CHANNEL_KINDS, MEMBER_ROLES, MESSAGE_LIMITS } from "../../shared/messages";
+import { CREATABLE_CHANNEL_KINDS, MEMBER_ROLES, MESSAGE_LIMITS, NOTIFY_LEVELS } from "../../shared/messages";
+import { FileRefusal, prepareFiles } from "./files";
+import { binChannel, convertChannel, forwardMessage, listPins, setArchived, setPin, updateMembership } from "./manage";
+import { suggestValues } from "./operators";
 import { memberChannelsForPicker, memberDmsForPicker } from "./access";
 import { mentionLookupRetryAfter } from "../people/mentions";
 import { dmCandidates } from "./people";
@@ -12,7 +15,7 @@ import { followedThreads, hideConversation, markThreadRead, mentionable, mention
 import { eventStream } from "./stream";
 import {
   addableUsers, addMembers, bootstrap, unreadCounts, browseChannels, createChannel, deleteMessage, editMessage, joinChannel, leaveChannel, listMembers, markRead, markUnread,
-  MessagesError, postMessage, readChannel, readMessage, removeMember, setMemberRole, thread, timeline, updateChannel
+  MessagesError, postMessage, readChannel, readMessage, removeMember, requirePostable, setMemberRole, thread, timeline, updateChannel
 } from "./service";
 
 /**
@@ -25,6 +28,7 @@ import {
 type Handler = (c: Context<AppEnv>) => unknown | Promise<unknown>;
 
 export function respondError(c: Context<AppEnv>, error: unknown) {
+  if (error instanceof FileRefusal) error = new MessagesError(error.status, error.code, error.message, error.details);
   if (error instanceof MessagesError) {
     if (error.status === 404) return c.json({ error: "Not found", code: "NOT_FOUND" }, 404);
     if (error.status === 429 && typeof error.details?.retryAfter === "number") c.header("Retry-After", String(error.details.retryAfter));
@@ -62,11 +66,34 @@ const channelPatchSchema = z.object({
 }).strict();
 const postSchema = z.object({
   clientId: z.string().regex(/^[A-Za-z0-9_:.-]{1,64}$/).optional(),
-  markdown: z.string().min(1).max(MESSAGE_LIMITS.body),
+  // Empty only with files (D1553).
+  markdown: z.string().max(MESSAGE_LIMITS.body),
   threadRootId: z.string().uuid().optional(),
-  broadcast: z.boolean().optional()
+  broadcast: z.boolean().optional(),
+  fileIds: z.array(z.string().uuid()).max(MESSAGE_LIMITS.filesPerMessage).optional(),
+  // D396: a Files item outside the Attachments folder is attached only once its owner confirms.
+  confirmFiles: z.boolean().optional()
 }).strict();
-const editSchema = z.object({ markdown: z.string().min(1).max(MESSAGE_LIMITS.body) }).strict();
+const editSchema = z.object({
+  markdown: z.string().max(MESSAGE_LIMITS.body).optional(),
+  removeFileIds: z.array(z.string().uuid()).max(MESSAGE_LIMITS.filesPerMessage).optional()
+}).strict().refine((value) => value.markdown !== undefined || (value.removeFileIds?.length ?? 0) > 0, "Send markdown or removeFileIds");
+const forwardSchema = z.object({
+  targets: z.array(z.string().min(1).max(200)).min(1).max(MESSAGE_LIMITS.forwardTargets),
+  comment: z.string().max(MESSAGE_LIMITS.forwardComment).optional(),
+  // D396: the forwarder's own Files items (not Attachments-folder uploads) travel only when confirmed.
+  confirmFiles: z.boolean().optional()
+}).strict();
+const convertSchema = z.object({
+  to: z.enum(["public", "private"]),
+  name: z.string().min(1).max(MESSAGE_LIMITS.channelName).optional(),
+  confirmName: z.string().max(MESSAGE_LIMITS.channelName).optional()
+}).strict();
+const membershipSchema = z.object({
+  notify: z.enum([...NOTIFY_LEVELS, "default"]).optional(),
+  muted: z.boolean().optional(),
+  starred: z.boolean().optional()
+}).strict();
 const seqSchema = z.object({ seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict();
 const empty = z.object({}).strict();
 
@@ -114,7 +141,12 @@ export const MESSAGES_READ_ONLY_WRITES = [
   { method: "PUT" as const, path: "/api/messages/messages/:id/follow", why: "follow a thread they can read (own state)" },
   { method: "DELETE" as const, path: "/api/messages/messages/:id/follow", why: "unfollow a thread (own state)" },
   { method: "POST" as const, path: "/api/messages/messages/:id/thread/read", why: "own thread read position" },
-  { method: "DELETE" as const, path: "/api/reactions/message/:targetId/:emoji", why: "remove own reaction" }
+  { method: "DELETE" as const, path: "/api/reactions/message/:targetId/:emoji", why: "remove own reaction" },
+  // MSG-C (docs/plan/MESSAGES.md §8.3, §8.5, D1554, D1555, D1557): pins and forwards are posting; settings are their own.
+  { method: "PUT" as const, path: "/api/messages/messages/:id/pin", why: "pin a message where they may post (D1555)" },
+  { method: "DELETE" as const, path: "/api/messages/messages/:id/pin", why: "unpin a message where they may post (D1555)" },
+  { method: "POST" as const, path: "/api/messages/messages/:id/forward", why: "forward a message to conversations they may post in (D1554)" },
+  { method: "PATCH" as const, path: "/api/messages/channels/:ref/membership", why: "own notification level, mute and star (D1557, D1558)" }
 ];
 
 export function registerMessagesRoutes(router: ModuleRouter) {
@@ -159,7 +191,14 @@ export function registerMessagesRoutes(router: ModuleRouter) {
     });
   }));
 
-  router.get("/api/messages/channels", handle((c) => browseChannels(userId(c), { q: c.req.query("q") ?? "", cursor: c.req.query("cursor") ?? null })));
+  // Operator values for the search field (D1560): readable conversations and people you may see.
+  router.get("/api/messages/search/suggest", handle((c) => {
+    const wait = mentionLookupRetryAfter(userId(c));
+    if (wait) return rateLimited(c, wait);
+    return suggestValues(userId(c), c.req.query("q") ?? "");
+  }));
+
+  router.get("/api/messages/channels", handle((c) => browseChannels(userId(c), { q: c.req.query("q") ?? "", cursor: c.req.query("cursor") ?? null, archived: c.req.query("archived") === "1" })));
   router.post("/api/messages/channels", handle(async (c) => {
     const body = await parseJson(c.req.raw, channelSchema);
     return { channel: createChannel(userId(c), body) };
@@ -169,6 +208,25 @@ export function registerMessagesRoutes(router: ModuleRouter) {
     const body = await parseJson(c.req.raw, channelPatchSchema);
     return { channel: updateChannel(ref(c), userId(c), body) };
   }));
+  // Delete to the Bin (owners, D1556); archive and unarchive (managers); convert (D1559); your own settings (D1557, D1558).
+  router.delete("/api/messages/channels/:ref", handle((c) => binChannel(ref(c), userId(c))));
+  router.post("/api/messages/channels/:ref/archive", handle(async (c) => {
+    await parseJson(c.req.raw, empty);
+    return { channel: setArchived(ref(c), userId(c), true) };
+  }));
+  router.post("/api/messages/channels/:ref/unarchive", handle(async (c) => {
+    await parseJson(c.req.raw, empty);
+    return { channel: setArchived(ref(c), userId(c), false) };
+  }));
+  router.post("/api/messages/channels/:ref/convert", handle(async (c) => {
+    const body = await parseJson(c.req.raw, convertSchema);
+    return convertChannel(ref(c), userId(c), body);
+  }));
+  router.patch("/api/messages/channels/:ref/membership", handle(async (c) => {
+    const body = await parseJson(c.req.raw, membershipSchema);
+    return updateMembership(ref(c), userId(c), body);
+  }));
+  router.get("/api/messages/channels/:ref/pins", handle((c) => listPins(ref(c), userId(c))));
   router.get("/api/messages/channels/:ref/members", handle((c) => listMembers(ref(c), userId(c))));
   router.get("/api/messages/channels/:ref/mentionable", handle((c) => {
     const wait = mentionLookupRetryAfter(userId(c));
@@ -206,7 +264,11 @@ export function registerMessagesRoutes(router: ModuleRouter) {
     const body = await parseJson(c.req.raw, postSchema);
     const wait = retryAfter(postWindows, userId(c));
     if (wait) return rateLimited(c, wait);
-    const result = postMessage({ userId: userId(c) }, ref(c), body);
+    const actor = { userId: userId(c) };
+    const { fileIds, confirmFiles, ...rest } = body;
+    // Files are read (their dimensions) only for a conversation the person may post in (D1553).
+    const files = fileIds?.length ? (requirePostable(actor, ref(c)), await prepareFiles(actor.userId, fileIds, { confirmed: confirmFiles })) : [];
+    const result = postMessage(actor, ref(c), { ...rest, files });
     return c.json(result, result.duplicate ? 200 : 201);
   }));
   router.post("/api/messages/channels/:ref/read", handle(async (c) => {
@@ -227,6 +289,20 @@ export function registerMessagesRoutes(router: ModuleRouter) {
     return editMessage(userId(c), c.req.param("id") ?? "", body);
   }));
   router.delete("/api/messages/messages/:id", handle((c) => deleteMessage(userId(c), c.req.param("id") ?? "")));
+  router.put("/api/messages/messages/:id/pin", handle(async (c) => {
+    await parseJson(c.req.raw, empty);
+    return setPin(c.req.param("id") ?? "", userId(c), true);
+  }));
+  router.delete("/api/messages/messages/:id/pin", handle((c) => setPin(c.req.param("id") ?? "", userId(c), false)));
+  // Forward (D1554): one post per target, charged to the same per-minute limit as posts.
+  router.post("/api/messages/messages/:id/forward", handle(async (c) => {
+    const body = await parseJson(c.req.raw, forwardSchema);
+    for (let index = 0; index < new Set(body.targets).size; index += 1) {
+      const wait = retryAfter(postWindows, userId(c));
+      if (wait) return rateLimited(c, wait);
+    }
+    return c.json(forwardMessage({ userId: userId(c) }, c.req.param("id") ?? "", body), 201);
+  }));
   router.put("/api/messages/messages/:id/follow", handle(async (c) => {
     await parseJson(c.req.raw, empty);
     return setFollow(c.req.param("id") ?? "", userId(c), true);

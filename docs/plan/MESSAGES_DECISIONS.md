@@ -503,3 +503,176 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Reasoning:** production behaviour is unchanged (one history); the suite is green again (6,187 pass, 0 fail) in normal time.
 - **Fit:** additive shell helper (`src/shell/locationSignal.ts`, `WorkspaceModuleHost.tsx`); `router.ts` and `App.tsx` untouched.
 - **Status:** reversible.
+
+---
+
+*Wave MSG-C (2026-12-06). MSG-B was released as v0.52.0; migrations 173–174 are frozen.*
+
+## D1552: The MSG-C cut
+
+- **Date:** 2026-12-06. **Decided by:** feature director (the root director gave the list and left the cut to the lane).
+- **Context:** the list: files and images, pins, archive and delete, forward, notification level and mute, star, conversions, search operators, formatting toolbar, plus cheap MSG-B leftovers.
+- **Decision:** all of it ships, with these limits: forward is one message (not a whole thread); notification settings are level and mute (no keywords, no do-not-disturb or quiet hours for push); no scheduled send, bookmarks or custom sidebar sections.
+- **Alternatives:** split into two waves (files first): safer per wave, but pins, mute and star are small and are what people miss daily; include thread forwarding and keywords: each adds a surface (a 100-reply snapshot, a per-message keyword scan) for features well down the parity ranking.
+- **Reasoning:** ranked by daily Slack use, files, mute and pins lead; the deferred items are rows 18, 22 and 30 of the parity table.
+- **Fit:** follows D1519's wave cut; the research's D307, D308, D312, D319, D335 are confirmed or amended by D1553–D1557.
+- **Status:** reversible between waves.
+
+## D1553: A file on a message is an attachment link to a document in the uploader's Files, through the shared attachment hosts
+
+- **Date:** 2026-12-06. **Decided by:** feature director (the root director set the constraint: reuse the Files module's storage, quotas and access checks).
+- **Context:** the research (D335) planned its own `message_attachments` table, a "Message uploads" system folder and a new branch in the document read predicate; since then the product has a host registry (`server/attachments/hosts.ts`) that note comments, cards, events and chat already use, with one audited path for "who may read this document through that host".
+- **Alternatives:** the research's own table and predicate branch: a second attachment mechanism to keep safe; store files inside Messages, outside Files: no quota, no reuse of sniffing or download headers, and a new storage surface; a `message` host kind (chosen): the document routes ask the host, and the host asks the one Messages access predicate.
+- **Decision detail:** up to 10 per message; readable by whoever can read the message now, so access ends with membership, deletion or the Bin; only people who may upload (admins and members) can attach, so viewers and guests cannot (Slack lets guests upload; here the team role is a ceiling, D71); image width and height are read from the bytes on the server so the client can reserve space; keys attach documents their owner owns under the key's existing Files permission.
+- **Reasoning:** one attachment mechanism and one access question; the uploader's quota is honest and they can find and remove their files.
+- **Fit:** supersedes D335; follows the `item_comment` and note-comment hosts; T779, T784.
+- **Status:** final once released (stored links).
+
+## D1554: Forward makes a new message with a snapshot; the source's name and files travel only when that cannot leak
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Context:** the people in the target conversation may not be able to read the source.
+- **Alternatives:** a live embed of the original: either leaks it or shows a broken box, and changes when the original is edited; a plain link: useless to people outside the source; a snapshot (chosen) with the author's name, time, text and card.
+- **Decision detail:** the source's name is shown only when it is a public channel; otherwise "a private conversation" or "a direct message". The link back works only for people who can read the source. A file travels only when the forwarder uploaded it. Up to 5 targets and an optional comment. One message, not a thread.
+- **Reasoning:** what a forward is for is the content; everything that could reveal a private place is withheld by default.
+- **Fit:** confirms research D312 with a simpler name rule (its "only if every recipient can read the source" needs a membership comparison that goes stale); T780.
+- **Status:** final once released (stored snapshots).
+
+## D1555: Any member who can post may pin; up to 100 pins per conversation
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Alternatives:** managers only: safer against clutter, but Slack's default is everyone and pins are how teams keep a channel's reference links.
+- **Reasoning:** Slack parity; a system line and "Pinned by" make misuse visible, and unpinning is one click.
+- **Fit:** confirms research D307.
+- **Status:** reversible.
+
+## D1556: Managers archive; owners delete to the Bin; DMs do neither
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Context:** deferred from MSG-A by D1520; the Bin columns exist since migration 172.
+- **Alternatives:** delete without the Bin: unrecoverable loss of a team's history on one click; admins may delete any channel: they would have to see private ones (D73); archive only: no way to remove a mistake.
+- **Decision detail:** an archived conversation is read-only and leaves members' lists but stays readable, searchable and linkable. A binned one is 404 for everyone, appears in the Bin only for its owners, and is purged after 30 days with everything it holds; its files stop being readable through it at once.
+- **Reasoning:** the product's rule that destructive actions go through the Bin; private names never reach non-owners (T782).
+- **Fit:** confirms research D308; follows the Town hall Bin provider.
+- **Status:** final once released.
+
+## D1557: Notification level per conversation (All, Mentions, Nothing) and Mute, with Slack's semantics
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Alternatives:** mute only: one switch, but "tell me about everything in #incidents" is a daily need; add keywords and do-not-disturb now: more settings than the wave can verify well.
+- **Decision detail:** channels default to Mentions, DMs to All. Mute removes bold, badges and notifications, except that a direct @mention still shows a badge. `@channel` does not get through Nothing or Mute.
+- **Reasoning:** the columns exist since 172; these are the two controls Slack users reach for.
+- **Fit:** confirms research D319 minus keywords; completes D1539.
+- **Status:** reversible.
+
+## D1558: Starred conversations get their own section at the top of the list
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Alternatives:** custom sections (Slack's paid feature): much more UI for a small team product.
+- **Reasoning:** one flag per member covers "keep these three at the top".
+- **Fit:** parity table row 22.
+- **Status:** reversible.
+
+## D1559: Conversions: a group DM becomes a private channel in place; owners switch a channel between public and private with an explicit confirmation
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Context:** making a private channel public exposes its whole history to the team; making a public one private removes it from everyone who never joined.
+- **Alternatives:** no public ↔ private at all: safest, but teams do open up a channel or close one; allow managers: too easy to expose history by accident; admins: they cannot see private channels (D73).
+- **Decision detail:** owners only; the dialog states the consequence and requires typing the channel's name for private → public; audited; a system line records it. A group DM converts once and cannot go back; the person converting becomes owner; a 1:1 DM never converts.
+- **Reasoning:** Slack's rules, with the exposure made deliberate.
+- **Fit:** confirms research D303; T783.
+- **Status:** final once released; a conversion itself cannot be undone for group DMs.
+
+## D1560: Search operators are parsed on the server; an operator naming something unreadable matches nothing
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Alternatives:** client-side parsing into the existing `channel=`/`from=` parameters: agents and ⌘K would not get operators; an error for an unknown channel: confirms what exists (T785).
+- **Decision detail:** `in:`, `from:`, `has:file|link|pin|reaction`, `before:`, `after:`, `on:`, `is:thread`; unknown operators are plain words; the filter pickers write operators into the field.
+- **Fit:** completes D1541 with the research's D318 operator list.
+- **Status:** reversible.
+
+## D1561: A formatting toolbar that writes Markdown into the plain textarea
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Alternatives:** a rich-text composer: rejected by D1514; no toolbar: people who do not know Markdown cannot make a list or a link.
+- **Reasoning:** keeps the typing budget (D1530) and the stored format; Slack's shortcuts work.
+- **Fit:** D1514 planned it for this wave.
+- **Status:** reversible.
+
+## D1562: MSG-B leftovers taken into MSG-C; the shell `:has()` change only with proof
+
+- **Date:** 2026-12-06. **Decided by:** root director (the list) + feature director.
+- **Decision detail:** lock icon for private channels in ⌘K; card text without raw Markdown in snippets; a loading state for the reaction catalog; one hover toolbar at a time; a just-opened empty DM keeping its place after reload; Forward reopening the "More emoji" sheet at 390. The shell rules behind D1550's long task are changed only if `scripts/buttonMetrics.ts` shows 0 changed buttons and screenshots of three other modules are identical; otherwise it stays logged.
+- **Fit:** D1549, D1550.
+- **Status:** per item.
+
+---
+
+*Entries below were made while building and reviewing MSG-C (2026-12-06).*
+
+## D1563: A file on a message is readable through one SQL rule on single-document reads only; list paths stay closed
+
+- **Date:** 2026-12-06. **Decided by:** worker (security reviewer) found the defect; feature director decided the approach.
+- **Context:** the first build answered "may this person read this document through a message?" in code, behind a shared helper that looks at the first 20 links of a document. A file re-posted or forwarded more than 20 times stopped opening for some members (it failed closed: no leak, but lost access).
+- **Alternatives:** raise or remove the cap in the shared helper: changes behaviour for other hosts; filter links per host in SQL inside the helper: a second special case; give the `message` host a real SQL rule built from the one Messages predicate (a live message in a live, not-binned conversation the reader can read), used only by the single-document predicate (chosen).
+- **Decision detail:** every list path (Files lists and folders, Today, file search, ⌘K, knowledge, MCP file lists) uses a different predicate that has no host branch, and a test asserts the host rule is absent from it. A database migrated to before Messages existed gets the predicate without this branch, so it fails closed there too.
+- **Reasoning:** access no longer depends on link count or order, and there is still exactly one rule for who reads a conversation.
+- **Fit:** refines D1553; follows the SQL hosts (cards, events); T779.
+- **Status:** final.
+
+## D1564: Under "Nothing" and under Mute, only a direct @mention shows a badge; `@channel` neither notifies nor badges
+
+- **Date:** 2026-12-06. **Decided by:** feature director, after the UX review found the client and server disagreeing.
+- **Context:** D1557 said `@channel` does not get through Nothing or Mute, but a "1" badge still appeared, and the client marked muted channels unread on every new message while the server kept them read.
+- **Alternatives:** badge everything but notify nothing: a muted channel that keeps lighting up is not muted; hide even direct mentions: people miss being asked for by name (Slack keeps this badge).
+- **Decision detail:** one rule on both sides: muted or Nothing → no bold, no dot, no notifications; a direct @mention still adds to the count; in a DM set to Nothing, ordinary messages add nothing. The sidebar dot and "next unread" skip muted conversations.
+- **Fit:** refines D1557; T786.
+- **Status:** reversible.
+
+## D1565: A forward never mentions anyone, and shows as chips only the mentions recorded on the source
+
+- **Date:** 2026-12-06. **Decided by:** worker (code reviewer) found it; feature director decided.
+- **Context:** forward cards rendered the snapshot's text trusting every mention token, so text that was plain in the source (never a recorded mention) became a real chip with a person's avatar after a forward: the forgery D1548 closed.
+- **Alternatives:** render every token in a forward as plain text: loses legitimate context ("@Priya asked for this"); store the recorded mentions in the snapshot and draw chips only for those, never highlighted and never notifying (chosen); older snapshots without the list show plain text.
+- **Fit:** extends D1548 to D1554's snapshots; T780.
+- **Status:** final.
+
+## D1566: Uploads from the composer are queued three at a time per person; busy answers are retried, not shown
+
+- **Date:** 2026-12-06. **Decided by:** worker (UX reviewer) found it as a blocker; feature director decided.
+- **Context:** the Files pipeline allows three uploads in progress per person; the composer started all ten at once, so the fourth and later always failed.
+- **Alternatives:** raise the server limit for message attachments: weakens a shared protection; queue on the client (chosen), shared by every composer on the tab, with waiting chips and automatic retry of a busy answer.
+- **Decision detail:** the size limit is checked before uploading, from a value the server sends, so there is one source of truth.
+- **Fit:** D1553 (reuse the Files pipeline and its limits); T784.
+- **Status:** reversible.
+
+## D1567: The shell's split-layout rules use a class instead of `:has()`, which removes the long task of D1550
+
+- **Date:** 2026-12-06. **Decided by:** worker (client implementer) + director sign-off, under the root director's condition (no other module's screens may change).
+- **Context:** D1550 traced a ~90 ms style recalculation to `.app-page:has(> .split-layout)` in `src/appShell.css`.
+- **Alternatives:** leave it logged; exclude Messages with `:not()` (tried in MSG-B, no gain); have the two pages that use the split layout (Chat with its audit log, Inbox) set a class in their markup and key the rules on it (chosen).
+- **Proof:** `scripts/buttonMetrics.ts` diff 0 changed; before and after screenshots at 1280 and 390 of Chat, Chat audit, Inbox, Inbox routines, Team, Notes and Tasks identical apart from live text; the long task gone in two runs and again in the independent UX review (six tries). Limit: Chat showed its "not configured" notice on the QA server, so Chat's populated split view was compared by markup and tests, not by a populated screenshot.
+- **Fit:** closes D1550; a small shared edit (`appShell.css`, `ChatApp.tsx`, `InboxApp.tsx`) with the pinned tests updated.
+- **Status:** reversible.
+
+## D1568: Smaller MSG-C rules settled while building
+
+- **Date:** 2026-12-06. **Decided by:** workers (server and client implementers, reviewers) + director sign-off.
+- **Context:** details §8 left open.
+- **Decision detail:**
+  - Files are linked by the post itself; nobody adds a file to a message afterwards, and a withdrawn file cannot be put back (no Undo). When the uploader withdraws the only content of a message, the message goes the way a deleted one does.
+  - Deleting a message unlinks its files; the uploads stay in the uploader's Attachments folder until the existing sweeper clears orphans.
+  - Forwarding a forward flattens to the original snapshot. A forwarder's own Files item asks for the same "people will be able to open this" confirmation as attaching it. A snapshot over 256 KiB is refused. The names of files that did not travel are visible to the target's readers.
+  - Converting a group DM needs the right to create channels; keys granted "all channels" then reach it, and the dialog says so.
+  - Making a channel private asks for no typed name; making it public does.
+  - With the level Mentions, replies in threads you follow still notify (Slack); Nothing and Mute stop them.
+  - Date operators use the person's notification time zone, else UTC. Several `in:` naming different conversations match nothing.
+  - Purging a binned channel deletes in batches of 500 so other writes are never blocked for long, and resumes after a restart.
+  - Ctrl/⌘+K makes a link only when text is selected in a Messages box; otherwise it stays the app's search. Ctrl/⌘+Shift+U also makes a link. The formatting row is not in the inline edit.
+  - `@channel` in a large conversation: a plain member sees the row disabled with the reason and a note before sending; a manager sees how many people it will notify. A note, not a blocking dialog.
+  - In search, Enter runs what was typed; only the arrow keys or Tab pick a suggestion.
+  - Claiming an ownerless channel writes a system line.
+  - Image previews of pending uploads are data URLs (the content policy forbids `blob:`), capped in memory and cleared when another person signs in.
+- **Alternatives / reasoning:** each is the Slack-like or the safer of two obvious options.
+- **Fit:** details under D1553–D1561.
+- **Status:** reversible, each one.

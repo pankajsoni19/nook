@@ -760,7 +760,8 @@ export function ChatApp({ displayName, role, navigate, flash, onHome, onSettings
       </div>}
   </section>;
 
-  return <main className={`app-page chat-app${detailOpen ? " chat-detail-open" : ""}`}>
+  // `app-page-split`: this page holds a .split-layout (appShell.css; a class, not :has(), D1550).
+  return <main className={`app-page chat-app${notice ? "" : " app-page-split"}${detailOpen ? " chat-detail-open" : ""}`}>
     <PageHeader title="Chat" />
     {notice ?? (route.audit ? <AuditLog route={route} role={role} phone={phone} go={go} back={back} context={renderContext} /> : <div className="chat-layout split-layout">{list}{pane}</div>)}
     {renaming && detail && <RenameDialog title={detail.chat.title} onCancel={() => setRenaming(false)} onSave={(title) => { void rename(title); }} />}

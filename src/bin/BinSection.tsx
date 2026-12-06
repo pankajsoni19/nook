@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArchiveRestore, BookOpen, BookUser, Bot, Building2, CalendarClock, CalendarPlus, ClipboardList, Contact, Handshake, Presentation, Sunrise, Target, Timer, CalendarDays, ChartColumn, Ellipsis, File as FileIcon, Folder as FolderIcon, KanbanSquare, KeyRound, KeySquare, Layers, ListOrdered as ListIcon, MessagesSquare, NotebookText, Package, PenTool, RotateCcw, Rows3, SquareCheck, Table2, Trash2, TriangleAlert, X, type LucideIcon } from "lucide-react";
+import { ArchiveRestore, BookOpen, BookUser, Bot, Building2, CalendarClock, CalendarPlus, ClipboardList, Contact, Handshake, Presentation, Sunrise, Target, Timer, CalendarDays, ChartColumn, Ellipsis, Hash, File as FileIcon, Folder as FolderIcon, KanbanSquare, KeyRound, KeySquare, Layers, ListOrdered as ListIcon, MessagesSquare, NotebookText, Package, PenTool, RotateCcw, Rows3, SquareCheck, Table2, Trash2, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { ApiError } from "../api";
 import { formatBytes } from "../files/filesApi";
 import { useConfirm } from "../ui/useConfirm";
@@ -52,7 +52,7 @@ const filters: Array<{ value: BinFilter; label: string }> = [
 
 const itemIcons: Partial<Record<BinItem["type"], LucideIcon>> = { note: NotebookText, document: FileIcon, card: SquareCheck, board: KanbanSquare, collection: Table2, collection_row: Rows3, calendar: CalendarDays, event: CalendarClock, vault: KeyRound, vault_environment: Layers, vault_secret: KeySquare, chat: MessagesSquare, agent: Bot, knowledge_base: BookOpen, report: ChartColumn, report_folder: FolderIcon, report_list: ListIcon,
   // Workspace modules (D1380): each kind's own icon, as its module's nav and link chips draw it.
-  form: ClipboardList, goal: Target, checkin: Sunrise, contact_book: BookUser, contact: Contact, company: Building2, deal: Handshake, time_project: Timer, booking_type: CalendarPlus, townhall_session: Presentation };
+  form: ClipboardList, goal: Target, checkin: Sunrise, contact_book: BookUser, contact: Contact, company: Building2, deal: Handshake, time_project: Timer, booking_type: CalendarPlus, townhall_session: Presentation, channel: Hash };
 /** The icon of a Bin row; a kind this build does not know (a newer server) gets a generic one instead of crashing the page (Wave 40 QA Q1). */
 export const binItemIcon = (item: Pick<BinItem, "type"> & Partial<Pick<BinItem, "kind">>): LucideIcon => item.type === "document" && item.kind === "whiteboard" ? PenTool : itemIcons[item.type] ?? Package;
 
@@ -150,6 +150,8 @@ export function BinSection({ flash, onRestored }: BinSectionProps) {
       else if (errorCode(reason) === "PARENT_IN_BIN" && item.type === "event") notify.warning("Its calendar is in the Bin. Restore the calendar first.");
       else if (errorCode(reason) === "PARENT_IN_BIN") notify.warning(`Restore “${item.folder_name ?? "its collection"}” from the Bin first`);
       else if (errorCode(reason) === "LIMIT_REACHED") notify.warning(errorText(reason, "Limit reached"));
+      // A Messages channel whose name another channel took meanwhile (D1556): the server says which.
+      else if (errorCode(reason) === "NAME_TAKEN") notify.warning(errorText(reason, "Another item has that name now. Rename it, then restore this one."));
       else if (reason instanceof ApiError && reason.status === 404) notify.warning("This item is no longer in the Bin");
       else notify.error(errorText(reason, "Could not restore this item"));
       void load();

@@ -208,7 +208,7 @@ describe("history and shells (§13.3)", () => {
     const chat = read("chat/ChatApp.tsx");
     expect((chat.match(/useHistoryDialogGuard\(true, /g) ?? []).length).toBeGreaterThanOrEqual(3);
     expect(chat).toContain("if (popStateClosedDialog(event)) return;");
-    expect(chat).toContain(`<main className={\`app-page chat-app\${detailOpen ? " chat-detail-open" : ""}\`}>`);
+    expect(chat).toContain(`<main className={\`app-page chat-app\${notice ? "" : " app-page-split"}\${detailOpen ? " chat-detail-open" : ""}\`}>`);
     expect(chat).toContain('className="chat-layout split-layout"');
     expect(chat).toContain('className="chat-list-pane split-pane"');
     expect(chat).toContain('className="chat-pane split-pane"');

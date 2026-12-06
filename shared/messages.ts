@@ -65,7 +65,19 @@ export const MESSAGE_LIMITS = {
   mentionsPage: 30,
   latestReplies: 3,
   /** People and mention pickers (D1537, D1538). */
-  pickerMax: 20
+  pickerMax: 20,
+  /** Files on one message (D1553). */
+  filesPerMessage: 10,
+  /** Pins per conversation (D1555). */
+  pinsPerChannel: 100,
+  /** Conversations one forward may target (D1554). */
+  forwardTargets: 5,
+  /** The optional comment on a forward. */
+  forwardComment: 4_000,
+  /** The largest image side the server records (larger claims get no dimensions, T784). */
+  imageSideMax: 50_000,
+  /** Operator value suggestions (`GET /search/suggest`, D1560). */
+  suggestMax: 10
 } as const;
 
 /** Lower-case letters, digits, `-` and `_`, 1–80 (Slack's rule, without the 21-character limit). */
@@ -176,7 +188,8 @@ export function extractMentions(markdown: string): { userIds: string[]; channelI
 export type AuthorKind = "person" | "integration";
 export type MessageAuthor = { id: string; name: string; avatarUrl: string | null; kind: AuthorKind };
 
-export type SystemEventType = "joined" | "left" | "added" | "removed" | "renamed";
+/** `owner`: the actor took ownership of a channel left without a live owner (D1543; review C). */
+export type SystemEventType = "joined" | "left" | "added" | "removed" | "renamed" | "pinned" | "archived" | "unarchived" | "converted" | "owner";
 /** A system message as readers see it: names resolved when read. */
 export type SystemMessage = {
   type: SystemEventType;
@@ -184,6 +197,55 @@ export type SystemMessage = {
   users: MessageAuthor[];
   from?: string;
   to?: string;
+  /** `pinned`: the message that was pinned. */
+  messageId?: string;
+};
+
+/**
+ * A file on a message (D1553): a document in its uploader's Files linked through the `message`
+ * attachment host. `removed`: the uploader deleted it (it is in their Bin): only the id is sent.
+ * `width`/`height`: read from the stored bytes when it was attached (PNG, JPEG, GIF, WebP), else null.
+ * `url` opens it inline (the app's viewer); `downloadUrl` downloads it.
+ */
+export type MessageFile = {
+  id: string;
+  removed: boolean;
+  name: string | null;
+  mime: string | null;
+  size: number | null;
+  previewKind: "image" | "pdf" | "text" | "audio" | "video" | "none" | null;
+  width: number | null;
+  height: number | null;
+  url: string | null;
+  downloadUrl: string | null;
+};
+
+/** Who pinned a message and when (D1555). */
+export type MessagePin = { by: MessageAuthor | null; at: string };
+
+/** Where a forwarded message came from (D1554): the name only for a public channel; `href` only when you can read it now. */
+export type ForwardSource = { kind: "public" | "private" | "dm" | "group_dm"; name?: string; href?: string };
+
+/**
+ * A forwarded message's snapshot (D1554), taken when it was forwarded and never changed. `sourceMessageId`
+ * and `source.href` are present only for readers who can read the source now. `files`: the source's
+ * files the forwarder did not upload (`notShared`); files they uploaded travel as this message's own `files`.
+ */
+export type ForwardView = {
+  sourceMessageId?: string;
+  author: { name: string; kind: AuthorKind };
+  createdAt: string;
+  text: string;
+  markdown: string;
+  blocks: MessageBlock[] | null;
+  source: ForwardSource;
+  files: Array<{ name: string; notShared: true }>;
+  /**
+   * Who the snapshot may draw as mention chips (review C A2, D1548): only the people the source's mention
+   * rows recorded when it was forwarded; `channel` and `me` are always false (a forward never mentions
+   * anyone). Every other `@[label](user:…)` or `@[channel](channel:…)` token renders as plain text.
+   */
+  mentions: MessageMentions;
 };
 
 export type MessageView = {
@@ -227,6 +289,12 @@ export type MessageView = {
   following: boolean | null;
   /** Replies by others after the reader's thread read position (0 when not following); null on replies and system rows. */
   threadUnread: number | null;
+  /** Files (D1553), in the order they were attached. */
+  files: MessageFile[];
+  /** Pinned in its conversation (D1555), or null. */
+  pinned: MessagePin | null;
+  /** A forwarded message's snapshot (D1554), or null. */
+  forward: ForwardView | null;
 };
 
 export type MessageMentions = { users: Record<string, string>; channel: boolean; me: boolean };
@@ -263,6 +331,22 @@ export type ChannelYou = {
   canHide: boolean;
   /** You may use `@channel` here (D1538: up to 30 members anyone, above that managers and owners). */
   canMentionChannel: boolean;
+  /** Your own notification level (D1557): effective, and whether it is the default (channels: mentions; DMs: all). Null when not a member. */
+  notify: NotifyLevel | null;
+  notifyIsDefault: boolean;
+  /** Your own mute and star (D1557, D1558); false when not a member. */
+  muted: boolean;
+  starred: boolean;
+  /** You may attach files (D1553): a member whose team role may upload, while it is not archived. */
+  canAttach: boolean;
+  /** You may pin and unpin (D1555): anyone who can post, while it is not archived. */
+  canPin: boolean;
+  /** Archive or unarchive (D1556): managers and owners who can write content; never DMs. */
+  canArchive: boolean;
+  /** Move to the Bin (D1556): owners who can write content; never DMs. */
+  canDelete: boolean;
+  /** Conversions you may make (D1559): `private` for a group DM (any member who can write content); the other kind for a channel (owners). */
+  canConvertTo: Array<"public" | "private">;
 };
 
 export type ChannelView = {
@@ -278,10 +362,23 @@ export type ChannelView = {
   href: string;
   revision: number;
   memberCount: number;
+  /** How many messages are pinned here (D1555), so the header's count is drawn with the channel (no shift when the pins load; review C). */
+  pinCount?: number;
   createdAt: string;
   updatedAt: string;
+  /** When it was archived (D1556): read-only, out of members' lists, still readable by URL. */
+  archivedAt: string | null;
   you: ChannelYou;
 };
+
+/** Notification levels per conversation (D1557). */
+export const NOTIFY_LEVELS = ["all", "mentions", "none"] as const;
+export type NotifyLevel = typeof NOTIFY_LEVELS[number];
+/** The default level: DMs and group DMs notify on every message, channels on mentions (D1557). */
+export const defaultNotifyLevel = (kind: ChannelKind): NotifyLevel => isDmKind(kind) ? "all" : "mentions";
+/** A stored level (`default` or one of the three) as the effective one. */
+export const effectiveNotifyLevel = (kind: ChannelKind, stored: string): NotifyLevel =>
+  (NOTIFY_LEVELS as readonly string[]).includes(stored) ? stored as NotifyLevel : defaultNotifyLevel(kind);
 
 /** One of your channels in the bootstrap list. */
 export type ChannelSummary = {
@@ -305,17 +402,53 @@ export type ChannelSummary = {
   people: MessageAuthor[];
   /** The conversation's newest timeline sequence (to sort DMs by recent activity). */
   lastSeq: number;
+  /**
+   * What to sort DMs by (D1562): the newest of `lastSeq` and the moment you opened (or re-opened) it,
+   * as a sequence value, so a just-opened empty DM keeps its place after a reload.
+   */
+  activitySeq: number;
+  /** Your own level, mute and star (D1557, D1558). Muted: `unread` is false and `mentionCount` counts direct @mentions only. */
+  notify: NotifyLevel;
+  notifyIsDefault: boolean;
+  muted: boolean;
+  starred: boolean;
+  /** Archived (D1556): left out of the bootstrap list; stream frames and `GET /channels?archived=1` still say so. */
+  archivedAt: string | null;
 };
 
+/** `PATCH /channels/:ref/membership` (D1557, D1558): your own settings; `notify: "default"` resets the level. */
+export type MembershipPatch = { notify?: NotifyLevel | "default"; muted?: boolean; starred?: boolean };
+export type MembershipState = { notify: NotifyLevel; notifyIsDefault: boolean; muted: boolean; starred: boolean };
+
+/** `GET /channels/:ref/pins` (D1555): newest pin first. */
+export type PinsPage = { pins: Array<{ message: MessageView; pinnedBy: MessageAuthor | null; pinnedAt: string }> };
+
+/** `POST /messages/:id/forward` (D1554): one new message per target, in target order. */
+export type ForwardResult = { messages: MessageView[] };
+
+/**
+ * `POST /channels/:ref/convert` (D1559). `keyReachWidened`: a group DM became a channel, so its members'
+ * API keys granted "every channel" now reach it (D1549 keeps DMs out of those grants).
+ */
+export type ConvertResult = { channel: ChannelView; keyReachWidened: boolean };
+
+/** `GET /search/suggest?q=` (D1560): values for `in:` and `from:` the caller may use. */
+export type SearchSuggestion = { kind: "channel" | "person"; operator: string; label: string; id: string; private?: boolean };
+
 /** A public channel in Browse. */
-export type BrowseChannel = { id: string; shortId: string; name: string; topic: string; href: string; memberCount: number; joined: boolean };
+export type BrowseChannel = {
+  id: string; shortId: string; name: string; topic: string; href: string; memberCount: number; joined: boolean;
+  /** `GET /channels?archived=1` (D1556): archived public channels and archived ones you are in. */
+  kind?: ChannelKind; archivedAt?: string | null;
+};
 
 export type ChannelMemberView = { user: MessageAuthor; role: MemberRole; joinedAt: string };
 
 /** Someone a manager may add (GET …/addable). */
 export type AddableUser = MessageAuthor & { role: "admin" | "member" | "viewer" | "guest" };
 
-export type BootstrapResponse = { channels: ChannelSummary[]; lastEventId: number };
+/** `uploadLimitBytes`: the largest file an upload may be (the server's MAX_UPLOAD_BYTES), so the composer refuses a larger one before sending it. */
+export type BootstrapResponse = { channels: ChannelSummary[]; lastEventId: number; uploadLimitBytes?: number };
 /**
  * `GET /api/messages/unread` (D1536): the caller's own counts only, for the sidebar badge outside the
  * Messages screen. `unreadChannels`: your channels with unread messages; `mentions`: the sum of your
@@ -344,7 +477,12 @@ export type ThreadsPage = { threads: FollowedThread[]; nextCursor: string | null
 export type MentionHit = { message: MessageView; channel: ChannelBrief };
 export type MentionsPage = { mentions: MentionHit[]; nextCursor: string | null };
 /** `GET /search` (D1541). */
-export type SearchHit = { message: MessageBrief; snippet: string; channel: ChannelBrief };
+/** A hit's files (review C B4): the first three live files' names and kinds, and how many it has in all. */
+export type HitFiles = { items: Array<{ name: string; previewKind: MessageFile["previewKind"] }>; count: number };
+export type SearchHit = { message: MessageBrief; snippet: string; channel: ChannelBrief; files?: HitFiles };
+
+/** A hit's files as one short line: "report.pdf", "report.pdf +2 more". */
+export const hitFilesLine = (files: HitFiles | null | undefined) => !files?.items.length ? "" : files.count > 1 ? `${files.items[0]!.name} +${files.count - 1} more` : files.items[0]!.name;
 export type SearchPage = { hits: SearchHit[]; nextCursor: string | null };
 export type ThreadPage = { root: MessageView; replies: MessageView[]; hasMore: boolean };
 

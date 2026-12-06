@@ -461,7 +461,9 @@ test("the Calendar and the key dialogs offer their layer back to Forward (Fricti
   expect(hook).toContain("reopenRef.current = options.reopen === undefined ? ownerReopen : options.reopen;");
   // A dropdown inside a key dialog never offers the dialog's reopen as its own (D478).
   const listbox = await Bun.file(new URL("../src/ui/Listbox.tsx", import.meta.url)).text();
-  expect(listbox.match(/useHistoryDialogGuard\(true, onClose, \{ reopen: null \}\)/g)).toHaveLength(2);
+  expect(listbox.match(/useHistoryDialogGuard\(true, onClose, \{ reopen: null \}\)/g)).toHaveLength(1);
+  // The phone sheet too, unless its caller names a layer of its own (Messages' "More emoji" sheet, D1562).
+  expect(listbox).toContain("useHistoryDialogGuard(true, onClose, { reopen: history?.reopen ?? null, layerKey: history?.layerKey });");
 });
 
 test("phone Back off the sentinel while a dialog is busy keeps it open, puts the sentinel back, and offers no reopen", async () => {

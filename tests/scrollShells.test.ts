@@ -89,9 +89,10 @@ test("F2: Home (Today) keeps its header fixed while its content scrolls, like th
 
 test("F1: two-pane pages (Team and its sections, Inbox proposals) scroll each pane on its own on a computer, as one page on phones", async () => {
   const shell = await read("appShell.css");
-  const desktop = /@media \(min-width: 761px\) \{\s*\.app-page:not\(\.tasks-app\):not\(\.collections-app\):has\(> \.split-layout\)[\s\S]*?\n\}/.exec(shell)?.[0] ?? "";
-  // The page stops scrolling; the layout fills the space under the header.
-  expect(rule(desktop, ".app-page:not(.tasks-app):not(.collections-app):has(> .split-layout)")).toContain("overflow: hidden");
+  const desktop = /@media \(min-width: 761px\) \{[\s\S]*?\.app-page\.app-page-split:not\(\.tasks-app\):not\(\.collections-app\)[\s\S]*?\n\}/.exec(shell)?.[0] ?? "";
+  // The page stops scrolling; the layout fills the space under the header. D1550: a class the split pages set, not :has().
+  expect(rule(desktop, ".app-page.app-page-split:not(.tasks-app):not(.collections-app)")).toContain("overflow: hidden");
+  expect(shell).not.toContain(":has(> .split-layout)");
   const layout = rule(desktop, ".app-page > .split-layout") ?? "";
   expect(layout).toContain("flex: 1 1 auto");
   expect(layout).toContain("min-height: 0");
@@ -111,13 +112,14 @@ test("F1: two-pane pages (Team and its sections, Inbox proposals) scroll each pa
   expect(team).toMatch(/detailPaneRef\.current\?\.scrollTo\(\{ top: 0 \}\); \}, \[paneKey\]\)/);
   const inbox = await read("inbox/InboxApp.tsx");
   expect(inbox).toContain(`" split-layout"`);
+  expect(inbox).toContain(`\${routinesView ? "" : " app-page-split"}`);
   expect(inbox).toContain(`className="inbox-detail-pane split-pane"`);
   expect(inbox).toMatch(/detailPaneRef\.current\?\.scrollTo\(\{ top: 0 \}\); \}, \[route\.proposalId\]\)/);
 });
 
 test("Chat (Wave 40): a split page on a computer (the list | the chat, each its own scroller), one pane at a time on phones; tables and code scroll inside their blocks", async () => {
   const chat = await read("chat/ChatApp.tsx");
-  expect(chat).toContain(`<main className={\`app-page chat-app\${detailOpen ? " chat-detail-open" : ""}\`}>`);
+  expect(chat).toContain(`<main className={\`app-page chat-app\${notice ? "" : " app-page-split"}\${detailOpen ? " chat-detail-open" : ""}\`}>`);
   expect(chat).toContain(`className="chat-layout split-layout"`);
   expect(chat).toContain(`className="chat-list-pane split-pane"`);
   expect(chat).toContain(`className="chat-pane split-pane"`);

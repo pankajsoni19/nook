@@ -326,7 +326,8 @@ export function InboxApp({ displayName, navigate, flash, onHome, onSettings, onS
 
   const pendingTotal = status === "pending" ? items.length : 0;
 
-  return <main className={`app-page inbox-app${route.proposalId ? " inbox-detail-open" : ""}`}>
+  // `app-page-split`: this page holds a .split-layout (appShell.css; a class, not :has(), D1550).
+  return <main className={`app-page inbox-app${routinesView ? "" : " app-page-split"}${route.proposalId ? " inbox-detail-open" : ""}`}>
     {/* D1283: one title, the header's h1 (the list pane is still labelled by it). */}
     <PageHeader title={<h1 id="inbox-title">Inbox</h1>} />
     <ReadOnlyBanner />

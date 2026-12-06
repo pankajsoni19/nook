@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Bell, BellOff, CircleDot, Copy, Crown, Hash, Link, LogIn, LogOut, Lock, MessageSquareText, Pencil, Search, SmilePlus, Trash2, UserPlus, X } from "lucide-react";
+import { Archive, ArchiveRestore, Bell, BellOff, CircleDot, Copy, Crown, Forward, Globe, Hash, Link, LogIn, LogOut, Lock, MessageSquareText, Pencil, Pin, PinOff, Search, SmilePlus, Trash2, UserPlus, X } from "lucide-react";
 import { REACTIONS, type ReactionKey } from "../../shared/reactions";
 import {
   channelNameProblem, MESSAGE_LIMITS, normalizeChannelName, type AddableUser, type BrowseChannel, type ChannelMemberView, type ChannelView, type MemberRole, type MessageView
@@ -25,7 +25,7 @@ import { plainMentions } from "./messageMentionsModel";
 // ---------------------------------------------------------------- create
 
 /** Each sheet names its history layer (H3) so Forward can open it again after Back closed it and the page moved on. */
-export const LAYER = { create: "messages.create", browse: "messages.browse", details: "messages.details", action: "messages.action" } as const;
+export const LAYER = { create: "messages.create", browse: "messages.browse", details: "messages.details", action: "messages.action", emoji: "messages.emoji", forward: "messages.forward", convert: "messages.convert", rowMenu: "messages.rowmenu" } as const;
 
 export function CreateChannelDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (input: { name: string; kind: "public" | "private"; topic?: string }) => Promise<void> }) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.create}:new` });
@@ -80,42 +80,59 @@ export function CreateChannelDialog({ onClose, onCreate }: { onClose: () => void
 
 // ---------------------------------------------------------------- browse
 
-export function BrowseSheet({ onClose, onOpen, onJoin }: { onClose: () => void; onOpen: (channel: BrowseChannel) => void; onJoin: (channel: BrowseChannel) => Promise<void> }) {
-  useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.browse}:all` });
+export function BrowseSheet({ onClose, onOpen, onJoin, initialTab = "channels", version = 0 }: { onClose: () => void; onOpen: (channel: BrowseChannel) => void; onJoin: (channel: BrowseChannel) => Promise<void>; initialTab?: "channels" | "archived";
+  /** Changes when one of your conversations is created or changed (a stream event): the list loads again (review C). */
+  version?: number }) {
+  // MSG-C (D1556): an "Archived" tab lists archived channels (public ones, and private ones you are in).
+  const [tab, setTab] = useState<"channels" | "archived">(initialTab);
+  useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.browse}:${tab === "archived" ? "archived" : "all"}` });
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ channels: BrowseChannel[]; nextCursor: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [joining, setJoining] = useState<string | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
   const searchId = useId();
+  const archived = tab === "archived";
   const load = useCallback(async (q: string, cursor: string | null = null) => {
     try {
-      const page = await messagesApi.browseChannels(q, cursor);
+      const page = await messagesApi.browseChannels(q, cursor, archived);
       setResult((current) => cursor && current ? { channels: [...current.channels, ...page.channels], nextCursor: page.nextCursor } : page);
       setError(null);
     } catch (reason) { setError(failureText(reason, "Could not load the channels")); }
-  }, []);
+  }, [archived]);
   useEffect(() => {
+    setResult(null);
     const timer = window.setTimeout(() => { void load(query.trim()); }, query ? 200 : 0);
     return () => window.clearTimeout(timer);
   }, [query, load]);
+  // A conversation of yours made public, renamed, archived: the open list follows (quietly, keeping what is shown meanwhile).
+  const seenVersion = useRef(version);
+  useEffect(() => {
+    if (seenVersion.current === version) return;
+    seenVersion.current = version;
+    void load(query.trim());
+  }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
   return <ModalDialog title="Browse channels" eyebrow="Messages" onClose={onClose} variant="sheet" className="msg-dialog msg-browse">
+    <div className="msg-tabs" role="tablist" aria-label="Which channels">
+      <button type="button" role="tab" aria-selected={!archived} className={!archived ? "active" : ""} onClick={() => setTab("channels")}><Hash aria-hidden="true" />Channels</button>
+      <button type="button" role="tab" aria-selected={archived} className={archived ? "active" : ""} onClick={() => setTab("archived")}><Archive aria-hidden="true" />Archived</button>
+    </div>
     <div className="msg-sheet-search">
       <Search aria-hidden="true" />
-      <input id={searchId} type="search" value={query} placeholder="Search public channels" aria-label="Search public channels" autoFocus onChange={(event) => setQuery(event.target.value)} />
+      <input id={searchId} type="search" value={query} placeholder={archived ? "Search archived channels" : "Search public channels"} aria-label={archived ? "Search archived channels" : "Search public channels"} autoFocus onChange={(event) => setQuery(event.target.value)} />
     </div>
     <div className="file-dialog-body msg-sheet-body">
       {joinError && <p className="file-dialog-error" role="alert">{joinError}</p>}
       {error ? <p className="file-dialog-error" role="alert">{error}</p>
         : !result ? <p className="msg-muted" role="status">Loading…</p>
-          : !result.channels.length ? <p className="msg-muted" role="status">{query ? "No public channel matches." : "No public channels yet."}</p>
+          : !result.channels.length ? <p className="msg-muted" role="status">{archived ? (query ? "No archived channel matches." : "No archived channels.") : query ? "No public channel matches." : "No public channels yet."}</p>
             : <ul className="msg-browse-list">
               {result.channels.map((channel) => <li key={channel.id} className="msg-browse-row">
                 <button type="button" className="msg-browse-open" onClick={() => onOpen(channel)}>
-                  <span className="msg-browse-name"><Hash aria-hidden="true" /><span>{channel.name}</span></span>
-                  <span className="msg-browse-meta">{channel.joined ? "Joined · " : ""}{channel.memberCount} {channel.memberCount === 1 ? "member" : "members"}{channel.topic ? ` · ${channel.topic}` : ""}</span>
+                  <span className="msg-browse-name">{channel.kind === "private" ? <Lock aria-hidden="true" /> : <Hash aria-hidden="true" />}<span>{channel.name}</span></span>
+                  <span className="msg-browse-meta">{archived ? "Archived · " : channel.joined ? "Joined · " : ""}{channel.memberCount} {channel.memberCount === 1 ? "member" : "members"}{channel.topic ? ` · ${channel.topic}` : ""}</span>
                 </button>
-                {!channel.joined && <button type="button" className="msg-button" disabled={joining === channel.id} onClick={() => {
+                {!channel.joined && !archived && <button type="button" className="msg-button" disabled={joining === channel.id} onClick={() => {
                   setJoining(channel.id);
                   setJoinError(null);
                   void onJoin(channel).catch((reason) => setJoinError(failureText(reason, `Could not join #${channel.name}`))).finally(() => setJoining(null));
@@ -133,6 +150,12 @@ const ROLE_LABEL: Record<MemberRole, string> = { owner: "Owner", manager: "Manag
 const ROLE_OPTIONS = (["owner", "manager", "member"] as const).map((role) => ({ value: role, label: ROLE_LABEL[role] }));
 
 type DetailsProps = {
+  /** A dialog opened from the sheet (a conversion) is on top: the sheet steps aside but keeps its history layer (Back returns to it). */
+  hidden?: boolean;
+  /** MSG-C (D1556, D1559): archive or unarchive, move to the Bin, make private or public (owners). */
+  onArchive?: (on: boolean) => Promise<void>;
+  onDelete?: () => void;
+  onConvert?: (to: "public" | "private") => void;
   channel: ChannelView;
   me: string;
   onClose: () => void;
@@ -144,7 +167,7 @@ type DetailsProps = {
   askConfirm: (request: { title: string; message: string; confirmLabel: string; danger?: boolean }) => Promise<boolean>;
 };
 
-export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm }: DetailsProps) {
+export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm, onArchive, onDelete, onConvert, hidden = false }: DetailsProps) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.details}:${channel.id}` });
   const you = channel.you;
   const [members, setMembers] = useState<ChannelMemberView[] | null>(null);
@@ -190,6 +213,12 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
     try { await onLeave(); } catch (reason) { setFootError(failureText(reason, "Could not leave")); }
   };
   const dirty = normalized !== channel.name || topic.trim() !== channel.topic;
+  const archive = async () => {
+    if (!onArchive) return;
+    if (!await askConfirm({ title: `Archive #${channel.name}?`, message: "Nobody can post, react or change it while it is archived. It leaves everyone's channel list, and stays readable and searchable from Browse channels › Archived. You can unarchive it later.", confirmLabel: "Archive" })) return;
+    setFootError(null);
+    try { await onArchive(true); } catch (reason) { setFootError(failureText(reason, "Could not archive")); }
+  };
   // D1524, D1543: a channel with no live owner; the server names the one person who may take it over.
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
@@ -203,6 +232,7 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
     } catch (reason) { setClaimError(failureText(reason, "Could not make you the owner")); } finally { setClaiming(false); }
   };
 
+  if (hidden) return null;
   return <ModalDialog title={`#${channel.name}`} eyebrow={channel.kind === "private" ? "Private channel" : "Public channel"} onClose={onClose} variant="sheet" className="msg-dialog msg-details">
     <div className="file-dialog-body msg-sheet-body">
       {you.canClaimOwnership && <div className="msg-claim" role="note">
@@ -224,6 +254,7 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
           <div><dt>Topic</dt><dd>{channel.topic || "No topic"}</dd></div>
         </dl>}
       </section>
+      {channel.archivedAt && <p className="msg-archived-note" role="note"><Archive aria-hidden="true" /><span>This channel is archived: it can be read and searched, but not changed.</span></p>}
       <section className="msg-details-section" aria-labelledby={`${fieldId}-members`}>
         <div className="msg-section-head">
           <h3 id={`${fieldId}-members`} className="msg-section-label">Members · {channel.memberCount}</h3>
@@ -233,7 +264,7 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
         {memberError && <p className="file-dialog-error" role="alert">{memberError}</p>}
         {membersError ? <p className="file-dialog-error" role="alert">{membersError}</p> : !members ? <p className="msg-muted" role="status">Loading…</p>
           : <ul className="msg-member-list">
-            {members.map((member) => <li key={member.user.id} className="msg-member">
+            {members.map((member) => <li key={member.user.id} className="msg-member msg-member-row">
               <Avatar name={member.user.name} url={member.user.avatarUrl} integration={member.user.kind === "integration"} className="msg-avatar msg-avatar-sm" />
               <span className="msg-member-name"><span>{member.user.name}{member.user.id === me ? " (you)" : ""}</span>{member.user.kind === "integration" && <span className="msg-bot-badge">BOT</span>}</span>
               {you.canChangeRoles && member.user.kind === "person"
@@ -243,6 +274,17 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
             </li>)}
           </ul>}
       </section>
+      {(you.canArchive || you.canDelete || you.canConvertTo?.length > 0) && <section className="msg-details-section" aria-labelledby={`${fieldId}-settings`}>
+        <h3 id={`${fieldId}-settings`} className="msg-section-label">Settings</h3>
+        <ul className="msg-settings-list">
+          {onConvert && you.canConvertTo?.includes("private") && <li><button type="button" className="msg-setting" onClick={() => onConvert("private")}><Lock aria-hidden="true" /><span><strong>Make private…</strong><small>Only its members will be able to read it.</small></span></button></li>}
+          {onConvert && you.canConvertTo?.includes("public") && <li><button type="button" className="msg-setting" onClick={() => onConvert("public")}><Globe aria-hidden="true" /><span><strong>Make public…</strong><small>Everyone on the team will be able to read its history.</small></span></button></li>}
+          {onArchive && you.canArchive && (channel.archivedAt
+            ? <li><button type="button" className="msg-setting" onClick={() => { setFootError(null); void onArchive(false).catch((reason) => setFootError(failureText(reason, "Could not unarchive"))); }}><ArchiveRestore aria-hidden="true" /><span><strong>Unarchive channel</strong><small>Members can post in it again.</small></span></button></li>
+            : <li><button type="button" className="msg-setting" onClick={() => { void archive(); }}><Archive aria-hidden="true" /><span><strong>Archive channel</strong><small>Read-only and out of everyone's list; it stays searchable.</small></span></button></li>)}
+          {onDelete && you.canDelete && <li><button type="button" className="msg-setting danger" onClick={onDelete}><Trash2 aria-hidden="true" /><span><strong>Delete channel…</strong><small>Moves it to the Bin for 30 days.</small></span></button></li>}
+        </ul>
+      </section>}
     </div>
     <footer className="file-dialog-actions msg-details-foot">
       {footError && <p className="file-dialog-error msg-foot-error" role="alert">{footError}</p>}
@@ -318,9 +360,13 @@ type ActionSheetProps = {
   onFollow?: (on: boolean) => void;
   /** MSG-B: the full emoji picker for a reaction (D1542). */
   onMoreReactions?: () => void;
+  /** MSG-C: pin or unpin (when you may), forward, and Mark unread for members (archived channels too). */
+  onPin?: (on: boolean) => void;
+  onForward?: () => void;
+  canMarkUnread?: boolean;
 };
 
-export function ActionSheet({ message, me, canPost, canManage, inThread, viaLongPress = false, onClose, onReact, onReply, onEdit, onCopyLink, onCopyText, onMarkUnread, onDelete, onFollow, onMoreReactions }: ActionSheetProps) {
+export function ActionSheet({ message, me, canPost, canManage, inThread, viaLongPress = false, onClose, onReact, onReply, onEdit, onCopyLink, onCopyText, onMarkUnread, onDelete, onFollow, onMoreReactions, onPin, onForward, canMarkUnread = canPost }: ActionSheetProps) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.action}:${message.id}${inThread ? ".t" : ""}` });
   const own = message.author?.id === me && message.kind === "user";
   // B5: a finger lifting after a long press must not close the sheet or pick an action in its first moment.
@@ -344,9 +390,11 @@ export function ActionSheet({ message, me, canPost, canManage, inThread, viaLong
       {canPost && !inThread && <li><button type="button" onClick={run(onReply)}><MessageSquareText aria-hidden="true" />Reply in thread</button></li>}
       {onFollow && !inThread && message.following !== null && message.following !== undefined && <li><button type="button" onClick={run(() => onFollow(!message.following))}>{message.following ? <BellOff aria-hidden="true" /> : <Bell aria-hidden="true" />}{message.following ? "Unfollow thread" : "Follow thread"}</button></li>}
       {own && canPost && !message.blocks && <li><button type="button" onClick={run(onEdit)}><Pencil aria-hidden="true" />Edit message</button></li>}
+      {onForward && <li><button type="button" onClick={run(onForward)}><Forward aria-hidden="true" />Forward message…</button></li>}
+      {onPin && <li><button type="button" onClick={run(() => onPin(!message.pinned))}>{message.pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}{message.pinned ? "Unpin from conversation" : "Pin to conversation"}</button></li>}
       <li><button type="button" onClick={run(onCopyLink)}><Link aria-hidden="true" />Copy link</button></li>
       <li><button type="button" onClick={run(onCopyText)}><Copy aria-hidden="true" />Copy text</button></li>
-      {canPost && !inThread && <li><button type="button" onClick={run(onMarkUnread)}><CircleDot aria-hidden="true" />Mark unread</button></li>}
+      {canMarkUnread && !inThread && <li><button type="button" onClick={run(onMarkUnread)}><CircleDot aria-hidden="true" />Mark unread</button></li>}
       {((own && canPost) || canManage) && <li><button type="button" className="danger" onClick={run(onDelete)}><Trash2 aria-hidden="true" />Delete message…</button></li>}
     </ul>
   </ModalDialog>;
@@ -358,7 +406,7 @@ export function ActionSheet({ message, me, canPost, canManage, inThread, viaLong
  * A DM's or group DM's people: no roles, no add or remove, no leave (fixed membership); "Close
  * conversation" hides it from your list until its next message.
  */
-export function DmPeopleSheet({ channel, me, title, onClose, onHide }: { channel: ChannelView; me: string; title: string; onClose: () => void; onHide: () => Promise<void> }) {
+export function DmPeopleSheet({ channel, me, title, onClose, onHide, onConvert, hidden = false }: { channel: ChannelView; me: string; title: string; onClose: () => void; onHide: () => Promise<void>; onConvert?: () => void; hidden?: boolean }) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.details}:${channel.id}` });
   const [members, setMembers] = useState<ChannelMemberView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -369,6 +417,7 @@ export function DmPeopleSheet({ channel, me, title, onClose, onHide }: { channel
     return () => { live = false; };
   }, [channel.id]);
   const people = members ? [...members].sort((left, right) => Number(left.user.id === me) - Number(right.user.id === me) || left.user.name.localeCompare(right.user.name)) : null;
+  if (hidden) return null;
   return <ModalDialog title={title} eyebrow={channel.kind === "group_dm" ? "Group conversation" : "Direct message"} onClose={onClose} variant="sheet" className="msg-dialog msg-details msg-dm-people">
     <div className="file-dialog-body msg-sheet-body">
       <section className="msg-details-section">
@@ -380,8 +429,15 @@ export function DmPeopleSheet({ channel, me, title, onClose, onHide }: { channel
               <span className="msg-member-name"><span>{member.user.name}{member.user.id === me ? " (you)" : ""}</span></span>
             </li>)}
           </ul>}
-        <p className="msg-muted msg-dm-fixed">The people in a direct message stay the same. To talk with someone else too, start a new conversation.</p>
+        <p className="msg-muted msg-dm-fixed">{channel.kind === "group_dm" && onConvert && channel.you.canConvertTo?.includes("private")
+          ? "The people in a group conversation stay the same. To add people, make it a private channel."
+          : "The people in a direct message stay the same. To talk with someone else too, start a new conversation."}</p>
       </section>
+      {channel.kind === "group_dm" && onConvert && channel.you.canConvertTo?.includes("private") && <section className="msg-details-section">
+        <ul className="msg-settings-list">
+          <li><button type="button" className="msg-setting" onClick={onConvert}><Lock aria-hidden="true" /><span><strong>Convert to private channel…</strong><small>Give it a name, keep its history and people, and add more people later.</small></span></button></li>
+        </ul>
+      </section>}
     </div>
     {channel.you.canHide && <footer className="file-dialog-actions msg-details-foot">
       {footError && <p className="file-dialog-error msg-foot-error" role="alert">{footError}</p>}

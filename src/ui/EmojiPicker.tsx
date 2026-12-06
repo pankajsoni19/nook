@@ -70,9 +70,11 @@ type PanelProps = {
   maxLength?: number;
   onPick: (glyph: string) => void;
   onClose: () => void;
+  /** The phone sheet's history layer (a key and a reopen, so Forward shows it again; Messages' "More emoji"). */
+  history?: { layerKey?: string; reopen?: () => void };
 };
 
-export function EmojiPickerPanel({ value: rawValue = "", insert = false, returnFocus, sheet, anchorRef, containerRef, title, maxLength = Infinity, onPick, onClose }: PanelProps) {
+export function EmojiPickerPanel({ value: rawValue = "", insert = false, returnFocus, sheet, anchorRef, containerRef, title, maxLength = Infinity, onPick, onClose, history }: PanelProps) {
   const value = insert ? "" : rawValue;
   const catalog = useEmojiCatalog();
   const [query, setQuery] = useState("");
@@ -252,7 +254,7 @@ export function EmojiPickerPanel({ value: rawValue = "", insert = false, returnF
   let start = 0;
   // Its head (search, categories, tones) takes about 120 px: it opens on the side where all of it
   // fits, else on the roomier side, rather than as a strip with one row of emoji (EMOJI QA2).
-  return <DropdownSurface sheet={sheet} anchorRef={anchorRef} title={title} onClose={() => close()} search={search} footer={footer} minRoom={POPUP_MAX_HEIGHT}>
+  return <DropdownSurface sheet={sheet} anchorRef={anchorRef} title={title} onClose={() => close()} search={search} footer={footer} minRoom={POPUP_MAX_HEIGHT} history={sheet ? history : undefined}>
     <div id={bodyId} className="emoji-picker-body" onKeyDown={onGridKey}>
       {!catalog && <p className="emoji-picker-empty" role="status">Loading emoji…</p>}
       {catalog && flat.length === 0 && <p className="emoji-picker-empty" role="status">No emoji match “{query.trim()}”.</p>}

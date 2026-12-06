@@ -130,7 +130,9 @@ describe("relink: events", () => {
     expect(derived.status).toBe(409);
     expect(derived.body.code).toBe("LINKS_DERIVED");
     expect((await relink(owner, { hostKind: "whiteboard", hostId: crypto.randomUUID(), documentId: spec })).body.code).toBe("LINKS_DERIVED");
-    expect((await relink(owner, { hostKind: "message", hostId: eventId, documentId: spec })).status).toBe(400);
+    expect((await relink(owner, { hostKind: "bogus", hostId: eventId, documentId: spec })).status).toBe(400);
+    // Messages (D1553) link files when a message is posted: no Undo of a removal there.
+    expect((await relink(owner, { hostKind: "message", hostId: eventId, documentId: spec })).body.code).toBe("HOST_MANAGED");
     expect((await relink(owner, { hostKind: "event", hostId: "nope", documentId: spec })).status).toBe(400);
     expect((await relink(owner, { hostKind: "event", hostId: eventId, documentId: spec, extra: 1 })).status).toBe(400);
 

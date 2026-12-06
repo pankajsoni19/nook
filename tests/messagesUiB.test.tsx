@@ -95,7 +95,7 @@ describe("DMs (D1537)", () => {
     expect(q(`${ACTIVE} .msg-dm-title h1`)?.textContent).toBe("Priya Patel");
     expect(q(`${ACTIVE} .msg-topic`)).toBeNull();
     expect(q(`${ACTIVE} .msg-dm-intro`)?.textContent).toContain("This is the very beginning of your direct message history with Priya Patel.");
-    expect(composer().placeholder).toBe("Message Priya Patel");
+    expect(composer().placeholder).toBe("Message Priya");
   });
 
   test("a group DM's people sheet: people only, no roles, no add or remove, no leave; Close conversation hides it", async () => {

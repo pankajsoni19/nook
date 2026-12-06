@@ -243,9 +243,11 @@ export function unlinkAttachment(userId: string, kind: HostKind, hostId: string,
       // A card's history records its owner withdrawing a file too (lane ACTIVITY), but not a comment's
       // file (part_id is its comment), whose attach is not recorded either.
       if (kind === "card" && before && !before.part_id) recordCardFileWithdrawn(userId, hostId, documentId);
+      // A module host that keeps its own state about its files hears of it (Messages, review C finding 4).
+      spec.ownerWithdrew?.(hostId, documentId, userId);
       const documentBinned = binIfOrphanedAttachment(documentId, userId, { notify: false });
-      // The Undo record commits with the removal (undoTickets.ts).
-      if (before) rememberRemoval(userId, before, documentBinned);
+      // The Undo record commits with the removal (undoTickets.ts); none for a host that cannot relink.
+      if (before && spec.undoable !== false) rememberRemoval(userId, before, documentBinned);
       return { documentBinned };
     })();
     if (outcome.documentBinned) sourceAccessChangedHook({ kind: "document", ids: [documentId] });

@@ -1,8 +1,8 @@
 import { api, ApiError } from "../api";
 import type { ReactionAggregate } from "../../shared/reactions";
 import type {
-  AddableUser, BootstrapResponse, BrowseChannel, ChannelMemberView, ChannelView, MemberRole, MentionableResponse, MentionsPage, MessageAuthor, MessageView, PostResult,
-  ReadUpdatedData, SearchPage, ThreadPage, ThreadsPage, TimelinePage
+  AddableUser, BootstrapResponse, BrowseChannel, ChannelMemberView, ChannelView, ConvertResult, ForwardResult, MemberRole, MembershipPatch, MembershipState, MentionableResponse, MentionsPage,
+  MessageAuthor, MessageView, PinsPage, PostResult, ReadUpdatedData, SearchPage, SearchSuggestion, ThreadPage, ThreadsPage, TimelinePage
 } from "../../shared/messages";
 
 /** The Messages API (docs/plan/MESSAGES.md §5.3), base `/api/messages`. */
@@ -13,8 +13,8 @@ const json = (method: string, body: unknown = {}): RequestInit => ({ method, bod
 const ref = (value: string) => encodeURIComponent(value);
 
 export const loadBootstrap = () => api<BootstrapResponse>(`${base}/bootstrap`);
-export const browseChannels = (q: string, cursor: string | null = null) =>
-  api<{ channels: BrowseChannel[]; nextCursor: string | null }>(`${base}/channels?${new URLSearchParams({ ...(q ? { q } : {}), ...(cursor ? { cursor } : {}) })}`);
+export const browseChannels = (q: string, cursor: string | null = null, archived = false) =>
+  api<{ channels: BrowseChannel[]; nextCursor: string | null }>(`${base}/channels?${new URLSearchParams({ ...(q ? { q } : {}), ...(cursor ? { cursor } : {}), ...(archived ? { archived: "1" } : {}) })}`);
 export const createChannel = (input: { name: string; kind: "public" | "private"; topic?: string }) => api<{ channel: ChannelView }>(`${base}/channels`, json("POST", input));
 export const loadChannel = (channel: string) => api<{ channel: ChannelView }>(`${base}/channels/${ref(channel)}`);
 export const updateChannel = (channel: string, patch: { name?: string; topic?: string }) => api<{ channel: ChannelView }>(`${base}/channels/${ref(channel)}`, json("PATCH", patch));
@@ -31,13 +31,25 @@ export function loadTimeline(channel: string, query: PageQuery = {}) {
   const params = new URLSearchParams(Object.entries(query).flatMap(([key, value]) => value === undefined ? [] : [[key, String(value)]]));
   return api<TimelinePage>(`${base}/channels/${ref(channel)}/messages${params.size ? `?${params}` : ""}`);
 }
-export const postMessage = (channel: string, input: { markdown: string; clientId: string; threadRootId?: string; broadcast?: boolean }) =>
+export const postMessage = (channel: string, input: { markdown: string; clientId: string; threadRootId?: string; broadcast?: boolean; fileIds?: string[]; confirmFiles?: boolean }) =>
   api<PostResult & { duplicate: boolean }>(`${base}/channels/${ref(channel)}/messages`, json("POST", input));
 export const markRead = (channel: string, seq: number) => api<ReadState>(`${base}/channels/${ref(channel)}/read`, json("POST", { seq }));
 export const markUnread = (channel: string, seq: number) => api<ReadState>(`${base}/channels/${ref(channel)}/unread`, json("POST", { seq }));
 export const loadMessage = (id: string) => api<{ message: MessageView }>(`${base}/messages/${ref(id)}`);
 export const loadThread = (id: string, after?: number) => api<ThreadPage>(`${base}/messages/${ref(id)}/thread${after !== undefined ? `?after=${after}` : ""}`);
-export const editMessage = (id: string, markdown: string) => api<PostResult>(`${base}/messages/${ref(id)}`, json("PATCH", { markdown }));
+export const editMessage = (id: string, markdown: string, removeFileIds: string[] = []) =>
+  api<PostResult>(`${base}/messages/${ref(id)}`, json("PATCH", { markdown, ...(removeFileIds.length ? { removeFileIds } : {}) }));
+
+// MSG-C (docs/plan/MESSAGES.md §8, D1552–D1562): pins, forward, archive, Bin, conversions, your settings, search suggestions.
+export const setPin = (id: string, on: boolean) => api<{ message: MessageView }>(`${base}/messages/${ref(id)}/pin`, on ? json("PUT") : { method: "DELETE" });
+export const loadPins = (channel: string) => api<PinsPage>(`${base}/channels/${ref(channel)}/pins`);
+export const forwardMessage = (id: string, targets: string[], comment: string, confirmFiles = false) =>
+  api<ForwardResult>(`${base}/messages/${ref(id)}/forward`, json("POST", { targets, ...(comment.trim() ? { comment } : {}), ...(confirmFiles ? { confirmFiles: true } : {}) }));
+export const archiveChannel = (channel: string, on: boolean) => api<{ channel: ChannelView }>(`${base}/channels/${ref(channel)}/${on ? "archive" : "unarchive"}`, json("POST"));
+export const binChannel = (channel: string) => api<{ deleted: true; purgeAfter: string }>(`${base}/channels/${ref(channel)}`, { method: "DELETE" });
+export const convertChannel = (channel: string, body: { to: "public" | "private"; name?: string; confirmName?: string }) => api<ConvertResult>(`${base}/channels/${ref(channel)}/convert`, json("POST", body));
+export const updateMembership = (channel: string, patch: MembershipPatch) => api<MembershipState>(`${base}/channels/${ref(channel)}/membership`, json("PATCH", patch));
+export const searchSuggest = (q: string, signal?: AbortSignal) => api<{ suggestions: SearchSuggestion[] }>(`${base}/search/suggest?${new URLSearchParams({ q })}`, { signal });
 
 // MSG-B (docs/plan/MESSAGES.md §7.2–7.6): DMs, the mention list, thread follows, the Threads and Mentions views, search.
 export type ThreadState = { threadRootId: string; following: boolean; threadUnread: number; lastReadSeq: number };
@@ -88,6 +100,12 @@ export function failureText(reason: unknown, fallback: string): string {
   if (code === "TOO_MANY_REACTIONS") return "A message can have at most 20 different emoji.";
   if (code === "INVALID_EMOJI") return "That emoji can't be used as a reaction.";
   if (code === "TOO_MANY_PEOPLE") return "A conversation can have at most 8 other people.";
+  if (code === "PIN_LIMIT") return "A conversation can have at most 100 pinned messages. Unpin one first.";
+  if (code === "CHANNEL_ARCHIVED") return "This channel is archived: it can be read but not changed.";
+  if (code === "TOO_MANY_FILES") return "A message can have at most 10 files.";
+  if (code === "FILE_NOT_FOUND") return "One of the files is no longer available. Remove it and try again.";
+  if (code === "UPLOAD_NOT_ALLOWED") return "Your role can't attach files. Send the text on its own.";
+  if (code === "CONFIRM_NAME_MISMATCH") return "Type the channel's name exactly to confirm.";
   if (errorStatus(reason) === 404) return "This is no longer available.";
   if ((errorStatus(reason) ?? 0) >= 500) return "The server did not answer. Try again in a moment.";
   if (reason instanceof ApiError && reason.message) return reason.message;

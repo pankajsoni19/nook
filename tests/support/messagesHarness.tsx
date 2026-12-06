@@ -11,7 +11,7 @@ import { resetSidebarBadgeForTests } from "../../src/messages/sidebarBadge";
 import { formatMessagesPath, parseMessagesRoute } from "../../src/messages/routeModel";
 import { resetMessagesStoreForTests } from "../../src/messages/store";
 import { resetMentionableCache } from "../../src/messages/useComposerMentions";
-import type { ChannelMemberView, ChannelSummary, ChannelView, FollowedThread, MentionHit, MessageAuthor, MessageView, SearchHit } from "../../shared/messages";
+import type { BrowseChannel, ChannelMemberView, ChannelSummary, ChannelView, FollowedThread, MentionHit, MessageAuthor, MessageView, PinsPage, SearchHit, SearchSuggestion } from "../../shared/messages";
 import type { Role } from "../../src/team/teamRoles";
 import { render, type Rendered } from "./dom";
 import { popStateClosedDialog, takeDialogSentinelEntry, whenHistorySettled } from "../../src/historyDialogs";
@@ -41,7 +41,22 @@ export type FakeData = {
     mentions?: MentionHit[];
     hits?: SearchHit[];
   };
+  /** MSG-C routes' answers (absent: empty lists, plain successes). */
+  c?: {
+    pins?: Record<string, PinsPage["pins"]>;
+    suggestions?: SearchSuggestion[];
+    archived?: BrowseChannel[];
+    keyReachWidened?: boolean;
+  };
 };
+
+/** The mentions a posted message's Markdown records, as the fake server answers them: `users` by the label written. */
+export function recordedMentions(markdown: string, channelId: string): MessageView["mentions"] {
+  const users: Record<string, string> = {};
+  for (const match of markdown.matchAll(/@\[([^\]\n]{1,120})\]\(user:([0-9a-f-]{36})\)/gi)) users[match[2]!.toLowerCase()] = match[1]!;
+  const channel = new RegExp(`@\\[[^\\]\\n]{1,120}\\]\\(channel:${channelId}\\)`, "i").test(markdown);
+  return { users, channel, me: false };
+}
 
 export function fakeServer(data: FakeData) {
   const calls: Call[] = [];
@@ -50,6 +65,7 @@ export function fakeServer(data: FakeData) {
   const view = (ref: string) => data.views.find((item) => item.id === ref || item.shortId === ref);
   const routes: Array<[string, RegExp, Handler]> = [
     ["GET", /^\/messages\/bootstrap$/, () => ({ channels: data.channels, lastEventId: 1 })],
+    ["GET", /^\/messages\/channels\?(?=.*archived=1)(.*)$/, () => ({ channels: data.c?.archived ?? [], nextCursor: null })],
     ["GET", /^\/messages\/channels\?(.*)$/, () => ({ channels: data.views.filter((item) => item.kind === "public").map((item) => ({ id: item.id, shortId: item.shortId, name: item.name, topic: item.topic, href: item.href, memberCount: item.memberCount, joined: item.you.role !== null })), nextCursor: null })],
     ["GET", /^\/messages\/channels\/([^/?]+)$/, (m) => view(m[1]!) ? { channel: view(m[1]!) } : answer(404, { error: "Not found", code: "NOT_FOUND" })],
     ["GET", /^\/messages\/channels\/([^/?]+)\/messages(?:\?(.*))?$/, (m) => {
@@ -65,8 +81,10 @@ export function fakeServer(data: FakeData) {
       const posted: MessageView = {
         id: `00000000-0000-4000-a000-${String(seq).padStart(12, "0")}`, seq, channelId: m[1]!, threadRootId: call.body.threadRootId ?? null, broadcast: Boolean(call.body.broadcast), kind: "user",
         author: ME, via: null, markdown: call.body.markdown, blocks: null, text: call.body.markdown, system: null, clientId: call.body.clientId, createdAt: new Date().toISOString(),
-        editedAt: null, deleted: false, replyCount: 0, lastReplyAt: null, replyUsers: [], reactions: [], href: `/messages/x/m/${seq}`
-      };
+        editedAt: null, deleted: false, replyCount: 0, lastReplyAt: null, replyUsers: [], reactions: [], href: `/messages/x/m/${seq}`,
+        // As the server records them (D1538): the mentions written, by the label written (review C A2: the client trusts only these).
+        mentions: recordedMentions(call.body.markdown ?? "", m[1]!)
+      } as MessageView;
       if (posted.threadRootId) (data.threads[posted.threadRootId] ??= []).push(posted);
       if (!posted.threadRootId || posted.broadcast) (data.messages[m[1]!] ??= []).push(posted);
       return { message: posted, duplicate: false };
@@ -109,7 +127,44 @@ export function fakeServer(data: FakeData) {
     ["POST", /^\/messages\/messages\/([^/]+)\/thread\/read$/, (m, call) => ({ threadRootId: m[1], following: true, threadUnread: 0, lastReadSeq: call.body.seq })],
     ["GET", /^\/messages\/threads(?:\?.*)?$/, () => ({ threads: data.b?.threads ?? [], nextCursor: null })],
     ["GET", /^\/messages\/mentions(?:\?.*)?$/, () => ({ mentions: data.b?.mentions ?? [], nextCursor: null })],
-    ["GET", /^\/messages\/search(?:\?.*)?$/, () => ({ hits: data.b?.hits ?? [], nextCursor: null })]
+    ["GET", /^\/messages\/search\/suggest(?:\?.*)?$/, () => ({ suggestions: data.c?.suggestions ?? [] })],
+    ["GET", /^\/messages\/search(?:\?.*)?$/, () => ({ hits: data.b?.hits ?? [], nextCursor: null })],
+    // MSG-C (docs/plan/API_CONTRACTS.md "Messages MSG-C").
+    ["GET", /^\/messages\/channels\/([^/?]+)\/pins$/, (m) => ({ pins: data.c?.pins?.[view(m[1]!)?.id ?? m[1]!] ?? [] })],
+    ["PUT", /^\/messages\/messages\/([^/]+)\/pin$/, (m) => {
+      const found = Object.values(data.messages).flat().find((item) => item.id === m[1]);
+      return found ? { message: { ...found, pinned: { by: ME, at: new Date().toISOString() } } } : answer(404, { error: "Not found", code: "NOT_FOUND" });
+    }],
+    ["DELETE", /^\/messages\/messages\/([^/]+)\/pin$/, (m) => {
+      const found = Object.values(data.messages).flat().find((item) => item.id === m[1]);
+      return found ? { message: { ...found, pinned: null } } : answer(404, { error: "Not found", code: "NOT_FOUND" });
+    }],
+    ["POST", /^\/messages\/messages\/([^/]+)\/forward$/, (_m, call) => ({ messages: (call.body.targets as string[]).map((target, index) => ({ ...Object.values(data.messages).flat()[0]!, id: `00000000-0000-4000-b000-${String(index + 1).padStart(12, "0")}`, channelId: target, href: `/messages/x/m/f${index}` })) })],
+    ["POST", /^\/messages\/channels\/([^/]+)\/(archive|unarchive)$/, (m) => {
+      const found = view(m[1]!)!;
+      const changed = { ...found, archivedAt: m[2] === "archive" ? new Date().toISOString() : null, you: { ...found.you, canPost: m[2] !== "archive", canPin: m[2] !== "archive", canAttach: m[2] !== "archive" && Boolean(found.you.canAttach) } };
+      data.views = data.views.map((item) => item.id === found.id ? changed : item);
+      if (m[2] === "archive") data.channels = data.channels.filter((item) => item.id !== found.id);
+      return { channel: changed };
+    }],
+    ["DELETE", /^\/messages\/channels\/([^/]+)$/, (m) => {
+      const found = view(m[1]!);
+      data.channels = data.channels.filter((item) => item.id !== found?.id);
+      data.views = data.views.filter((item) => item.id !== found?.id);
+      return { deleted: true, purgeAfter: new Date(Date.now() + 30 * 86_400_000).toISOString() };
+    }],
+    ["POST", /^\/messages\/channels\/([^/]+)\/convert$/, (m, call) => {
+      const found = view(m[1]!)!;
+      const name = call.body.name ?? found.name;
+      const changed = { ...found, kind: call.body.to, name, title: name, people: [], href: `/messages/${name}-${found.shortId}` };
+      data.views = data.views.map((item) => item.id === found.id ? changed : item);
+      return { channel: changed, keyReachWidened: data.c?.keyReachWidened ?? found.kind === "group_dm" };
+    }],
+    ["PATCH", /^\/messages\/channels\/([^/]+)\/membership$/, (m, call) => {
+      const found = view(m[1]!);
+      const level = call.body.notify === "default" || call.body.notify === undefined ? (call.body.notify === "default" ? "mentions" : found?.you.notify ?? "mentions") : call.body.notify;
+      return { notify: level, notifyIsDefault: call.body.notify === "default" || (call.body.notify === undefined && (found?.you.notifyIsDefault ?? true)), muted: call.body.muted ?? found?.you.muted ?? false, starred: call.body.starred ?? found?.you.starred ?? false };
+    }]
   ];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {

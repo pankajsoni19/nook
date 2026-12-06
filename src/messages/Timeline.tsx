@@ -459,7 +459,7 @@ export function ChannelIntro({ channel, empty }: { channel: ChannelView; empty: 
     <span className="msg-intro-icon" aria-hidden="true"><Icon /></span>
     <h3 className="msg-intro-title">{empty ? `Welcome to #${channel.name}` : `This is the very beginning of #${channel.name}`}</h3>
     <p className="msg-intro-text">
-      {channel.topic ? channel.topic : channel.kind === "private" ? "A private channel: only the people in it can read it." : "A public channel: everyone on the team can find and join it."}
+      {channel.topic ? (empty && channel.you.canPost && !/[.!?…]$/.test(channel.topic.trim()) ? `${channel.topic.trim()}.` : channel.topic) : channel.kind === "private" ? "A private channel: only the people in it can read it." : "A public channel: everyone on the team can find and join it."}
       {empty && channel.you.canPost ? " Send the first message below." : ""}
     </p>
   </div>;

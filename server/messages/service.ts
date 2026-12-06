@@ -1,14 +1,16 @@
 import { audit, db, now } from "../db";
+import { config } from "../config";
 import { avatarUrlFor } from "../avatars";
 import { canWriteContent } from "../team/userRole";
 import { readPolicies } from "../team/policies";
 import { reactionAggregates } from "../reactions/service";
 import { parseMessageBlocks, blocksToText, type MessageBlock } from "../../shared/messageBlocks";
 import {
-  CHANNEL_NAME, MESSAGE_LIMITS, extractMentions, isDmKind, messagePath, messagesPath, threadPath,
+  CHANNEL_NAME, MESSAGE_LIMITS, effectiveNotifyLevel, extractMentions, isDmKind, messagePath, messagesPath, threadPath,
   type AddableUser, type BootstrapResponse, type UnreadCounts, type BrowseChannel, type ChannelBrief, type ChannelKind, type ChannelLevel, type ChannelMemberView, type ChannelSummary, type ChannelView,
-  type MemberRole, type MessageAuthor, type MessageView, type PostResult, type PostWarning, type ReadUpdatedData, type SystemEventType, type SystemMessage, type ThreadPage, type TimelinePage
+  type ForwardSource, type ForwardView, type MemberRole, type MessageAuthor, type MessagePin, type MessageView, type PostResult, type PostWarning, type ReadUpdatedData, type SystemEventType, type SystemMessage, type ThreadPage, type TimelinePage
 } from "../../shared/messages";
+import { fileCount, filesOf, FileRefusal, linkFiles, mayAttach, unlinkFiles, type PreparedFile } from "./files";
 import {
   account, channelLevel, channelRow, isUuid, levelAtLeast, mayBrowse, memberRow, readableChannelSql,
   type ChannelRow, type MemberRow
@@ -17,6 +19,7 @@ import { appendEvent, lastEventId, wakeStreams, type EventInput } from "./events
 import { pickablePeople } from "./people";
 import { bellKey, clearBell, notifyMessage } from "./notifications";
 import { indexMessage, unindexMessage } from "./search";
+import { setMessageFileWithdrawn } from "../attachments/hosts";
 
 /**
  * The Messages service (docs/plan/MESSAGES.md §5, D1500–D1522). Every write runs in one transaction
@@ -32,8 +35,16 @@ export class MessagesError extends Error {
 
 /** Missing, unreadable, and malformed all look the same (T5, T760). */
 export const notFound = () => new MessagesError(404, "NOT_FOUND", "Not found");
+
+/** An archived conversation is read-only (D1556, T782): every write but leaving, reading, and one's own settings. */
+export function refuseArchived(channel: Pick<ChannelRow, "archived_at">) {
+  if (channel.archived_at !== null) throw new MessagesError(403, "CHANNEL_ARCHIVED", "This conversation is archived; unarchive it to make changes");
+}
+
+/** A file problem (files.ts) as a Messages error. */
+const fileError = (error: unknown) => error instanceof FileRefusal ? new MessagesError(error.status, error.code, error.message, error.details) : error;
 export const invalid = (message: string, code = "INVALID", details?: Record<string, unknown>) => new MessagesError(400, code, message, details);
-const readOnly = () => new MessagesError(403, "READ_ONLY", "Your team role is read-only");
+export const readOnly = () => new MessagesError(403, "READ_ONLY", "Your team role is read-only");
 
 /** Who acts: a person in the web app, or a key (MCP / REST v1) acting as its owner. */
 export type Actor = { userId: string; keyId?: string | null };
@@ -42,9 +53,34 @@ export type MessageRow = {
   id: string; seq: number; channel_id: string; thread_root_id: string | null; broadcast: number; author_kind: "user" | "system"; author_user_id: string | null;
   via_key_id: string | null; client_id: string | null; body_md: string; blocks_json: string | null; text_fallback: string; system_json: string | null;
   reply_count: number; last_reply_at: string | null; reply_user_ids: string; created_at: string; edited_at: string | null; deleted_at: string | null;
+  forward_json: string | null; has_link: number;
 };
 
-type StoredSystem = { type: SystemEventType; actorId?: string | null; userIds?: string[]; from?: string; to?: string };
+type StoredSystem = { type: SystemEventType; actorId?: string | null; userIds?: string[]; from?: string; to?: string; messageId?: string };
+
+/**
+ * A forward's stored snapshot (D1554, migration 175): never changed after the post. The source's
+ * conversation id is kept (never sent) so each reader's view can tell whether they may follow the link.
+ * The plain text is not stored (review C finding 2: with it, a large multi-byte message passed the
+ * column's 256 KiB cap): it is derived from the Markdown and blocks when read (`forwardText`).
+ * Snapshots written before that keep their stored `text`.
+ */
+export type StoredForward = {
+  v: 1; sourceMessageId: string; sourceChannelId: string; author: { name: string; kind: "person" | "integration" }; createdAt: string;
+  text?: string; markdown: string; blocks: MessageBlock[] | null; source: { kind: ForwardSource["kind"]; name?: string }; files: Array<{ name: string; notShared: true }>;
+  /**
+   * The people the source message's mention rows recorded when it was forwarded (id → name then), so
+   * the card draws only those as chips (review C A2, D1548). Absent on snapshots stored before it:
+   * every mention token then shows as plain `@label` text.
+   */
+  mentions?: Record<string, string>;
+};
+
+/** A forward snapshot's plain text: as stored by an older snapshot, else from its Markdown and blocks. */
+export const forwardText = (stored: Pick<StoredForward, "text" | "markdown" | "blocks">) => stored.text ?? fallbackText(stored.markdown, stored.blocks);
+
+/** The byte cap of `messages.forward_json` (migration 175's CHECK). */
+export const FORWARD_SNAPSHOT_MAX_BYTES = 262_144;
 
 // ---------------------------------------------------------------- reading rows
 
@@ -109,6 +145,44 @@ const parseBlocks = (value: string | null): MessageBlock[] | null => {
   if (!value) return null;
   try { const parsed = parseMessageBlocks(JSON.parse(value)); return parsed.ok ? parsed.blocks : null; } catch { return null; }
 };
+export const parseForward = (value: string | null): StoredForward | null => {
+  try { const parsed = value ? JSON.parse(value) as StoredForward : null; return parsed && parsed.v === 1 ? parsed : null; } catch { return null; }
+};
+
+/**
+ * A forward as `viewerId` sees it (D1554, T780): the snapshot as stored; the source's name only when it
+ * was a public channel and still is (or is gone); the link back and the source id only when the viewer
+ * can read the source message now. `readable` caches per call.
+ */
+function forwardView(stored: StoredForward, viewerId: string, readable: Map<string, boolean>): ForwardView {
+  const key = `${stored.sourceChannelId} ${stored.sourceMessageId}`;
+  let href: string | null = null;
+  const source = db.query("SELECT * FROM channels WHERE id = ?").get(stored.sourceChannelId) as ChannelRow | null;
+  if (!readable.has(key)) {
+    const message = source ? db.query("SELECT id, thread_root_id, deleted_at, channel_id FROM messages WHERE id = ?").get(stored.sourceMessageId) as { id: string; thread_root_id: string | null; deleted_at: string | null; channel_id: string } | null : null;
+    readable.set(key, Boolean(source && message && message.deleted_at === null && message.channel_id === source.id && channelLevel(source, viewerId) !== "none"));
+  }
+  if (readable.get(key) && source) {
+    const message = db.query("SELECT thread_root_id FROM messages WHERE id = ?").get(stored.sourceMessageId) as { thread_root_id: string | null } | null;
+    href = message?.thread_root_id ? threadPath(source.name, source.short_id, message.thread_root_id) : messagePath(source.name, source.short_id, stored.sourceMessageId);
+  }
+  const showName = stored.source.kind === "public" && stored.source.name !== undefined && (source === null || source.kind === "public");
+  return {
+    ...(href ? { sourceMessageId: stored.sourceMessageId } : {}),
+    author: stored.author, createdAt: stored.createdAt, text: forwardText(stored), markdown: stored.markdown, blocks: stored.blocks,
+    source: { kind: stored.source.kind, ...(showName ? { name: stored.source.name } : {}), ...(href ? { href } : {}) },
+    files: stored.files,
+    // A forward never mentions anyone (D1548): only the mentions recorded on the source, never @channel, never "you".
+    mentions: { users: { ...(stored.mentions ?? {}) }, channel: false, me: false }
+  };
+}
+
+/** Each message's pin (D1555) and who made it. */
+function pinsOf(ids: readonly string[]): Map<string, { by: string | null; at: string }> {
+  if (!ids.length) return new Map();
+  const rows = db.query("SELECT message_id, pinned_by, created_at FROM message_pins WHERE message_id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as Array<{ message_id: string; pinned_by: string | null; created_at: string }>;
+  return new Map(rows.map((row) => [row.message_id, { by: row.pinned_by, at: row.created_at }]));
+}
 
 export const channelHref = (channel: Pick<ChannelRow, "name" | "short_id">) => messagesPath(channel.name, channel.short_id);
 
@@ -130,7 +204,12 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
   const written = new Map(rows.map((row) => [row.id, row.deleted_at === null && row.author_kind === "user" ? extractMentions(row.body_md).userIds : []]));
   const mentioned = namedMentions(rows, written);
   for (const ids of mentioned.values()) for (const id of ids) userIds.add(id);
+  const live = rows.filter((row) => row.deleted_at === null).map((row) => row.id);
+  const pins = pinsOf(live);
+  for (const pin of pins.values()) if (pin.by) userIds.add(pin.by);
   const users = usersById(userIds);
+  const files = filesOf(live);
+  const forwardReadable = new Map<string, boolean>();
   const keys = keyNames(rows.flatMap((row) => row.via_key_id ? [row.via_key_id] : []));
   const reactions = reactionAggregates("message", viewerId, rows.filter((row) => row.deleted_at === null).map((row) => row.id));
   const ids = JSON.stringify(rows.map((row) => row.id));
@@ -144,7 +223,7 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
     const system: SystemMessage | null = row.author_kind === "system" && stored ? {
       type: stored.type, actor: stored.actorId ? users.get(stored.actorId) ?? null : null,
       users: (stored.userIds ?? []).flatMap((id) => users.get(id) ?? []),
-      ...(stored.from !== undefined ? { from: stored.from } : {}), ...(stored.to !== undefined ? { to: stored.to } : {})
+      ...(stored.from !== undefined ? { from: stored.from } : {}), ...(stored.to !== undefined ? { to: stored.to } : {}), ...(stored.messageId !== undefined ? { messageId: stored.messageId } : {})
     } : null;
     // "via <key name>" marks a person's key; an integration is its own name with a BOT badge (D1503).
     const via = row.via_key_id && author?.kind === "person" ? keys.get(row.via_key_id) ?? "API key" : null;
@@ -161,10 +240,16 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
         channel: channelWide.has(row.id), me: mine.has(row.id)
       },
       following: row.thread_root_id === null && row.author_kind === "user" ? follows.get(row.id)?.following ?? false : null,
-      threadUnread: row.thread_root_id === null && row.author_kind === "user" ? follows.get(row.id)?.unread ?? 0 : null
+      threadUnread: row.thread_root_id === null && row.author_kind === "user" ? follows.get(row.id)?.unread ?? 0 : null,
+      files: files.get(row.id) ?? [],
+      pinned: pinOf(pins.get(row.id), users),
+      forward: row.deleted_at === null && row.forward_json ? (() => { const stored = parseForward(row.forward_json); return stored ? forwardView(stored, viewerId, forwardReadable) : null; })() : null
     } satisfies MessageView;
   });
 }
+
+const pinOf = (pin: { by: string | null; at: string } | undefined, users: ReadonlyMap<string, MessageAuthor>): MessagePin | null =>
+  pin ? { by: pin.by ? users.get(pin.by) ?? null : null, at: pin.at } : null;
 
 /** Of the ids written in each message's mentions, those it may name (T776): its mention rows, and members of its conversation now. */
 function namedMentions(rows: readonly MessageRow[], written: ReadonlyMap<string, readonly string[]>): Map<string, string[]> {
@@ -195,20 +280,23 @@ export function messageView(row: MessageRow, viewerId: string): MessageView {
 const memberCountQuery = db.query("SELECT COUNT(*) AS count FROM channel_members m JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL WHERE m.channel_id = ?");
 export const memberCount = (channelId: string) => (memberCountQuery.get(channelId) as { count: number }).count;
 
-/** Whether the person has timeline messages from others after their read position (D1512: their own state only). */
-const UNREAD_SQL = `EXISTS (SELECT 1 FROM messages um WHERE um.channel_id = c.id AND um.seq > cm.last_read_seq AND (um.thread_root_id IS NULL OR um.broadcast = 1)
-  AND um.author_kind = 'user' AND (um.author_user_id IS NULL OR um.author_user_id <> cm.user_id) AND um.deleted_at IS NULL)`;
+/** Whether the person has timeline messages from others after their read position (D1512: their own state only). Muted: never (D1557). */
+const UNREAD_SQL = `(cm.muted = 0 AND EXISTS (SELECT 1 FROM messages um WHERE um.channel_id = c.id AND um.seq > cm.last_read_seq AND (um.thread_root_id IS NULL OR um.broadcast = 1)
+  AND um.author_kind = 'user' AND (um.author_user_id IS NULL OR um.author_user_id <> cm.user_id) AND um.deleted_at IS NULL))`;
 
 /**
  * The person's badge count for a conversation (D1539; alias `c`, member row `cm`): unread messages that
  * mention them (directly or by @channel; a reply kept in its thread counts against their thread read
  * position, else the channel's) plus, in a DM or group DM, every unread timeline message from others.
+ * Muted, or the level "Nothing" (D1557, Slack; review C B6): only direct @mentions count, in channels
+ * and DMs alike: an `@channel` (and, in a DM, an ordinary message) neither notifies nor counts.
  */
-const MENTION_COUNT_SQL = `((CASE WHEN c.kind IN ('dm','group_dm') THEN (SELECT COUNT(*) FROM messages dm WHERE dm.channel_id = c.id AND dm.seq > cm.last_read_seq
+const MENTION_COUNT_SQL = `((CASE WHEN c.kind IN ('dm','group_dm') AND cm.muted = 0 AND cm.notify <> 'none' THEN (SELECT COUNT(*) FROM messages dm WHERE dm.channel_id = c.id AND dm.seq > cm.last_read_seq
       AND (dm.thread_root_id IS NULL OR dm.broadcast = 1) AND dm.author_kind = 'user' AND dm.author_user_id IS NOT cm.user_id AND dm.deleted_at IS NULL) ELSE 0 END)
   + (SELECT COUNT(*) FROM message_mentions mm JOIN messages mu ON mu.id = mm.message_id
       WHERE mm.user_id = cm.user_id AND mu.channel_id = c.id AND mu.deleted_at IS NULL AND mu.author_user_id IS NOT cm.user_id
-        AND (c.kind NOT IN ('dm','group_dm') OR (mu.thread_root_id IS NOT NULL AND mu.broadcast = 0))
+        AND ((cm.muted = 0 AND cm.notify <> 'none') OR mm.kind = 'user')
+        AND (c.kind NOT IN ('dm','group_dm') OR cm.muted = 1 OR cm.notify = 'none' OR (mu.thread_root_id IS NOT NULL AND mu.broadcast = 0))
         AND mu.seq > CASE WHEN mu.thread_root_id IS NULL OR mu.broadcast = 1 THEN cm.last_read_seq
           ELSE COALESCE((SELECT tf.last_read_seq FROM thread_follows tf WHERE tf.root_id = mu.thread_root_id AND tf.user_id = cm.user_id), cm.last_read_seq) END))`;
 
@@ -249,34 +337,49 @@ export function mayMentionChannel(channel: ChannelRow, userId: string, level: Ch
   return memberCount(channel.id) <= MESSAGE_LIMITS.channelMentionOpenMax || levelAtLeast(level, "manage");
 }
 
+const pinCountQuery = db.query(`SELECT COUNT(*) AS count FROM message_pins p JOIN messages m ON m.id = p.message_id AND m.deleted_at IS NULL WHERE p.channel_id = ?`);
+/** A conversation's live pins (the Pins panel's list, capped as it is). */
+const pinCountOf = (channelId: string) => Math.min(MESSAGE_LIMITS.pinsPerChannel, (pinCountQuery.get(channelId) as { count: number }).count);
+
 export function channelView(channel: ChannelRow, userId: string, level = channelLevel(channel, userId)): ChannelView {
   const member = memberRow(channel.id, userId);
   const writer = canWriteContent(userId);
   const dm = isDmKind(channel.kind);
+  const live = channel.archived_at === null;
   const people = conversationPeople([channel], userId).get(channel.id) ?? [];
   return {
     id: channel.id, shortId: channel.short_id, kind: channel.kind, name: channel.name ?? "", title: titleOf(channel, people), people, topic: channel.topic, href: channelHref(channel), revision: channel.revision,
-    memberCount: memberCount(channel.id), createdAt: channel.created_at, updatedAt: channel.updated_at,
+    memberCount: memberCount(channel.id), pinCount: pinCountOf(channel.id), createdAt: channel.created_at, updatedAt: channel.updated_at, archivedAt: channel.archived_at,
     you: {
       level, role: dm ? null : member?.role ?? null,
-      canPost: levelAtLeast(level, "post"),
+      // An archived conversation is read-only (D1556): nothing below that writes is offered.
+      canPost: live && levelAtLeast(level, "post"),
       // A DM has no name, topic, roles, or membership changes (D1537).
-      canManage: !dm && writer && levelAtLeast(level, "manage"),
-      canChangeRoles: !dm && writer && level === "owner",
-      canAddPeople: !dm && writer && (channel.kind === "public" ? levelAtLeast(level, "post") : levelAtLeast(level, "manage")),
-      canJoin: !dm && level === "read",
+      canManage: live && !dm && writer && levelAtLeast(level, "manage"),
+      canChangeRoles: live && !dm && writer && level === "owner",
+      canAddPeople: live && !dm && writer && (channel.kind === "public" ? levelAtLeast(level, "post") : levelAtLeast(level, "manage")),
+      canJoin: live && !dm && level === "read",
       canLeave: !dm && levelAtLeast(level, "post"),
-      canClaimOwnership: !dm && member !== null && member.role !== "owner" && otherLiveOwners(channel.id, null) === 0 && ownershipClaimant(channel.id) === userId,
+      canClaimOwnership: live && !dm && member !== null && member.role !== "owner" && otherLiveOwners(channel.id, null) === 0 && ownershipClaimant(channel.id) === userId,
       lastReadSeq: member?.last_read_seq ?? null,
       canHide: dm && member !== null,
-      canMentionChannel: mayMentionChannel(channel, userId, level, false)
+      canMentionChannel: live && mayMentionChannel(channel, userId, level, false),
+      notify: member ? effectiveNotifyLevel(channel.kind, member.notify) : null,
+      notifyIsDefault: member ? member.notify === "default" : true,
+      muted: member?.muted === 1,
+      starred: member?.starred === 1,
+      canAttach: live && levelAtLeast(level, "post") && mayAttach(userId),
+      canPin: live && levelAtLeast(level, "post"),
+      canArchive: !dm && writer && levelAtLeast(level, "manage"),
+      canDelete: !dm && writer && level === "owner",
+      canConvertTo: !live || !writer ? [] : channel.kind === "group_dm" ? (member ? ["private"] : []) : dm ? [] : level === "owner" ? [channel.kind === "public" ? "private" : "public"] : []
     }
   };
 }
 
-type SummaryRow = ChannelRow & { role: MemberRole; last_read_seq: number; unread: number; mention_count: number; hidden: number };
+type SummaryRow = ChannelRow & { role: MemberRole; last_read_seq: number; unread: number; mention_count: number; hidden: number; notify: string; muted: number; starred: number; opened_seq: number };
 
-const SUMMARY_COLUMNS = `c.*, cm.role, cm.last_read_seq, cm.hidden, ${UNREAD_SQL} AS unread, ${MENTION_COUNT_SQL} AS mention_count`;
+const SUMMARY_COLUMNS = `c.*, cm.role, cm.last_read_seq, cm.hidden, cm.notify, cm.muted, cm.starred, cm.opened_seq, ${UNREAD_SQL} AS unread, ${MENTION_COUNT_SQL} AS mention_count`;
 
 const summariesOf = (rows: readonly SummaryRow[], userId: string): ChannelSummary[] => {
   const people = conversationPeople(rows, userId);
@@ -284,7 +387,9 @@ const summariesOf = (rows: readonly SummaryRow[], userId: string): ChannelSummar
     const list = people.get(row.id) ?? [];
     return {
       id: row.id, shortId: row.short_id, kind: row.kind, name: row.name ?? "", topic: row.topic, href: channelHref(row), role: row.role, unread: row.unread === 1,
-      mentionCount: row.mention_count, lastReadSeq: row.last_read_seq, revision: row.revision, title: titleOf(row, list), people: list, lastSeq: row.last_seq
+      mentionCount: row.mention_count, lastReadSeq: row.last_read_seq, revision: row.revision, title: titleOf(row, list), people: list, lastSeq: row.last_seq,
+      activitySeq: Math.max(row.last_seq, row.opened_seq), notify: effectiveNotifyLevel(row.kind, row.notify), notifyIsDefault: row.notify === "default",
+      muted: row.muted === 1, starred: row.starred === 1, archivedAt: row.archived_at
     };
   });
 };
@@ -305,8 +410,9 @@ export function bootstrap(userId: string): BootstrapResponse {
   // Read first, so an event written while the list is built is streamed rather than lost.
   const after = lastEventId();
   const rows = db.query(`SELECT ${SUMMARY_COLUMNS} FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
-    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL AND cm.hidden = 0 ORDER BY c.name, c.id`).all({ userId }) as SummaryRow[];
-  return { channels: summariesOf(rows, userId), lastEventId: after };
+    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL AND c.archived_at IS NULL AND cm.hidden = 0 ORDER BY c.name, c.id`).all({ userId }) as SummaryRow[];
+  // The upload size limit (review C): the composer refuses a larger file before sending any byte.
+  return { channels: summariesOf(rows, userId), lastEventId: after, uploadLimitBytes: config.maxUploadBytes };
 }
 
 /**
@@ -317,7 +423,7 @@ export function bootstrap(userId: string): BootstrapResponse {
 export function unreadCounts(userId: string): UnreadCounts {
   const row = db.query(`SELECT COALESCE(SUM(${UNREAD_SQL}), 0) AS unread, COALESCE(SUM(${MENTION_COUNT_SQL}), 0) AS mentions
     FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
-    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL AND cm.hidden = 0`).get({ userId }) as { unread: number; mentions: number };
+    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL AND c.archived_at IS NULL AND cm.hidden = 0`).get({ userId }) as { unread: number; mentions: number };
   return { unreadChannels: row.unread, mentions: row.mentions };
 }
 
@@ -339,8 +445,8 @@ export function write<T>(operation: (events: EventInput[]) => T): T {
 const nextSeqQuery = db.query("UPDATE message_seq SET value = value + 1 WHERE id = 1 RETURNING value");
 const nextSeq = () => (nextSeqQuery.get() as { value: number }).value;
 
-/** A system message (joined, left, added, removed, renamed) on the timeline. */
-function systemMessage(channelId: string, system: StoredSystem, events: EventInput[], actorId: string | null) {
+/** A system message (joined, left, added, removed, renamed, pinned, archived, converted) on the timeline. */
+export function systemMessage(channelId: string, system: StoredSystem, events: EventInput[], actorId: string | null) {
   const id = Bun.randomUUIDv7();
   const seq = nextSeq();
   db.query("INSERT INTO messages (id, seq, channel_id, author_kind, author_user_id, system_json, created_at) VALUES (?, ?, ?, 'system', NULL, ?, ?)")
@@ -350,7 +456,7 @@ function systemMessage(channelId: string, system: StoredSystem, events: EventInp
   return id;
 }
 
-const isUniqueViolation = (error: unknown) => error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
+export const isUniqueViolation = (error: unknown) => error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
 
 /**
  * DMs and group DMs have no name, topic or roles and fixed membership (D1537): a member asking for
@@ -368,11 +474,11 @@ function refuseDm(ref: string, userId: string, code: "DM_NO_NAME" | "DM_FIXED_ME
 
 export type ChannelInput = { name: string; kind?: "public" | "private"; topic?: string; memberIds?: string[] };
 
-function checkName(name: string) {
+export function checkName(name: string) {
   if (!CHANNEL_NAME.test(name)) throw invalid("Use 1 to 80 lower-case letters, numbers, - and _", "INVALID_NAME");
 }
 
-const nameTaken = (name: string, except?: string) =>
+export const nameTaken = (name: string, except?: string) =>
   db.query("SELECT 1 FROM channels WHERE name = ? AND deleted_at IS NULL AND id IS NOT ?").get(name, except ?? null) !== null;
 
 export function createChannel(userId: string, input: ChannelInput): ChannelView {
@@ -410,6 +516,7 @@ export function updateChannel(ref: string, userId: string, patch: { name?: strin
   refuseDm(ref, userId, "DM_NO_NAME");
   const { channel } = requireChannel(ref, userId, "manage");
   if (!canWriteContent(userId)) throw readOnly();
+  refuseArchived(channel);
   if (patch.name !== undefined) checkName(patch.name);
   const topic = patch.topic === undefined ? undefined : patch.topic.trim();
   if (topic !== undefined && topic.length > MESSAGE_LIMITS.topic) throw invalid(`Topics are at most ${MESSAGE_LIMITS.topic} characters`);
@@ -436,19 +543,30 @@ export function updateChannel(ref: string, userId: string, patch: { name?: strin
   return readChannel(channel.id, userId);
 }
 
-/** Public channels to browse (people with the role admin, member, or viewer; never guests, T762). Keyset by name. */
-export function browseChannels(userId: string, input: { q?: string; cursor?: string | null; limit?: number }): { channels: BrowseChannel[]; nextCursor: string | null } {
-  if (!mayBrowse(account(userId))) throw new MessagesError(403, "NO_DIRECTORY", "Guests see only the channels they were added to");
+/**
+ * Public channels to browse (people with the role admin, member, or viewer; never guests, T762). Keyset
+ * by name. Archived ones are left out; `archived` lists instead the archived channels the person can
+ * read (D1556: public ones, and private ones they are in; a guest only the ones they are in).
+ */
+export function browseChannels(userId: string, input: { q?: string; cursor?: string | null; limit?: number; archived?: boolean }): { channels: BrowseChannel[]; nextCursor: string | null } {
+  const browser = mayBrowse(account(userId));
+  if (!browser && !input.archived) throw new MessagesError(403, "NO_DIRECTORY", "Guests see only the channels they were added to");
   const limit = Math.max(1, Math.min(input.limit ?? MESSAGE_LIMITS.browsePage, MESSAGE_LIMITS.browsePage));
   const q = (input.q ?? "").trim().toLowerCase().slice(0, 100);
+  const which = input.archived
+    ? `c.archived_at IS NOT NULL AND c.kind IN ('public','private') AND (c.kind = 'private' OR $browser = 1 OR EXISTS (SELECT 1 FROM channel_members am WHERE am.channel_id = c.id AND am.user_id = $userId))`
+    : "c.kind = 'public' AND c.archived_at IS NULL";
   const rows = db.query(`SELECT c.*, EXISTS (SELECT 1 FROM channel_members m WHERE m.channel_id = c.id AND m.user_id = $userId) AS joined,
       (SELECT COUNT(*) FROM channel_members m JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL WHERE m.channel_id = c.id) AS members
-    FROM channels c WHERE c.kind = 'public' AND c.deleted_at IS NULL AND ${readableChannelSql("c")}
+    FROM channels c WHERE ${which} AND c.deleted_at IS NULL AND ${readableChannelSql("c")}
       AND ($cursor = '' OR c.name > $cursor) AND ($q = '' OR instr(c.name, $q) > 0 OR instr(lower(c.topic), $q) > 0)
-    ORDER BY c.name LIMIT $limit`).all({ userId, cursor: input.cursor ?? "", q, limit: limit + 1 }) as Array<ChannelRow & { joined: number; members: number }>;
+    ORDER BY c.name LIMIT $limit`).all({ userId, browser: browser ? 1 : 0, cursor: input.cursor ?? "", q, limit: limit + 1 }) as Array<ChannelRow & { joined: number; members: number }>;
   const page = rows.slice(0, limit);
   return {
-    channels: page.map((row) => ({ id: row.id, shortId: row.short_id, name: row.name ?? "", topic: row.topic, href: channelHref(row), memberCount: row.members, joined: row.joined === 1 })),
+    channels: page.map((row) => ({
+      id: row.id, shortId: row.short_id, name: row.name ?? "", topic: row.topic, href: channelHref(row), memberCount: row.members, joined: row.joined === 1,
+      ...(input.archived ? { kind: row.kind, archivedAt: row.archived_at } : {})
+    })),
     nextCursor: rows.length > limit ? page.at(-1)!.name : null
   };
 }
@@ -515,6 +633,7 @@ function insertMembers(channel: ChannelRow, actorId: string, level: ChannelLevel
 export function addMembers(ref: string, actorId: string, userIds: readonly string[]): { added: ChannelMemberView[] } {
   refuseDm(ref, actorId, "DM_FIXED_MEMBERSHIP");
   const { channel, level } = requireChannel(ref, actorId, "post");
+  refuseArchived(channel);
   if (!mayAddPeople(channel, level, actorId)) {
     if (!canWriteContent(actorId)) throw readOnly();
     throw new MessagesError(403, "NOT_MANAGER", "Only the channel's managers can add people to a private channel");
@@ -560,6 +679,8 @@ function claimOwnership(channel: ChannelRow, actorId: string): { member: Channel
       throw new MessagesError(403, "NOT_OWNER", "Only the channel's owners can do this");
     }
     db.query("UPDATE channel_members SET role = 'owner' WHERE channel_id = ? AND user_id = ?").run(channel.id, actorId);
+    // Members see who runs the channel now (review C): "Daniel is now the owner of this channel."
+    systemMessage(channel.id, { type: "owner", actorId }, events, actorId);
     events.push({ channelId: channel.id, type: "member.changed", actorId, targetUserId: actorId });
     audit(actorId, null, "messages.owner_claimed", { channelId: channel.id });
   });
@@ -571,6 +692,7 @@ export function removeMember(ref: string, actorId: string, targetId: string): { 
   if (targetId.toLowerCase() === actorId) return leaveChannel(ref, actorId);
   const { channel, level } = requireChannel(ref, actorId, "manage");
   if (!canWriteContent(actorId)) throw readOnly();
+  refuseArchived(channel);
   const target = isUuid(targetId) ? memberRow(channel.id, targetId.toLowerCase()) : null;
   if (!target) throw notFound();
   if (target.role === "owner" && level !== "owner") throw new MessagesError(403, "NOT_OWNER", "Only an owner can remove an owner");
@@ -589,10 +711,12 @@ export function setMemberRole(ref: string, actorId: string, targetId: string, ro
   if (role === "owner" && targetId.toLowerCase() === actorId) {
     // A member taking ownership of a channel left without a live owner (members only: no admin bypass).
     const { channel, level } = requireChannel(ref, actorId, "post");
+    refuseArchived(channel);
     if (level !== "owner") return claimOwnership(channel, actorId);
   }
   const { channel } = requireChannel(ref, actorId, "owner");
   if (!canWriteContent(actorId)) throw readOnly();
+  refuseArchived(channel);
   const target = isUuid(targetId) ? memberRow(channel.id, targetId.toLowerCase()) : null;
   if (!target) throw notFound();
   if (role !== "member") {
@@ -614,6 +738,7 @@ export function setMemberRole(ref: string, actorId: string, targetId: string, ro
 export function joinChannel(ref: string, userId: string): ChannelView {
   refuseDm(ref, userId, "DM_FIXED_MEMBERSHIP");
   const { channel, level } = requireChannel(ref, userId);
+  if (level === "read") refuseArchived(channel);
   if (level === "read") {
     write((events) => {
       if (memberRow(channel.id, userId)) return;
@@ -645,7 +770,21 @@ export function leaveChannel(ref: string, userId: string): { removed: true } {
 
 // ---------------------------------------------------------------- messages
 
-export type PostInput = { markdown: string; blocks?: unknown; clientId?: string | null; threadRootId?: string | null; broadcast?: boolean };
+/**
+ * `files`: checked and measured by files.ts `prepareFiles` before the call (D1553); `forward`: a
+ * forward's snapshot (D1554). With either, the Markdown may be empty.
+ */
+export type PostInput = { markdown: string; blocks?: unknown; clientId?: string | null; threadRootId?: string | null; broadcast?: boolean; files?: readonly PreparedFile[]; forward?: StoredForward | null };
+
+/** Whether the text holds a web link (`has:link`, D1560). */
+export const hasLink = (...texts: string[]) => texts.some((text) => /https?:\/\//i.test(text));
+
+/** The checks a post makes before its files are read (the route reads them only for a conversation the person may post in). */
+export function requirePostable(actor: Actor, ref: string) {
+  const { channel } = requireChannel(ref, actor.userId, "post");
+  refuseArchived(channel);
+  return channel;
+}
 
 /**
  * Markdown as plain words (for `text_fallback`): marks, fences, and link targets dropped. Every pattern
@@ -675,8 +814,13 @@ const CLIENT_ID = /^[A-Za-z0-9_:.-]{1,64}$/;
 /** Posts a message or a thread reply (D1510, D1522). Returns the stored message, whether it was a retry, and what the author should know about its mentions (D1538). */
 export function postMessage(actor: Actor, ref: string, input: PostInput): PostResult & { duplicate: boolean } {
   const { channel, level } = requireChannel(ref, actor.userId, "post");
+  refuseArchived(channel);
   const markdown = trimBody(input.markdown);
-  if (!markdown.trim()) throw invalid("Write a message first", "EMPTY");
+  const files = input.files ?? [];
+  const forward = input.forward ?? null;
+  if (!markdown.trim() && !files.length && !forward) throw invalid("Write a message first", "EMPTY");
+  if (files.length > MESSAGE_LIMITS.filesPerMessage) throw invalid(`A message can have up to ${MESSAGE_LIMITS.filesPerMessage} files`, "TOO_MANY_FILES");
+  if (files.length && !mayAttach(actor.userId)) throw new MessagesError(403, "UPLOAD_NOT_ALLOWED", "Your team role cannot attach files; you can still post text");
   if (markdown.length > MESSAGE_LIMITS.body) throw invalid(`Messages are at most ${MESSAGE_LIMITS.body} characters`, "TOO_LONG");
   let blocks: MessageBlock[] | null = null;
   if (input.blocks !== undefined && input.blocks !== null) {
@@ -711,11 +855,18 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
     write((events) => {
       const seq = nextSeq();
       const at = now();
-      const text = fallbackText(markdown, blocks);
-      db.query(`INSERT INTO messages (id, seq, channel_id, thread_root_id, broadcast, author_kind, author_user_id, via_key_id, client_id, body_md, blocks_json, text_fallback, created_at)
-        VALUES (?, ?, ?, ?, ?, 'user', ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, seq, channel.id, root?.id ?? null, broadcast ? 1 : 0, actor.userId, actor.keyId ?? null, clientId, markdown, blocks ? JSON.stringify(blocks) : null, text, at);
+      // A forward's snapshot text is searchable where it was forwarded to (its readers see it there).
+      const text = [fallbackText(markdown, blocks), forward ? forwardText(forward) : ""].filter(Boolean).join("\n\n").slice(0, 110_000);
+      db.query(`INSERT INTO messages (id, seq, channel_id, thread_root_id, broadcast, author_kind, author_user_id, via_key_id, client_id, body_md, blocks_json, text_fallback, created_at, forward_json, has_link)
+        VALUES (?, ?, ?, ?, ?, 'user', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, seq, channel.id, root?.id ?? null, broadcast ? 1 : 0, actor.userId, actor.keyId ?? null, clientId, markdown, blocks ? JSON.stringify(blocks) : null, text, at,
+          forward ? JSON.stringify(forward) : null, hasLink(markdown, text, forward?.markdown ?? "") ? 1 : 0);
       indexMessage(seq, text, true);
+      try {
+        linkFiles(id, actor.userId, files);
+      } catch (error) {
+        throw fileError(error);
+      }
       events.push({ channelId: channel.id, type: "message.created", messageId: id, actorId: actor.userId });
       outcome = storeMentions(channel, id, actor, level, markdown);
       if (root) {
@@ -817,19 +968,32 @@ function followMentioned(rootId: string, userIds: readonly string[]) {
   for (const id of userIds) followUnlessUnfollowed(rootId, id);
 }
 
-/** Edits your own message (D1511): its Markdown or text; blocks stay as posted. Mentions follow the new text; only new ones notify (D1538). */
-export function editMessage(userId: string, messageId: string, input: { markdown: string }): PostResult {
+/**
+ * Edits your own message (D1511): its Markdown or text; blocks stay as posted. Mentions follow the new
+ * text; only new ones notify (D1538). `removeFileIds` takes some of its files off (D1553; adding files
+ * is not an edit in this wave). A message with files or a forward may have no text.
+ */
+export function editMessage(userId: string, messageId: string, input: { markdown?: string; removeFileIds?: readonly string[] }): PostResult {
   const { message, level, channel } = requireMessage(messageId, userId);
   if (!levelAtLeast(level, "post")) throw new MessagesError(403, "NOT_A_MEMBER", "Join the channel first");
   if (message.author_kind !== "user" || message.author_user_id !== userId || message.deleted_at !== null) throw new MessagesError(403, "NOT_AUTHOR", "You can edit only your own messages");
-  const markdown = trimBody(input.markdown);
-  if (!markdown.trim()) throw invalid("Write a message first, or delete it", "EMPTY");
+  refuseArchived(channel);
+  const markdown = trimBody(input.markdown ?? message.body_md);
+  const removing = [...new Set((input.removeFileIds ?? []).map((id) => id.toLowerCase()))];
   if (markdown.length > MESSAGE_LIMITS.body) throw invalid(`Messages are at most ${MESSAGE_LIMITS.body} characters`, "TOO_LONG");
   let outcome: MentionOutcome = { added: [], direct: [], notInChannel: [], warnings: [] };
-  if (markdown !== message.body_md) {
+  if (markdown !== message.body_md || removing.length) {
     write((events) => {
-      const text = fallbackText(markdown, parseBlocks(message.blocks_json));
-      db.query("UPDATE messages SET body_md = ?, text_fallback = ?, edited_at = ? WHERE id = ?").run(markdown, text, now(), message.id);
+      const removed = removing.length ? unlinkFiles(message.id, removing) : [];
+      if (!markdown.trim() && fileCount(message.id) === 0 && !message.forward_json) throw invalid("Write a message first, or delete it", "EMPTY");
+      if (markdown === message.body_md && !removed.length) return;
+      const forward = parseForward(message.forward_json);
+      const text = [fallbackText(markdown, parseBlocks(message.blocks_json)), forward ? forwardText(forward) : ""].filter(Boolean).join("\n\n").slice(0, 110_000);
+      db.query("UPDATE messages SET body_md = ?, text_fallback = ?, has_link = ?, edited_at = ? WHERE id = ?").run(markdown, text, hasLink(markdown, text, forward?.markdown ?? "") ? 1 : 0, now(), message.id);
+      if (markdown === message.body_md) {
+        events.push({ channelId: message.channel_id, type: "message.updated", messageId: message.id, actorId: userId });
+        return;
+      }
       indexMessage(message.seq, text);
       events.push({ channelId: message.channel_id, type: "message.updated", messageId: message.id, actorId: userId });
       // Edits come from the person in the web app (keys cannot edit), so the person's @channel rule applies.
@@ -863,34 +1027,69 @@ export function deleteMessage(userId: string, messageId: string): { deleted: tru
     if (!levelAtLeast(level, "post")) throw new MessagesError(403, "NOT_A_MEMBER", "Join the channel first");
     throw new MessagesError(403, "NOT_AUTHOR", "You can delete only your own messages");
   }
+  refuseArchived(channel);
   write((events) => {
-    const channelId = message.channel_id;
-    // Its mentions go with its text (badges drop, D1539), and so does its search entry (T775).
-    const mentioned = (db.query("DELETE FROM message_mentions WHERE message_id = ? RETURNING user_id").all(message.id) as Array<{ user_id: string }>).map((row) => row.user_id);
-    unindexMessage(message.seq);
-    const dmOthers = isDmKind(channel.kind) ? (db.query("SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id <> ?").all(channelId, userId) as Array<{ user_id: string }>).map((row) => row.user_id) : [];
-    for (const target of new Set([...mentioned, ...dmOthers])) events.push({ channelId, type: "read.updated", actorId: userId, targetUserId: target });
-    if (message.reply_count > 0) {
-      db.query("UPDATE messages SET body_md = '', blocks_json = NULL, text_fallback = '', system_json = CASE WHEN author_kind = 'system' THEN system_json ELSE NULL END, deleted_at = ? WHERE id = ?").run(now(), message.id);
-      db.query("DELETE FROM reactions WHERE target_kind = 'message' AND target_id = ?").run(message.id);
-    } else {
-      db.query("DELETE FROM messages WHERE id = ?").run(message.id);
-    }
-    events.push({ channelId, type: "message.deleted", messageId: message.id, actorId: userId });
-    if (message.thread_root_id) {
-      const remaining = recountThread(message.thread_root_id);
-      const root = messageRow(message.thread_root_id);
-      if (root && root.deleted_at !== null && remaining === 0) {
-        db.query("DELETE FROM messages WHERE id = ?").run(root.id);
-        events.push({ channelId, type: "message.deleted", messageId: root.id, actorId: userId });
-      } else if (root) {
-        events.push({ channelId, type: "thread.updated", messageId: root.id, actorId: userId });
-      }
-    }
-    if (!own) audit(userId, null, "messages.message_deleted", { channelId, messageId: message.id });
+    removeMessage(message, channel, userId, events);
+    if (!own) audit(userId, null, "messages.message_deleted", { channelId: message.channel_id, messageId: message.id });
   });
   return { deleted: true };
 }
+
+/**
+ * The delete itself (call inside a write): its files, pins, mentions and search entry go; it becomes a
+ * tombstone while replies hang from it, else it is removed; a tombstone root whose last reply this was
+ * goes too. Events for its readers are pushed to `events`.
+ */
+function removeMessage(message: MessageRow, channel: ChannelRow, userId: string, events: EventInput[]) {
+  const channelId = message.channel_id;
+  // Its files go with it (D1553): the links, so nobody reads them through it; the documents stay in their owner's Files.
+  unlinkFiles(message.id);
+  db.query("DELETE FROM message_pins WHERE message_id = ?").run(message.id);
+  // Its mentions go with its text (badges drop, D1539), and so does its search entry (T775).
+  const mentioned = (db.query("DELETE FROM message_mentions WHERE message_id = ? RETURNING user_id").all(message.id) as Array<{ user_id: string }>).map((row) => row.user_id);
+  unindexMessage(message.seq);
+  const dmOthers = isDmKind(channel.kind) ? (db.query("SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id <> ?").all(channelId, userId) as Array<{ user_id: string }>).map((row) => row.user_id) : [];
+  for (const target of new Set([...mentioned, ...dmOthers])) events.push({ channelId, type: "read.updated", actorId: userId, targetUserId: target });
+  if (message.reply_count > 0) {
+    db.query("UPDATE messages SET body_md = '', blocks_json = NULL, text_fallback = '', forward_json = NULL, has_link = 0, system_json = CASE WHEN author_kind = 'system' THEN system_json ELSE NULL END, deleted_at = ? WHERE id = ?").run(now(), message.id);
+    db.query("DELETE FROM reactions WHERE target_kind = 'message' AND target_id = ?").run(message.id);
+  } else {
+    db.query("DELETE FROM messages WHERE id = ?").run(message.id);
+  }
+  events.push({ channelId, type: "message.deleted", messageId: message.id, actorId: userId });
+  if (message.thread_root_id) {
+    const remaining = recountThread(message.thread_root_id);
+    const root = messageRow(message.thread_root_id);
+    if (root && root.deleted_at !== null && remaining === 0) {
+      db.query("DELETE FROM messages WHERE id = ?").run(root.id);
+      events.push({ channelId, type: "message.deleted", messageId: root.id, actorId: userId });
+    } else if (root) {
+      events.push({ channelId, type: "thread.updated", messageId: root.id, actorId: userId });
+    }
+  }
+}
+
+/**
+ * A file's owner withdrew it from a message through the generic attachments route (review C finding 4;
+ * registered with the host registry, called inside that route's transaction after the link is gone).
+ * Readers hear `message.updated`; a message that held only files and is now empty takes the normal
+ * deleted state (a tombstone while it has replies, else removed, with the usual events). Works whatever
+ * the owner's access to the conversation is now (they may always withdraw their own file, review M1).
+ */
+export function fileWithdrawn(messageId: string, _documentId: string, userId: string) {
+  const message = messageRow(messageId);
+  if (!message || message.deleted_at !== null) return;
+  const channel = db.query("SELECT * FROM channels WHERE id = ?").get(message.channel_id) as ChannelRow | null;
+  if (!channel) return;
+  const events: EventInput[] = [];
+  const empty = message.author_kind === "user" && !message.body_md.trim() && message.blocks_json === null && !message.forward_json && fileCount(message.id) === 0;
+  if (empty) removeMessage(message, channel, userId, events);
+  else events.push({ channelId: message.channel_id, type: "message.updated", messageId: message.id, actorId: userId });
+  const at = now();
+  for (const event of events) appendEvent(event, at);
+  wakeStreams();
+}
+setMessageFileWithdrawn(fileWithdrawn);
 
 export function readMessage(messageId: string, userId: string): { message: MessageView } {
   const { message } = requireMessage(messageId, userId);

@@ -1,6 +1,7 @@
 import { db } from "../db";
 import { MESSAGE_LIMITS, type SearchHit, type SearchPage } from "../../shared/messages";
 import { isUuid, readableChannelSql } from "./access";
+import { NO_FILTER, operatorParams, operatorSql, type OperatorFilter } from "./operators";
 
 /**
  * Message search (docs/plan/MESSAGES.md §7.6, D1541, T775). `message_fts` holds each live message's
@@ -23,10 +24,25 @@ export const SEARCH_CANDIDATES = 2_000;
 /** Drops a message from the index (a tombstone keeps its row, so the trigger does not fire). */
 export const unindexMessage = (seq: number) => { db.query("DELETE FROM message_fts WHERE rowid = ?").run(seq); };
 
+/**
+ * Text as search shows it (MSG-B leftover, D1562): an agent card's section Markdown and any emphasis
+ * markers left in a message's text projection are dropped, so snippets and ⌘K rows are plain words;
+ * mentions are already `@Name`. Linear on any input: each pattern is a fixed class run.
+ */
+export function searchableText(text: string): string {
+  return text
+    .replace(/!?\[([^[\]\n]*)\]\([^()\n]*\)/g, "$1")
+    .replace(/^[ \t]{0,3}(?:#{1,6}|>|[-*+]|\d{1,9}[.)])[ \t]+/gm, "")
+    .replace(/\*\*|__|~~|`/g, "")
+    .replace(/(^|[\s(])[*_](?=\S)/gm, "$1")
+    .replace(/(\S)[*_](?=[\s).,!?:;]|$)/gm, "$1");
+}
+
 /** Indexes (or re-indexes) a message's text; call inside the write's transaction. `fresh`: a new post (nothing to replace). */
 export function indexMessage(seq: number, text: string, fresh = false) {
   if (!fresh) unindexMessage(seq);
-  if (text.trim()) db.query("INSERT INTO message_fts (rowid, body) VALUES (?, ?)").run(seq, text);
+  const plain = searchableText(text);
+  if (plain.trim()) db.query("INSERT INTO message_fts (rowid, body) VALUES (?, ?)").run(seq, plain);
 }
 
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
@@ -61,28 +77,70 @@ export type SearchRow = { id: string; seq: number; channel_id: string; snippet: 
 export function searchRows(input: {
   userId: string; q: string; channelId?: string | null; fromUserId?: string | null; before?: number | null; limit: number;
   extraSql?: string; extraParams?: Record<string, string | number | null>;
+  /** Resolved search operators (operators.ts, D1560); with no words, the operators alone select (bounded windows below). */
+  operators?: OperatorFilter;
 }): { rows: SearchRow[]; hasMore: boolean; next: number | null } {
+  const ops = input.operators ?? NO_FILTER;
+  if (ops.nothing) return { rows: [], hasMore: false, next: null };
   const match = matchQuery(input.q);
-  if (!match) return { rows: [], hasMore: false, next: null };
+  const hasOperators = ops !== NO_FILTER && (ops.channelId !== null || ops.authorIds !== null || ops.has.length > 0 || ops.isThread || ops.since !== null || ops.until !== null);
+  if (!match && !hasOperators) return { rows: [], hasMore: false, next: null };
   const limit = Math.max(1, Math.min(input.limit, MESSAGE_LIMITS.searchMax));
   const before = input.before ?? null;
+  // `in:` and the `channel=` parameter must agree; a mismatch matches nothing.
+  if (ops.channelId && input.channelId && ops.channelId !== input.channelId) return { rows: [], hasMore: false, next: null };
+  const channelId = ops.channelId ?? input.channelId ?? null;
+  const fromUserId = input.fromUserId && isUuid(input.fromUserId) ? input.fromUserId.toLowerCase() : input.fromUserId ? "-" : null;
+  const params = {
+    userId: input.userId, channelId, fromUserId, before, limit: limit + 1, ...operatorParams(ops), ...(input.extraParams ?? {})
+  };
+  const filters = `m.deleted_at IS NULL AND m.author_kind = 'user' AND ${readableChannelSql("c")}
+      AND ($channelId IS NULL OR c.id = $channelId) AND ($fromUserId IS NULL OR m.author_user_id = $fromUserId) ${operatorSql(ops)} ${input.extraSql ?? ""}`;
+  if (!match) return operatorRows(ops, filters, params, channelId, limit);
   // The oldest of the next SEARCH_CANDIDATES matches (null when fewer remain): this page looks no further.
   const floor = (db.query(`SELECT rowid AS seq FROM message_fts WHERE message_fts MATCH $match AND ($before IS NULL OR rowid < $before)
     ORDER BY rowid DESC LIMIT 1 OFFSET ${SEARCH_CANDIDATES - 1}`).get({ match, before }) as { seq: number } | null)?.seq ?? null;
   const rows = db.query(`SELECT m.id, m.seq, m.channel_id, snippet(message_fts, 0, '', '', '…', 12) AS snippet
     FROM message_fts JOIN messages m ON m.seq = message_fts.rowid JOIN channels c ON c.id = m.channel_id
     WHERE message_fts MATCH $match AND ($before IS NULL OR message_fts.rowid < $before) AND ($floor IS NULL OR message_fts.rowid >= $floor)
-      AND m.deleted_at IS NULL AND m.author_kind = 'user' AND ${readableChannelSql("c")}
-      AND ($channelId IS NULL OR c.id = $channelId) AND ($fromUserId IS NULL OR m.author_user_id = $fromUserId) ${input.extraSql ?? ""}
-    ORDER BY message_fts.rowid DESC LIMIT $limit`).all({
-      match, userId: input.userId, channelId: input.channelId ?? null, fromUserId: input.fromUserId && isUuid(input.fromUserId) ? input.fromUserId.toLowerCase() : input.fromUserId ? "-" : null,
-      before, floor, limit: limit + 1, ...(input.extraParams ?? {})
-    }) as SearchRow[];
+      AND ${filters}
+    ORDER BY message_fts.rowid DESC LIMIT $limit`).all({ ...params, match, floor }) as SearchRow[];
+  return pageOf(rows, limit, floor);
+}
+
+const pageOf = (rows: SearchRow[], limit: number, floor: number | null) => {
   const page = rows.slice(0, limit);
   if (rows.length > limit) return { rows: page, hasMore: true, next: page.at(-1)!.seq };
   // The page did not fill: more may lie below the candidates looked at (continue from the floor).
   return floor === null ? { rows: page, hasMore: false, next: null } : { rows: page, hasMore: true, next: floor };
+};
+
+/**
+ * Operators without words (D1560 under D1547's bound): the candidates are a keyset window of at most
+ * SEARCH_CANDIDATES messages newest first, over one conversation (`in:`, index messages_channel_seq),
+ * one author (a single `from:` person, messages_author_seq), or every message (the `seq` index); the
+ * filters and the access predicate apply inside the window. A page may hold fewer hits than asked, even
+ * none, with a cursor below the window.
+ */
+function operatorRows(ops: OperatorFilter, filters: string, params: Record<string, unknown>, channelId: string | null, limit: number) {
+  const author = !channelId && ops.authorIds?.length === 1 ? ops.authorIds[0]! : null;
+  const window = channelId ? "w.channel_id = $windowKey" : author ? "w.author_user_id = $windowKey" : "1";
+  const windowKey = channelId ?? author;
+  const floor = (db.query(`SELECT w.seq FROM messages w WHERE ${window} AND ($before IS NULL OR w.seq < $before) ORDER BY w.seq DESC LIMIT 1 OFFSET ${SEARCH_CANDIDATES - 1}`)
+    .get({ windowKey, before: (params.before as number | null | undefined) ?? null }) as { seq: number } | null)?.seq ?? null;
+  const scoped = channelId ? "m.channel_id = $windowKey" : author ? "m.author_user_id = $windowKey" : "1";
+  const rows = db.query(`SELECT m.id, m.seq, m.channel_id, substr(m.text_fallback, 1, 400) AS snippet FROM messages m JOIN channels c ON c.id = m.channel_id
+    WHERE ${scoped} AND ($before IS NULL OR m.seq < $before) AND ($floor IS NULL OR m.seq >= $floor) AND ${filters}
+    ORDER BY m.seq DESC LIMIT $limit`).all({ ...params, windowKey, floor } as Record<string, string | number | null>) as SearchRow[];
+  // A plain-text start of the message stands in for a snippet (no words were matched).
+  for (const row of rows) row.snippet = snippetOf(row.snippet);
+  return pageOf(rows, limit, floor);
 }
+
+const snippetOf = (text: string) => {
+  const plain = searchableText(text).replace(/\s+/g, " ").trim();
+  return plain.length > 160 ? `${plain.slice(0, 159)}…` : plain;
+};
 
 /** 20 searches per 10 seconds per person (T775): the search page, ⌘K's `messages` scope and `search_messages`. Returns Retry-After seconds, or 0. */
 const windows = new Map<string, number[]>();

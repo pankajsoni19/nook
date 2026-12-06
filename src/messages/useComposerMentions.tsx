@@ -8,7 +8,7 @@ import { findMentionTrigger, mentionKeyAction, type MentionTrigger } from "../ui
 import { resetMentionAvatars, seedMentionAvatars } from "../ui/mentions/mentionAvatars";
 import "../ui/mentions/mentions.css";
 import { errorCode, mentionable } from "./api";
-import { insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, storedMentions, type MentionRow, type MentionToken } from "./messageMentionsModel";
+import { insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, storedMentions, type ChannelMentionRule, type MentionRow, type MentionToken } from "./messageMentionsModel";
 import { useUncontrolledEmoji } from "./useComposerEmoji";
 
 /**
@@ -76,9 +76,11 @@ type SuggestOptions = {
   initialTokens?: MentionToken[];
   /** Who wrote last in the conversation (the list's order), when the timeline is at hand. */
   activity?: () => ReadonlyMap<string, number>;
+  /** Review C B3: `@channel` here (never in a 1:1 DM), or why it is shown disabled. */
+  channelRule?: ChannelMentionRule;
 };
 
-export function useComposerSuggest({ ref, value, onText, channelId, userId, canMentionChannel = false, initialTokens, activity }: SuggestOptions) {
+export function useComposerSuggest({ ref, value, onText, channelId, userId, canMentionChannel = false, initialTokens, activity, channelRule }: SuggestOptions) {
   const listId = useId();
   const [trigger, setTrigger] = useState<MentionTrigger | null>(null);
   const [rows, setRows] = useState<MentionRow[]>([]);
@@ -92,6 +94,8 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   const tokens = useRef<MentionToken[]>(initialTokens ?? []);
   const activityRef = useRef(activity);
   activityRef.current = activity;
+  const ruleRef = useRef(channelRule);
+  ruleRef.current = channelRule;
 
   const dismiss = () => {
     if (trigger === null) return;
@@ -127,7 +131,9 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     const controller = new AbortController();
     const query = trigger.query.trim();
     const apply = (response: MentionableResponse) => {
-      const next = orderMentionRows(mentionRows(response.people, response.canMentionChannel, query), userId, activityRef.current?.() ?? new Map());
+      const rule = ruleRef.current;
+      const allowed = response.canMentionChannel && (rule ? rule.allowed : true);
+      const next = orderMentionRows(mentionRows(response.people, allowed, query, allowed ? null : rule?.blocked ?? null), userId, activityRef.current?.() ?? new Map());
       if (mentionListCloses(trigger.query, next.length)) { dismissed.current = trigger.start; setTrigger(null); return; }
       setRows(next);
       setRowsFor(trigger.query);
@@ -165,6 +171,8 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   const pick = (row: MentionRow) => {
     const element = ref.current;
     if (!element || !trigger || !channelId) return;
+    // A disabled `@channel` row only says why (review C B3).
+    if (row.kind === "channel" && row.disabled) return;
     const next = insertMentionRow(element.value, trigger, element.selectionStart, row, channelId);
     tokens.current = [...tokens.current, next.token];
     // "@Name " is itself an "@query" the caret follows: the list stays closed for this "@".
@@ -211,9 +219,9 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
             onMouseDown: (event: React.MouseEvent) => { event.preventDefault(); pick(row); },
             onMouseMove: () => { if (!selected) setActive(index); }
           } as const;
-          if (row.kind === "channel") return <div key="@channel" {...common} className={`mention-option msg-mention-option${selected ? " is-active" : ""}`}>
+          if (row.kind === "channel") return <div key="@channel" {...common} aria-disabled={row.disabled ? true : undefined} className={`mention-option msg-mention-option${selected ? " is-active" : ""}${row.disabled ? " msg-mention-disabled" : ""}`}>
             <span className="mention-avatar msg-mention-channel-icon" aria-hidden="true"><Megaphone /></span>
-            <span className="mention-option-text"><span className="mention-option-name">@channel</span><small>Notify everyone here</small></span>
+            <span className="mention-option-text"><span className="mention-option-name">@channel</span><small>{row.disabled ?? "Notify everyone here"}</small></span>
           </div>;
           const person = row.person;
           return <div key={person.id} {...common} className={`mention-option msg-mention-option${selected ? " is-active" : ""}${person.member ? "" : " msg-not-member"}`}
@@ -245,7 +253,7 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     list: <>{emoji.list}{list}</>,
     props: {
       ...emoji.props,
-      onChange: (event: ChangeEvent<HTMLTextAreaElement>) => { emoji.props.onChange(event); read(event.target.value); },
+      onChange: (event: ChangeEvent<HTMLTextAreaElement>) => { if (emoji.writing.current) return; emoji.props.onChange(event); read(event.target.value); },
       onSelect: (event: { currentTarget: HTMLTextAreaElement }) => { emoji.props.onSelect(event); read(event.currentTarget.value); },
       onBlur: () => { emoji.props.onBlur(); setTrigger(null); },
       "aria-controls": emoji.open ? emoji.props["aria-controls"] : open ? listId : undefined,

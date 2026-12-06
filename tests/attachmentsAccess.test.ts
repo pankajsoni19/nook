@@ -22,11 +22,13 @@ const unbinRow = (table: string, id: string) => db.query(`UPDATE ${table} SET de
 
 describe("the host registry", () => {
   test("every kind is registered once, link-table hosts are the generated branch, and links of unknown kinds grant nothing", async () => {
-    expect([...HOST_KINDS].sort()).toEqual(["card", "chat_message", "event", "item_comment", "note", "row", "whiteboard"]);
-    expect(LINK_TABLE_HOSTS.map((spec) => spec.kind).sort()).toEqual(["chat_message", "event", "item_comment", "note", "whiteboard"]);
-    // Item comments (D1363) are read by code, never by the generated SQL branch.
+    expect([...HOST_KINDS].sort()).toEqual(["card", "chat_message", "event", "item_comment", "message", "note", "row", "whiteboard"]);
+    expect(LINK_TABLE_HOSTS.map((spec) => spec.kind).sort()).toEqual(["chat_message", "event", "item_comment", "message", "note", "whiteboard"]);
+    // Item comments (D1363) are read by code, never by the generated SQL branch. Messages' messages
+    // (D1553) are SQL from the module's one predicate (review C finding 1: no cap on how many links count).
     expect(CODE_READ_HOSTS.map((spec) => spec.kind)).toEqual(["item_comment"]);
     expect(HOSTS.item_comment.readableSql("x", { documentReadable: () => "1" })).toBe("0");
+    expect(HOSTS.message.readableSql("x", { documentReadable: () => "1" })).toContain("hmsg.deleted_at IS NULL");
     for (const kind of HOST_KINDS) {
       const spec = HOSTS[kind];
       expect(spec.kind).toBe(kind);

@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
-import { Bell, BellOff, CircleAlert, CircleDot, Copy, Link, MessageSquareText, MoreHorizontal, Pencil, RotateCcw, SmilePlus, Trash2, UserPlus, X } from "lucide-react";
+import { Bell, BellOff, CircleAlert, CircleDot, Copy, CornerUpRight, Forward, Link, LoaderCircle, MessageSquareText, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, SmilePlus, Trash2, UserPlus, X } from "lucide-react";
 import { REACTIONS } from "../../shared/reactions";
-import type { MessageAuthor, MessageView } from "../../shared/messages";
+import type { MessageAuthor, MessageFile, MessageView } from "../../shared/messages";
 import { Avatar } from "../ui/Avatar";
 import { ReactionPicker } from "../ui/ReactionPicker";
 import { MoreMenu } from "../ui/MoreMenu";
@@ -16,11 +16,13 @@ import { echoPainted } from "./perf";
 import { useComposerSuggest } from "./useComposerMentions";
 import { MessageMarkdown } from "./MessageText";
 import { MessageReactions } from "./MessageReactions";
-import { authorActivity, displayMentions, notInChannelText } from "./messageMentionsModel";
+import { authorActivity, displayMentions, NO_MENTIONS, notInChannelText } from "./messageMentionsModel";
 import { reactionCapReached, reactionKeyForGlyph } from "./reactionModel";
 import { useMessagesState, type MessagesStore } from "./store";
 import type { PostNotice } from "./storeModel";
 import { fullTimeLabel, hasKnownBlock, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
+import { MessageFiles, NotSharedFiles } from "./MessageFiles";
+import { forwardSourceLabel } from "./forwardModel";
 
 /**
  * One row of a timeline or a thread (docs/plan/MESSAGES.md §5.6 "Timeline", "Hover toolbar"): a full
@@ -43,7 +45,7 @@ export type RowActions = {
   onOpenThread: (message: MessageView) => void;
   onStartEdit: (message: MessageView) => void;
   onCancelEdit: () => void;
-  onSaveEdit: (message: MessageView, markdown: string) => void;
+  onSaveEdit: (message: MessageView, markdown: string, removeFileIds?: string[]) => void;
   onDelete: (message: MessageView) => void;
   onMarkUnread: (message: MessageView) => void;
   onCopyLink: (message: MessageView) => void;
@@ -65,6 +67,19 @@ export type RowActions = {
   /** You may use `@channel` here (the inline edit converts a typed one, D1545). */
   canMentionChannel: boolean;
   onAddFromNotice: (message: MessageView, people: MessageAuthor[]) => Promise<void>;
+  /** Opens a Messages link (a forward's "View"). */
+  onOpenHref?: (href: string) => void;
+  /** MSG-C (D1555): you may pin and unpin here; rejects with why it failed (PIN_LIMIT), said inline. */
+  canPin?: boolean;
+  onPin?: (message: MessageView, on: boolean) => Promise<void>;
+  /** MSG-C (D1554): forward a message (anyone who can read it). */
+  onForward?: (message: MessageView) => void;
+  /** You are a member (Mark unread works in an archived channel too, D1556). */
+  canMarkUnread?: boolean;
+  /** A system line "pinned a message" opens the Pins panel. */
+  onOpenPins?: () => void;
+  /** "Share and send" on a send that asked about a file from Files (409 CONFIRM_REQUIRED). */
+  onConfirmSend?: (clientId: string) => void;
 };
 
 export const RowActionsContext = createContext<RowActions | null>(null);
@@ -130,12 +145,13 @@ function Author({ message }: { message: MessageView }) {
 }
 
 /** An edit the server refused (429 RATE_LIMITED, offline): the editor opens again with the words typed. */
-const editDrafts = new Map<string, { markdown: string; error: string | null }>();
+const editDrafts = new Map<string, { markdown: string; error: string | null; removeFileIds?: string[] }>();
 /** The editor reopens with these words and, inline under them, why the save failed (no toast over the composer). */
-export const keepEditDraft = (messageId: string, markdown: string, error: string | null = null) => { editDrafts.set(messageId, { markdown, error }); };
+export const keepEditDraft = (messageId: string, markdown: string, error: string | null = null, removeFileIds: string[] = []) => { editDrafts.set(messageId, { markdown, error, removeFileIds }); };
 
 function EditForm({ message }: { message: MessageView }) {
   const actions = useRowActions();
+  const own = message.author?.id === actions.me;
   const [kept] = useState(() => {
     const draft = editDrafts.get(message.id) ?? null;
     editDrafts.delete(message.id);
@@ -155,12 +171,16 @@ function EditForm({ message }: { message: MessageView }) {
     element.setSelectionRange(element.value.length, element.value.length);
     grow(element);
   }, []);
+  // MSG-C: your own files on the message can be removed here (removeFileIds); the text may then be empty while files or a forward remain.
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set(kept?.removeFileIds ?? []));
+  const files = message.files ?? [];
+  const keepsSomething = files.some((file) => !removing.has(file.id)) || Boolean(message.forward);
   const save = () => {
     const typed = sendableText(value);
-    const text = typed === null ? null : sendableText(emoji.stored(typed));
+    const text = typed === null ? (keepsSomething ? "" : null) : sendableText(emoji.stored(typed));
     if (text === null) return;
-    if (value === unchanged.current || text === message.markdown) actions.onCancelEdit();
-    else actions.onSaveEdit(message, text);
+    if ((value === unchanged.current || text === message.markdown) && !removing.size) actions.onCancelEdit();
+    else actions.onSaveEdit(message, text, [...removing]);
   };
   const emoji = useComposerSuggest({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); }, channelId: message.channelId, userId: actions.me,
     canMentionChannel: actions.canMentionChannel, initialTokens: opened.tokens, activity: () => authorActivity(actions.store.state.caches[message.channelId]?.messages ?? []) });
@@ -176,11 +196,16 @@ function EditForm({ message }: { message: MessageView }) {
     {/* Uncontrolled (see Composer): a stable defaultValue, so typing never rewrites the textarea's child text. */}
     <textarea ref={ref} className="msg-edit-input" defaultValue={initial.current} rows={1} aria-label="Edit message" {...emoji.props} onKeyDown={onKeyDown} />
     {emoji.list}
+    {own && files.length > 0 && <MessageFiles files={files} removing={removing} onRemove={(file) => setRemoving((current) => {
+      const next = new Set(current);
+      if (next.has(file.id)) next.delete(file.id); else next.add(file.id);
+      return next;
+    })} />}
     {kept?.error && <p className="msg-edit-error" role="alert"><CircleAlert aria-hidden="true" /><span>Not saved: {kept.error}</span></p>}
     <div className="msg-edit-actions">
       <span className="msg-edit-hint">Escape to cancel · Enter to save</span>
       <button type="button" className="msg-button" onClick={actions.onCancelEdit}>Cancel</button>
-      <button type="submit" className="msg-button msg-button-primary" disabled={sendableText(value) === null}>Save</button>
+      <button type="submit" className="msg-button msg-button-primary" disabled={sendableText(value) === null && !(keepsSomething && (removing.size > 0 || value !== unchanged.current))}>Save</button>
     </div>
   </form>;
 }
@@ -209,15 +234,19 @@ function ThreadSummary({ message }: { message: MessageView }) {
 /** Whether the message's thread can be followed from its menu (a top-level person's message, D1540). */
 export const followable = (message: MessageView) => message.kind === "user" && !message.deleted && message.threadRootId === null && message.following !== null && message.following !== undefined;
 
-function Toolbar({ message, own, onReactOpen, reactRef }: { message: MessageView; own: boolean; onReactOpen: () => void; reactRef: React.RefObject<HTMLButtonElement | null> }) {
+function Toolbar({ message, own, onReactOpen, reactRef, onPin }: { message: MessageView; own: boolean; onReactOpen: () => void; reactRef: React.RefObject<HTMLButtonElement | null>; onPin: (on: boolean) => void }) {
   const actions = useRowActions();
   const items = [
     ...(followable(message) && !actions.inThread ? [message.following
       ? { id: "unfollow", label: "Unfollow thread", icon: BellOff, onSelect: () => actions.onFollow(message, false) }
       : { id: "follow", label: "Follow thread", icon: Bell, onSelect: () => actions.onFollow(message, true) }] : []),
+    ...(actions.onForward ? [{ id: "forward", label: "Forward message…", icon: Forward, onSelect: () => actions.onForward!(message) }] : []),
+    ...(actions.canPin && actions.onPin ? [message.pinned
+      ? { id: "unpin", label: "Unpin from conversation", icon: PinOff, onSelect: () => onPin(false) }
+      : { id: "pin", label: "Pin to conversation", icon: Pin, onSelect: () => onPin(true) }] : []),
     { id: "link", label: "Copy link", icon: Link, onSelect: () => actions.onCopyLink(message) },
     { id: "text", label: "Copy text", icon: Copy, onSelect: () => actions.onCopyText(message) },
-    ...(actions.canPost && !actions.inThread ? [{ id: "unread", label: "Mark unread", icon: CircleDot, onSelect: () => actions.onMarkUnread(message) }] : []),
+    ...((actions.canMarkUnread ?? actions.canPost) && !actions.inThread ? [{ id: "unread", label: "Mark unread", icon: CircleDot, onSelect: () => actions.onMarkUnread(message) }] : []),
     ...((own && actions.canPost) || actions.canManage ? [{ id: "delete", label: "Delete message…", icon: Trash2, danger: true, onSelect: () => actions.onDelete(message) }] : [])
   ];
   return <div className="msg-toolbar" role="toolbar" aria-label="Message actions">
@@ -235,6 +264,9 @@ const REACT_ERROR_MS = 6000;
 
 /** The phone's sheets ask the row showing a message to react, or to say why it could not (detail: `{ id, key?, error?, inThread }`). */
 export const ROW_REACT_EVENT = "msg:react";
+/** A short note under a message (detail: `{ id, inThread, text, href? }`: a forward sent), or a pin from the phone sheet (`{ id, inThread, pin }`). */
+export const ROW_NOTE_EVENT = "msg:row-note";
+const ROW_NOTE_MS = 8000;
 
 /** A message (or a tombstone). */
 export const MessageRow = memo(function MessageRow({ message, compact, editing, picking, flash, focusable, rowKey }: MessageRowProps) {
@@ -251,6 +283,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
   const [pickFrom, setPickFrom] = useState<"toolbar" | "row">("toolbar");
   const [full, setFull] = useState(false);
   const [reactError, setReactError] = useState<string | null>(null);
+  const [reactWaiting, setReactWaiting] = useState(false);
   useEffect(() => { if (!picking) setFull(false); }, [picking]);
   useEffect(() => {
     if (!reactError) return undefined;
@@ -269,16 +302,18 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
   reactLatest.current = react;
   useEffect(() => {
     const listener = (event: Event) => {
-      const detail = (event as CustomEvent<{ id: string; key?: string; error?: string; inThread: boolean }>).detail;
+      const detail = (event as CustomEvent<{ id: string; key?: string; error?: string; waiting?: boolean; inThread: boolean }>).detail;
       if (detail.id !== message.id || detail.inThread !== actions.inThread) return;
-      if (detail.key) reactLatest.current(detail.key);
-      else if (detail.error) setReactError(detail.error);
+      if (detail.key) { setReactWaiting(false); reactLatest.current(detail.key); }
+      else if (detail.error) { setReactWaiting(false); setReactError(detail.error); }
+      else if (detail.waiting !== undefined) setReactWaiting(detail.waiting);
     };
     window.addEventListener(ROW_REACT_EVENT, listener);
     return () => window.removeEventListener(ROW_REACT_EVENT, listener);
   }, [message.id, actions.inThread]);
   const pickerAnchor = pickFrom === "row" ? addRef : reactRef;
   const choices = REACTIONS.map((reaction) => ({ key: reaction.key, glyph: reaction.glyph, label: reaction.label, pressed: message.reactions.some((item) => item.emoji === reaction.key && item.reacted) }));
+  const files = message.files ?? [];
   const body = message.deleted
     ? <p className="msg-tombstone">This message was deleted.</p>
     : editing ? <EditForm message={message} />
@@ -286,16 +321,46 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
         {message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={actions.context} />
           // A card made only of block types this client does not know (a newer schema): its text, as plain text (A9).
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
-            : <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? null} channelId={message.channelId} me={actions.me} context={actions.context} /></div>}
+            // A files-only message (or a forward without a comment) has no text to draw.
+            : message.markdown || (!files.length && !message.forward) ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={actions.me} context={actions.context} /></div> : null}
+        {message.forward ? <ForwardCard message={message} /> : <MessageFiles files={files} caption={`${message.author?.name ?? "Someone"} · ${fullTimeLabel(message.createdAt)}`} />}
         {message.editedAt && <span className="msg-edited" title={`Edited ${fullTimeLabel(message.editedAt)}`}>(edited)</span>}
       </>;
   const mentionsMe = Boolean(message.mentions?.me) && !message.deleted && !own;
-  return <li ref={rowRef} className={`msg-row${showCompact ? " msg-compact" : ""}${message.deleted ? " msg-deleted" : ""}${editing ? " msg-editing" : ""}${flash ? " msg-flash" : ""}${picking ? " msg-picking" : ""}${mentionsMe ? " msg-mentions-me" : ""}`}
+  // Pinned (D1555): a marker that never changes the row's height (layout shift 0 when a pin arrives live):
+  // in the name line of a full row, in the gutter of a compact one; and a quiet tint on the row.
+  const pinnedBy = message.pinned && !message.deleted ? `Pinned by ${message.pinned.by?.id === actions.me ? "you" : message.pinned.by?.name ?? "someone"}` : null;
+  // Pin and unpin from the toolbar or the phone sheet: a refusal (100 pins) is said under the message.
+  const pin = (on: boolean) => {
+    setReactError(null);
+    actions.onPin?.(message, on).catch((reason: unknown) => setReactError(failureText(reason, on ? "Could not pin the message" : "Could not unpin the message")));
+  };
+  const pinLatest = useRef(pin);
+  pinLatest.current = pin;
+  // Notes the row shows for a moment (a forward sent: "Forwarded to #design · View"; a reaction waiting for the emoji set).
+  const [note, setNote] = useState<{ text: string; href?: string } | null>(null);
+  useEffect(() => {
+    if (!note) return undefined;
+    const timer = window.setTimeout(() => setNote(null), ROW_NOTE_MS);
+    return () => window.clearTimeout(timer);
+  }, [note]);
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; inThread: boolean; text?: string; href?: string; pin?: boolean }>).detail;
+      if (detail.id !== message.id || detail.inThread !== actions.inThread) return;
+      if (detail.pin !== undefined) pinLatest.current(detail.pin);
+      else if (detail.text) setNote({ text: detail.text, href: detail.href });
+    };
+    window.addEventListener(ROW_NOTE_EVENT, listener);
+    return () => window.removeEventListener(ROW_NOTE_EVENT, listener);
+  }, [message.id, actions.inThread]);
+  return <li ref={rowRef} className={`msg-row${showCompact ? " msg-compact" : ""}${message.deleted ? " msg-deleted" : ""}${editing ? " msg-editing" : ""}${flash ? " msg-flash" : ""}${picking ? " msg-picking" : ""}${mentionsMe ? " msg-mentions-me" : ""}${pinnedBy ? " msg-pinned" : ""}`}
     data-key={rowKey} data-anchor="1" data-message-id={message.id} tabIndex={focusable ? 0 : -1}
     aria-label={message.deleted ? "Deleted message" : `${message.author?.name ?? "Unknown"}, ${timeLabel(message.createdAt)}${mentionsMe ? ", mentions you" : ""}`}
     onContextMenu={(event) => { if (isTouchDevice() && !message.deleted) { event.preventDefault(); actions.onActionSheet(message); } }}
     {...longPress}>
     <div className="msg-gutter">
+      {showCompact && pinnedBy && <span className="msg-pin-gutter" title={pinnedBy} role="img" aria-label={pinnedBy}><Pin aria-hidden="true" /></span>}
       {showCompact ? <span className="msg-hover-time">{time}</span>
         : <Avatar name={message.author?.name ?? "?"} url={message.author?.avatarUrl} integration={integration} className="msg-avatar" />}
     </div>
@@ -303,6 +368,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
       {!showCompact && <div className="msg-meta">
         <Author message={message} />
         <span className="msg-time">{time}</span>
+        {pinnedBy && <span className="msg-pin-marker"><Pin aria-hidden="true" /><span>{pinnedBy}</span></span>}
         {!message.deleted && <button type="button" className="msg-row-more" aria-label="Message actions" onClick={() => actions.onActionSheet(message)}><MoreHorizontal /></button>}
       </div>}
       {message.threadRootId && message.broadcast && !actions.inThread && <p className="msg-broadcast-note">
@@ -312,22 +378,40 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
       {!message.deleted && message.reactions.length > 0 && <MessageReactions reactions={message.reactions} readOnly={!actions.canPost} addRef={addRef}
         onToggle={react} onAdd={() => { setPickFrom("row"); actions.onPicking(picking && pickFrom === "row" ? null : message.id); }} picking={picking && pickFrom === "row"} />}
       {reactError && <p className="msg-react-error" role="alert"><CircleAlert aria-hidden="true" /><span>{reactError}</span></p>}
+      {reactWaiting && <p className="msg-row-note" role="status"><LoaderCircle className="msg-spin" aria-hidden="true" /><span>Adding the reaction…</span></p>}
+      {note && <p className="msg-row-note" role="status"><CornerUpRight aria-hidden="true" /><span>{note.text}</span>{note.href && <button type="button" className="msg-broadcast-link" onClick={() => actions.onOpenHref?.(note.href!)}>View</button>}</p>}
       {notice && !message.deleted && <PostNoticeBar message={message} notice={notice} />}
       <ThreadSummary message={message} />
     </div>
     {/* B6: no hover toolbar on touch (a long press or ⋯ opens the action sheet with the same actions). */}
-    {!message.deleted && !editing && !isTouchDevice() && <Toolbar message={message} own={own} reactRef={reactRef} onReactOpen={() => { setPickFrom("toolbar"); actions.onPicking(picking && pickFrom === "toolbar" ? null : message.id); }} />}
+    {!message.deleted && !editing && !isTouchDevice() && <Toolbar message={message} own={own} reactRef={reactRef} onPin={pin} onReactOpen={() => { setPickFrom("toolbar"); actions.onPicking(picking && pickFrom === "toolbar" ? null : message.id); }} />}
     {picking && !full && <ReactionPicker choices={choices} anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onClose={() => actions.onPicking(null)}
       more={{ label: "More emoji…", onSelect: () => { preloadEmojiPicker(); setFull(true); } }} />}
-    {picking && full && <FullReactionPicker anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onFail={setReactError} onClose={() => { actions.onPicking(null); pickerAnchor.current?.focus({ preventScroll: true }); }} />}
+    {picking && full && <FullReactionPicker anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onFail={setReactError} onWaiting={setReactWaiting} onClose={() => { actions.onPicking(null); pickerAnchor.current?.focus({ preventScroll: true }); }} />}
   </li>;
 });
 
 /** The shared emoji picker as a reaction picker (search, groups, recents; a skin-toned pick reacts with the base emoji, D1542). */
-export function FullReactionPicker({ anchorRef, containerRef, onPick, onFail, onClose, sheet: forceSheet }: { anchorRef: RefObject<HTMLElement | null>; containerRef: RefObject<HTMLElement | null>; onPick: (key: string) => void; onFail?: (text: string) => void; onClose: () => void; sheet?: boolean }) {
+export function FullReactionPicker({ anchorRef, containerRef, onPick, onFail, onClose, onWaiting, sheet: forceSheet, history }: { anchorRef: RefObject<HTMLElement | null>; containerRef: RefObject<HTMLElement | null>; onPick: (key: string) => void; onFail?: (text: string) => void; onClose: () => void; onWaiting?: (waiting: boolean) => void; sheet?: boolean; history?: { layerKey?: string; reopen?: () => void } }) {
   const autoSheet = useSheet("auto");
-  return <LazyEmojiPickerPanel insert sheet={forceSheet ?? autoSheet} anchorRef={anchorRef} containerRef={containerRef} title="Add reaction"
-    onPick={(glyph) => { onClose(); reactionKeyWhenReady(glyph, onPick, onFail); }} onClose={onClose} returnFocus={() => anchorRef.current?.focus({ preventScroll: true })} />;
+  const sheet = forceSheet ?? autoSheet;
+  // MSG-B leftover (D1562): while the emoji set loads, the picker's place says so (it used to stay blank).
+  const [ready, setReady] = useState(() => emojiCatalogIfLoaded() !== null);
+  useEffect(() => {
+    if (ready) return undefined;
+    let live = true;
+    loadEmojiCatalog().then(() => { if (live) setReady(true); }, () => { if (live) { onFail?.(EMOJI_LOAD_FAILED); onClose(); } });
+    return () => { live = false; };
+  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (ready) return undefined;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ready, onClose]);
+  if (!ready) return <div className={`msg-emoji-loading${sheet ? " msg-emoji-loading-sheet" : ""}`} role="status"><LoaderCircle className="msg-spin" aria-hidden="true" /><span>Loading emoji…</span></div>;
+  return <LazyEmojiPickerPanel insert sheet={sheet} anchorRef={anchorRef} containerRef={containerRef} title="Add reaction" history={history}
+    onPick={(glyph) => { onClose(); reactionKeyWhenReady(glyph, onPick, onFail, onWaiting); }} onClose={onClose} returnFocus={() => anchorRef.current?.focus({ preventScroll: true })} />;
 }
 
 /**
@@ -335,10 +419,12 @@ export function FullReactionPicker({ anchorRef, containerRef, onPick, onFail, on
  * loading (a recent from the quick row) waits for it and then reacts (MSG-B review), and a set that
  * cannot load says so where the reaction would show.
  */
-export function reactionKeyWhenReady(glyph: string, onPick: (key: string) => void, onFail?: (text: string) => void) {
+export function reactionKeyWhenReady(glyph: string, onPick: (key: string) => void, onFail?: (text: string) => void, onWaiting?: (waiting: boolean) => void) {
   const catalog = emojiCatalogIfLoaded();
   if (catalog) { const key = reactionKeyForGlyph(glyph, catalog); if (key) onPick(key); return; }
-  void loadEmojiCatalog().then((loaded) => { const key = reactionKeyForGlyph(glyph, loaded); if (key) onPick(key); }, () => onFail?.(EMOJI_LOAD_FAILED));
+  // A pick before the set loaded: the row says it is on its way, and the reaction lands after.
+  onWaiting?.(true);
+  void loadEmojiCatalog().then((loaded) => { onWaiting?.(false); const key = reactionKeyForGlyph(glyph, loaded); if (key) onPick(key); }, () => { onWaiting?.(false); onFail?.(EMOJI_LOAD_FAILED); });
 }
 
 /** Under your own message after a post or an edit (D1538): who was not notified because they are not in it, and refused `@channel`s. */
@@ -377,8 +463,15 @@ export const PendingRow = memo(function PendingRow({ pending, compact, rowKey }:
     </div>
     <div className="msg-main">
       {!(compact && !failed) && <div className="msg-meta"><span className="msg-author">{pending.author.name}</span><span className="msg-time"><time dateTime={pending.createdAt}>{timeLabel(pending.createdAt)}</time></span></div>}
-      <div className="msg-body"><MessageMarkdown markdown={pending.markdown} mentions={null} channelId={pending.channelId} me={actions.me} context={actions.context} /></div>
-      {failed ? <div className="msg-failed-bar" role="alert">
+      {(pending.markdown || !pending.files?.length) && <div className="msg-body"><MessageMarkdown markdown={pending.markdown} mentions={null} channelId={pending.channelId} me={actions.me} context={actions.context} /></div>}
+      {pending.files?.length ? <MessageFiles files={pending.files} pending /> : null}
+      {failed && pending.confirmName ? <div className="msg-failed-bar msg-confirm-bar" role="alert">
+        <span className="msg-failed-text"><CircleAlert aria-hidden="true" /><span>People who can read this conversation will be able to open “{pending.confirmName}”. It stays in its folder in Files.</span></span>
+        <span className="msg-failed-actions">
+          <button type="button" className="msg-button msg-button-primary" onClick={() => actions.onConfirmSend?.(pending.clientId)}>Share and send</button>
+          <button type="button" className="msg-button" onClick={() => actions.onDiscard(pending.clientId)}><X aria-hidden="true" />Delete</button>
+        </span>
+      </div> : failed ? <div className="msg-failed-bar" role="alert">
         <span className="msg-failed-text"><CircleAlert aria-hidden="true" /><span>Not sent{pending.error && pending.error !== "Not sent" ? `: ${pending.error}` : "."}{pending.retryable ? " It goes again when the connection is back." : ""}</span></span>
         <span className="msg-failed-actions">
           <button type="button" className="msg-button" onClick={() => actions.onRetry(pending.clientId)}><RotateCcw aria-hidden="true" />Retry</button>
@@ -391,16 +484,45 @@ export const PendingRow = memo(function PendingRow({ pending, compact, rowKey }:
 
 /** A run of system messages (joined, left, added…) as one quiet row; long runs fold. */
 export const SystemRow = memo(function SystemRow({ messages, rowKey }: { messages: MessageView[]; rowKey: string }) {
+  const actions = useContext(RowActionsContext);
   const [open, setOpen] = useState(false);
   const FOLD = 3;
   const shown = open || messages.length <= FOLD + 1 ? messages : messages.slice(0, FOLD);
   return <li className="msg-system" data-key={rowKey} data-anchor="1" tabIndex={-1}>
     <ul>
       {shown.map((message) => <li key={message.id} data-message-id={message.id}>
-        <span className="msg-system-text">{systemText(message.system)}</span>
+        <span className="msg-system-text">{message.system?.type === "pinned" && actions?.onOpenPins
+          ? <>{systemText(message.system).replace(/ a message\.$/, "")} <button type="button" className="msg-broadcast-link" onClick={actions.onOpenPins}>a message</button>.</>
+          : systemText(message.system)}</span>
         <time className="msg-system-time" dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{timeLabel(message.createdAt)}</time>
       </li>)}
     </ul>
     {shown.length < messages.length && <button type="button" className="msg-system-more" onClick={() => setOpen(true)}>Show {messages.length - shown.length} more</button>}
   </li>;
 });
+
+/**
+ * A forwarded message (D1554): the forwarder's comment is the row's own body (above); this is the
+ * inset card with where it came from, the original author and time, its text or card, the files that
+ * travelled (this message's own) and those that did not ("File not shared"), and "View original" only
+ * when the reader may open the source now.
+ */
+function ForwardCard({ message }: { message: MessageView }) {
+  const actions = useRowActions();
+  const forward = message.forward!;
+  const files: MessageFile[] = message.files ?? [];
+  return <div className="msg-forward" role="group" aria-label={forwardSourceLabel(forward.source)}>
+    <p className="msg-forward-source"><CornerUpRight aria-hidden="true" /><span>{forwardSourceLabel(forward.source)}</span></p>
+    <div className="msg-forward-meta">
+      <span className="msg-author">{forward.author.name}</span>
+      {forward.author.kind === "integration" && <span className="msg-bot-badge">BOT</span>}
+      <span className="msg-time"><time dateTime={forward.createdAt} title={fullTimeLabel(forward.createdAt)}>{timeLabel(forward.createdAt)}</time></span>
+    </div>
+    {forward.blocks?.length && hasKnownBlock(forward.blocks) ? <BlockCard blocks={forward.blocks} context={actions.context} />
+      : forward.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{forward.text}</p></div>
+        : forward.markdown ? <div className="msg-body"><MessageMarkdown markdown={forward.markdown} mentions={forward.mentions ?? NO_MENTIONS} channelId={message.channelId} me={actions.me} context={actions.context} /></div> : null}
+    <MessageFiles files={files} />
+    <NotSharedFiles files={forward.files ?? []} />
+    {forward.source.href && <button type="button" className="msg-broadcast-link msg-forward-view" onClick={() => actions.onOpenHref?.(forward.source.href!)}>View original</button>}
+  </div>;
+}

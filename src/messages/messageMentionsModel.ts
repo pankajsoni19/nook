@@ -1,4 +1,4 @@
-import { blankCode, CHANNEL_MENTION_PATTERN, channelMentionMarkdown, type MentionablePerson, type MessageMentions, type MessageView } from "../../shared/messages";
+import { blankCode, CHANNEL_MENTION_PATTERN, channelMentionMarkdown, MESSAGE_LIMITS, type ChannelKind, type MentionablePerson, type MessageMentions, type MessageView } from "../../shared/messages";
 import { MENTION_PATTERN, mentionMarkdown } from "../../shared/itemActivity";
 import type { MentionTrigger } from "../ui/mentions/mentionModel";
 
@@ -19,6 +19,9 @@ export function findMentions(markdown: string): Found[] {
   for (const match of text.matchAll(new RegExp(CHANNEL_MENTION_PATTERN.source, "gi"))) found.push({ start: match.index!, end: match.index! + match[0].length, kind: "channel", id: match[2]!.toLowerCase(), label: match[1]! });
   return found.sort((left, right) => left.start - right.start);
 }
+
+/** Mentions of a text the server recorded nothing for: every token renders as plain text (never `null`, which trusts every token). */
+export const NO_MENTIONS: MessageMentions = Object.freeze({ users: Object.freeze({}) as Record<string, string>, channel: false, me: false });
 
 /** One chip `chipPlan` kept: who (or `@channel`) and the label as written. */
 export type PlannedChip = { kind: "user" | "channel"; id: string; label: string };
@@ -85,21 +88,60 @@ export function notInChannelText(names: readonly string[], where: "channel" | "c
 
 // ---------------------------------------------------------------- the @ list
 
-/** One row of the composer's @ list: a person (members first, then people not in the conversation) or `@channel`. */
-export type MentionRow = { kind: "person"; person: MentionablePerson } | { kind: "channel" };
+/**
+ * One row of the composer's @ list: a person (members first, then people not in the conversation) or
+ * `@channel`; `disabled` says why `@channel` cannot be used here (review C B3: shown, not picked).
+ */
+export type MentionRow = { kind: "person"; person: MentionablePerson } | { kind: "channel"; disabled?: string };
 
 /**
  * The rows for a query: people as the server ordered them (members first), and `@channel` when you may
- * use it here: first when the query is a start of "channel" (or "here", "everyone", as people type in
- * Slack), last when nothing is typed, absent otherwise.
+ * use it here (or, with `blocked`, a disabled `@channel` row saying why): first when the query is a
+ * start of "channel" (or "here", "everyone", as people type in Slack), after the best matches when
+ * nothing is typed, absent otherwise.
  */
-export function mentionRows(people: readonly MentionablePerson[], canMentionChannel: boolean, query: string): MentionRow[] {
+export function mentionRows(people: readonly MentionablePerson[], canMentionChannel: boolean, query: string, blocked: string | null = null): MentionRow[] {
   const rows: MentionRow[] = people.map((person) => ({ kind: "person", person }));
-  if (!canMentionChannel) return rows;
+  if (!canMentionChannel && !blocked) return rows;
+  const channel: MentionRow = canMentionChannel ? { kind: "channel" } : { kind: "channel", disabled: blocked! };
   const typed = query.trim().toLowerCase();
-  if (!typed) return [...rows, { kind: "channel" }];
-  if (["channel", "here", "everyone"].some((word) => word.startsWith(typed))) return [{ kind: "channel" }, ...rows];
+  if (!typed) return [...rows, channel];
+  if (["channel", "here", "everyone"].some((word) => word.startsWith(typed))) return [channel, ...rows];
   return rows;
+}
+
+/** Where `@channel` goes in the list when nothing is typed: right after the best few matches, not after twenty people (review C B3). */
+export const CHANNEL_ROW_AFTER = 3;
+
+/** Names in a natural order: "Person 2" before "Person 10". */
+const byName = (left: string, right: string) => left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" });
+
+/**
+ * Whether `@channel` may be used in a conversation and, when a poster may not because it is large,
+ * why (review C B3). Never in a 1:1 DM (there is no one else to tell). `reach`: the other members.
+ */
+export type ChannelMentionRule = { allowed: boolean; blocked: string | null; reach: number };
+export function channelMentionRule(view: { kind: ChannelKind; memberCount: number; you: { canPost: boolean; canMentionChannel?: boolean } }): ChannelMentionRule {
+  const reach = Math.max(0, view.memberCount - 1);
+  if (view.kind === "dm" || !view.you.canPost) return { allowed: false, blocked: null, reach };
+  if (view.you.canMentionChannel) return { allowed: true, blocked: null, reach };
+  return { allowed: false, blocked: view.memberCount > MESSAGE_LIMITS.channelMentionOpenMax ? `Only managers can use @channel in conversations over ${MESSAGE_LIMITS.channelMentionOpenMax} people` : null, reach };
+}
+
+/**
+ * The line under the composer while its text holds `@channel` (outside code) (review C B3): why it will
+ * not notify anyone, or, in a large conversation where you may use it, how many it will tell. A note,
+ * never a blocking dialog; null when there is nothing to say.
+ */
+export function channelMentionNote(text: string, rule: ChannelMentionRule): string | null {
+  if (!text.includes("@channel")) return null;
+  const blanked = blankCode(text);
+  let found = false;
+  for (let at = blanked.indexOf("@channel"); at >= 0 && !found; at = blanked.indexOf("@channel", at + 1)) found = opensMention(text, at) && closesMention(text, at + "@channel".length);
+  if (!found) return null;
+  if (rule.blocked) return `@channel won't notify anyone here: ${rule.blocked.charAt(0).toLowerCase()}${rule.blocked.slice(1)}.`;
+  if (rule.allowed && rule.reach >= MESSAGE_LIMITS.channelMentionOpenMax) return `@channel will notify the ${rule.reach} other people here.`;
+  return null;
 }
 
 /**
@@ -113,10 +155,11 @@ export function orderMentionRows(rows: readonly MentionRow[], me: string, activi
   const people = rows.filter((row): row is Extract<MentionRow, { kind: "person" }> => row.kind === "person");
   const sorted = [...people].sort((left, right) => rank(left) - rank(right)
     || (activity.get(right.person.id) ?? -1) - (activity.get(left.person.id) ?? -1)
-    || left.person.name.localeCompare(right.person.name));
+    || byName(left.person.name, right.person.name));
   const channelAt = rows.findIndex((row) => row.kind === "channel");
   if (channelAt < 0) return sorted;
-  return channelAt === 0 ? [{ kind: "channel" }, ...sorted] : [...sorted, { kind: "channel" }];
+  const channel = rows[channelAt]!;
+  return channelAt === 0 ? [channel, ...sorted] : [...sorted.slice(0, CHANNEL_ROW_AFTER), channel, ...sorted.slice(CHANNEL_ROW_AFTER)];
 }
 
 /** Who wrote last in a conversation (author id → their newest seq), for the @ list's order. */
@@ -180,11 +223,27 @@ export function mergeKnownNames(known: ReadonlyMap<string, string | null>, peopl
 
 const BEFORE_AT = /[\s(]/;
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
+/** Markdown emphasis markers (bold, italic, strikethrough) that may wrap a mention (review C B5). */
+const EMPHASIS = /[*_~]/;
+
+/** An "@" that starts a mention: at the start or after a space or "(", with only emphasis markers between ("**@Priya**"). */
+function opensMention(text: string, index: number): boolean {
+  let at = index - 1;
+  while (at >= 0 && EMPHASIS.test(text[at]!)) at -= 1;
+  return at < 0 || BEFORE_AT.test(text[at]!);
+}
+
+/** A name ends here: no letter, digit or "_" right after it, once closing emphasis markers are passed ("@Priya**", "@Priya_"). */
+function closesMention(text: string, end: number): boolean {
+  let at = end;
+  while (at < text.length && EMPHASIS.test(text[at]!)) at += 1;
+  return at === end ? !WORD_CHAR.test(text[end] ?? "") : !WORD_CHAR.test(text[at] ?? "");
+}
 
 /**
  * The box's text as it is stored and sent (D1545). Each `@Name` that matches a token picked in this
  * box and still stands whole (an "@" at the start or after a space or "(", and no letter, digit or "_"
- * right after) becomes `@[Name](user:<id>)`; `@channel` becomes `@[channel](channel:<id>)` when picked,
+ * right after; Markdown emphasis around it counts as nothing, so `**@Priya**` is a mention: review C B5) becomes `@[Name](user:<id>)`; `@channel` becomes `@[channel](channel:<id>)` when picked,
  * or typed while you may use it (`canMentionChannel`); a typed `@Full Name` of a member converts only
  * when the @ list resolved that exact name, to one person, for this conversation (`known`). A token
  * whose text was edited no longer matches and stays plain text; code spans and blocks, and mentions
@@ -212,11 +271,11 @@ export function storedMentions(text: string, tokens: readonly MentionToken[], op
   let out = "";
   let last = 0;
   for (let index = 0; index < text.length; index += 1) {
-    if (blanked[index] !== "@" || (index > 0 && !BEFORE_AT.test(text[index - 1]!))) continue;
+    if (blanked[index] !== "@" || !opensMention(text, index)) continue;
     if (stored.some((mention) => index >= mention.start && index < mention.end)) continue;
     const shown = candidates.find((candidate) => text.startsWith(candidate, index)
       && blanked.slice(index, index + candidate.length) === candidate
-      && !WORD_CHAR.test(text[index + candidate.length] ?? ""));
+      && closesMention(text, index + candidate.length));
     if (!shown) continue;
     const targets = byText.get(shown)!;
     const count = used.get(shown) ?? 0;

@@ -7,7 +7,9 @@ import { readableCollectionPredicate } from "../collections/access";
 import { shareReadableSql } from "../agents/sharing";
 import { canWriteContent } from "../team/userRole";
 import type { McpScope } from "../mcpScopes";
+import type { McpKeyContext } from "../mcpToolKit";
 import type { ItemKind } from "../keyResources";
+import { readableChannelSql } from "../messages/access";
 
 /**
  * The attachment host registry (uploads everywhere plan D393, D394; the reactions D182 pattern).
@@ -31,7 +33,7 @@ import type { ItemKind } from "../keyResources";
  * Adding a host kind is a reviewed change to this file only (the shape checks in 046 need no rebuild).
  */
 
-export const HOST_KINDS = ["event", "note", "chat_message", "whiteboard", "card", "row", "item_comment"] as const;
+export const HOST_KINDS = ["event", "note", "chat_message", "whiteboard", "card", "row", "item_comment", "message"] as const;
 export type HostKind = typeof HOST_KINDS[number];
 export const isHostKind = (value: unknown): value is HostKind => typeof value === "string" && (HOST_KINDS as readonly string[]).includes(value);
 
@@ -62,6 +64,12 @@ export type HostSpec = {
   hasParts: boolean;
   /** SQL that is true when the live host whose id is the SQL expression `hostId` is readable by `$userId`. */
   readableSql: (hostId: string, ctx: HostSqlContext) => string;
+  /**
+   * Tables `readableSql` needs that come from a migration after 046 (where `attachment_links` and every
+   * older host's tables exist). A database migrated only part way (the migration tests) leaves such a
+   * host's branch out of `readableSinglePredicateFor`, so it grants nothing there (fails closed).
+   */
+  tables?: readonly string[];
   /** The live host's owner (the person whose item it is), or null when missing or binned. */
   ownerOf: (hostId: string) => string | null;
   /** A short title for the owner's "where is this used" list (D409); null when the caller may not see it. */
@@ -76,8 +84,22 @@ export type HostSpec = {
    * document reads (server/documentAccess.ts) ask this instead, for single reads only (never lists).
    */
   readable?: (hostId: string, userId: string) => boolean;
+  /**
+   * Called inside the transaction of a file owner's withdrawal (DELETE /api/attachments/…, the owner
+   * path), after the link is gone: a `module` host that keeps state of its own about its files tells
+   * its readers and tidies up (Messages: `message.updated`, a files-only message left empty is deleted).
+   */
+  ownerWithdrew?: (hostId: string, documentId: string, userId: string) => void;
+  /** False: removing a link writes no Undo record (a host with no relink path). Default true. */
+  undoable?: boolean;
   /** False keeps the kind out of the MCP attachment tools (their scope is per module, D402). */
   mcp?: boolean;
+  /**
+   * A host whose key reach is narrower than "the grant covers the anchor and the owner can read it"
+   * (Messages, D1553: a key reaches only conversations its owner is a member of, and DMs only when the
+   * grant names them). When set, the MCP attachment tools and the key link checks ask this instead.
+   */
+  keyReaches?: (key: McpKeyContext, hostId: string) => boolean;
 };
 
 const notFound = (noun: string): LinkRefusal => ({ status: 404, code: "NOT_FOUND", message: `${noun[0]!.toUpperCase()}${noun.slice(1)} not found` });
@@ -247,6 +269,51 @@ const itemCommentHost: HostSpec = {
   canUnlink: (userId, hostId, link) => itemCommentAccess?.canUnlink(userId, hostId, link) ?? false
 };
 
+/**
+ * A message in Messages (docs/plan/MESSAGES.md §8.2, D1553, T779): files a person attached when they
+ * posted. Readable by whoever can read the message's conversation now: a live message in a
+ * conversation `readableChannelSql` lets them read (server/messages/access.ts, the module's one
+ * predicate: members, and readers of a public channel who are not members; never while the
+ * conversation is in the Bin, never a disabled account). It is SQL, so the generated branch of the
+ * single document reads weighs every link of a document at once, whatever their number or order
+ * (review C finding 1: a code rule saw only the first 20 links). Like every host branch it is used for
+ * single reads only, never for lists. The other rules are code, registered by
+ * server/messages/files.ts (`setMessageHostAccess`) and service.ts (`setMessageFileWithdrawn`) to keep
+ * this file out of the module's import graph. Links are made by the Messages service when a message is
+ * posted (`module` linking: no generic POST, no Undo); the file's owner may still withdraw one here,
+ * as on every host, and the conversation is told (`ownerWithdrew`).
+ */
+type MessageHostAccess = {
+  ownerOf: (messageId: string) => string | null;
+  title: (messageId: string) => string | null;
+  keyReaches: (key: McpKeyContext, messageId: string) => boolean;
+};
+let messageAccess: MessageHostAccess | null = null;
+export function setMessageHostAccess(access: MessageHostAccess) { messageAccess = access; }
+type MessageFileWithdrawn = (messageId: string, documentId: string, userId: string) => void;
+let messageFileWithdrawn: MessageFileWithdrawn | null = null;
+export function setMessageFileWithdrawn(handler: MessageFileWithdrawn) { messageFileWithdrawn = handler; }
+
+const messageHost: HostSpec = {
+  kind: "message",
+  noun: "message",
+  store: "attachment_links",
+  linking: "module",
+  readScope: "messages:read",
+  itemKind: "message",
+  caps: { perHost: 10 },
+  hasParts: false,
+  readableSql: (hostId) => `EXISTS (SELECT 1 FROM messages hmsg JOIN channels hch ON hch.id = hmsg.channel_id
+    WHERE hmsg.id = ${hostId} AND hmsg.deleted_at IS NULL AND ${readableChannelSql("hch")})`,
+  tables: ["messages", "channels", "channel_members"],
+  ownerOf: (hostId) => messageAccess?.ownerOf(hostId) ?? null,
+  title: (hostId) => messageAccess?.title(hostId) ?? null,
+  keyReaches: (key, hostId) => messageAccess?.keyReaches(key, hostId) ?? false,
+  // Messages has no relink path (only cards and rows of the `module` hosts do): no Undo record.
+  undoable: false,
+  ownerWithdrew: (hostId, documentId, userId) => messageFileWithdrawn?.(hostId, documentId, userId)
+};
+
 export const HOSTS: Readonly<Record<HostKind, HostSpec>> = {
   event: eventHost,
   note: noteHost,
@@ -254,7 +321,8 @@ export const HOSTS: Readonly<Record<HostKind, HostSpec>> = {
   whiteboard: whiteboardHost,
   card: cardHost,
   row: rowHost,
-  item_comment: itemCommentHost
+  item_comment: itemCommentHost,
+  message: messageHost
 };
 
 /** The hosts whose read rule is code (`readable`): checked one by one for single reads. */
@@ -265,10 +333,11 @@ export const LINK_TABLE_HOSTS: readonly HostSpec[] = HOST_KINDS.map((kind) => HO
 
 /**
  * The generated branch of `readableSinglePredicate` (D394, T340): a live document with a live link from
- * a live host of a registered kind that `$userId` can read. Links of unknown kinds grant nothing.
+ * a live host of a registered kind that `$userId` can read. Links of unknown kinds grant nothing, and
+ * so do links of a kind `include` leaves out (a host whose tables a database does not have yet).
  */
-export function attachmentLinkReadBranch(ctx: HostSqlContext) {
-  const hosts = LINK_TABLE_HOSTS.filter((spec) => !spec.readable).map((spec) => `(al.host_kind = '${spec.kind}' AND ${spec.readableSql("al.host_id", ctx)})`).join("\n      OR ");
+export function attachmentLinkReadBranch(ctx: HostSqlContext, include: (spec: HostSpec) => boolean = () => true) {
+  const hosts = LINK_TABLE_HOSTS.filter((spec) => !spec.readable && include(spec)).map((spec) => `(al.host_kind = '${spec.kind}' AND ${spec.readableSql("al.host_id", ctx)})`).join("\n      OR ") || "0";
   return `(d.deleted_at IS NULL AND EXISTS (
     SELECT 1 FROM attachment_links al WHERE al.document_id = d.id AND (
       ${hosts}

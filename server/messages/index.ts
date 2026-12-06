@@ -1,7 +1,7 @@
 import { registerWorkspaceModule } from "../workspaceModules";
 import { db } from "../db";
 import { registerReactionTarget } from "../reactions/targets";
-import { hitPlace, MESSAGE_LIMITS, messagesPath } from "../../shared/messages";
+import { hitFilesLine, hitPlace, MESSAGE_LIMITS, messagesPath } from "../../shared/messages";
 import { channelLevel, channelRow, isUuid, levelAtLeast, readableChannelSql, type ChannelRow } from "./access";
 import { registerMessagesRoutes, MESSAGES_READ_ONLY_WRITES } from "./routes";
 import { messagesMcpTools, MESSAGES_AGENT_TOOLS } from "./mcp";
@@ -10,6 +10,10 @@ import { startEventSweeper } from "./events";
 import { messagesMailTemplates } from "./notifications";
 import { searchRetryAfter, searchRows } from "./search";
 import { searchHits } from "./reach";
+import { parseSearch, resolveOperators } from "./operators";
+import { channelBinProvider } from "./bin";
+// The `message` attachment host's access rules (D1553): registered with the host registry on load.
+import "./files";
 
 /**
  * Messages: the module entry (docs/plan/MESSAGES.md, D1500–D1522). Channels keep their own membership
@@ -39,6 +43,12 @@ registerReactionTarget({
     const message = messageRow(targetId);
     return message !== null && levelAtLeast(channelLevel(channelOf(message), userId), "post");
   },
+  // An archived conversation takes no reactions (D1556, T782).
+  refusal: (targetId) => {
+    const message = messageRow(targetId);
+    const channel = message ? channelOf(message) : null;
+    return channel && channel.archived_at !== null ? { code: "CHANNEL_ARCHIVED", message: "This conversation is archived; unarchive it to make changes" } : null;
+  },
   changed: (targetId, userId) => reactionChanged(targetId, userId),
   // Any emoji of the shared catalog, at most 20 different ones per message (D1542, T777).
   emojiSet: "full",
@@ -54,17 +64,23 @@ registerWorkspaceModule({
     { kind: "message", anchors: (id) => { const row = isUuid(id) ? messageRow(id) : null; return row ? [{ kind: "channel", id: row.channel_id }] : null; } }
   ],
   mcpTools: messagesMcpTools,
+  // Channels in the Bin (D1556): their owners list, restore and purge them.
+  binProviders: [{ type: "channel", provider: channelBinProvider }],
   mailTemplates: messagesMailTemplates,
   agentTools: MESSAGES_AGENT_TOOLS,
   searchScopes: [{
     scope: "channels", label: "Channels", module: "messages", roles: ["admin", "member", "viewer", "guest"],
     search: ({ userId, q, limit }) => {
       const text = q.trim().toLowerCase().slice(0, 200);
-      const rows = db.query(`SELECT c.id, c.short_id, c.name, c.topic, c.updated_at FROM channels c WHERE ${readableChannelSql("c")} AND c.name IS NOT NULL
+      const rows = db.query(`SELECT c.id, c.short_id, c.name, c.kind, c.topic, c.updated_at FROM channels c WHERE ${readableChannelSql("c")} AND c.name IS NOT NULL
         AND (instr(c.name, $q) > 0 OR instr(lower(c.topic), $q) > 0) ORDER BY instr(c.name, $q) = 1 DESC, c.name LIMIT $limit`)
-        .all({ userId, q: text, limit: limit + 1 }) as Array<{ id: string; short_id: string; name: string; topic: string; updated_at: string }>;
+        .all({ userId, q: text, limit: limit + 1 }) as Array<{ id: string; short_id: string; name: string; kind: string; topic: string; updated_at: string }>;
       return {
-        results: rows.slice(0, limit).map((row) => ({ kind: "channel" as const, id: row.id, title: `#${row.name}`, ...(row.topic ? { snippet: row.topic } : {}), href: messagesPath(row.name, row.short_id), updatedAt: row.updated_at })),
+        // `private: true` lets the palette draw a lock (D1562).
+        results: rows.slice(0, limit).map((row) => ({
+          kind: "channel" as const, id: row.id, title: `#${row.name}`, ...(row.topic ? { snippet: row.topic } : {}), href: messagesPath(row.name, row.short_id), updatedAt: row.updated_at,
+          ...(row.kind === "private" ? { private: true } : {})
+        })),
         truncated: rows.length > limit
       };
     }
@@ -74,7 +90,9 @@ registerWorkspaceModule({
     search: ({ userId, q, limit }) => {
       // The person's search budget (T775) covers ⌘K too: over it, an empty section rather than an error.
       if (searchRetryAfter(userId)) return { results: [], truncated: true };
-      const { rows, hasMore } = searchRows({ userId, q, limit: Math.min(limit, MESSAGE_LIMITS.searchMax) });
+      // Operators work here too (D1560).
+      const parsed = parseSearch(q.slice(0, 200));
+      const { rows, hasMore } = searchRows({ userId, q: parsed.words, limit: Math.min(limit, MESSAGE_LIMITS.searchMax), operators: parsed.any ? resolveOperators(userId, parsed) : undefined });
       const hits = searchHits(rows, userId);
       return {
         results: hits.map((hit) => {
@@ -83,7 +101,8 @@ registerWorkspaceModule({
           return {
           kind: "message" as const, id: hit.message.id,
           title: `${author} ${where.joiner} ${where.place}`,
-          snippet: hit.snippet, href: hit.message.href, updatedAt: hit.message.editedAt ?? hit.message.createdAt
+          // A file-only message: its files stand in for the words (review C B4).
+          snippet: hit.snippet || hitFilesLine(hit.files), href: hit.message.href, updatedAt: hit.message.editedAt ?? hit.message.createdAt
           };
         }),
         truncated: hasMore

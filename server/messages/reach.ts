@@ -8,6 +8,8 @@ import { account, channelRow, isUuid, levelAtLeast, mayBrowse, readableChannelSq
 import { pickablePeople } from "./people";
 import { clearBell } from "./notifications";
 import { searchRows, type SearchRow } from "./search";
+import { filesOf } from "./files";
+import { parseSearch, resolveOperators } from "./operators";
 import {
   authorOf, channelBriefs, channelView, invalid, keyNames, mayMentionChannel, MessagesError, messageRow, messageViews, notFound, requireChannel, requireMessage,
   threadStates, usersById, write, type MessageRow, type UserBits
@@ -60,7 +62,8 @@ export function openDm(userId: string, userIds: readonly string[]): { channel: C
   const open = () => write((events) => {
     const existing = find();
     if (existing) {
-      if (db.query("UPDATE channel_members SET hidden = 0 WHERE channel_id = ? AND user_id = ? AND hidden = 1").run(existing.id, me.id).changes) {
+      // Re-opening a closed one puts it back where it was just opened (`activitySeq`, D1562).
+      if (db.query("UPDATE channel_members SET hidden = 0, opened_seq = (SELECT value FROM message_seq WHERE id = 1) WHERE channel_id = ? AND user_id = ? AND hidden = 1").run(existing.id, me.id).changes) {
         events.push({ channelId: existing.id, type: "read.updated", actorId: me.id, targetUserId: me.id });
       }
       return existing.id;
@@ -72,8 +75,10 @@ export function openDm(userId: string, userIds: readonly string[]): { channel: C
     const at = now();
     db.query("INSERT INTO channels (id, kind, name, topic, created_by, dm_key, created_at, updated_at) VALUES (?, ?, NULL, '', ?, ?, ?, ?)")
       .run(id, members.length <= 2 ? "dm" : "group_dm", me.id, key, at, at);
-    const insert = db.query("INSERT INTO channel_members (channel_id, user_id, role, last_read_seq, added_by, joined_at, hidden) VALUES (?, ?, 'member', 0, ?, ?, ?)");
-    for (const member of members) insert.run(id, member, me.id, at, member === me.id ? 0 : 1);
+    // The opener's `opened_seq` keeps a new, empty DM in its place in their list after a reload (D1562).
+    const insert = db.query("INSERT INTO channel_members (channel_id, user_id, role, last_read_seq, added_by, joined_at, hidden, opened_seq) VALUES (?, ?, 'member', 0, ?, ?, ?, ?)");
+    const openedSeq = (db.query("SELECT value FROM message_seq WHERE id = 1").get() as { value: number }).value;
+    for (const member of members) insert.run(id, member, me.id, at, member === me.id ? 0 : 1, member === me.id ? openedSeq : 0);
     // The opener's own frame only (it carries their summary): nobody else hears of it before a message (T772).
     events.push({ channelId: id, type: "read.updated", actorId: me.id, targetUserId: me.id });
     // Ids only; who is in it stays in the conversation (D1526's "ids only" rule).
@@ -235,6 +240,7 @@ export function followedThreads(userId: string, cursor: string | null): ThreadsP
 export function mentionsOf(userId: string, cursor: string | null): MentionsPage {
   if (cursor && !/^\d{1,15}$/.test(cursor)) throw invalid("Invalid cursor", "INVALID_CURSOR");
   const limit = MESSAGE_LIMITS.mentionsPage;
+  // (Mentions in archived conversations are still listed: archived is read-only, not hidden, D1556.)
   const rows = db.query(`SELECT m.* FROM message_mentions mm JOIN messages m ON m.id = mm.message_id JOIN channels c ON c.id = m.channel_id
     WHERE mm.user_id = $userId AND m.deleted_at IS NULL AND ${readableChannelSql("c")} AND ($before IS NULL OR m.seq < $before)
     ORDER BY m.seq DESC LIMIT $limit`).all({ userId, before: cursor ? Number(cursor) : null, limit: limit + 1 }) as MessageRow[];
@@ -254,6 +260,9 @@ export function searchHits(rows: readonly SearchRow[], userId: string): SearchHi
   const { channels, briefs } = briefsFor(messages, userId);
   const authors = usersById(messages.flatMap((row) => row.author_user_id ? [row.author_user_id] : []));
   const keys = keyNames(messages.flatMap((row) => row.via_key_id ? [row.via_key_id] : []));
+  // The hits' files (review C B4): a file-only message has no words, so its hit shows what it carries.
+  // Hits are readable rows only (searchRows' access predicate); a file in its owner's Bin is left out.
+  const files = filesOf(messages.map((row) => row.id));
   return rows.flatMap((hit) => {
     const row = byId.get(hit.id);
     const channel = row ? channels.get(row.channel_id) : undefined;
@@ -264,19 +273,26 @@ export function searchHits(rows: readonly SearchRow[], userId: string): SearchHi
       via: row.via_key_id && author?.kind === "person" ? keys.get(row.via_key_id) ?? "API key" : null,
       createdAt: row.created_at, editedAt: row.edited_at, href: messageViews([row], channel, userId)[0]!.href
     };
-    return [{ message: brief, snippet: hit.snippet, channel: briefs.get(channel.id)! as ChannelBrief }];
+    const live = (files.get(row.id) ?? []).filter((file) => !file.removed && file.name);
+    return [{ message: brief, snippet: hit.snippet, channel: briefs.get(channel.id)! as ChannelBrief,
+      ...(live.length ? { files: { items: live.slice(0, 3).map((file) => ({ name: file.name!, previewKind: file.previewKind })), count: live.length } } : {}) }];
   });
 }
 
-/** `GET /search?q=&channel=&from=&cursor=&limit=`: what the caller can read, newest first. */
+/**
+ * `GET /search?q=&channel=&from=&cursor=&limit=`: what the caller can read, newest first. `q` may hold
+ * operators (operators.ts, D1560); `channel=` and `from=` keep working beside them.
+ */
 export function searchMessages(userId: string, input: { q: string; channel?: string | null; from?: string | null; cursor?: string | null; limit?: number }): SearchPage {
   const q = input.q.trim();
   if (q.length > 200) throw invalid("Search for at most 200 characters", "INVALID");
   if (input.cursor && !/^\d{1,15}$/.test(input.cursor)) throw invalid("Invalid cursor", "INVALID_CURSOR");
   const channel = input.channel ? requireChannel(input.channel, userId).channel : null;
+  const parsed = parseSearch(q);
   const { rows, next } = searchRows({
-    userId, q, channelId: channel?.id ?? null, fromUserId: input.from ?? null, before: input.cursor ? Number(input.cursor) : null,
-    limit: Math.max(1, Math.min(input.limit ?? MESSAGE_LIMITS.searchPage, MESSAGE_LIMITS.searchMax))
+    userId, q: parsed.words, channelId: channel?.id ?? null, fromUserId: input.from ?? null, before: input.cursor ? Number(input.cursor) : null,
+    limit: Math.max(1, Math.min(input.limit ?? MESSAGE_LIMITS.searchPage, MESSAGE_LIMITS.searchMax)),
+    operators: parsed.any ? resolveOperators(userId, parsed) : undefined
   });
   // A page may hold fewer hits than asked and still have a cursor (search.ts: the candidates ran out first).
   return { hits: searchHits(rows, userId), nextCursor: next === null ? null : String(next) };

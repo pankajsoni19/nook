@@ -6,7 +6,7 @@ import { defineTemplate } from "../mail/templates/types";
 import { activityFooter, personName } from "../mail/templates/common";
 import { appLink } from "../mail/links";
 import type { RegisteredMailTemplate } from "../mail/registry";
-import { isDmKind, messagePath, threadPath } from "../../shared/messages";
+import { effectiveNotifyLevel, isDmKind, messagePath, threadPath, type NotifyLevel } from "../../shared/messages";
 import { channelLevel, type ChannelRow } from "./access";
 
 /**
@@ -30,7 +30,7 @@ import { channelLevel, type ChannelRow } from "./access";
  */
 
 export const MESSAGES_MAIL_TEMPLATE = "messages.unread";
-export type MessagesNotifyReason = "mention" | "channel" | "dm" | "thread";
+export type MessagesNotifyReason = "mention" | "channel" | "dm" | "thread" | "message";
 
 type PostedRow = { id: string; seq: number; channel_id: string; thread_root_id: string | null; broadcast: number };
 
@@ -54,10 +54,30 @@ const titleFor = (reason: MessagesNotifyReason, author: string, channel: Pick<Ch
     case "channel": return `${author} mentioned @channel in ${where}`;
     case "dm": return `${author} sent you a message`;
     case "thread": return `${author} replied in a thread in ${where}`;
+    case "message": return `${author} posted in ${where}`;
   }
 };
 
-const TOPICS: Record<MessagesNotifyReason, string> = { mention: "messages.mention", channel: "messages.mention", dm: "messages.dm", thread: "messages.thread" };
+const TOPICS: Record<MessagesNotifyReason, string> = { mention: "messages.mention", channel: "messages.mention", dm: "messages.dm", thread: "messages.thread", message: "messages.message" };
+
+/**
+ * Whether a person's own settings let a reason through (D1557, T786): muted or "Nothing" stops
+ * everything, `@channel` and direct mentions included; "Mentions" (channels' default) lets mentions and
+ * followed threads through; "All" (DMs' default) also every new message. Someone who is not a member
+ * (a public channel's reader following a thread) has the conversation's default, unmuted.
+ */
+export function levelAllows(pref: { level: NotifyLevel; muted: boolean }, reason: MessagesNotifyReason) {
+  if (pref.muted || pref.level === "none") return false;
+  if (reason === "dm" || reason === "message") return pref.level === "all";
+  return true;
+}
+
+/** Each member's level and mute in a conversation. */
+function preferencesOf(channel: Pick<ChannelRow, "id" | "kind">) {
+  const rows = db.query("SELECT user_id, notify, muted FROM channel_members WHERE channel_id = ?").all(channel.id) as Array<{ user_id: string; notify: string; muted: number }>;
+  const prefs = new Map(rows.map((row) => [row.user_id, { level: effectiveNotifyLevel(channel.kind, row.notify), muted: row.muted === 1 }]));
+  return (userId: string) => prefs.get(userId) ?? { level: effectiveNotifyLevel(channel.kind, "default"), muted: false };
+}
 
 /**
  * Notifies for a posted (or edited) message; call inside its transaction. `mentions`: the mention rows
@@ -70,8 +90,10 @@ export function notifyMessage(input: { channel: ChannelRow; row: PostedRow; auth
   const notified = new Set<string>([authorId]);
   const dedupeKey = bellKey(row);
   const href = hrefOf(channel, row);
+  const prefOf = preferencesOf(channel);
   const send = (reason: MessagesNotifyReason, userIds: string[]) => {
-    const fresh = userIds.filter((id) => !notified.has(id));
+    // Each person's level and mute here decide (D1557, T786): @channel, edits and key posts all pass through this.
+    const fresh = userIds.filter((id) => !notified.has(id) && levelAllows(prefOf(id), reason));
     for (const id of fresh) notified.add(id);
     if (!fresh.length) return;
     notify({
@@ -84,9 +106,10 @@ export function notifyMessage(input: { channel: ChannelRow; row: PostedRow; auth
   };
   send("mention", input.mentions.filter((item) => item.kind === "user").map((item) => item.userId));
   send("channel", input.mentions.filter((item) => item.kind === "channel").map((item) => item.userId));
-  if (input.fresh && isDmKind(channel.kind)) {
+  // Every new timeline message: a DM's members (default All) and channel members who chose All (D1557).
+  if (input.fresh && !isThreadReply(row)) {
     const others = (db.query("SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id <> ?").all(channel.id, authorId) as Array<{ user_id: string }>).map((item) => item.user_id);
-    send("dm", others);
+    send(isDmKind(channel.kind) ? "dm" : "message", others);
   }
   if (input.fresh && row.thread_root_id) {
     const followers = (db.query("SELECT user_id FROM thread_follows WHERE root_id = ? AND following = 1 AND user_id <> ?").all(row.thread_root_id, authorId) as Array<{ user_id: string }>)
@@ -112,7 +135,8 @@ const VERB: Record<MessagesNotifyReason, (where: string) => string> = {
   mention: (where) => `mentioned you in ${where}`,
   channel: (where) => `mentioned @channel in ${where}`,
   dm: () => "sent you a message",
-  thread: (where) => `replied in a thread in ${where}`
+  thread: (where) => `replied in a thread in ${where}`,
+  message: (where) => `posted in ${where}`
 };
 
 const unreadTemplate = defineTemplate<UnreadMail>({
@@ -131,7 +155,7 @@ const unreadTemplate = defineTemplate<UnreadMail>({
   fixture: () => ({ actor: "Asha Rao", reason: "mention", where: "#general", href: "https://nook.example/messages/general-0abc123def/m/0190c3d2-7b1e-7000-8000-000000000001" })
 });
 
-const REASONS = new Set<MessagesNotifyReason>(["mention", "channel", "dm", "thread"]);
+const REASONS = new Set<MessagesNotifyReason>(["mention", "channel", "dm", "thread", "message"]);
 
 /** Re-reads the message as the recipient at send time: gone, unreadable, or already read sends nothing (T773). */
 function resolveUnread(payload: Record<string, unknown>, recipient: { id: string }) {
@@ -140,7 +164,10 @@ function resolveUnread(payload: Record<string, unknown>, recipient: { id: string
   if (!row || row.deleted_at !== null) return { skip: "empty" as const };
   const channel = db.query("SELECT * FROM channels WHERE id = ?").get(row.channel_id) as ChannelRow | null;
   if (!channel || channelLevel(channel, recipient.id) === "none") return { skip: "access_lost" as const };
-  const member = db.query("SELECT last_read_seq FROM channel_members WHERE channel_id = ? AND user_id = ?").get(channel.id, recipient.id) as { last_read_seq: number } | null;
+  const member = db.query("SELECT last_read_seq, notify, muted FROM channel_members WHERE channel_id = ? AND user_id = ?").get(channel.id, recipient.id) as { last_read_seq: number; notify: string; muted: number } | null;
+  const queuedReason = REASONS.has(payload.reason as MessagesNotifyReason) ? payload.reason as MessagesNotifyReason : "mention";
+  // Muted, or the level lowered, since it was queued (D1557): nothing is sent.
+  if (member && !levelAllows({ level: effectiveNotifyLevel(channel.kind, member.notify), muted: member.muted === 1 }, queuedReason)) return { skip: "empty" as const };
   const follow = row.thread_root_id ? db.query("SELECT last_read_seq FROM thread_follows WHERE root_id = ? AND user_id = ?").get(row.thread_root_id, recipient.id) as { last_read_seq: number } | null : null;
   const readUpTo = isThreadReply(row) ? Math.max(follow?.last_read_seq ?? 0, 0) : member?.last_read_seq ?? 0;
   if (readUpTo >= row.seq) return { skip: "empty" as const };
