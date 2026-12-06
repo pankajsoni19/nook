@@ -4,7 +4,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 ## Unreleased
 
-Messages, wave MSG-C (server; the screens follow). Migration 175 adds tables, columns and indexes only.
+Messages, wave MSG-C. Migration 175 adds tables, columns and indexes only.
 
 - **Files on messages.** Attach up to 10 files to a message (uploads, or files from your Files after you confirm); a message can be files only. Whoever can read the conversation can open them, nobody else: not through Files, search, or API keys outside their reach. Image sizes are read from the file itself. Viewers and guests can open files but not attach them.
 - **Pins and forwarding.** Pin up to 100 messages per conversation. Forward a message to up to five conversations with a comment: the copy names a private source only as "a private conversation", links back only for people who can read it, and carries only files you uploaded.
@@ -12,6 +12,11 @@ Messages, wave MSG-C (server; the screens follow). Migration 175 adds tables, co
 - **Your own settings per conversation.** All new messages, Mentions, or Nothing; mute (only direct @mentions still count); star.
 - **Search operators.** `in:`, `from:`, `has:file|link|pin|reaction`, `before:`, `after:`, `on:`, `is:thread`, in the search page, ⌘K and for agents; names you cannot see match nothing.
 - **Agents.** `list_pins`, `pin_message`, `unpin_message`; files in message outputs; `fileIds` on `post_message` and `reply_in_thread` (with Write files).
+- **On screen: files and images.** The paperclip (upload or From Files), paste and drag and drop add files as chips with progress; Send waits for them and says why. Images preview in boxes sized before they load (nothing moves) and open in the app's viewer with Download; other files show as rows with Download; a removed file says so. Remove a file from your own message by editing it.
+- **On screen: pins, forward.** Pin and unpin from a message's menu; pinned messages are marked and listed in a Pinned panel beside the conversation (its own page on a phone) with Jump and Unpin. Forward opens a picker of up to five conversations with an optional comment; a refusal marks which conversation and sends nothing; forwarded messages show as cards naming their source.
+- **On screen: archive, Bin, conversions, settings.** Archive, unarchive, delete and make private or public from a channel's details; an archived channel shows a bar instead of the message box and is listed under Browse › Archived; a group conversation's people sheet converts it to a private channel. The bell in each conversation (and each list row's menu, a long press on a phone) sets the level, mute and star; starred conversations get their own section, muted ones are grey.
+- **On screen: search operators and formatting.** The search box suggests operators and their values as you type, the Conversation and From pickers write them into the box, and a help popover lists them. An **Aa** row in the message box adds bold, italic, strikethrough, code, links, lists, quotes and code blocks, with Slack's shortcuts.
+- **Fixes from the last wave.** Private channels show a lock in ⌘K; the full emoji picker says "Loading emoji…" while it loads; only one message toolbar shows at a time; a just-opened empty direct message keeps its place after a reload; Forward reopens the phone's emoji sheet after Back closed it.
 
 ## v0.52.0 — 2026-12-06
 
