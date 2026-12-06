@@ -3,6 +3,7 @@ import { Download, FileX, X } from "lucide-react";
 import type { MessageFile } from "../../shared/messages";
 import { formatBytes } from "../files/filesApi";
 import { kindIcon } from "../files/format";
+import { HistoryDialogReopen } from "../ui/useHistoryDialogGuard";
 import { imageBox, imageGrid, IMAGE_MAX, IMAGE_MAX_PHONE_WIDTH, isPreviewImage, localPreview, nameParts } from "./attachModel";
 
 /** The app's attachment viewer (Files' preview stage), loaded when first opened. */
@@ -33,7 +34,8 @@ export const MessageFiles = memo(function MessageFiles({ files, pending = false,
     {(editing ? files : others).length > 0 && <ul className="msg-file-rows" aria-label="Files">
       {(editing ? files : others).map((file) => <FileRow key={file.id} file={file} pending={pending} onRemove={onRemove} removing={removing?.has(file.id) ?? false} />)}
     </ul>}
-    {viewing && <Suspense fallback={null}><AttachmentPreview documentId={viewing.id} name={viewing.name ?? "File"} onClose={() => setViewing(null)} /></Suspense>}
+    {/* Back closes the viewer; Forward opens it again (the history stays symmetric). */}
+    {viewing && <HistoryDialogReopen.Provider value={() => setViewing(viewing)}><Suspense fallback={null}><AttachmentPreview documentId={viewing.id} name={viewing.name ?? "File"} onClose={() => setViewing(null)} /></Suspense></HistoryDialogReopen.Provider>}
   </div>;
 });
 

@@ -791,10 +791,14 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
       onClose={() => backTo(shared, [segmentNow])} onJump={(messageId) => shared.go([segmentNow, "m", messageId])} />}
     {converting && view && <HistoryDialogReopen.Provider value={() => setConverting(converting)}><Suspense fallback={null}>
       <ConvertDialog channel={view} kind={converting} onClose={() => setConverting(null)} onConvert={(body) => store.convert(view.id, body)}
-        onDone={(result) => { if (channelSegment(result.channel) !== route.segment) window.setTimeout(() => whenHistorySettled(() => shared.go([channelSegment(result.channel)], { replace: true })), 0); }} />
+        onDone={(result) => {
+          // Converted: the details sheet under it goes too; a group DM's address becomes the channel's.
+          setDetails(false);
+          if (channelSegment(result.channel) !== route.segment) window.setTimeout(() => whenHistorySettled(() => shared.go([channelSegment(result.channel)], { replace: true })), 0);
+        }} />
     </Suspense></HistoryDialogReopen.Provider>}
     {details && view && dm && <HistoryDialogReopen.Provider value={reopenDetails}><DmPeopleSheet channel={view} me={shared.me} title={title ?? "Direct message"} onClose={() => setDetails(false)}
-      onConvert={() => { setDetails(false); window.setTimeout(() => whenHistorySettled(() => setConverting("group")), 0); }}
+      hidden={Boolean(converting)} onConvert={() => setConverting("group")}
       onHide={async () => {
         await shared.store.hide(view.id);
         setDetails(false);
@@ -805,7 +809,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
       onRename={async (patch) => { await store.rename(view.id, patch); }}
       onJoin={async () => { await store.join(view.id); }}
       onArchive={async (on) => { await store.archive(view.id, on); }}
-      onConvert={(kind) => { setDetails(false); window.setTimeout(() => whenHistorySettled(() => setConverting(kind)), 0); }}
+      hidden={Boolean(converting)} onConvert={(kind) => setConverting(kind)}
       onDelete={() => { void deleteChannel(shared, view, () => setDetails(false)); }}
       onClaimed={() => store.loadChannel(view.id)}
       onLeave={async () => {

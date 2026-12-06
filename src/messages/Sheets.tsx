@@ -141,6 +141,8 @@ const ROLE_LABEL: Record<MemberRole, string> = { owner: "Owner", manager: "Manag
 const ROLE_OPTIONS = (["owner", "manager", "member"] as const).map((role) => ({ value: role, label: ROLE_LABEL[role] }));
 
 type DetailsProps = {
+  /** A dialog opened from the sheet (a conversion) is on top: the sheet steps aside but keeps its history layer (Back returns to it). */
+  hidden?: boolean;
   /** MSG-C (D1556, D1559): archive or unarchive, move to the Bin, make private or public (owners). */
   onArchive?: (on: boolean) => Promise<void>;
   onDelete?: () => void;
@@ -156,7 +158,7 @@ type DetailsProps = {
   askConfirm: (request: { title: string; message: string; confirmLabel: string; danger?: boolean }) => Promise<boolean>;
 };
 
-export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm, onArchive, onDelete, onConvert }: DetailsProps) {
+export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm, onArchive, onDelete, onConvert, hidden = false }: DetailsProps) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.details}:${channel.id}` });
   const you = channel.you;
   const [members, setMembers] = useState<ChannelMemberView[] | null>(null);
@@ -221,6 +223,7 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
     } catch (reason) { setClaimError(failureText(reason, "Could not make you the owner")); } finally { setClaiming(false); }
   };
 
+  if (hidden) return null;
   return <ModalDialog title={`#${channel.name}`} eyebrow={channel.kind === "private" ? "Private channel" : "Public channel"} onClose={onClose} variant="sheet" className="msg-dialog msg-details">
     <div className="file-dialog-body msg-sheet-body">
       {you.canClaimOwnership && <div className="msg-claim" role="note">
@@ -394,7 +397,7 @@ export function ActionSheet({ message, me, canPost, canManage, inThread, viaLong
  * A DM's or group DM's people: no roles, no add or remove, no leave (fixed membership); "Close
  * conversation" hides it from your list until its next message.
  */
-export function DmPeopleSheet({ channel, me, title, onClose, onHide, onConvert }: { channel: ChannelView; me: string; title: string; onClose: () => void; onHide: () => Promise<void>; onConvert?: () => void }) {
+export function DmPeopleSheet({ channel, me, title, onClose, onHide, onConvert, hidden = false }: { channel: ChannelView; me: string; title: string; onClose: () => void; onHide: () => Promise<void>; onConvert?: () => void; hidden?: boolean }) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.details}:${channel.id}` });
   const [members, setMembers] = useState<ChannelMemberView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -405,6 +408,7 @@ export function DmPeopleSheet({ channel, me, title, onClose, onHide, onConvert }
     return () => { live = false; };
   }, [channel.id]);
   const people = members ? [...members].sort((left, right) => Number(left.user.id === me) - Number(right.user.id === me) || left.user.name.localeCompare(right.user.name)) : null;
+  if (hidden) return null;
   return <ModalDialog title={title} eyebrow={channel.kind === "group_dm" ? "Group conversation" : "Direct message"} onClose={onClose} variant="sheet" className="msg-dialog msg-details msg-dm-people">
     <div className="file-dialog-body msg-sheet-body">
       <section className="msg-details-section">
