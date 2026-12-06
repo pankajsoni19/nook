@@ -2,23 +2,72 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.54.0 — 2026-12-07
 
-Messages MSG-D: agents become interactive, and channels get Slack-compatible webhooks.
+Messages: interactive agent cards, an event stream for agents, bots in direct messages, and incoming and outgoing webhooks.
 
-- **Buttons on agents' cards.** A message posted with an API key can carry buttons and links (`actions` in `nook.blocks/v1`). A click is recorded by the server from the stored card and reaches only the keys of whoever posted the card, as a `block_action` event; nobody else's keys, the web app, or webhooks see it. Agents answer by replacing their card with the new `update_message` tool (no "(edited)" mark; it cannot touch other messages or delete anything).
-- **The event feed without polling.** `list_message_events` can wait up to 25 seconds for the next event, and `GET /api/v1/messages/events` streams the same feed to a key. Both re-check the key while open and have their own slots, so they never hold up other tool calls.
-- **Bots in direct messages.** Admins and members can open a direct message with an integration; the integration's own key reads and answers it.
-- **Incoming webhooks** (on by default): a channel manager creates a secret URL that tools built for Slack can post to (text, Block Kit and attachments are translated; what cannot be shown is counted). It can only post, under a BOT badge, and notifies nobody unless "May use @channel" is on.
-- **Outgoing webhooks** (off by default): a channel manager can have the channel's messages sent to a URL, signed with Standard Webhooks headers, through the same outbound guard as agent chat, with retries, a delivery log without content, and Send again. Every member sees where the channel's messages go.
-- **Admin switches** for both in Settings → Workspace; new optional setting `MESSAGES_WEBHOOK_ALLOWED_HOSTS`. Migration 176; see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
-- **The screens.** Cards show their buttons and links: a click says "Sent to Deploy Bot…" until the bot updates the card (or "No answer yet. Try again?" after 10 seconds), buttons that ask first open a confirm, and buttons are off, with the reason on hover, where you cannot post. Webhook posts show their name, a BOT badge, who added them and their emoji. Channel details → **Integrations** shows everyone where the channel's messages go, and lets managers add, pause, rename, re-key and remove webhooks (confirm it's you; the URL or signing secret is shown once), with a delivery log. A private channel whose messages are sent out says so under its header. **New message** lists **Bots**. Settings → Workspace has the two switches and an overview.
-- **Security review fixes.** Deliveries waiting for a paused webhook no longer hold up anyone else's, and sends run in a fair pool (a few slow receivers cannot starve the rest). Deleting a message drops its waiting deliveries and wipes their stored content; an edit sends the current text; Send again is refused for a deleted or edited message, or once the webhook's URL changed. The key stream answers GET only and gives its slot back when the client leaves; narrowing a key's grant stops the very next events from outside it. Nook never sends a webhook to itself, whatever the allowlist. Webhook names cannot imitate people with look-alike letters or take reserved names, and no Slack payload can assemble a Nook mention. Allowing an incoming webhook to use @channel asks you to confirm it's you. Turning a webhook switch off or on updates open conversations at once.
-- **Smaller first load.** A conversation's details and the New message picker load when first opened, so the Messages code is smaller than before this wave.
-- **Webhook deliveries no longer queue behind a failing one.** A delivery waiting for its retry steps aside, so order is best-effort (receivers should order by timestamp); after 3 failures in a row new deliveries wait for the next retry instead of hammering a receiver that is down, and **Retry now** sends what waits at once. The delivery log says what is happening in plain words ("Waiting to retry (attempt 2, next in 9 min)", "Waiting for an earlier delivery", "Gave up after 6 attempts (last answer 500)", "Not sent: the message was deleted"), shows date and time and when each was sent, and offers **Send again** only where it would work, saying why otherwise.
-- **"You chose …" under a card.** The person who clicked a card's button sees "You chose Reject · 1:45" under it for the session; everyone else sees the bot's own update, so bots should name who acted.
-- **Webhook screens polished.** Allowing an incoming webhook to use @channel asks you to confirm it's you; a refused address says why without configuration names (admins get **How to allow it**); the outgoing form states everything that is sent; closing the shown-once URL or secret without copying asks first; the `curl` example wraps and has its own Copy, and Copy works on plain-http addresses by selecting the text; a paused webhook's bell notification opens its channel's Integrations with the webhook highlighted; the channel's name opens its details, which are wider on computers; New message lists bots first; the workspace webhook overview reads as cards on phones; a titled Slack attachment no longer shows a colour pill.
-- **Stricter inputs.** Re-authentication attempts at the webhook routes are limited and audited, webhook names are vetted like usernames, and Messages tools refuse unknown arguments by name.
+This release completes the plan for Messages ([docs/plan/MESSAGES.md](docs/plan/MESSAGES.md)). Agents can ask people to choose with buttons on their cards and hear the answer without polling, people can write to bots in direct messages, and channels connect to other tools through Slack-compatible incoming webhooks and signed outgoing webhooks, each behind its own admin switch.
+
+**Interactive cards**
+
+- **Buttons on agents' cards.** A message posted with an API key can end with buttons and links (`actions` blocks in `nook.blocks/v1`); buttons can ask first with a confirm. A click is recorded by the server from the stored card, never from what the browser sends, and reaches only the keys of whoever posted the card, as a `block_action` event; nobody else's keys, the web app, or webhooks see it.
+- **What people see.** A click says "Sent to Deploy Bot…" until the bot updates the card, or "No answer yet. Try again?" after 10 seconds. Buttons are off, with the reason on hover, where you cannot post (archived conversations, a public channel you are only previewing, Threads and Mentions for a channel you left); forwarded copies and search results keep a card's links but never its buttons.
+- **"You chose …".** The person who clicked sees "You chose Reject · 1:45" under the card for as long as the page is open; everyone else sees only the bot's own update, so bots should name who acted ("Rejected by Asha").
+
+**For agents**
+
+- **`update_message`.** An agent answers a click by replacing its card: the tool replaces the text and card of a message its key's owner posted through a key, shows no "(edited)" mark, notifies nobody, and cannot touch other messages or delete anything.
+- **The event feed without polling.** `list_message_events` can wait up to 25 seconds for the next event, and `GET /api/v1/messages/events` streams the same feed to a key (`text/event-stream`, resumed by cursor). Both re-check the key while open and have their own slots (2 per key, 100 per instance), so they never hold up other tool calls. The stream answers GET only and gives its slot back when the client leaves; narrowing a key's grant stops the very next events from outside it.
+- **Bots in direct messages.** Admins and members can open a direct message with an integration from **New message → Bots** (listed first); the integration's own key reads and answers it.
+- Messages tools refuse unknown arguments by name.
+
+**Incoming webhooks**
+
+- **Post from other tools.** A channel manager or owner creates a secret URL in the channel's details → **Integrations** that tools built for Slack can post to: text, Block Kit, and attachments are translated, and what cannot be shown is counted in a quiet line under the message. The URL is shown once.
+- **Write-only and quiet.** It can only post, under the webhook's name with a **BOT** badge, who added it, and its emoji, and it notifies nobody unless **May use @channel** is on (turning that on asks you to confirm it's you). No Slack payload can assemble a Nook mention, and webhook names cannot imitate people with look-alike letters or take reserved names.
+- On by default.
+
+**Outgoing webhooks**
+
+- **Send a channel's messages out.** A channel manager or owner can have new, edited, or deleted messages (all, or only those with chosen words) sent to an https address, signed with Standard Webhooks headers and a `whsec_…` secret shown once. Sends go through the same outbound guard as agent chat, and Nook never sends a webhook to itself, whatever the allowlist says.
+- **Visible to everyone.** Every member sees where the channel's messages go in **Integrations**, and a private channel whose messages are sent out says so under its header.
+- **Delivery.** Failed deliveries are retried after 30 s, 2 min, 10 min, 1 h, and 6 h. A delivery waiting for its retry steps aside, so order is best-effort (receivers should order by timestamp); after 3 failures in a row new deliveries wait for the next retry instead of hammering a receiver that is down, and **Retry now** sends what waits at once. Deliveries waiting for a paused webhook no longer hold up anyone else's, and sends run in a fair pool, so a few slow receivers cannot starve the rest.
+- **The delivery log** keeps 7 days without content and says what is happening in plain words ("Waiting to retry (attempt 2, next in 9 min)", "Waiting for an earlier delivery", "Gave up after 6 attempts (last answer 500)", "Not sent: the message was deleted"), with the date and time each was made and sent. **Send again** shows only where it would work and says why otherwise: it is refused for a deleted or edited message, or once the webhook's URL changed. Deleting a message drops its waiting deliveries and wipes their stored content, and an edit sends the current text.
+- Off by default.
+
+**Managing webhooks**
+
+- Channel details → **Integrations** lets managers add, pause, rename, re-key, and remove webhooks; creating, re-keying, and removing ask you to confirm it's you. Closing the shown-once URL or secret without copying asks first; the `curl` example wraps and has its own Copy, and Copy works on plain-http addresses by selecting the text.
+- An address Nook refuses says why without configuration names; admins also get **How to allow it**. The outgoing form states everything that is sent.
+- A paused webhook's bell notification opens its channel's Integrations with the webhook highlighted. The channel's name opens its details, which are wider on computers.
+
+**Admin switches**
+
+- **Settings → Workspace** has **Incoming webhooks** (on by default) and **Outgoing webhooks** (off by default), and an overview of the webhooks in use, which reads as cards on phones. Off means nothing new can be created, incoming URLs answer "not found", and nothing is sent; existing webhooks resume when the switch is turned back on. Turning a switch off or on updates open conversations at once.
+- New optional setting `MESSAGES_WEBHOOK_ALLOWED_HOSTS`: hosts inside your network that outgoing webhooks may reach.
+
+**Fixes**
+
+- Re-authentication attempts at the webhook routes are limited and audited, and webhook names are vetted like usernames.
+- A titled Slack attachment no longer shows a colour pill.
+- A conversation's details and the New message picker load when first opened, so the Messages code is smaller than in v0.53.0.
+
+**Docs**
+
+- The README, the user guide, the architecture notes, the operations guide, and the docs site now describe Messages as a whole (channels, direct messages, mentions, search, files, agents, and webhooks), threaded comments on notes, and emoji, with the Messages URLs, its Settings → Modules row, its email, and its key permissions.
+
+**Not in this release / still open**
+
+- Nook chat agents as @mentionable participants in channels, and link previews, are not built; they wait on an operator decision.
+- Deferred: answering a webhook in its HTTP reply, select menus and modals on cards, images in webhook posts, starting a webhook by @mentioning its name, forwarding a whole thread, keywords, do-not-disturb, scheduled send, bookmarks, and custom sidebar sections. Webhooks are for channels only, never direct messages.
+- Still open: "You chose …" lives in the tab only (a reload or another device does not show it); the Threads view's copy of a card does not get the bot's update until it reloads; a public channel shows where its messages go only in its details, not under its header; the webhook rate windows are kept in memory and reset when the server restarts.
+
+**Upgrading**
+
+- Back up first (`./scripts/backup.sh --force`). Migration 176 runs once on the first boot and is quick: it rebuilds the small event log to accept card button clicks, keeping every row and the event id counter (agents' cursors stay valid), adds columns to messages for webhook authors, dropped parts, and card updates, and adds the webhook and delivery tables. It can only be undone by restoring that backup.
+- **Incoming webhooks are on and outgoing webhooks off** after the upgrade; both switches are in **Settings → Workspace**. New optional setting: `MESSAGES_WEBHOOK_ALLOWED_HOSTS`. Keep `DATA_DIR/workspace.key` in your backups: it seals outgoing webhooks' signing secrets.
+- The key stream is Server-Sent Events like Nook's other streams; a reverse proxy needs no change unless it buffers such responses.
+- Pull, rebuild with `APP_VERSION=0.54.0`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0540).
 
 ## v0.53.0 — 2026-12-06
 

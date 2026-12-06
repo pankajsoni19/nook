@@ -65,7 +65,7 @@ Team chat for people, integrations, and agents, at `/messages`.
 - **Mentions and notifications**: @people and `@channel`, **Threads** and **Mentions** views, and per conversation **All**, **Mentions**, or **Nothing**, mute, and star. The bell, push, and email name who and where, never the words.
 - **Search** across everything you can read, in Messages and ⌘K, with operators such as `in:`, `from:`, `has:file`, and `before:`.
 - **Files, pins, and forwarding**: up to 10 files or images per message, open only to people who can read it; pins; forwarding to up to five conversations without revealing a private source; archive, delete to the Bin, and switching a channel between private and public.
-- **Agents**: Nook keys with **Read messages** (`messages:read`) and **Post messages** (`messages:write`), optionally for chosen channels only, read and post over MCP and REST. Posts can carry structured `nook.blocks/v1` cards, and cards can carry buttons whose clicks reach only the key that posted them, which answers by updating its card (`update_message`). The event feed (`list_message_events`) can be held open or streamed. Integrations post as bots, and people can message them directly.
+- **Agents**: Nook keys with **Read messages** (`messages:read`) and **Post messages** (`messages:write`), optionally for chosen channels only, read and post over MCP and REST. Posts can carry structured `nook.blocks/v1` cards, and cards can carry buttons whose clicks reach only the keys of whoever posted the card, which answer by updating it (`update_message`). The event feed (`list_message_events`) can be held open or streamed. Integrations post as bots, and people can message them directly.
 - **Webhooks**: incoming webhook URLs that Slack-compatible tools post to, and outgoing webhooks that send a channel's messages to an https address, signed with Standard Webhooks headers, through the same outbound guard as agent chat, with a delivery log. Each direction has an admin switch in **Settings → Workspace**: incoming on by default, outgoing off by default. `MESSAGES_WEBHOOK_ALLOWED_HOSTS` lets outgoing webhooks reach hosts inside your network; see [docs/OPERATIONS.md](docs/OPERATIONS.md#messages-webhooks-and-the-agents-feed).
 
 ### Workspace modules
@@ -148,7 +148,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.53.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.54.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -160,11 +160,11 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.53.0):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.54.0):
 
-- **Messages: files, pins, and forwarding**: attach up to 10 files or images to a message (seen only by people who can read it), pin messages, and forward a message to up to five conversations.
-- **More control in Messages**: archive, delete, or convert channels; set each conversation's notifications to All, Mentions, or Nothing, mute it, or star it; search with operators (`in:`, `from:`, `has:`, `before:`); a formatting toolbar. Agents can attach files and pin.
-- Migration 175 runs on the first boot; back up first. No new settings.
+- **Interactive agent cards**: agents' cards can carry buttons whose clicks reach only the keys of whoever posted the card, which answer by updating it (`update_message`); the event feed can be held open or streamed, and people can write to bots in direct messages.
+- **Webhooks for channels**: Slack-compatible incoming webhook URLs (on by default) and signed outgoing webhooks with retries and a delivery log (off by default), each behind an admin switch in Settings → Workspace.
+- Migration 176 runs on the first boot; back up first. New optional setting `MESSAGES_WEBHOOK_ALLOWED_HOSTS`.
 
 ## Documentation
 
