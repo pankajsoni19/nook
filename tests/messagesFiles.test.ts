@@ -5,7 +5,8 @@ import { upload } from "./support/attachments";
 import { GIF_1X1, makePng } from "./support/images";
 
 const { resetMessagePostLimit } = await import("../server/messages/routes");
-const { readableDocument } = await import("../server/documentAccess");
+const { readableDocument, readableDocumentPredicate, readableSinglePredicate, recentListableDocuments, listReadableDocuments, listableDocument, listableDocumentSummary } = await import("../server/documentAccess");
+const { canReadDocument } = await import("../server/knowledge/service");
 const { createApiKey } = await import("../server/apiKeys");
 const { invokeMcpToolForTests } = await import("../server/mcpTools");
 const { resetMcpLimits } = await import("../server/mcpRateLimit");
@@ -206,6 +207,25 @@ describe("T779 who can read a message's file", () => {
     expect((await call("read_document_text", { documentId }, fileKey.id)).body.code).toBe("NOT_FOUND");
     const listed = await call("list_documents", {}, fileKey.id);
     expect(JSON.stringify(listed.body)).not.toContain(documentId);
+  });
+
+  test("list paths stay closed now the message host is SQL (review C finding 1): ⌘K search, Today, knowledge, the list predicates", async () => {
+    const { documentId, name } = await postFile(owner, secret.id, `quokka${crypto.randomUUID().slice(0, 6)}.txt`);
+    // The member reads it (the single-read branch) ...
+    expect(readableDocument(documentId, member.userId)).not.toBeNull();
+    // ... and no list or list predicate shows it.
+    const everywhere = await api(member, "GET", `/search?q=${encodeURIComponent(name.split(".")[0]!)}`);
+    expect(JSON.stringify(everywhere.body)).not.toContain(documentId);
+    const today = await api(member, "GET", "/today");
+    expect(JSON.stringify(today.body)).not.toContain(documentId);
+    expect(recentListableDocuments(member.userId, 500).map((item) => item.id)).not.toContain(documentId);
+    expect(listReadableDocuments(member.userId, null).map((item) => item.id)).not.toContain(documentId);
+    expect(listableDocument(documentId, member.userId)).toBeNull();
+    expect(listableDocumentSummary(documentId, member.userId)).toBeNull();
+    expect(canReadDocument(member.userId, documentId)).toBe(false);
+    // The list predicate has no host branch at all; the message host's SQL is only in the single-read one.
+    expect(readableDocumentPredicate).not.toContain("hmsg");
+    expect(readableSinglePredicate).toContain("hmsg");
   });
 
   test("keys reach a message's files through the attachment tools only within their own reach (member conversations ∩ grant; DMs when named)", async () => {
