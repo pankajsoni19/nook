@@ -14,7 +14,7 @@ import type { PaletteEntry, PaletteGroup } from "./paletteModel";
  * results); the server has already applied each scope's read check (T681).
  */
 
-export type ResultRow = { key: string; title: string; meta?: string; href: string };
+export type ResultRow = { key: string; title: string; meta?: string; href: string; icon?: LucideIcon };
 /**
  * `label`: the group's heading when it is not the app's name (a module's scope, such as Messages'
  * "Channels", which keeps it apart from a later scope of the same app); absent, the app's label.
@@ -112,7 +112,7 @@ export function resultGroups(sections: readonly SearchSection[], renderers: read
       if (!drawn || seen.has(drawn.key)) return [];
       seen.add(drawn.key);
       const named = itemOf(result as Record<string, unknown>);
-      return [{ id: `result:${section.scope}:${drawn.key}`, group: "results", label: drawn.title || "Untitled", context: app.label, icon: renderer.icon ?? app.icon, hint: drawn.meta, browse: false, ...(named ? { item: named } : {}), action: { kind: "path", href: drawn.href } } satisfies PaletteEntry];
+      return [{ id: `result:${section.scope}:${drawn.key}`, group: "results", label: drawn.title || "Untitled", context: app.label, icon: drawn.icon ?? renderer.icon ?? app.icon, hint: drawn.meta, browse: false, ...(named ? { item: named } : {}), action: { kind: "path", href: drawn.href } } satisfies PaletteEntry];
     }).slice(0, PALETTE_RESULTS_PER_APP);
     // A renderer with its own results page ends its group with "See all…" for the query (when it found something).
     const seeAll = renderer.seeAll && query.trim() && entries.length ? renderer.seeAll.href(query.trim()) : null;

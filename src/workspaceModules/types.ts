@@ -94,7 +94,7 @@ export type SearchRendererDef = {
   label: string;
   icon: LucideIcon;
   /** One result's row: title, a short second line, and its in-app href. */
-  row: (result: Record<string, unknown>) => { key: string; title: string; meta?: string; href: string };
+  row: (result: Record<string, unknown>) => { key: string; title: string; meta?: string; href: string; /** This row's own icon (a private channel's lock), else the renderer's. */ icon?: LucideIcon };
   /** Optional: a last row in the group that opens the module's own results page for the query (Messages' "See all results"). */
   seeAll?: { label: string; href: (query: string) => string };
 };

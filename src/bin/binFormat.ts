@@ -155,6 +155,7 @@ export function restoreResultMessage(item: Pick<BinItem, "type"> & Partial<Pick<
   }
   if (item.type === "calendar" || item.type === "event") return restoredCalendarMessage({ type: item.type, title: "" }, result.calendarName, Boolean(result.alreadyRestored));
   if (item.type === "vault") return result.alreadyRestored ? "The vault was already restored" : "Restored the vault";
+  if (item.type === "channel") return result.alreadyRestored ? "The channel was already restored" : "Restored the channel to Messages";
   if (item.type === "report") return result.alreadyRestored ? "The report was already restored" : "Restored the report";
   if (item.type === "report_folder") return result.alreadyRestored ? "The folder was already restored" : "Restored the folder and put its reports back";
   if (item.type === "report_list") return result.alreadyRestored ? "The list was already restored" : "Restored the list";
