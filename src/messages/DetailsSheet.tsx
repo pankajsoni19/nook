@@ -7,7 +7,8 @@ import { Avatar } from "../ui/Avatar";
 import { Select } from "../ui/Select";
 import * as messagesApi from "./api";
 import { failureText } from "./api";
-import { LAYER } from "./Sheets";
+import { HistoryDialogReopen } from "../ui/useHistoryDialogGuard";
+import { IntegrationDialog, IntegrationsSection, useChannelWebhooks, useHookDialogReopen, type HookDialog } from "./Integrations";
 
 /**
  * A conversation's details (docs/plan/MESSAGES.md §5.6): a channel's about, members with roles, add
@@ -36,10 +37,19 @@ type DetailsProps = {
   /** After you took ownership of a channel left without a live owner: your access is fetched again (D1543). */
   onClaimed?: () => Promise<unknown>;
   askConfirm: (request: { title: string; message: string; confirmLabel: string; danger?: boolean }) => Promise<boolean>;
+  /** MSG-D: your team role is admin (the switch-off lines link to Settings → Workspace), and how to get there. */
+  admin?: boolean;
+  onOpenSettings?: () => void;
+  /** The history layer's name (Sheets.tsx LAYER.details + the channel id), so Forward can reopen it. */
+  layerKey: string;
 };
 
-export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm, onArchive, onDelete, onConvert, hidden = false }: DetailsProps) {
-  useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.details}:${channel.id}` });
+export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm, onArchive, onDelete, onConvert, hidden = false, admin = false, onOpenSettings, layerKey }: DetailsProps) {
+  useHistoryDialogGuard(true, onClose, { layerKey });
+  // MSG-D: the channel's webhooks (managers) or what leaves it (everyone); the dialogs open over the sheet.
+  const webhooks = useChannelWebhooks(channel.id, `${channel.outgoing?.hosts.join(",")}|${channel.archivedAt}`);
+  const [hookDialog, setHookDialog] = useState<HookDialog | null>(null);
+  const hookDialogs = useHookDialogReopen(channel.id, setHookDialog);
   const you = channel.you;
   const [members, setMembers] = useState<ChannelMemberView[] | null>(null);
   const [membersError, setMembersError] = useState<string | null>(null);
@@ -104,6 +114,8 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
   };
 
   if (hidden) return null;
+  // An integrations dialog is on top: the sheet steps aside (its history layer stays: Back returns to it).
+  if (hookDialog) return <HistoryDialogReopen.Provider value={hookDialogs.reopen}><IntegrationDialog channel={channel} dialog={hookDialog} onClose={() => setHookDialog(null)} onChanged={webhooks.reload} reopen={hookDialogs.reopen} /></HistoryDialogReopen.Provider>;
   return <ModalDialog title={`#${channel.name}`} eyebrow={channel.kind === "private" ? "Private channel" : "Public channel"} onClose={onClose} variant="sheet" className="msg-dialog msg-details">
     <div className="file-dialog-body msg-sheet-body">
       {you.canClaimOwnership && <div className="msg-claim" role="note">
@@ -145,6 +157,8 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
             </li>)}
           </ul>}
       </section>
+      {/* MSG-D (D1574, D1575): what other tools post here and where its messages are sent. */}
+      <IntegrationsSection channel={channel} state={webhooks} admin={admin} onDialog={hookDialogs.open} onOpenSettings={onOpenSettings} labelId={`${fieldId}-integrations`} />
       {(you.canArchive || you.canDelete || you.canConvertTo?.length > 0) && <section className="msg-details-section" aria-labelledby={`${fieldId}-settings`}>
         <h3 id={`${fieldId}-settings`} className="msg-section-label">Settings</h3>
         <ul className="msg-settings-list">
@@ -212,8 +226,8 @@ function AddPeople({ channelId, onDone, onAdded }: { channelId: string; onDone: 
  * A DM's or group DM's people: no roles, no add or remove, no leave (fixed membership); "Close
  * conversation" hides it from your list until its next message.
  */
-export function DmPeopleSheet({ channel, me, title, onClose, onHide, onConvert, hidden = false }: { channel: ChannelView; me: string; title: string; onClose: () => void; onHide: () => Promise<void>; onConvert?: () => void; hidden?: boolean }) {
-  useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.details}:${channel.id}` });
+export function DmPeopleSheet({ channel, me, title, onClose, onHide, onConvert, hidden = false, layerKey }: { channel: ChannelView; me: string; title: string; onClose: () => void; onHide: () => Promise<void>; onConvert?: () => void; hidden?: boolean; layerKey: string }) {
+  useHistoryDialogGuard(true, onClose, { layerKey });
   const [members, setMembers] = useState<ChannelMemberView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [footError, setFootError] = useState<string | null>(null);

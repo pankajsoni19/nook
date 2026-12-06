@@ -3,7 +3,7 @@ import { Archive, AtSign, BellOff, Compass, Hash, Lock, MessagesSquare, Plus, Se
 import { defaultNotifyLevel, isDmKind, type ChannelSummary, type MembershipPatch, type MessageAuthor } from "../../shared/messages";
 import { EmptyState } from "../ui/EmptyState";
 import { Avatar } from "../ui/Avatar";
-import { conversationTitle, countLabel, listSections } from "./dmModel";
+import { conversationTitle, countLabel, dmBot, listSections } from "./dmModel";
 import { rowLook, type SettingsState } from "./settingsModel";
 import { RowSettingsMenu } from "./ChannelSettings";
 
@@ -111,6 +111,7 @@ function ConversationRow({ row, me, active, icon, title, label, onOpen, onSettin
       }}>
       {icon}
       <span className="msg-channel-name">{title}</span>
+      {dm && summary && dmBot(summary, me) && <span className="msg-bot-badge">BOT</span>}
       {look.muted && <BellOff className="msg-muted-icon" aria-hidden="true" />}
       {look.count > 0 && <span className="msg-mention-badge" aria-hidden="true">{countLabel(look.count)}</span>}
     </a>
@@ -216,7 +217,7 @@ export function DmAvatar({ people, me, size = "row" }: { people: readonly Messag
   const shown = others.length ? others : people;
   if (shown.length <= 1) {
     const person = shown[0];
-    return <span className={`msg-dm-avatar msg-dm-avatar-${size}`} aria-hidden="true"><Avatar name={person?.name ?? "?"} url={person?.avatarUrl ?? null} className="msg-avatar" /></span>;
+    return <span className={`msg-dm-avatar msg-dm-avatar-${size}`} aria-hidden="true"><Avatar name={person?.name ?? "?"} url={person?.avatarUrl ?? null} integration={person?.kind === "integration"} className="msg-avatar" /></span>;
   }
   if (size === "intro") return <span className="msg-dm-avatar msg-dm-avatar-intro msg-dm-pile" aria-hidden="true">
     {shown.slice(0, 4).map((person) => <Avatar key={person.id} name={person.name} url={person.avatarUrl} className="msg-avatar" />)}

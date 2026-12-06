@@ -13,7 +13,8 @@ import { conversationTitle } from "./dmModel";
 import { MessageMarkdown } from "./MessageText";
 import { NO_MENTIONS, plainMentions } from "./messageMentionsModel";
 import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeModel";
-import { fullTimeLabel, repliesLabel } from "./timelineModel";
+import { fullTimeLabel, hasKnownBlock, repliesLabel } from "./timelineModel";
+import { BlockCard, useCardHost, type CardHost } from "./Blocks";
 import { appendPage, conversationOptions, highlightParts, pagingStep, searchProblem, whenLabel } from "./viewsModel";
 
 /**
@@ -34,6 +35,8 @@ export type ViewShared = {
   go: (path: string[], options?: { replace?: boolean; search?: string }) => void;
   onBack: () => void;
   onThreadsSeen?: (threads: FollowedThread[]) => void;
+  /** MSG-D: a card button that asks first (cards in the Threads and Mentions views work as in the timeline). */
+  confirm?: CardHost["confirm"];
 };
 
 // ---------------------------------------------------------------- shared pieces
@@ -58,12 +61,15 @@ export function ConversationLabel({ channel, me }: { channel: Pick<ChannelBrief,
 
 /** One message as the views show it: avatar, name, time, and its Markdown with chips (no toolbar). */
 function BriefMessage({ message, shared, small = false }: { message: MessageView; shared: ViewShared; small?: boolean }) {
+  // MSG-D: a card shows with its buttons (the server says if a click is not allowed here).
+  const host = useCardHost(message, null, shared.confirm);
   return <div className={`msg-brief${small ? " msg-brief-small" : ""}${message.mentions?.me && message.author?.id !== shared.me ? " msg-mentions-me" : ""}`}>
-    <Avatar name={message.author?.name ?? "?"} url={message.author?.avatarUrl} integration={message.author?.kind === "integration"} className={`msg-avatar${small ? " msg-avatar-sm" : ""}`} />
+    <Avatar name={message.author?.name ?? "?"} url={message.author?.avatarUrl} integration={message.author?.kind === "integration" || message.author?.kind === "webhook"} className={`msg-avatar${small ? " msg-avatar-sm" : ""}`} />
     <div className="msg-brief-main">
-      <div className="msg-meta"><span className="msg-author">{message.author?.name ?? "Unknown"}</span><span className="msg-time"><time dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{whenLabel(message.createdAt)}</time></span></div>
+      <div className="msg-meta"><span className="msg-author">{message.author?.name ?? "Unknown"}</span>{message.author && message.author.kind !== "person" && <span className="msg-bot-badge">BOT</span>}<span className="msg-time"><time dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{whenLabel(message.createdAt)}</time></span></div>
       {message.deleted ? <p className="msg-tombstone">This message was deleted.</p>
-        : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
+        : message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={shared.context} host={host} />
+          : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
           : <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={shared.me} context={shared.context} /></div>}
       {message.editedAt && !message.deleted && <span className="msg-edited">(edited)</span>}
     </div>

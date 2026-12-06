@@ -1,15 +1,15 @@
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
-import { Bell, BellOff, CircleAlert, CircleDot, Copy, CornerUpRight, Forward, Link, LoaderCircle, MessageSquareText, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, SmilePlus, Trash2, UserPlus, X } from "lucide-react";
+import { Bell, BellOff, CircleAlert, CircleDot, Copy, CornerUpRight, Forward, Link, LoaderCircle, MessageSquareText, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, SmilePlus, Trash2, UserPlus, Webhook, X } from "lucide-react";
 import { REACTIONS } from "../../shared/reactions";
 import type { MessageAuthor, MessageFile, MessageView } from "../../shared/messages";
 import { Avatar } from "../ui/Avatar";
 import { ReactionPicker } from "../ui/ReactionPicker";
 import { MoreMenu } from "../ui/MoreMenu";
 import { useSheet } from "../ui/Listbox";
-import { EMOJI_LOAD_FAILED, emojiCatalogIfLoaded, loadEmojiCatalog } from "../ui/emojiData";
+import { EMOJI_LOAD_FAILED, emojiCatalogIfLoaded, loadEmojiCatalog, useEmojiCatalog } from "../ui/emojiData";
 import { LazyEmojiPickerPanel, preloadEmojiPicker } from "../ui/emojiPickerLazy";
 import type { RenderContext } from "../chat/markdown/render";
-import { BlockCard } from "./Blocks";
+import { BlockCard, useCardHost, type CardHost } from "./Blocks";
 import { failureText } from "./api";
 import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
 import { echoPainted } from "./perf";
@@ -17,10 +17,10 @@ import { useComposerSuggest } from "./useComposerMentions";
 import { MessageMarkdown } from "./MessageText";
 import { MessageReactions } from "./MessageReactions";
 import { authorActivity, displayMentions, NO_MENTIONS, notInChannelText } from "./messageMentionsModel";
-import { reactionCapReached, reactionKeyForGlyph } from "./reactionModel";
+import { needsCatalog, reactionCapReached, reactionGlyphOf, reactionKeyForGlyph } from "./reactionModel";
 import { useMessagesState, type MessagesStore } from "./store";
 import type { PostNotice } from "./storeModel";
-import { fullTimeLabel, hasKnownBlock, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
+import { droppedText, fullTimeLabel, hasKnownBlock, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
 import { MessageFiles, NotSharedFiles } from "./MessageFiles";
 import { forwardSourceLabel } from "./forwardModel";
 
@@ -80,6 +80,9 @@ export type RowActions = {
   onOpenPins?: () => void;
   /** "Share and send" on a send that asked about a file from Files (409 CONFIRM_REQUIRED). */
   onConfirmSend?: (clientId: string) => void;
+  /** MSG-D (D1570): why a card's buttons are off here (archived, not joined, read-only), or null; and the confirm a button may ask for. */
+  cardBlocked?: string | null;
+  confirm?: CardHost["confirm"];
 };
 
 export const RowActionsContext = createContext<RowActions | null>(null);
@@ -135,11 +138,25 @@ export function swallowClicks(ms: number) {
   window.setTimeout(() => window.removeEventListener("click", stop, true), ms + 50);
 }
 
+/** "Incoming webhook · added by Asha" (MSG-D, D1574): a webhook's message, whatever name it posted under. */
+export const webhookByline = (author: MessageAuthor) => `Incoming webhook${author.addedBy ? ` · added by ${author.addedBy.name}` : ""}`;
+
+/** A webhook's picture: its `icon_emoji` (a catalog shortcode, resolved like a reaction) or the hook icon. */
+function WebhookAvatar({ emoji }: { emoji: string | null }) {
+  const catalog = useEmojiCatalog(Boolean(emoji && needsCatalog(emoji)));
+  const glyph = emoji ? reactionGlyphOf(emoji, catalog) : null;
+  return <span className={`msg-avatar msg-webhook-avatar${glyph ? " has-emoji" : ""}`} aria-hidden="true">{glyph ?? <Webhook />}</span>;
+}
+
 function Author({ message }: { message: MessageView }) {
   const author = message.author;
+  // A webhook (D1574): its name with the BOT badge always (a `username` override never hides it), and who added it.
+  const hook = author?.kind === "webhook" ? webhookByline(author) : null;
   return <>
-    <span className="msg-author">{author?.name ?? "Unknown"}</span>
+    <span className="msg-author" title={hook ?? undefined}>{author?.name ?? "Unknown"}</span>
     {author?.kind === "integration" && <span className="msg-bot-badge" title="An integration posting through its API key">BOT</span>}
+    {hook && <span className="msg-bot-badge" title={hook}>BOT</span>}
+    {hook && author?.addedBy && <span className="msg-via msg-hook-by">{`added by ${author.addedBy.name}`}</span>}
     {message.via && <span className="msg-via" title={`Posted through the API key “${message.via}”`}>via {message.via}</span>}
   </>;
 }
@@ -279,6 +296,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
   const showCompact = compact && !editing;
   const time = <time dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{timeLabel(message.createdAt)}</time>;
   const integration = message.author?.kind === "integration";
+  const host = useCardHost(message, actions.cardBlocked ?? null, actions.confirm);
   // Which button opened the picker (the toolbar's, or the reactions row's +), and whether "More" swapped it for the full picker.
   const [pickFrom, setPickFrom] = useState<"toolbar" | "row">("toolbar");
   const [full, setFull] = useState(false);
@@ -318,13 +336,14 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
     ? <p className="msg-tombstone">This message was deleted.</p>
     : editing ? <EditForm message={message} />
       : <>
-        {message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={actions.context} />
+        {message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={actions.context} host={host} />
           // A card made only of block types this client does not know (a newer schema): its text, as plain text (A9).
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
             // A files-only message (or a forward without a comment) has no text to draw.
             : message.markdown || (!files.length && !message.forward) ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={actions.me} context={actions.context} /></div> : null}
         {message.forward ? <ForwardCard message={message} /> : <MessageFiles files={files} caption={`${message.author?.name ?? "Someone"} · ${fullTimeLabel(message.createdAt)}`} />}
         {message.editedAt && <span className="msg-edited" title={`Edited ${fullTimeLabel(message.editedAt)}`}>(edited)</span>}
+        {(message.droppedParts ?? 0) > 0 && <p className="msg-dropped">{droppedText(message.droppedParts)}</p>}
       </>;
   const mentionsMe = Boolean(message.mentions?.me) && !message.deleted && !own;
   // Pinned (D1555): a marker that never changes the row's height (layout shift 0 when a pin arrives live):
@@ -356,13 +375,13 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
   }, [message.id, actions.inThread]);
   return <li ref={rowRef} className={`msg-row${showCompact ? " msg-compact" : ""}${message.deleted ? " msg-deleted" : ""}${editing ? " msg-editing" : ""}${flash ? " msg-flash" : ""}${picking ? " msg-picking" : ""}${mentionsMe ? " msg-mentions-me" : ""}${pinnedBy ? " msg-pinned" : ""}`}
     data-key={rowKey} data-anchor="1" data-message-id={message.id} tabIndex={focusable ? 0 : -1}
-    aria-label={message.deleted ? "Deleted message" : `${message.author?.name ?? "Unknown"}, ${timeLabel(message.createdAt)}${mentionsMe ? ", mentions you" : ""}`}
+    aria-label={message.deleted ? "Deleted message" : `${message.author?.name ?? "Unknown"}${message.author?.kind === "webhook" ? ` (${webhookByline(message.author)})` : ""}, ${timeLabel(message.createdAt)}${mentionsMe ? ", mentions you" : ""}`}
     onContextMenu={(event) => { if (isTouchDevice() && !message.deleted) { event.preventDefault(); actions.onActionSheet(message); } }}
     {...longPress}>
     <div className="msg-gutter">
       {showCompact && pinnedBy && <span className="msg-pin-gutter" title={pinnedBy} role="img" aria-label={pinnedBy}><Pin aria-hidden="true" /></span>}
       {showCompact ? <span className="msg-hover-time">{time}</span>
-        : <Avatar name={message.author?.name ?? "?"} url={message.author?.avatarUrl} integration={integration} className="msg-avatar" />}
+        : message.author?.kind === "webhook" ? <WebhookAvatar emoji={message.author.emoji ?? null} /> : <Avatar name={message.author?.name ?? "?"} url={message.author?.avatarUrl} integration={integration} className="msg-avatar" />}
     </div>
     <div className="msg-main">
       {!showCompact && <div className="msg-meta">

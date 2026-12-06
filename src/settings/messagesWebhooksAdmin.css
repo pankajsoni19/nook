@@ -1,0 +1,11 @@
+/* Settings → Workspace: the Messages webhooks in use (D1576). Only this screen uses these classes. */
+.workspace-hooks { display: grid; gap: 10px; margin-top: 14px; }
+.workspace-hooks-counts { margin: 0; color: #d6d6d9; font-size: .88rem; }
+.workspace-hooks-note { margin: 10px 0 0; color: #8d8d94; font-size: .84rem; }
+.workspace-hooks .workspace-hooks-note { margin: 0; }
+.workspace-hooks-table { max-width: 100%; overflow-x: auto; border: 1px solid #2a2a2e; border-radius: 12px; }
+.workspace-hooks-table:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+.workspace-hooks-table table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+.workspace-hooks-table th { padding: 9px 12px; border-bottom: 1px solid #2a2a2e; color: #8d8d94; font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-align: left; text-transform: uppercase; white-space: nowrap; }
+.workspace-hooks-table td { padding: 9px 12px; border-bottom: 1px solid #1f1f22; color: #e1e1e3; overflow-wrap: anywhere; }
+.workspace-hooks-table tr:last-child td { border-bottom: 0; }

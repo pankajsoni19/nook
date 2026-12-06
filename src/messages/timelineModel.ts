@@ -81,7 +81,9 @@ export const timeLabel = (iso: string, locale?: string) => formatterFor(locale, 
 export const fullTimeLabel = (iso: string, locale?: string) => formatterFor(locale, FULL).format(new Date(iso));
 
 /** Who wrote it, as an identity: the same person through a key is a different identity ("via"). */
-const identity = (author: MessageAuthor | null, via: string | null) => author ? `${author.kind}:${author.id}:${via ?? ""}` : "";
+// A webhook's messages group only under the same shown name and picture: a `username` override (D1574)
+// starts a full row, so the name it posted under (and its BOT badge) is never hidden in a compact one.
+const identity = (author: MessageAuthor | null, via: string | null) => author ? `${author.kind}:${author.id}:${via ?? ""}${author.kind === "webhook" ? `:${author.name}:${author.emoji ?? ""}` : ""}` : "";
 
 type Groupable = { identity: string; at: number; breaks: boolean };
 
@@ -216,7 +218,7 @@ export function omittedInFirstDay(items: readonly TimelineItem[], count: number)
 }
 
 /** The `nook.blocks/v1` block types this client draws (Blocks.tsx). */
-export const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set(["header", "section", "divider", "context", "table", "code", "list", "status"]);
+export const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set(["header", "section", "divider", "context", "table", "code", "list", "status", "actions"]);
 
 /** Whether a card has at least one block this client can draw; if not, the message's text is shown instead (A9). */
 export const hasKnownBlock = (blocks: readonly { type: string }[]) => blocks.some((block) => KNOWN_BLOCK_TYPES.has(block.type));
@@ -258,3 +260,6 @@ export function lastReplyLabel(iso: string | null, now = new Date(), locale?: st
 
 /** "1 reply" / "12 replies". */
 export const repliesLabel = (count: number) => `${count} ${count === 1 ? "reply" : "replies"}`;
+
+/** Under an incoming webhook's message whose payload had parts Nook cannot show (D1574). */
+export const droppedText = (count: number) => count === 1 ? "1 part of this message could not be shown." : `${count} parts of this message could not be shown.`;

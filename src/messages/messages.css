@@ -660,6 +660,8 @@
 .msg-dm-option.is-active { background: #2d2920; }
 .msg-dm-option.is-disabled { cursor: default; opacity: .5; }
 .msg-dm-option-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* MSG-D (D1573): the Bots group's heading in the New message list. */
+.msg-dm-group-label { margin: 8px 10px 2px; color: #7c7c83; font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .msg-dm-self { flex: none; min-height: 32px; border: 0; padding: 0 2px; background: transparent; color: #a1a1a8; font-size: .8rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .msg-dm-self:hover { color: #fff; }
 /* The dialog's top edge stays put on a computer: a second line of chips grows it downwards (MSG-B review). */
@@ -1029,4 +1031,41 @@ span.msg-image { cursor: default; }
   .msg-help-popover dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .msg-setting { min-height: 56px; }
   .msg-drop-overlay { inset: 56px 0 0 0; }
+}
+
+/* ---------------------------------------------------------------- MSG-D (D1570, D1574, D1575) */
+/* Card buttons: the app's message buttons, sized for a card; they wrap on narrow widths (44 px at 390). */
+.msg-card-actions-block { display: grid; gap: 6px; }
+.msg-card-actions { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.msg-card-button { max-width: 100%; min-width: 72px; padding: 0 14px; text-decoration: none; }
+.msg-card-button-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.msg-card-link svg { width: 13px; height: 13px; color: #9a9aa1; }
+.msg-card-danger { border-color: #5b2a31; background: #2a171a; color: #fda4af; }
+.msg-card-danger:hover:not([aria-disabled="true"]) { border-color: #7a3540; background: #351c20; }
+.msg-card-button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.msg-card-button.is-pending { opacity: 1; }
+.msg-card-button.is-pending svg { width: 14px; height: 14px; }
+.msg-card-button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
+.msg-card-link-text { color: #a9a9b0; font-size: .82rem; overflow-wrap: anywhere; }
+/* Why the buttons are off: on hover or focus, over the card (never moves anything). */
+.msg-card-reason { position: absolute; z-index: 4; left: 0; bottom: calc(100% + 6px); max-width: min(320px, 100%); border: 1px solid #38383d; border-radius: 8px; padding: 6px 10px; background: #1b1b1e; color: #e1e1e3; font-size: .76rem; line-height: 1.35; box-shadow: 0 10px 24px rgb(0 0 0 / 45%); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s; }
+.msg-card-actions.is-blocked:hover > .msg-card-reason, .msg-card-actions.is-blocked:focus-within > .msg-card-reason { opacity: 1; visibility: visible; }
+.msg-card-action-note { display: flex; align-items: center; gap: 6px; min-height: 20px; margin: 0; color: #a9a9b0; font-size: .8rem; }
+.msg-card-action-note svg { width: 14px; height: 14px; flex: none; }
+.msg-card-note-wait svg { color: #c9a85c; }
+.msg-card-note-error { color: #fda4af; }
+/* A webhook's picture: its emoji, else the hook in the integration square. */
+.msg-webhook-avatar { border-radius: 9px; background: #1f2633; color: #9cc0ff; }
+.msg-webhook-avatar svg { width: 20px; height: 20px; }
+.msg-webhook-avatar.has-emoji { background: #18181b; font-size: 1.3rem; line-height: 1; }
+.msg-hook-by { font-style: normal; }
+.msg-dropped { margin: 4px 0 0; color: #85858c; font-size: .76rem; }
+/* A private channel whose messages an outgoing webhook sends out (D1575): a slim, permanent line. */
+.msg-outgoing-banner { flex: none; display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0; border-bottom: 1px solid #2a2418; padding: 6px 20px; background: #17140d; color: #e7cf94; font-size: .8rem; line-height: 1.35; }
+.msg-outgoing-banner svg { width: 14px; height: 14px; flex: none; color: #c9a85c; }
+.msg-outgoing-banner span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .msg-card-actions { gap: 8px; }
+  .msg-card-button { min-height: 44px; }
+  .msg-outgoing-banner { padding: 6px 16px; }
 }

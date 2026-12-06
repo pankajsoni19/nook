@@ -54,7 +54,7 @@ export const searchSuggest = (q: string, signal?: AbortSignal) => api<{ suggesti
 // MSG-B (docs/plan/MESSAGES.md §7.2–7.6): DMs, the mention list, thread follows, the Threads and Mentions views, search.
 export type ThreadState = { threadRootId: string; following: boolean; threadUnread: number; lastReadSeq: number };
 export const openDm = (userIds: string[]) => api<{ channel: ChannelView; created: boolean }>(`${base}/dms`, json("POST", { userIds }));
-export const dmCandidates = (q: string, signal?: AbortSignal) => api<{ people: MessageAuthor[] }>(`${base}/dm-candidates?${new URLSearchParams(q ? { q } : {})}`, { signal });
+export const dmCandidates = (q: string, signal?: AbortSignal) => api<{ people: MessageAuthor[]; bots?: MessageAuthor[] }>(`${base}/dm-candidates?${new URLSearchParams(q ? { q } : {})}`, { signal });
 export const hideConversation = (channel: string) => api<{ hidden: true }>(`${base}/channels/${ref(channel)}/hide`, json("POST"));
 export const mentionable = (channel: string, q: string, signal?: AbortSignal) => api<MentionableResponse>(`${base}/channels/${ref(channel)}/mentionable?${new URLSearchParams(q ? { q } : {})}`, { signal });
 export const setFollow = (messageId: string, on: boolean) => api<ThreadState>(`${base}/messages/${ref(messageId)}/follow`, on ? json("PUT") : { method: "DELETE" });

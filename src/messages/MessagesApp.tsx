@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArchiveRestore, Ban, Bell, BellOff, BellRing, ChevronLeft, CircleAlert, Hash, LogIn, Lock, PanelLeftOpen, Pin, Plus, Upload, Users, WifiOff, X } from "lucide-react";
+import { Archive, ArchiveRestore, Ban, Bell, BellOff, BellRing, ChevronLeft, CircleAlert, Hash, LogIn, Lock, PanelLeftOpen, Pin, Plus, Send, Upload, Users, WifiOff, X } from "lucide-react";
 import { defaultNotifyLevel, isDmKind, type BrowseChannel, type ChannelSummary, type ChannelView, type MembershipPatch, type MessageView } from "../../shared/messages";
 import type { WorkspaceAppProps } from "../workspaceModules/types";
 import type { Route } from "../router";
@@ -29,7 +29,7 @@ import { addMembers, failureText, errorStatus } from "./api";
 import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseMessagesRoute, phonePane, type MessagesRoute } from "./routeModel";
 import { messagesStoreFor, useMessagesState, type MessagesStore } from "./store";
 import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChannel } from "./storeModel";
-import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmIntroText, isSelfDm } from "./dmModel";
+import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmBot, dmIntroText, isSelfDm } from "./dmModel";
 import { authorActivity, channelMentionRule, plainMentions } from "./messageMentionsModel";
 import { mentionsRowCount, threadReadDue, threadsRowCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
@@ -37,6 +37,8 @@ import { firstUnreadSeq, repliesLabel } from "./timelineModel";
 import { channelKeysAllowed, lastChannelKey, navigationKeyAction, type ComposerAction } from "./composerModel";
 import { useMessageStream, type StreamState } from "./useMessageStream";
 import { beginSwitch, endSwitch } from "./perf";
+import { cardBlockedReason } from "./cardActionsModel";
+import { outgoingBannerText, showsOutgoingBanner } from "./bannerModel";
 import { keepPane, prunePanes, type KeptPane } from "./layoutModel";
 import type { MessagesState } from "./storeModel";
 import { unreadCountsOf } from "./badgeModel";
@@ -323,8 +325,9 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   const viewShared = useMemo<ViewShared>(() => ({
     me: me.id, phone, context, channels, openHref, go,
     onBack: () => backTo({ go } as Shared, []),
-    onThreadsSeen: (threads) => store.trackThreads(threads)
-  }), [me.id, phone, context, channels, openHref, go, store]);
+    onThreadsSeen: (threads) => store.trackThreads(threads),
+    confirm: confirm.ask
+  }), [me.id, phone, context, channels, openHref, go, store, confirm.ask]);
   const listView: ListView = route.view === "threads" || route.view === "mentions" || route.view === "search" ? route.view : null;
 
   let content;
@@ -416,6 +419,7 @@ function useRowActionsValue(shared: Shared, channel: ChannelView | null, options
   const canAddPeople = Boolean(channel?.you.canAddPeople);
   const canMentionChannel = Boolean(channel?.you.canMentionChannel);
   const canPin = Boolean(channel?.you.canPin);
+  const cardBlocked = channel ? cardBlockedReason({ archived: Boolean(channel.archivedAt), member: channel.you.role !== null || isDmKind(channel.kind), canPost: channel.you.canPost }) : null;
   const member = Boolean(channel && channel.you.role !== null && channel.you.lastReadSeq !== null) || Boolean(channel && isDmKind(channel.kind));
   const dm = channel ? isDmKind(channel.kind) : false;
   const segment = channel ? channelSegment(channel) : "";
@@ -467,8 +471,11 @@ function useRowActionsValue(shared: Shared, channel: ChannelView | null, options
     canMarkUnread: member,
     onOpenPins: () => shared.go([segment, "pins"]),
     onConfirmSend: (clientId) => store.retry(clientId, true),
-    onOpenHref: (href) => shared.openHref(href)
-  }), [channel === null, canPost, canManage, canAddPeople, canMentionChannel, canPin, member, dm, segment, channelId, options.inThread, shared]); // eslint-disable-line react-hooks/exhaustive-deps
+    onOpenHref: (href) => shared.openHref(href),
+    // MSG-D (D1570): a card's buttons follow the same access, and may ask first.
+    cardBlocked,
+    confirm: shared.confirm
+  }), [channel === null, canPost, canManage, canAddPeople, canMentionChannel, canPin, member, dm, segment, channelId, options.inThread, shared, cardBlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 function findMessage(store: MessagesStore, id: string): MessageView | null {
@@ -789,7 +796,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
           {/* A DM (D1537): its people, no topic; the people button lists them (no roles, no add, no leave). */}
           <button type="button" className="msg-dm-title" onClick={() => setDetails(true)} title={`${title}: people in this conversation`}>
             <DmAvatar people={view.people} me={shared.me} size="header" />
-            <h1><span>{title}</span>{view.you.muted && <BellOff className="msg-title-muted" aria-label="Muted" />}</h1>
+            <h1><span>{title}</span>{dmBot(view, shared.me) && <span className="msg-bot-badge">BOT</span>}{view.you.muted && <BellOff className="msg-title-muted" aria-label="Muted" />}</h1>
           </button>
           {headerTools}
           {view.kind === "group_dm" && <button type="button" className="msg-members-button" onClick={() => setDetails(true)} aria-label={`${view.memberCount} people. Conversation details`} title="People in this conversation">
@@ -810,6 +817,8 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     {drop.dragging && <div className={`msg-drop-overlay${dropNo ? " msg-drop-refused" : ""}`} aria-hidden="true"><div>{dropNo ? <Ban /> : <Upload />}<strong>{dropNo ?? `Drop to share in ${named ?? "the conversation"}`}</strong>
       {!dropNo && <span>Up to 10 files in one message</span>}</div></div>}
     <div className="msg-timeline-wrap">
+      {/* D1575: a private channel whose messages an outgoing webhook sends out says so to every member (it comes with the channel: no shift). */}
+      {view && showsOutgoingBanner(view) && <p className="msg-outgoing-banner" role="note"><Send aria-hidden="true" /><span>{outgoingBannerText(view.outgoing.hosts)}{view.outgoing.hosts.length > 2 && <> <button type="button" className="msg-broadcast-link" onClick={() => setDetails(true)}>See which</button></>}</span></p>}
       <StreamBar state={shared.streamState} />
       {failed ? <div className="msg-state">
         <EmptyState icon={CircleAlert} title="This channel could not load" action={{ label: "Retry", onClick: () => setReload((value) => value + 1) }}>Check your connection, then try again.</EmptyState>
@@ -840,7 +849,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
           : <p className="msg-read-only" role="note">You can read this channel but not post in it.</p>)}
     </div>
     {route.threadId && view && <ThreadPane shared={shared} channel={view} rootId={route.threadId} active={active} />}
-    {pinsOpen && !route.threadId && view && <PinsPane store={store} channel={view} me={shared.me} context={shared.context} active={active}
+    {pinsOpen && !route.threadId && view && <PinsPane store={store} channel={view} me={shared.me} context={shared.context} active={active} confirm={shared.confirm}
       onClose={() => backTo(shared, [segmentNow])} onJump={(messageId) => shared.go([segmentNow, "m", messageId])} />}
     {converting && view && <HistoryDialogReopen.Provider value={() => setConverting(converting)}><Suspense fallback={null}>
       <ConvertDialog channel={view} kind={converting} onClose={() => setConverting(null)} onConvert={(body) => store.convert(view.id, body)}
@@ -850,7 +859,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
           if (channelSegment(result.channel) !== route.segment) window.setTimeout(() => whenHistorySettled(() => shared.go([channelSegment(result.channel)], { replace: true })), 0);
         }} />
     </Suspense></HistoryDialogReopen.Provider>}
-    {details && view && dm && <HistoryDialogReopen.Provider value={reopenDetails}><Suspense fallback={null}><DmPeopleSheet channel={view} me={shared.me} title={title ?? "Direct message"} onClose={() => setDetails(false)}
+    {details && view && dm && <HistoryDialogReopen.Provider value={reopenDetails}><Suspense fallback={null}><DmPeopleSheet layerKey={`${LAYER.details}:${view.id}`} channel={view} me={shared.me} title={title ?? "Direct message"} onClose={() => setDetails(false)}
       hidden={Boolean(converting)} onConvert={() => setConverting("group")}
       onHide={async () => {
         await shared.store.hide(view.id);
@@ -858,7 +867,8 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
         // The sheet's history layer goes first, then the address moves to the list.
         window.setTimeout(() => { whenHistorySettled(() => shared.go([], { replace: true })); }, 0);
       }} /></Suspense></HistoryDialogReopen.Provider>}
-    {details && view && !dm && <HistoryDialogReopen.Provider value={reopenDetails}><Suspense fallback={null}><DetailsSheet channel={view} me={shared.me} onClose={() => setDetails(false)} askConfirm={shared.confirm}
+    {details && view && !dm && <HistoryDialogReopen.Provider value={reopenDetails}><Suspense fallback={null}><DetailsSheet layerKey={`${LAYER.details}:${view.id}`} channel={view} me={shared.me} onClose={() => setDetails(false)} askConfirm={shared.confirm}
+      admin={shared.role === "admin"} onOpenSettings={() => { setDetails(false); window.setTimeout(() => whenHistorySettled(() => shared.openHref("/settings/workspace")), 0); }}
       onRename={async (patch) => { await store.rename(view.id, patch); }}
       onJoin={async () => { await store.join(view.id); }}
       onArchive={async (on) => { await store.archive(view.id, on); }}

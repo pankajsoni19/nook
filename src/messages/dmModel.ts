@@ -70,9 +70,18 @@ export function composerPlaceholder(conversation: { kind: ChannelKind; name: str
 }
 
 /** The DM intro's line at the start of its history (Slack's wording). */
+/** The bot a 1:1 DM is with (MSG-D, D1573), or null. */
+export function dmBot(conversation: { kind: ChannelKind; people?: readonly MessageAuthor[] }, me: string): MessageAuthor | null {
+  if (conversation.kind !== "dm") return null;
+  const others = (conversation.people ?? []).filter((person) => person.id !== me);
+  return others.length === 1 && others[0]!.kind === "integration" ? others[0]! : null;
+}
+
 export function dmIntroText(conversation: { kind: ChannelKind; name: string; title?: string; people?: readonly MessageAuthor[] }, me: string): { title: string; text: string } {
   if (isSelfDm(conversation, me)) return { title: "This is your space", text: "Draft messages, list your to-dos, or keep links and files handy. Only you can see what you write here." };
   const title = conversationTitle(conversation, me);
+  // A DM with a bot (D1573): say plainly that it reads what you write.
+  if (dmBot(conversation, me)) return { title, text: `This is your conversation with ${title}. It can read what you write here.` };
   return conversation.kind === "group_dm"
     ? { title, text: `This is the very beginning of your conversation with ${title}.` }
     : { title, text: `This is the very beginning of your direct message history with ${title}.` };
@@ -99,6 +108,24 @@ export function addChosen(chosen: readonly MessageAuthor[], person: MessageAutho
 
 export const removeChosen = (chosen: readonly MessageAuthor[], id: string) => chosen.filter((item) => item.id !== id);
 
+/**
+ * Adds a person or a bot (MSG-D, D1573): a conversation with a bot is one-to-one, so choosing a bot
+ * takes the people out, and choosing a person takes the bot out, saying so.
+ */
+export function chooseWithBots(chosen: readonly MessageAuthor[], pick: MessageAuthor): { chosen: MessageAuthor[]; note: string | null } {
+  if (chosen.some((item) => item.id === pick.id)) return { chosen: [...chosen], note: null };
+  const bot = chosen.find((item) => item.kind === "integration");
+  if (pick.kind === "integration") {
+    const people = chosen.filter((item) => item.id !== pick.id);
+    if (!people.length) return { chosen: [pick], note: null };
+    const names = people.map((item) => item.name);
+    const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+    return { chosen: [pick], note: `A conversation with a bot is one-to-one, so ${list} ${names.length === 1 ? "was" : "were"} taken out.` };
+  }
+  if (bot) return { chosen: [pick], note: `${bot.name} was taken out: a conversation with a bot is one-to-one.` };
+  return { chosen: addChosen(chosen, pick), note: null };
+}
+
 /** The search results without the people already chosen. */
 export const pickerResults = (people: readonly MessageAuthor[], chosen: readonly MessageAuthor[]) => people.filter((person) => !chosen.some((item) => item.id === person.id));
 
@@ -123,5 +150,6 @@ export function pickerKeyAction(key: string, state: { query: string; results: nu
 export function pickerHint(chosen: readonly MessageAuthor[]): string {
   if (chosen.length >= PICKER_MAX) return `That's the most: a conversation has at most ${PICKER_MAX} other people.`;
   if (!chosen.length) return "One person for a direct message, or several for a group.";
+  if (chosen[0]!.kind === "integration") return "A conversation with a bot. Enter with an empty search opens it.";
   return chosen.length === 1 ? "Enter with an empty search opens the conversation." : `A group of ${chosen.length + 1} with you. Enter with an empty search opens it.`;
 }

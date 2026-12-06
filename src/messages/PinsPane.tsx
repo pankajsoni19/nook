@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, CircleAlert, CornerDownRight, Pin, PinOff, X } from "lucide-react";
-import type { ChannelView } from "../../shared/messages";
+import type { ChannelView, MessageView } from "../../shared/messages";
 import type { RenderContext } from "../chat/markdown/render";
 import { Avatar } from "../ui/Avatar";
 import { EmptyState } from "../ui/EmptyState";
@@ -9,7 +9,9 @@ import { MessageFiles } from "./MessageFiles";
 import { MessageMarkdown } from "./MessageText";
 import { NO_MENTIONS } from "./messageMentionsModel";
 import { useMessagesState, type MessagesStore } from "./store";
-import { fullTimeLabel } from "./timelineModel";
+import { fullTimeLabel, hasKnownBlock } from "./timelineModel";
+import { BlockCard, useCardHost, type CardHost } from "./Blocks";
+import { cardBlockedReason } from "./cardActionsModel";
 import { whenLabel } from "./viewsModel";
 
 /**
@@ -19,7 +21,7 @@ import { whenLabel } from "./viewsModel";
  * a route (`…/pins`), so Back and Forward reach it. It stays live: a pin or unpin anywhere
  * (`message.updated`) changes the list (storeModel `trackPin`).
  */
-export function PinsPane({ store, channel, me, context, active, onClose, onJump }: {
+export function PinsPane({ store, channel, me, context, active, onClose, onJump, confirm }: {
   store: MessagesStore;
   channel: ChannelView;
   me: string;
@@ -27,11 +29,14 @@ export function PinsPane({ store, channel, me, context, active, onClose, onJump 
   active: boolean;
   onClose: () => void;
   onJump: (messageId: string) => void;
+  /** MSG-D: a card button that asks first (cards here work as in the timeline). */
+  confirm?: CardHost["confirm"];
 }) {
   const pins = useMessagesState(store, (state) => state.pins?.[channel.id] ?? null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null);
+  const blocked = cardBlockedReason({ archived: Boolean(channel.archivedAt), member: channel.you.role !== null, canPost: channel.you.canPost });
   useEffect(() => {
     if (!active) return;
     setError(null);
@@ -72,7 +77,8 @@ export function PinsPane({ store, channel, me, context, active, onClose, onJump 
                     <span className="msg-time"><time dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{whenLabel(message.createdAt)}</time></span>
                   </div>
                   <div className="msg-pin-body">
-                    {message.blocks?.length ? <p className="msg-card-fallback">{message.text}</p>
+                    {message.blocks?.length && hasKnownBlock(message.blocks) ? <PinCard message={message} context={context} blocked={blocked} confirm={confirm} />
+                      : message.blocks?.length ? <p className="msg-card-fallback">{message.text}</p>
                       : message.markdown ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={me} context={context} /></div>
                         : message.forward ? <p className="msg-muted">Forwarded message</p> : null}
                     {(message.files?.length ?? 0) > 0 && <MessageFiles files={message.files} />}
@@ -91,4 +97,10 @@ export function PinsPane({ store, channel, me, context, active, onClose, onJump 
             </ul>}
     </div>
   </aside>;
+}
+
+/** A pinned card: its buttons work here as in the timeline (MSG-D). */
+function PinCard({ message, context, blocked, confirm }: { message: MessageView; context: RenderContext; blocked: string | null; confirm?: CardHost["confirm"] }) {
+  const host = useCardHost(message, blocked, confirm);
+  return <BlockCard blocks={message.blocks!} context={context} host={host} />;
 }
