@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import type { AppEnv } from "../auth";
 import { config } from "../config";
 import { audit, db, now } from "../db";
-import { checkSavedEndpoint, EgressError } from "../agents/egress";
+import { agentNet, checkSavedEndpoint, EgressError } from "../agents/egress";
 import { openSecret, sealSecret } from "../agents/secrets";
 import { isPrivateAddress } from "../calendar/push";
 import { clientIp } from "../clientAddress";
@@ -131,6 +131,8 @@ async function requireReauth(userId: string, input: ReauthInput, purpose: string
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+/** The destination a delivery is made for (stored on it): Send again is refused once the webhook's URL changed. */
+export const urlHash = (url: string) => createHash("sha256").update(`nook:webhook-url:${url}`).digest("hex").slice(0, 32);
 const newToken = () => randomBytes(32).toString("base64url");
 export const incomingUrl = (token: string) => `${config.appOrigin}/api/public/messages/hooks/${token}`;
 
@@ -155,10 +157,46 @@ export function checkOutgoingUrl(value: string): URL {
   const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "");
   const listed = webhookAllowlist().includes(host);
   if (!listed && (host === "localhost" || host.endsWith(".localhost"))) throw invalid("The URL is a local address; list it in MESSAGES_WEBHOOK_ALLOWED_HOSTS to allow it", "URL_REFUSED");
-  const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
-  if (isIP(host) && isPrivateAddress(host) && port === config.port) throw invalid("The URL must not be this Nook", "URL_REFUSED");
+  if (isIP(host) && addressIsThisNook(host, portOf(url))) throw invalid("The URL must not be this Nook", "URL_REFUSED");
   if (url.toString().length > 2048) throw invalid("The URL is too long", "URL_REFUSED");
   return url;
+}
+
+const portOf = (url: URL) => Number(url.port || (url.protocol === "https:" ? 443 : 80));
+const isLoopback = (address: string) => {
+  const value = address.replace(/%.*$/, "").toLowerCase();
+  return /^127\./.test(value) || value === "0.0.0.0" || value === "::1" || value === "::" || /^::ffff:(127\.|7f[0-9a-f]{2}:)/.test(value);
+};
+/**
+ * Whether an address and port reach this Nook (review MSG-D L6), whatever the allowlist says: a
+ * private or local address on the port Nook listens on, or a loopback address on the port of one of
+ * its origins (a reverse proxy on the same host). Other private addresses on 443 stay allowed when
+ * listed (an internal receiver behind the same proxy port is a normal setup).
+ */
+function addressIsThisNook(address: string, port: number) {
+  if (port === config.port && isPrivateAddress(address)) return true;
+  return isLoopback(address) && [...config.appOrigins].some((origin) => { try { return portOf(new URL(origin)) === port; } catch { return false; } });
+}
+
+/** Send time (and so Test and Send again): the URL's host as it resolves NOW (the resolver seam), refused when it is this Nook. */
+export async function pointsAtThisNook(value: string): Promise<boolean> {
+  let url: URL;
+  try { url = new URL(value); } catch { return false; }
+  const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "");
+  let addresses: string[];
+  if (isIP(host)) addresses = [host];
+  else {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      addresses = await Promise.race([agentNet.resolve(host), new Promise<string[]>((resolve) => { timer = setTimeout(() => resolve([]), agentNet.resolveTimeoutMs); })]);
+    } catch {
+      // Unresolvable: the egress guard answers DNS_FAILED itself.
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return addresses.some((address) => addressIsThisNook(address, portOf(url)));
 }
 
 /**
@@ -348,22 +386,36 @@ let kick: (() => void) | null = null;
 export const setDispatchKick = (fn: () => void) => { kick = fn; };
 export const kickDispatch = () => kick?.();
 
+/**
+ * Whether a stored delivery may be sent again (review MSG-D M4, T796): within the 7-day log, its
+ * payload not wiped, made for the webhook's current URL, and its message neither deleted nor changed
+ * since (so a message's old text never leaves after a delete or an edit).
+ */
+function resendable(row: { webhook_id: string; event_type: string; message_id: string | null; payload: string; created_at: string; url_hash: string | null }, webhook: WebhookRow) {
+  if (Date.parse(row.created_at) < Date.now() - DELIVERY_RETENTION_DAYS * 86_400_000 || row.payload === "{}") return false;
+  if (!webhook.url || row.url_hash !== urlHash(webhook.url)) return false;
+  if (!row.message_id || row.event_type === "message.deleted") return true;
+  const message = db.query("SELECT deleted_at, edited_at, updated_at FROM messages WHERE id = ?").get(row.message_id) as { deleted_at: string | null; edited_at: string | null; updated_at: string | null } | null;
+  if (!message || message.deleted_at !== null) return false;
+  return !(message.edited_at && message.edited_at > row.created_at) && !(message.updated_at && message.updated_at > row.created_at);
+}
+
 /** `POST /webhook-deliveries/:id/resend`: the stored payload again as a NEW delivery (a new `webhook-id`), within the 7-day log. */
 export function resendDelivery(deliveryId: string, userId: string): { delivery: DeliveryView } {
   const row = /^[0-9a-f-]{36}$/i.test(deliveryId)
-    ? db.query("SELECT * FROM message_webhook_deliveries WHERE id = ?").get(deliveryId.toLowerCase()) as { id: string; webhook_id: string; event_type: DeliveryView["type"]; message_id: string | null; payload: string; created_at: string } | null
+    ? db.query("SELECT * FROM message_webhook_deliveries WHERE id = ?").get(deliveryId.toLowerCase()) as { id: string; webhook_id: string; event_type: DeliveryView["type"]; message_id: string | null; payload: string; created_at: string; url_hash: string | null } | null
     : null;
   if (!row) throw notFound();
   const { webhook, channel } = requireWebhook(row.webhook_id, userId);
   refuseArchivedChannel(channel);
   requireSwitch("outgoing");
-  if (Date.parse(row.created_at) < Date.now() - DELIVERY_RETENTION_DAYS * 86_400_000 || row.payload === "{}") throw new MessagesError(409, "DELIVERY_EXPIRED", "This delivery can no longer be sent again");
+  if (!resendable(row, webhook)) throw new MessagesError(409, "DELIVERY_EXPIRED", "This delivery can no longer be sent again");
   const wait = sendAgainRetryAfter(userId);
   if (wait) throw new MessagesError(429, "RATE_LIMITED", "Slow down a little.", { retryAfter: wait });
   const id = Bun.randomUUIDv7();
   const at = now();
-  db.query(`INSERT INTO message_webhook_deliveries (id, webhook_id, event_type, message_id, payload, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-    .run(id, webhook.id, row.event_type, row.message_id, row.payload, at, at);
+  db.query(`INSERT INTO message_webhook_deliveries (id, webhook_id, event_type, message_id, payload, next_at, created_at, url_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, webhook.id, row.event_type, row.message_id, row.payload, at, at, row.url_hash);
   audit(userId, null, "messages.webhook_resent", { webhookId: webhook.id, channelId: channel.id, deliveryId: row.id });
   kickDispatch();
   return { delivery: { id, type: row.event_type, status: "queued", attempts: 0, lastStatus: null, errorCode: null, createdAt: at, sentAt: null, nextAt: at } };
@@ -380,7 +432,7 @@ export function testWebhook(id: string, userId: string): { delivery: DeliveryVie
   const id2 = Bun.randomUUIDv7();
   const at = now();
   const payload = { type: "ping", timestamp: at, data: { channel: { id: channel.id, name: channel.name ?? "", kind: channel.kind }, webhook: { id: webhook.id, name: webhook.name } } };
-  db.query(`INSERT INTO message_webhook_deliveries (id, webhook_id, event_type, payload, next_at, created_at) VALUES (?, ?, 'ping', ?, ?, ?)`).run(id2, webhook.id, JSON.stringify(payload), at, at);
+  db.query(`INSERT INTO message_webhook_deliveries (id, webhook_id, event_type, payload, next_at, created_at, url_hash) VALUES (?, ?, 'ping', ?, ?, ?, ?)`).run(id2, webhook.id, JSON.stringify(payload), at, at, urlHash(webhook.url ?? ""));
   kickDispatch();
   return { delivery: { id: id2, type: "ping", status: "queued", attempts: 0, lastStatus: null, errorCode: null, createdAt: at, sentAt: null, nextAt: at } };
 }

@@ -80,7 +80,7 @@ export const agentMessage = (message: MessageView) => ({
 // ---------------------------------------------------------------- the feed
 
 export type FeedQuery = { after: number; channelId: string | null; types: readonly string[] | null; limit: number };
-export type FeedPage = { events: ReturnType<typeof eventForKey>[]; nextCursor: string; hasMore: boolean };
+export type FeedPage = { events: NonNullable<ReturnType<typeof eventForKey>>[]; nextCursor: string; hasMore: boolean };
 
 /** Whether a cursor names an event the log no longer covers (or never wrote). */
 export function cursorExpired(after: number) {
@@ -110,15 +110,21 @@ export function feedPage(key: McpKeyContext, query: FeedQuery): FeedPage {
   const rows = feedRows(key, query, last);
   const page = rows.slice(0, query.limit);
   const hasMore = rows.length > query.limit;
-  return { events: page.map((row) => eventForKey(row, key)), nextCursor: String(hasMore ? page.at(-1)!.id : Math.max(query.after, last)), hasMore };
+  return { events: page.flatMap((row) => eventForKey(row, key) ?? []), nextCursor: String(hasMore ? page.at(-1)!.id : Math.max(query.after, last)), hasMore };
 }
 
 const parseDetail = (value: string | null | undefined): { actionId?: unknown; value?: unknown } => {
   try { return value ? JSON.parse(value) as { actionId?: unknown; value?: unknown } : {}; } catch { return {}; }
 };
 
-/** One event as an agent reads it, resolved now under the key's reach (T766). */
+/**
+ * One event as an agent reads it, resolved now under the key's reach (T766); null when the key's grant
+ * no longer reaches the conversation (a grant narrowed since the rows were selected, review MSG-D M3),
+ * so the row filter and this agree.
+ */
 export function eventForKey(row: EventRow, key: McpKeyContext) {
+  const channel = db.query("SELECT id, kind FROM channels WHERE id = ?").get(row.channel_id) as Pick<ChannelRow, "id" | "kind"> | null;
+  if (!channel || !reaches(key, channel)) return null;
   const base = { id: String(row.id), type: row.type, channelId: row.channel_id, at: row.created_at };
   const member = db.query("SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?").get(row.channel_id, key.userId) !== null;
   if (!member) return { ...base, removed: true };
@@ -144,8 +150,11 @@ export function eventForKey(row: EventRow, key: McpKeyContext) {
 
 // ---------------------------------------------------------------- slots and the live key
 
-/** Tests only: one `wait` second in milliseconds, and the stream's re-check interval. */
-export const FEED_TIMING = { secondMs: 1000 };
+/**
+ * One `wait` second in milliseconds (tests shorten it), and how long a stream may sit with frames
+ * nobody reads before it is closed and its slot given back (the safety net under abort and cancel).
+ */
+export const FEED_TIMING = { secondMs: 1000, stallMs: 60_000 };
 export function setFeedTimingForTests(patch: Partial<typeof FEED_TIMING>) {
   const before = { ...FEED_TIMING };
   Object.assign(FEED_TIMING, patch);
@@ -306,6 +315,16 @@ export function handleMessagesFeedStream(request: Request, requestUrl: URL, auth
         return true;
       };
       const gone = () => { write("event: gone\ndata: {}\n\n"); close(); };
+      // The client went away: the slot goes back at once, whether or not `cancel` runs (review MSG-D M2).
+      if (request.signal.aborted) close();
+      else request.signal.addEventListener("abort", close, { once: true });
+      /** Frames queued and not read since this time (null: the consumer keeps up). */
+      let stalledSince: number | null = null;
+      const stalled = () => {
+        if (controller.desiredSize === null || controller.desiredSize > 0) { stalledSince = null; return false; }
+        stalledSince ??= Date.now();
+        return Date.now() - stalledSince >= FEED_TIMING.stallMs;
+      };
       void (async () => {
         let cursor = start ?? lastEventId();
         let lastPing = Date.now();
@@ -321,9 +340,13 @@ export function handleMessagesFeedStream(request: Request, requestUrl: URL, auth
               lastCheck = Date.now();
               if (!recheck()) { gone(); break; }
             }
+            // Nobody reading (the buffer has not drained for FEED_TIMING.stallMs): the slot goes back (review MSG-D M2).
+            if (stalled()) { close(); break; }
             if (dirty) {
               dirty = false;
               for (;;) {
+                // The live key BEFORE the rows are chosen (review MSG-D M3): a grant narrowed since the last check selects nothing outside it.
+                if (!recheck()) { gone(); break; }
                 const head = lastEventId();
                 const rows = feedRows(key, { after: cursor, channelId, types, limit: 200 }, head);
                 const page = rows.slice(0, 200);
@@ -331,7 +354,8 @@ export function handleMessagesFeedStream(request: Request, requestUrl: URL, auth
                   // The key before every frame (T789): a revoked, paused or expired key gets nothing more.
                   if (!recheck()) { gone(); break; }
                   cursor = row.id;
-                  write(frame(row.id, row.type as MessageEventType, eventForKey(row, key)));
+                  const event = eventForKey(row, key);
+                  if (event) write(frame(row.id, row.type as MessageEventType, event));
                 }
                 if (closed) break;
                 if (rows.length <= 200) { cursor = Math.max(cursor, head); break; }

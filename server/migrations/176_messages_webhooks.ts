@@ -20,7 +20,8 @@ import { inListWords, rebuildTable, tableSql, widenInList } from "./rebuild";
  *   incoming token as SHA-256 hex and a short prefix only; the outgoing URL and its signing secret
  *   sealed (AES-GCM); events and word filters; pause state; revoked rows kept until the channel goes.
  * - `message_webhook_deliveries`: the outgoing outbox (payload ≤ 128 KiB, kept 7 days for Send again),
- *   with the dispatcher's due index.
+ *   with the dispatcher's due index, and `url_hash` (the destination it was made for; Send again
+ *   refuses once the webhook's URL changed).
  * - `team_settings` takes the keys `messages_incoming_webhooks` and `messages_outgoing_webhooks`
  *   (D1576). No row is written: a missing row reads as the default (incoming on, outgoing off), as
  *   every workspace setting does.
@@ -112,6 +113,10 @@ export const messagesWebhooksMigration: Migration = {
       CREATE INDEX IF NOT EXISTS message_webhook_deliveries_webhook ON message_webhook_deliveries(webhook_id, created_at);
       CREATE INDEX IF NOT EXISTS message_webhook_deliveries_created ON message_webhook_deliveries(created_at);
     `);
+    // The destination a delivery was made for (a SHA-256 prefix of the URL): Send again is refused once the URL changed (review MSG-D M4).
+    addColumn(db, "message_webhook_deliveries", "url_hash", "TEXT CHECK (url_hash IS NULL OR length(url_hash) <= 64)");
+    // A message's deliveries (its delete wipes their payloads, its edit refreshes the queued ones).
+    db.exec("CREATE INDEX IF NOT EXISTS message_webhook_deliveries_message ON message_webhook_deliveries(message_id) WHERE message_id IS NOT NULL");
     addColumn(db, "messages", "webhook_id", "TEXT REFERENCES message_webhooks(id) ON DELETE SET NULL");
     addColumn(db, "messages", "webhook_name", "TEXT CHECK (webhook_name IS NULL OR length(webhook_name) BETWEEN 1 AND 80)");
     addColumn(db, "messages", "webhook_emoji", "TEXT CHECK (webhook_emoji IS NULL OR (length(webhook_emoji) BETWEEN 1 AND 64 AND webhook_emoji NOT GLOB '*[^a-z0-9_+-]*'))");

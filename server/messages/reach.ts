@@ -59,6 +59,9 @@ export function openDm(userId: string, userIds: readonly string[]): { channel: C
   // A bot (D1573): one integration, alone with an admin or member, in a 1:1 DM; never in a group.
   const bots = integrationIds(others);
   if (bots.size) {
+    // The right first (review MSG-D L9): a caller who may not DM these bots (a guest, a viewer, a retired
+    // bot) gets the uniform UNKNOWN_USER, so the answer never tells whether an id is an integration.
+    if (pickableBots(me.id, [...bots]).length !== bots.size) throw invalid("One of the people was not found", "UNKNOWN_USER");
     if (others.length !== 1) throw invalid("A bot can be in a direct message with one person only", "BOT_DM_ONE_TO_ONE");
     if (pickableBots(me.id, others).length !== 1) throw invalid("One of the people was not found", "UNKNOWN_USER");
   } else if (pickablePeople(me.id, others).length !== others.length) {

@@ -6,7 +6,7 @@ import type { ChannelRow } from "./access";
 import { setEventHook, type EventInput } from "./events";
 import { filesOf } from "./files";
 import { keyNames, messageRow, type MessageRow } from "./service";
-import { eventsOf, kickDispatch, wordsOf, type WebhookRow } from "./webhooks";
+import { eventsOf, kickDispatch, urlHash, wordsOf, type WebhookRow } from "./webhooks";
 import { ACTIVE_WEBHOOK_SQL, webhookSwitch } from "./webhookState";
 
 /**
@@ -18,8 +18,10 @@ import { ACTIVE_WEBHOOK_SQL, webhookSwitch } from "./webhookState";
  *   while the admin switch is on and the webhook works (not paused or revoked, creator live, channel
  *   live and not archived), only the events and words the webhook asked for.
  * - Never a system row, and never a message an incoming webhook posted (the loop guard, T795).
- * - A delete is sent (ids only) to a webhook that was sent that message before (a queued or sent
- *   delivery in the 7-day log), so word filters and the loop guard hold for deletes too.
+ * - A delete is sent (ids only) to a webhook that may have received that message (a delivery being
+ *   sent, sent, or attempted, in the 7-day log), so word filters and the loop guard hold for deletes
+ *   too. A delete also drops the message's queued deliveries and wipes all its stored payloads; an
+ *   edit refreshes its queued ones (review MSG-D M4).
  * - The payload is at most 128 KiB: text and Markdown are cut (and `truncated: true`), blocks dropped if needed.
  */
 
@@ -64,14 +66,58 @@ function messagePayload(type: OutgoingEvent, row: MessageRow, channel: ChannelRo
   return payload;
 }
 
-const insert = db.query("INSERT INTO message_webhook_deliveries (id, webhook_id, event_type, message_id, payload, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
-const sentBefore = db.query("SELECT 1 FROM message_webhook_deliveries WHERE webhook_id = ? AND message_id = ? AND event_type <> 'message.deleted' AND status IN ('queued','sending','sent') LIMIT 1");
+const insert = db.query("INSERT INTO message_webhook_deliveries (id, webhook_id, event_type, message_id, payload, next_at, created_at, url_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+/** Whether the webhook may have received the message: a send under way or done, or an attempt made (a time-out may still have arrived). */
+const sentBefore = db.query("SELECT 1 FROM message_webhook_deliveries WHERE webhook_id = ? AND message_id = ? AND event_type <> 'message.deleted' AND (status IN ('sending','sent') OR attempts > 0) LIMIT 1");
+
+/**
+ * A deleted message's content goes nowhere more (review MSG-D M4, T796): its queued `message.created`
+ * and `message.updated` deliveries (of every webhook, paused ones included) are dropped unsent
+ * (`failed`, `message_deleted`), and the stored payloads of all of them are wiped (the log rows stay:
+ * time, type, status). Send again then answers DELIVERY_EXPIRED.
+ */
+const wipeDeleted = db.query(`UPDATE message_webhook_deliveries SET
+    status = CASE WHEN status = 'queued' THEN 'failed' ELSE status END,
+    error_code = CASE WHEN status = 'queued' THEN 'message_deleted' ELSE error_code END,
+    payload = '{}'
+  WHERE message_id = ? AND event_type IN ('message.created','message.updated') AND (payload <> '{}' OR status = 'queued')`);
+const queuedOf = db.query(`SELECT d.id, d.event_type, d.payload, w.words_json FROM message_webhook_deliveries d JOIN message_webhooks w ON w.id = d.webhook_id
+  WHERE d.message_id = ? AND d.status = 'queued' AND d.event_type IN ('message.created','message.updated')`);
+
+/**
+ * An edited message: its queued, unsent deliveries carry the current content from now on (paused
+ * webhooks' included), so stale text never leaves after an edit; one whose words no longer match is
+ * dropped (`failed`, `superseded`).
+ */
+function refreshQueued(row: MessageRow, channel: ChannelRow) {
+  const queued = queuedOf.all(row.id) as Array<{ id: string; event_type: OutgoingEvent; payload: string; words_json: string }>;
+  for (const delivery of queued) {
+    if (!matchesWords(row.text_fallback, wordsOf({ words_json: delivery.words_json }))) {
+      db.query("UPDATE message_webhook_deliveries SET status = 'failed', error_code = 'superseded', payload = '{}' WHERE id = ?").run(delivery.id);
+      continue;
+    }
+    let at = now();
+    try { at = (JSON.parse(delivery.payload) as { timestamp?: string }).timestamp ?? at; } catch { /* the CHECK keeps it valid */ }
+    db.query("UPDATE message_webhook_deliveries SET payload = ? WHERE id = ?").run(JSON.stringify(messagePayload(delivery.event_type, row, channel, at)), delivery.id);
+  }
+}
 
 /** Queues deliveries for one write's events (inside its transaction). */
 export function enqueueOutgoing(events: readonly EventInput[]) {
   const relevant = events.filter((event): event is EventInput & { type: OutgoingEvent; messageId: string } =>
     (event.type === "message.created" || event.type === "message.updated" || event.type === "message.deleted") && typeof event.messageId === "string");
-  if (!relevant.length || !webhookSwitch("outgoing")) return;
+  if (!relevant.length) return;
+  // Whatever the switch: what is already queued follows the message (a delete wipes, an edit refreshes).
+  for (const event of relevant) {
+    if (event.type === "message.deleted") { wipeDeleted.run(event.messageId); continue; }
+    if (event.type !== "message.updated") continue;
+    const row = messageRow(event.messageId);
+    if (!row) continue;
+    if (row.deleted_at !== null) { wipeDeleted.run(row.id); continue; }
+    const channel = db.query("SELECT * FROM channels WHERE id = ?").get(row.channel_id) as ChannelRow | null;
+    if (channel) refreshQueued(row, channel);
+  }
+  if (!webhookSwitch("outgoing")) return;
   const seen = new Set<string>();
   const hooksByChannel = new Map<string, WebhookRow[]>();
   let queued = 0;
@@ -102,7 +148,7 @@ export function enqueueOutgoing(events: readonly EventInput[]) {
       const payload = event.type === "message.deleted"
         ? { type: event.type, timestamp: at, data: { channel: { id: channel.id, name: channel.name ?? "", kind: channel.kind }, message: { id: event.messageId, threadRootId: row?.thread_root_id ?? null } } }
         : messagePayload(event.type, row!, channel, at);
-      insert.run(Bun.randomUUIDv7(), hook.id, event.type, event.messageId, JSON.stringify(payload), at, at);
+      insert.run(Bun.randomUUIDv7(), hook.id, event.type, event.messageId, JSON.stringify(payload), at, at, urlHash(hook.url ?? ""));
       queued += 1;
     }
   }

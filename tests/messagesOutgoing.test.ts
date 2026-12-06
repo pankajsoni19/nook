@@ -303,6 +303,8 @@ describe("T795, T796: retries, pauses, loops, caps, the log", () => {
     await post(member, channel.id, "a reply", { threadRootId: root.message.id });
     const key = createApiKey(manager.userId, { name: "Relay key", surfaces: "both", expiresInDays: 30, grants: [{ module: "messages", permission: "write", resourceKind: null, resourceId: null }] });
     await invokeMcpToolForTests("post_message", { channelId: channel.id, text: "by key" }, key.id);
+    // Sent first: a delete goes only to a webhook that may have received the message (review MSG-D M4).
+    await tick();
     await api(manager, "PATCH", `/messages/messages/${root.message.id}`, { markdown: "root edited" });
     await api(manager, "DELETE", `/messages/messages/${root.message.id}`);
     const loopMessage = (await api(manager, "GET", `/messages/channels/${channel.id}/messages`)).body.messages.find((item: Json) => item.author?.kind === "webhook") as Json;

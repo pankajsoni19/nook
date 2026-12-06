@@ -239,7 +239,8 @@ async function handle(c: Context<AppEnv>): Promise<Response> {
   }
   // The Messages feed as a stream (D1572): its own slot pool, not a REST slot.
   if (path === "/api/v1/messages/events") {
-    if (method !== "GET" && method !== "HEAD") return refuse(405, "Method not allowed", "METHOD_NOT_ALLOWED", {}, { Allow: "GET" });
+    // Only GET opens the stream: a HEAD would hold a feed slot with nobody reading it (review MSG-D M2).
+    if (method !== "GET") return refuse(405, "Method not allowed", "METHOD_NOT_ALLOWED", {}, { Allow: "GET" });
     const auth = authenticateKeyRequest(c.req.raw, { surface: "rest", clientIp: clientIp(c) });
     if (auth instanceof Response) return auth;
     if (auth.actor.kind === "vault") {
