@@ -14,6 +14,8 @@ import { searchRetryAfter } from "./search";
 import { followedThreads, hideConversation, markThreadRead, mentionable, mentionsOf, openDm, resetDmCreateLimit, searchMessages, setFollow } from "./reach";
 import { eventStream } from "./stream";
 import { clickAction } from "./cards";
+import { adminWebhooks, channelWebhooks, createWebhook, resendDelivery, revokeWebhook, rotateWebhook, testWebhook, updateWebhook, webhookDeliveries } from "./webhooks";
+import { OUTGOING_EVENTS, WEBHOOK_DIRECTIONS } from "../../shared/messageWebhooks";
 import { ACTION_ID, BLOCK_LIMITS } from "../../shared/messageBlocks";
 import {
   addableUsers, addMembers, bootstrap, unreadCounts, browseChannels, createChannel, deleteMessage, editMessage, joinChannel, leaveChannel, listMembers, markRead, markUnread,
@@ -96,6 +98,27 @@ const membershipSchema = z.object({
   muted: z.boolean().optional(),
   starred: z.boolean().optional()
 }).strict();
+// Re-authentication (as for API keys): a password (+ code), or a recent Google confirmation on this session.
+const reauthFields = { password: z.string().max(1024).optional(), totpCode: z.string().max(16).optional(), recoveryCode: z.string().max(64).optional() };
+const webhookCreateSchema = z.object({
+  direction: z.enum(WEBHOOK_DIRECTIONS),
+  name: z.string().min(1).max(MESSAGE_LIMITS.webhookName),
+  allowChannelMention: z.boolean().optional(),
+  url: z.string().min(1).max(2048).optional(),
+  events: z.array(z.enum(OUTGOING_EVENTS)).min(1).max(OUTGOING_EVENTS.length).optional(),
+  words: z.array(z.string().max(MESSAGE_LIMITS.outgoingWordLength)).max(MESSAGE_LIMITS.outgoingWords).optional(),
+  ...reauthFields
+}).strict();
+const webhookPatchSchema = z.object({
+  name: z.string().min(1).max(MESSAGE_LIMITS.webhookName).optional(),
+  allowChannelMention: z.boolean().optional(),
+  paused: z.boolean().optional(),
+  url: z.string().min(1).max(2048).optional(),
+  events: z.array(z.enum(OUTGOING_EVENTS)).min(1).max(OUTGOING_EVENTS.length).optional(),
+  words: z.array(z.string().max(MESSAGE_LIMITS.outgoingWordLength)).max(MESSAGE_LIMITS.outgoingWords).optional(),
+  ...reauthFields
+}).strict();
+const reauthSchema = z.object(reauthFields).strict();
 const seqSchema = z.object({ seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict();
 const empty = z.object({}).strict();
 
@@ -312,6 +335,34 @@ export function registerMessagesRoutes(router: ModuleRouter) {
     const body = await parseJson(c.req.raw, z.object({ actionId: z.string().min(1).max(BLOCK_LIMITS.actionId).regex(ACTION_ID) }).strict());
     return clickAction(userId(c), c.req.param("id") ?? "", body.actionId);
   }));
+  // Webhooks (D1574–D1576): channel managers; creating, rotating, revoking (and a new outgoing URL) re-authenticate.
+  router.get("/api/messages/channels/:ref/webhooks", handle((c) => channelWebhooks(ref(c), userId(c))));
+  router.post("/api/messages/channels/:ref/webhooks", handle(async (c) => {
+    const body = await parseJson(c.req.raw, webhookCreateSchema);
+    return createWebhook(ref(c), userId(c), body, c.get("sessionId"));
+  }, 201));
+  router.patch("/api/messages/webhooks/:id", handle(async (c) => {
+    const body = await parseJson(c.req.raw, webhookPatchSchema);
+    return updateWebhook(c.req.param("id") ?? "", userId(c), body, c.get("sessionId"));
+  }));
+  router.post("/api/messages/webhooks/:id/rotate", handle(async (c) => {
+    const body = await parseJson(c.req.raw, reauthSchema);
+    return rotateWebhook(c.req.param("id") ?? "", userId(c), body, c.get("sessionId"));
+  }));
+  router.delete("/api/messages/webhooks/:id", handle(async (c) => {
+    const body = await parseJson(c.req.raw, reauthSchema);
+    return revokeWebhook(c.req.param("id") ?? "", userId(c), body, c.get("sessionId"));
+  }));
+  router.get("/api/messages/webhooks/:id/deliveries", handle((c) => webhookDeliveries(c.req.param("id") ?? "", userId(c), c.req.query("cursor") || null)));
+  router.post("/api/messages/webhooks/:id/test", handle(async (c) => {
+    await parseJson(c.req.raw, empty);
+    return testWebhook(c.req.param("id") ?? "", userId(c));
+  }));
+  router.post("/api/messages/webhook-deliveries/:id/resend", handle(async (c) => {
+    await parseJson(c.req.raw, empty);
+    return resendDelivery(c.req.param("id") ?? "", userId(c));
+  }));
+  router.get("/api/messages/admin/webhooks", handle((c) => adminWebhooks(userId(c))));
   router.put("/api/messages/messages/:id/follow", handle(async (c) => {
     await parseJson(c.req.raw, empty);
     return setFollow(c.req.param("id") ?? "", userId(c), true);

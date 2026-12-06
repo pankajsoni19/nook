@@ -29,7 +29,7 @@ import { setMessageFileWithdrawn } from "../attachments/hosts";
  */
 
 export class MessagesError extends Error {
-  constructor(readonly status: 400 | 403 | 404 | 409 | 429, readonly code: string, message: string, readonly details?: Record<string, unknown>) {
+  constructor(readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 429, readonly code: string, message: string, readonly details?: Record<string, unknown>) {
     super(message);
   }
 }
