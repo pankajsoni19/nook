@@ -469,6 +469,14 @@ A public link opens `/p/f/<token>` for anyone, without an account, while the adm
 - **Forward.** **Forward message…** (⋯ menu or phone sheet; not offered when you are in no conversation you can post in) picks up to 5 conversations you can post in (type to search, Enter adds, Backspace removes the last), with an optional message of your own. Each gets a new message from you with the forwarded one as a card: the original author and time, its text or card, and where it came from: a public channel by name, otherwise only "a private conversation" or "a direct message". **View original** shows only to people who can read the original. A forward never mentions anyone: only the people the original message mentioned show as chips, and any other `@` in it is plain text. Files go along only if you uploaded them; others show "File not shared" (with their name). If any conversation refuses (you are not a member, it is archived), nothing is sent and the dialog marks which.
 - **Notifications per conversation, mute and star.** The bell at the top of a conversation (and the ⋯ on its row in the list, or a long press on a phone) sets what notifies you there: **All new messages**, **Mentions** (the default for channels) or **Nothing**, marked "Default" on the default (direct messages default to All). **Mute conversation** greys its row, drops the bold and stops its notifications, and never notifies you, but a direct @mention of you still shows as a number on its row, so you see it. @channel follows your level: under **Nothing** and mute it neither notifies you nor adds to the number; a direct @mention still adds to it (without a notification). **Star conversation** puts it in a **Starred** section at the top of the list (channels and direct messages together); the section shows only when something is starred. A small muted bell next to a conversation's name says it is muted.
 - **Archive, delete, convert.** In a channel's details (the member count), managers and owners have **Archive channel**: it becomes read-only (no posts, replies, edits, reactions or pins; **Mark unread**, **Copy** and **Forward** still work), leaves everyone's list, and stays readable, searchable and linkable; a bar in place of the message box says "This channel is archived." with **Unarchive**. Archived channels are listed under **Browse channels › Archived**. Owners have **Delete channel…**: it goes to the Bin for 30 days with everything in it, unreadable for everyone meanwhile; an owner restores it from **Settings › Bin** (if another channel took its name, rename that one first); after 30 days it is gone for good. Owners also have **Make private…** (only its members keep access, history included) and **Make public…** (type the channel's name: everyone on the team will be able to read the full history, files included); a line in the channel records the change. In a group conversation's people sheet, **Convert to private channel…** asks for a name and turns it into a private channel with the same people and history, you as owner; it cannot be undone, and keys allowed to read all channels will reach its history. Direct messages are never archived, deleted or converted.
+- **Buttons on cards.** An agent's card can end with buttons and links. A button (**Approve**, **Reject**, **Retry**…) sends your choice to the bot or person whose key posted the card, and nobody else: the line under the buttons says "Sent to Deploy Bot…" until the bot changes the card (it then shows the result, such as "Approved by Asha", for everyone in the conversation, without an "(edited)" mark), or after 10 seconds "No answer yet. Try again?". Some buttons ask first. A link button (with the ↗ icon) opens the link sheet with the full address. Buttons are off, with the reason on hover or focus, in archived conversations, in a public channel you are only previewing, and where you can read but not post; forwarded copies and search results show a card's links but never its buttons. A button that no longer exists says "This button no longer works."; clicking too fast says how long to wait.
+- **Bots in direct messages.** **New message** also lists **Bots** (for admins and members): the integrations you may write to. A conversation with a bot is one-to-one, so choosing a bot takes out the people you picked (and the other way round), and the picker says so. The bot's row, the conversation's header and its first line carry the **BOT** badge: "This is your conversation with Deploy Bot. It can read what you write here."
+- **Posts from other tools (incoming webhooks).** A message posted through a channel's incoming webhook shows the webhook's name (or the name the tool chose, never a team member's) with the **BOT** badge, its emoji as the picture (or a hook icon), and "added by" the person who created the webhook. Slack-style cards (headers, sections with fields, dividers, notes, link buttons, alert attachments with a coloured status) show as cards; what cannot be shown (images, input fields, interactive buttons) is left out with a quiet line, "2 parts of this message could not be shown.". Nobody can edit these messages; managers can delete them. They react, thread, pin and forward like any message.
+- **Integrations (webhooks).** A channel's details (the member count) has an **Integrations** section for its members (not in direct messages). Everyone sees where the channel's messages go, if anywhere ("Messages here are sent to hooks.example.com."). Managers and owners see and run both lists:
+  - **Incoming webhooks** let another tool post into the channel through a secret URL; nothing can be read through it. **Add incoming webhook** asks for a name and whether it **May use @channel** (off: `<!channel>` shows as text and notifies nobody), then asks you to confirm it's you (your password, and your code with two-factor on; or Google, which counts for 5 minutes), then shows the URL **once**, with **Copy**, a `curl` example and a note that Slack-format payloads work. Once you close that screen (or press Back) the URL is gone: Nook keeps only a fingerprint of it. Each row shows the name, the start of the URL (`…/hooks/ab12…`), who added it, when it was last used, and its state (**Active**, **Paused**, **Stopped** when its creator's account is blocked, **Off for this workspace**). Its ⋯ menu: **Rename…**, **Allow @channel** / **Stop allowing @channel**, **Pause** / **Resume**, **New URL…** (the old one stops at once; confirm it's you; the new one is shown once) and **Revoke…** (confirm it's you). Limits: 64 KiB a post, 60 posts a minute per webhook, 10 webhooks of each kind per channel.
+  - **Outgoing webhooks** send the channel's messages to a web address you choose. **Add outgoing webhook** asks for a name, the address (`https://`, checked as you type; an address Nook refuses, such as a private one, says why), what to send (**New messages**, **Edited messages**, **Deleted messages**), and optionally **Only messages containing these words** (up to 10 whole words, any case; Enter or a comma adds one). It states what happens: "Every matching message in #deploys, including its text and the names of its files, is sent to hooks.example.com. Members will see a notice." Then confirm it's you, and the **signing secret** (`whsec_…`) is shown once with **Copy**. Rows show the name, the host, what it sends and its state (**Active**, **Paused by you**, **Paused after failures (20)**, **Stopped** after a `410 Gone`, **Off for this workspace**); the ⋯ menu has **Edit…** (a new address asks you to confirm it's you), **Send test**, **Delivery log**, **Pause** / **Resume**, **New secret…** and **Remove…**.
+  - **The delivery log** lists the last 7 days of deliveries: when, what (new, edited, deleted, test), how it went (**Sent 200**, **Retrying (attempt 3, next in 9 min)**, **Held while paused**, **Failed 500**, **Dead**) and how many attempts, never any message content. **Send again** sends a delivery once more (as a new delivery); the log refreshes itself every 10 seconds while open. A failed delivery is retried after 30 s, 2 min, 10 min, 1 h and 6 h; a `410 Gone` stops the webhook; 20 failures in a row pause it and tell its creator in the bell.
+  - **The notice.** A **private** channel whose messages are sent out shows a slim line under its header to everyone in it: "Messages here are sent to hooks.example.com." (two: "…to a.example and b.example"; more: "…to 3 services", with **See which**). A public channel says the same in its details. Messages posted by incoming webhooks are never sent out.
 - **Formatting.** **Aa** in the message box (and the thread box) shows a row: bold, italic, strikethrough, code, link, bulleted list, numbered list, quote, code block. Each writes Markdown around (or before each line of) what you selected, and takes it off again when it is already there; the link asks for its address (a bare `example.com` becomes `https://example.com`) and accepts only http(s) and mailto. Ctrl+Z (⌘Z) undoes a format, an emoji or a mention pick like typing. The row stays open or closed as you left it (per person, in this browser). Shortcuts work while a message box has focus and no `@`/`:` list is open (see the table).
 - **Your place.** The last three channels you opened stay ready, so switching back to one shows it at once, exactly where you were. Your place in a channel is also kept when the thread opens or closes beside it.
 - **Unread.** The `#` Messages row in the sidebar shows a yellow number for what is addressed to you (unread mentions, and every unread message in your direct messages), else a dot when a channel has unread messages, on every page, in the narrow sidebar and in the phone menu too: live inside Messages, and elsewhere checked every 15 seconds while the tab is in front (at once when you come back to it; not at all while it is in the background; open tabs share what one of them fetched). In the list a channel with unread messages is bold, with a yellow number when they mention you (99+ past 99). When you open a channel with new messages, it opens at a red **New** line that marks the first one you have not seen (also when you had left the channel scrolled up), and the line stays until you leave the channel. A channel counts as read once its newest message has been on screen for a second, and never while the tab is in the background. **Mark unread** (in a message's ⋯ menu) makes everything from that message new again. **Jump to recent** (or "3 new messages") shows whenever you are not at the bottom and takes you there.
@@ -531,7 +539,82 @@ while true; do
 done
 ```
 
-**Not there yet** (later waves, see docs/plan/MESSAGES.md): keywords, do-not-disturb and quiet hours, forwarding a whole thread, scheduled messages, bookmarks, your own list sections, bots in direct messages, and webhooks.
+- **Buttons (`actions`).** A card posted with a key (`post_message`, `reply_in_thread`, `update_message`) may hold `actions` blocks: up to 5 elements each and 25 per message. A `button` has `text` (up to 75), an `actionId` (up to 64 of `A-Z a-z 0-9 _ . : -`, unique in the message), an optional `value` (up to 2,000, kept by Nook, never sent by the browser), an optional `style` (`primary` or `danger`) and an optional `confirm` (`{ "title", "text" }`, asked before the click is sent). A `link` has `text` and an `https` `url`. Webhook cards may carry links only.
+
+```json
+{
+  "channelId": "deploys",
+  "text": "Deploy v0.54.0 to production? Approve or reject.",
+  "blocks": [
+    { "type": "header", "text": "Deploy v0.54.0 to production?" },
+    { "type": "actions", "elements": [
+      { "type": "button", "text": "Approve", "actionId": "approve", "value": "run-4812", "style": "primary",
+        "confirm": { "title": "Deploy v0.54.0?", "text": "12 services roll out now." } },
+      { "type": "button", "text": "Reject", "actionId": "reject", "value": "run-4812", "style": "danger" },
+      { "type": "link", "text": "Open pipeline", "url": "https://ci.example.com/pipelines/4812" }
+    ] }
+  ]
+}
+```
+
+- **Clicks come back as `block_action`.** When someone clicks a button, the keys of whoever posted the card (and only those, while they still reach the conversation) see a `block_action` event in `list_message_events`: `{ "type": "block_action", "messageId", "channelId", "threadRootId", "actionId", "value" (from your stored card), "user": { "id", "name" }, "at" }`. Answer with **`update_message`** (`messageId`, and `text` and/or `blocks`; `blocks: []` removes the card): it replaces a message your key's owner posted through a key, shows no "(edited)" mark, notifies nobody, and can never touch other messages or delete anything. The button shows "Sent to <name>" until your update arrives, so answer within 10 seconds when you can.
+- **Waiting instead of polling.** `list_message_events` takes `wait` (up to 25 seconds): with nothing new it holds the call until an event arrives or the time is up. `GET /api/v1/messages/events` is the same feed as a stream (`text/event-stream`), resumed with `?cursor=` or `Last-Event-ID`, optionally narrowed with `types=` and `channelId=`. A key may hold 2 waits or streams at once; the stream ends with `event: gone` when the key stops reaching the feed.
+
+```sh
+curl -N -H "Authorization: Bearer <YOUR_API_KEY>" \
+  "https://<your nook>/api/v1/messages/events?types=block_action"
+# id: 9421
+# event: block_action
+# data: {"type":"block_action","messageId":"…","actionId":"approve","value":"run-4812","user":{"id":"…","name":"Asha Patel"},…}
+```
+
+- **Bots in direct messages.** A key owned by an integration, with a grant for every conversation, reads and answers the integration's own direct messages (people open them from **New message → Bots**). A person's key still needs a direct message named in its grant.
+- **Incoming webhooks for tools.** A channel's incoming webhook URL (`https://<your nook>/api/public/messages/hooks/<token>`) accepts what Slack's incoming webhooks accept: JSON `{ "text", "blocks", "attachments", "username", "icon_emoji" }` or a form field `payload=<json>`, up to 64 KiB, and answers `ok`. It can only post: every answer is `ok` or an error word, and an unknown, revoked or switched-off URL answers "not found". `thread_ts`, `channel` and `icon_url` are ignored.
+
+```sh
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"text": "Nightly backup *finished* in 4m 12s. <https://backups.example.com/88|Run 88>"}' \
+  'https://<your nook>/api/public/messages/hooks/<token>'
+```
+
+| Slack | In Nook |
+| --- | --- |
+| `text` with `*bold*`, `_italic_`, `~strike~`, `<url\|label>` | Markdown; links only for `http(s)` and `mailto` |
+| `<!channel>`, `<!here>`, `<!everyone>` | an @channel when the webhook **May use @channel**, else the text `@channel` |
+| `<@U…\|name>`, `<#C…\|name>`, user groups, dates | their label as text; never a Nook mention |
+| `header`, `section` (text, fields), `divider`, `context` | the same card blocks |
+| `actions` with link buttons; a section's link button | link buttons |
+| `rich_text` | one section of Markdown |
+| legacy `attachments` (`color`, `pretext`, `title`, `text`, `fields`, `footer`) | a coloured status (good, warning, danger), sections and a note |
+| `image`, `input`, `video`, `file`, interactive buttons and menus, `image_url` | left out and counted ("2 parts of this message could not be shown.") |
+
+When `blocks` give a card, `text` is not shown (it is Slack's notification fallback). Webhook posts mention nobody and are never sent out by outgoing webhooks.
+
+- **Outgoing webhooks for receivers.** Each matching message is a `POST` with `Content-Type: application/json` and the Standard Webhooks headers `webhook-id` (the delivery's id, the same on every retry), `webhook-timestamp` (Unix seconds) and `webhook-signature` (`v1,<base64 HMAC-SHA256>` of `"<webhook-id>.<webhook-timestamp>.<body>"`, keyed with the base64 part of the `whsec_…` secret). Any 2xx is success; the body you answer is ignored; there is a 5-second timeout and no redirects. **Send test** sends `{ "type": "ping", … }`.
+
+```json
+{ "type": "message.created", "timestamp": "2026-12-06T10:00:00.000Z",
+  "data": { "channel": { "id": "…", "name": "deploys", "kind": "private" },
+    "message": { "id": "…", "threadRootId": null, "author": { "id": "…", "name": "Asha", "kind": "person" }, "via": null,
+      "text": "plain text", "markdown": "**Markdown**", "blocks": null, "files": [{ "name": "log.txt", "mime": "text/plain", "size": 120 }],
+      "createdAt": "…", "editedAt": null, "url": "https://<your nook>/messages/deploys-…/m/…" } } }
+```
+
+```ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+// secret: "whsec_…" as shown once; headers and the raw body as received.
+function verify(secret: string, id: string, timestamp: string, body: string, signatureHeader: string) {
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false; // replay window
+  const key = Buffer.from(secret.slice("whsec_".length), "base64");
+  const expected = createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64");
+  return signatureHeader.split(" ").some((part) => {
+    const [version, signature] = part.split(",");
+    return version === "v1" && signature !== undefined && signature.length === expected.length && timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+  });
+}
+```
+
+**Not there yet** (later waves, see docs/plan/MESSAGES.md): keywords, do-not-disturb and quiet hours, forwarding a whole thread, scheduled messages, bookmarks, your own list sections, answering a webhook in its HTTP reply, select menus and pop-up forms on cards, images in webhook posts, and webhooks for direct messages.
 
 ## How the modules connect
 
@@ -560,8 +643,9 @@ Only these pages open without an account:
 | `/p/book/link/<token>` | A private one-time or 90-day booking link |
 | `/p/book/manage/<token>` | A booker's page to add the booking to a calendar, reschedule, or cancel |
 | `/p/t/<token>` | A townhall audience link |
+| `/api/public/messages/hooks/<token>` | A Messages channel's incoming webhook: tools post to it (`POST` only; it reads nothing) |
 
-**Settings → Workspace** (`/settings/workspace`): everyone sets **Your units** (week start, how durations show, what a bare number means). **Week starts on** decides the first column of every week and month grid in the app: Calendar's month view, a board's calendar and its timeline weeks, the schedule pickers, the booking pickers when you book or reschedule in the app, and Time (public booking pages start on Monday). Admins also set the workspace **Currency** and three switches, all on by default: **Public forms and polls**, **Public booking pages**, and **Public townhall links** (townhall audience links; until 2026-11 they followed the forms switch, and upgrading copies its value). Turning one off makes every such link answer “not found” at once; the links work again when it is turned back on. A booking page also needs its owner's **My booking page is on**.
+**Settings → Workspace** (`/settings/workspace`): everyone sets **Your units** (week start, how durations show, what a bare number means). **Week starts on** decides the first column of every week and month grid in the app: Calendar's month view, a board's calendar and its timeline weeks, the schedule pickers, the booking pickers when you book or reschedule in the app, and Time (public booking pages start on Monday). Admins also set the workspace **Currency** and three switches, all on by default: **Public forms and polls**, **Public booking pages**, and **Public townhall links** (townhall audience links; until 2026-11 they followed the forms switch, and upgrading copies its value). Two more switch Messages webhooks: **Incoming webhooks** (on by default: channel managers can create a secret URL that lets other tools post into their channel; nothing can be read through it) and **Outgoing webhooks** (off by default: channel managers can have a channel's messages sent to a web address they choose; members see a notice; switching it on asks first). Off means nothing new can be created, incoming URLs answer “not found” and nothing is sent; existing webhooks are kept and resume when it is switched back on. Under them, an overview counts the webhooks in use and lists those in public channels (channel, webhook, direction, host, state); private channels are counted, never named. Turning one off makes every such link answer “not found” at once; the links work again when it is turned back on. A booking page also needs its owner's **My booking page is on**.
 
 Public pages use long random tokens; anything unknown, revoked, turned off, or binned gets the same “not found”. Submissions need a one-time token from the page and pass a hidden spam trap, a minimum fill time, and limits per address and per link; forms and booking types can require an email code first (when the server can send mail). Pages send no referrer and ask not to be indexed.
 

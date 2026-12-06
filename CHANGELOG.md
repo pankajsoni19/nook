@@ -4,7 +4,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 ## Unreleased
 
-Messages MSG-D (server side; the screens follow): agents become interactive, and channels get Slack-compatible webhooks.
+Messages MSG-D: agents become interactive, and channels get Slack-compatible webhooks.
 
 - **Buttons on agents' cards.** A message posted with an API key can carry buttons and links (`actions` in `nook.blocks/v1`). A click is recorded by the server from the stored card and reaches only the keys of whoever posted the card, as a `block_action` event; nobody else's keys, the web app, or webhooks see it. Agents answer by replacing their card with the new `update_message` tool (no "(edited)" mark; it cannot touch other messages or delete anything).
 - **The event feed without polling.** `list_message_events` can wait up to 25 seconds for the next event, and `GET /api/v1/messages/events` streams the same feed to a key. Both re-check the key while open and have their own slots, so they never hold up other tool calls.
@@ -12,6 +12,8 @@ Messages MSG-D (server side; the screens follow): agents become interactive, and
 - **Incoming webhooks** (on by default): a channel manager creates a secret URL that tools built for Slack can post to (text, Block Kit and attachments are translated; what cannot be shown is counted). It can only post, under a BOT badge, and notifies nobody unless "May use @channel" is on.
 - **Outgoing webhooks** (off by default): a channel manager can have the channel's messages sent to a URL, signed with Standard Webhooks headers, through the same outbound guard as agent chat, with retries, a delivery log without content, and Send again. Every member sees where the channel's messages go.
 - **Admin switches** for both in Settings → Workspace; new optional setting `MESSAGES_WEBHOOK_ALLOWED_HOSTS`. Migration 176; see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
+- **The screens.** Cards show their buttons and links: a click says "Sent to Deploy Bot…" until the bot updates the card (or "No answer yet. Try again?" after 10 seconds), buttons that ask first open a confirm, and buttons are off, with the reason on hover, where you cannot post. Webhook posts show their name, a BOT badge, who added them and their emoji. Channel details → **Integrations** shows everyone where the channel's messages go, and lets managers add, pause, rename, re-key and remove webhooks (confirm it's you; the URL or signing secret is shown once), with a delivery log. A private channel whose messages are sent out says so under its header. **New message** lists **Bots**. Settings → Workspace has the two switches and an overview.
+- **Smaller first load.** A conversation's details and the New message picker load when first opened, so the Messages code is smaller than before this wave.
 
 ## v0.53.0 — 2026-12-06
 
