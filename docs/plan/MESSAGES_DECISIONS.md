@@ -605,3 +605,74 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Decision detail:** lock icon for private channels in ⌘K; card text without raw Markdown in snippets; a loading state for the reaction catalog; one hover toolbar at a time; a just-opened empty DM keeping its place after reload; Forward reopening the "More emoji" sheet at 390. The shell rules behind D1550's long task are changed only if `scripts/buttonMetrics.ts` shows 0 changed buttons and screenshots of three other modules are identical; otherwise it stays logged.
 - **Fit:** D1549, D1550.
 - **Status:** per item.
+
+---
+
+*Entries below were made while building and reviewing MSG-C (2026-12-06).*
+
+## D1563: A file on a message is readable through one SQL rule on single-document reads only; list paths stay closed
+
+- **Date:** 2026-12-06. **Decided by:** worker (security reviewer) found the defect; feature director decided the approach.
+- **Context:** the first build answered "may this person read this document through a message?" in code, behind a shared helper that looks at the first 20 links of a document. A file re-posted or forwarded more than 20 times stopped opening for some members (it failed closed: no leak, but lost access).
+- **Alternatives:** raise or remove the cap in the shared helper: changes behaviour for other hosts; filter links per host in SQL inside the helper: a second special case; give the `message` host a real SQL rule built from the one Messages predicate (a live message in a live, not-binned conversation the reader can read), used only by the single-document predicate (chosen).
+- **Decision detail:** every list path (Files lists and folders, Today, file search, ⌘K, knowledge, MCP file lists) uses a different predicate that has no host branch, and a test asserts the host rule is absent from it. A database migrated to before Messages existed gets the predicate without this branch, so it fails closed there too.
+- **Reasoning:** access no longer depends on link count or order, and there is still exactly one rule for who reads a conversation.
+- **Fit:** refines D1553; follows the SQL hosts (cards, events); T779.
+- **Status:** final.
+
+## D1564: Under "Nothing" and under Mute, only a direct @mention shows a badge; `@channel` neither notifies nor badges
+
+- **Date:** 2026-12-06. **Decided by:** feature director, after the UX review found the client and server disagreeing.
+- **Context:** D1557 said `@channel` does not get through Nothing or Mute, but a "1" badge still appeared, and the client marked muted channels unread on every new message while the server kept them read.
+- **Alternatives:** badge everything but notify nothing: a muted channel that keeps lighting up is not muted; hide even direct mentions: people miss being asked for by name (Slack keeps this badge).
+- **Decision detail:** one rule on both sides: muted or Nothing → no bold, no dot, no notifications; a direct @mention still adds to the count; in a DM set to Nothing, ordinary messages add nothing. The sidebar dot and "next unread" skip muted conversations.
+- **Fit:** refines D1557; T786.
+- **Status:** reversible.
+
+## D1565: A forward never mentions anyone, and shows as chips only the mentions recorded on the source
+
+- **Date:** 2026-12-06. **Decided by:** worker (code reviewer) found it; feature director decided.
+- **Context:** forward cards rendered the snapshot's text trusting every mention token, so text that was plain in the source (never a recorded mention) became a real chip with a person's avatar after a forward: the forgery D1548 closed.
+- **Alternatives:** render every token in a forward as plain text: loses legitimate context ("@Priya asked for this"); store the recorded mentions in the snapshot and draw chips only for those, never highlighted and never notifying (chosen); older snapshots without the list show plain text.
+- **Fit:** extends D1548 to D1554's snapshots; T780.
+- **Status:** final.
+
+## D1566: Uploads from the composer are queued three at a time per person; busy answers are retried, not shown
+
+- **Date:** 2026-12-06. **Decided by:** worker (UX reviewer) found it as a blocker; feature director decided.
+- **Context:** the Files pipeline allows three uploads in progress per person; the composer started all ten at once, so the fourth and later always failed.
+- **Alternatives:** raise the server limit for message attachments: weakens a shared protection; queue on the client (chosen), shared by every composer on the tab, with waiting chips and automatic retry of a busy answer.
+- **Decision detail:** the size limit is checked before uploading, from a value the server sends, so there is one source of truth.
+- **Fit:** D1553 (reuse the Files pipeline and its limits); T784.
+- **Status:** reversible.
+
+## D1567: The shell's split-layout rules use a class instead of `:has()`, which removes the long task of D1550
+
+- **Date:** 2026-12-06. **Decided by:** worker (client implementer) + director sign-off, under the root director's condition (no other module's screens may change).
+- **Context:** D1550 traced a ~90 ms style recalculation to `.app-page:has(> .split-layout)` in `src/appShell.css`.
+- **Alternatives:** leave it logged; exclude Messages with `:not()` (tried in MSG-B, no gain); have the two pages that use the split layout (Chat with its audit log, Inbox) set a class in their markup and key the rules on it (chosen).
+- **Proof:** `scripts/buttonMetrics.ts` diff 0 changed; before and after screenshots at 1280 and 390 of Chat, Chat audit, Inbox, Inbox routines, Team, Notes and Tasks identical apart from live text; the long task gone in two runs and again in the independent UX review (six tries). Limit: Chat showed its "not configured" notice on the QA server, so Chat's populated split view was compared by markup and tests, not by a populated screenshot.
+- **Fit:** closes D1550; a small shared edit (`appShell.css`, `ChatApp.tsx`, `InboxApp.tsx`) with the pinned tests updated.
+- **Status:** reversible.
+
+## D1568: Smaller MSG-C rules settled while building
+
+- **Date:** 2026-12-06. **Decided by:** workers (server and client implementers, reviewers) + director sign-off.
+- **Context:** details §8 left open.
+- **Decision detail:**
+  - Files are linked by the post itself; nobody adds a file to a message afterwards, and a withdrawn file cannot be put back (no Undo). When the uploader withdraws the only content of a message, the message goes the way a deleted one does.
+  - Deleting a message unlinks its files; the uploads stay in the uploader's Attachments folder until the existing sweeper clears orphans.
+  - Forwarding a forward flattens to the original snapshot. A forwarder's own Files item asks for the same "people will be able to open this" confirmation as attaching it. A snapshot over 256 KiB is refused. The names of files that did not travel are visible to the target's readers.
+  - Converting a group DM needs the right to create channels; keys granted "all channels" then reach it, and the dialog says so.
+  - Making a channel private asks for no typed name; making it public does.
+  - With the level Mentions, replies in threads you follow still notify (Slack); Nothing and Mute stop them.
+  - Date operators use the person's notification time zone, else UTC. Several `in:` naming different conversations match nothing.
+  - Purging a binned channel deletes in batches of 500 so other writes are never blocked for long, and resumes after a restart.
+  - Ctrl/⌘+K makes a link only when text is selected in a Messages box; otherwise it stays the app's search. Ctrl/⌘+Shift+U also makes a link. The formatting row is not in the inline edit.
+  - `@channel` in a large conversation: a plain member sees the row disabled with the reason and a note before sending; a manager sees how many people it will notify. A note, not a blocking dialog.
+  - In search, Enter runs what was typed; only the arrow keys or Tab pick a suggestion.
+  - Claiming an ownerless channel writes a system line.
+  - Image previews of pending uploads are data URLs (the content policy forbids `blob:`), capped in memory and cleared when another person signs in.
+- **Alternatives / reasoning:** each is the Slack-like or the safer of two obvious options.
+- **Fit:** details under D1553–D1561.
+- **Status:** reversible, each one.
