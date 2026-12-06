@@ -49,11 +49,13 @@ type ComposerProps = {
   canAttach?: boolean;
   /** The pane's drop zone hands dropped files to this composer. */
   attachRef?: MutableRefObject<((files: File[]) => void) | null>;
+  /** Your team role (a refused attach names it: "Guests can't attach files."). */
+  role?: string;
 };
 
 const DRAFT_SAVE_MS = 250;
 
-export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef }: ComposerProps) {
+export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef, role }: ComposerProps) {
   // A draft is kept in the stored syntax; the box shows its mentions as @Name (D1545).
   const [opened] = useState(() => displayMentions(readDraft(scope), null));
   const initial = opened.text;
@@ -72,7 +74,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const scopeKey = `${scope.channelId}:${scope.threadRootId ?? ""}`;
   const valueRef = useRef(value);
   valueRef.current = value;
-  const files = useAttachQueue({ canAttach });
+  const files = useAttachQueue({ canAttach, role });
 
   // Another channel or thread: its own draft (pending files are not carried over).
   const loadedScope = useRef(scopeKey);
@@ -180,7 +182,9 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   };
 
   const sendable = gate.canSend && (typed !== null || files.queue.length > 0);
-  const hint = gate.reason ?? composerHint({ touch, length: value.length });
+  // A failed upload's reason is said once, under the chips (review C): the hint stays the usual one.
+  const failedFile = files.queue.some((item) => item.status === "failed");
+  const hint = (failedFile ? null : gate.reason) ?? composerHint({ touch, length: value.length });
   return <div className="msg-composer">
     <div ref={boxRef} className={`msg-composer-box${formatOpen ? " msg-format-open" : ""}`}>
       <FileChips files={files} />
@@ -209,7 +213,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     <div className="msg-composer-foot">
       {broadcastTo && <label className="msg-broadcast"><input type="checkbox" checked={broadcast} onChange={(event) => setBroadcast(event.target.checked)} />Also send to {broadcastTo}</label>}
       {/* The thread pane is narrow: next to "Also send to #channel" the hint shows only when it matters (over the limit, uploading). */}
-      {(!broadcastTo || value.length > MESSAGE_LIMITS.body || gate.reason) && <span className={`msg-composer-hint${gate.reason ? " msg-composer-wait" : ""}`} aria-live="off">{hint}</span>}
+      {(!broadcastTo || value.length > MESSAGE_LIMITS.body || (gate.reason && !failedFile)) && <span className={`msg-composer-hint${gate.reason && !failedFile ? " msg-composer-wait" : ""}`} aria-live="off">{hint}</span>}
     </div>
   </div>;
 }

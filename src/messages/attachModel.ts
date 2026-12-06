@@ -15,7 +15,8 @@ export type QueuedFile = {
   name: string;
   size: number;
   mime: string;
-  status: "uploading" | "done" | "failed";
+  /** `waiting`: queued behind the per-tab upload limit (or a busy server's retry), not sending yet. */
+  status: "waiting" | "uploading" | "done" | "failed";
   /** 0–1 while uploading. */
   progress: number;
   /** The stored document's id once uploaded (or the picked document's). */
@@ -29,11 +30,20 @@ export type QueuedFile = {
   confirmed: boolean;
   /** Where it came from: an upload can be retried; a picked document cannot fail. */
   source: "upload" | "files";
+  /** A failure that a Retry cannot fix (a file over the size limit): the chip offers Remove only. */
+  final?: boolean;
 };
 
-/** Why nothing more can be attached, or null. `canAttach`: the conversation's `you.canAttach`. */
-export function attachRefusal(canAttach: boolean, count: number): string | null {
-  if (!canAttach) return "Your role can't attach files here. You can still send text.";
+/** Why a role may not attach (the drop overlay and the composer's note say it the same way). */
+export function noAttachText(role: string | null | undefined): string {
+  if (role === "guest") return "Guests can't attach files.";
+  if (role === "viewer") return "Viewers can't attach files.";
+  return "You can't attach files here.";
+}
+
+/** Why nothing more can be attached, or null. `canAttach`: the conversation's `you.canAttach`; `role`: the team role. */
+export function attachRefusal(canAttach: boolean, count: number, role?: string | null): string | null {
+  if (!canAttach) return `${noAttachText(role)} You can still send text.`;
   if (count >= FILES_MAX) return `That's the most: a message can have ${FILES_MAX} files.`;
   return null;
 }
@@ -42,9 +52,9 @@ export function attachRefusal(canAttach: boolean, count: number): string | null 
  * Adds files to the queue up to the limit; `refused` says why some (or all) were left out. The caller
  * makes the queued entries (`make`) so keys and previews stay outside this pure function.
  */
-export function addToQueue<T>(queue: readonly QueuedFile[], incoming: readonly T[], make: (item: T) => QueuedFile, canAttach: boolean): { queue: QueuedFile[]; refused: string | null; added: QueuedFile[] } {
+export function addToQueue<T>(queue: readonly QueuedFile[], incoming: readonly T[], make: (item: T) => QueuedFile, canAttach: boolean, role?: string | null): { queue: QueuedFile[]; refused: string | null; added: QueuedFile[] } {
   if (!incoming.length) return { queue: [...queue], refused: null, added: [] };
-  const first = attachRefusal(canAttach, queue.length);
+  const first = attachRefusal(canAttach, queue.length, role);
   if (first) return { queue: [...queue], refused: first, added: [] };
   const room = FILES_MAX - queue.length;
   const added = incoming.slice(0, room).map(make);
@@ -58,20 +68,34 @@ export function patchQueued(queue: readonly QueuedFile[], key: string, change: P
   return queue.map((item) => item.key === key ? { ...item, ...change } : item);
 }
 
-/** An upload starting again (Retry): back to uploading at 0 %. */
-export const retryQueued = (queue: readonly QueuedFile[], key: string) => patchQueued(queue, key, { status: "uploading", progress: 0, error: null });
+/** An upload starting again (Retry): back in line at 0 % (it starts when one of the tab's upload slots is free). */
+export const retryQueued = (queue: readonly QueuedFile[], key: string) => patchQueued(queue, key, { status: "waiting", progress: 0, error: null });
 
 /**
  * Whether Send may go, and the reason shown when it may not because of the files: uploads still
  * running, or one that failed (retry or remove it). Text or at least one file is needed.
  */
 export function sendGate(queue: readonly QueuedFile[], hasText: boolean): { canSend: boolean; reason: string | null } {
-  if (queue.some((item) => item.status === "uploading")) {
-    const left = queue.filter((item) => item.status === "uploading").length;
+  if (queue.some((item) => item.status === "uploading" || item.status === "waiting")) {
+    const left = queue.filter((item) => item.status === "uploading" || item.status === "waiting").length;
     return { canSend: false, reason: left === 1 ? "Uploading 1 file…" : `Uploading ${left} files…` };
   }
   if (queue.some((item) => item.status === "failed")) return { canSend: false, reason: "A file did not upload: retry or remove it." };
   return { canSend: hasText || queue.length > 0, reason: null };
+}
+
+/**
+ * Why files dropped on a pane are not taken (review C B8), or null when they are. Every drag of files
+ * inside Messages is caught (the browser never opens the file in place of the app); this is the
+ * overlay's line when the drop does nothing.
+ */
+export function dropRefusal(state: { archived: boolean; canPost: boolean; canJoin?: boolean; canAttach: boolean; gone?: boolean; loaded?: boolean; role?: string | null }): string | null {
+  if (state.loaded === false) return "This conversation is still loading.";
+  if (state.gone) return "This thread isn't available.";
+  if (state.archived) return "This channel is archived: nobody can post in it.";
+  if (!state.canPost) return state.canJoin ? "Join the channel to share files in it." : "You can read this conversation but not post in it.";
+  if (!state.canAttach) return noAttachText(state.role);
+  return null;
 }
 
 /** What a drag or a paste carries: files (attach them), or anything else (left to the browser). */
@@ -134,17 +158,120 @@ export function nameParts(name: string): { stem: string; ext: string } {
 
 /**
  * The local previews of images this tab uploaded, by document id: the sent message shows the bytes it
- * already has (no flash, no request) when it replaces the optimistic row. Bounded.
+ * already has (no flash, no request) when it replaces the optimistic row. Bounded by count and by
+ * size (least recently used go first, review C B7), one person's only (`claimLocalPreviews`), and a
+ * removed chip's preview goes with it (`forgetLocalPreview`).
  */
 const localPreviews = new Map<string, string>();
+let localPreviewBytes = 0;
+let localPreviewOwner: string | null = null;
 export const LOCAL_PREVIEWS_MAX = 60;
+/** About 30 MB of data URLs (a string's length counts its characters, one byte each for base64). */
+export const LOCAL_PREVIEWS_MAX_BYTES = 30 * 1024 * 1024;
+const dropPreview = (documentId: string) => {
+  const url = localPreviews.get(documentId);
+  if (url === undefined) return;
+  localPreviews.delete(documentId);
+  localPreviewBytes -= url.length;
+};
 export function rememberLocalPreview(documentId: string, url: string) {
+  dropPreview(documentId);
+  if (url.length > LOCAL_PREVIEWS_MAX_BYTES) return;
   localPreviews.set(documentId, url);
-  while (localPreviews.size > LOCAL_PREVIEWS_MAX) {
-    const oldest = localPreviews.keys().next().value as string;
-    localPreviews.delete(oldest);
-  }
+  localPreviewBytes += url.length;
+  while (localPreviews.size > LOCAL_PREVIEWS_MAX || localPreviewBytes > LOCAL_PREVIEWS_MAX_BYTES) dropPreview(localPreviews.keys().next().value as string);
 }
-export const localPreview = (documentId: string) => localPreviews.get(documentId) ?? null;
+export function localPreview(documentId: string): string | null {
+  const url = localPreviews.get(documentId);
+  if (url === undefined) return null;
+  // Used: it becomes the most recent.
+  localPreviews.delete(documentId);
+  localPreviews.set(documentId, url);
+  return url;
+}
+export const forgetLocalPreview = (documentId: string) => dropPreview(documentId);
+/** What is held now (tests: the bound's proof). */
+export const localPreviewSize = () => ({ count: localPreviews.size, bytes: localPreviewBytes });
+/** Previews belong to one person: another one signing in on this tab starts with none. */
+export function claimLocalPreviews(userId: string) {
+  if (localPreviewOwner === userId) return;
+  if (localPreviewOwner !== null) { localPreviews.clear(); localPreviewBytes = 0; }
+  localPreviewOwner = userId;
+}
 /** Tests. */
-export const resetLocalPreviewsForTests = () => { localPreviews.clear(); };
+export const resetLocalPreviewsForTests = () => { localPreviews.clear(); localPreviewBytes = 0; localPreviewOwner = null; };
+
+// ---------------------------------------------------------------- the upload line (review C A1)
+
+/**
+ * Uploads at once per person (server/documents.ts allows 3 in progress per person; a 4th is refused
+ * with 429). Every composer on the tab (channel, thread, kept panes) shares one line, so ten dropped
+ * files go three at a time instead of seven failing.
+ */
+export const UPLOADS_IN_FLIGHT = 3;
+/** A busy answer (429 TOO_MANY_UPLOADS, 503 STORAGE_BUSY) is tried again after these waits, then fails. */
+export const UPLOAD_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 8_000] as const;
+
+/** Whether an upload failure is the server being busy (worth an automatic retry), not the file. */
+export function busyUpload(reason: unknown): boolean {
+  const failure = reason as { status?: unknown; code?: unknown } | null;
+  if (!failure || typeof failure !== "object") return false;
+  return failure.status === 429 || failure.code === "TOO_MANY_UPLOADS" || failure.code === "STORAGE_BUSY";
+}
+
+/** The wait before automatic retry `attempt` (0-based), or null when the retries are used up. */
+export const uploadRetryDelay = (attempt: number): number | null => UPLOAD_RETRY_DELAYS_MS[attempt] ?? null;
+
+export type UploadLimiter = {
+  /** Queues `start` under `key`; it runs when fewer than the limit are running, in the order queued. Its promise settling frees the slot. */
+  run(key: string, start: () => Promise<unknown> | unknown): void;
+  /** Takes a waiting upload out of the line (a running one is stopped by aborting it: its promise settles). */
+  cancel(key: string): void;
+  running(): string[];
+  waiting(): string[];
+};
+
+/** A first-in, first-out line with at most `max` running. */
+export function createUploadLimiter(max: number = UPLOADS_IN_FLIGHT): UploadLimiter {
+  const line: Array<{ key: string; start: () => Promise<unknown> | unknown }> = [];
+  const active = new Set<string>();
+  const pump = () => {
+    while (active.size < max && line.length) {
+      const next = line.shift()!;
+      active.add(next.key);
+      let settled = false;
+      const done = () => { if (settled) return; settled = true; active.delete(next.key); pump(); };
+      let promise: Promise<unknown>;
+      try { promise = Promise.resolve(next.start()); } catch { promise = Promise.resolve(); }
+      promise.then(done, done);
+    }
+  };
+  return {
+    run(key, start) {
+      if (active.has(key) || line.some((item) => item.key === key)) return;
+      line.push({ key, start });
+      pump();
+    },
+    cancel(key) {
+      const at = line.findIndex((item) => item.key === key);
+      if (at >= 0) line.splice(at, 1);
+    },
+    running: () => [...active],
+    waiting: () => line.map((item) => item.key)
+  };
+}
+
+/** The tab's one line for Messages' uploads (every composer). */
+export const messageUploads = createUploadLimiter(UPLOADS_IN_FLIGHT);
+
+/** A message's text without its closing period (so "…: Retry in a moment.." never doubles one). */
+export const withoutPeriod = (text: string) => text.replace(/[.\s]+$/u, "");
+
+/** The upload size limit the server enforces (`uploadLimitBytes` in the bootstrap), or null before it is known. */
+let uploadLimitBytes: number | null = null;
+export const setUploadLimit = (bytes: number | null | undefined) => { uploadLimitBytes = typeof bytes === "number" && bytes > 0 ? bytes : null; };
+export const uploadLimit = () => uploadLimitBytes;
+/** Why a file is refused before it is sent (over the limit), or null. */
+export function oversizeText(size: number, limit: number | null, format: (bytes: number) => string): string | null {
+  return limit !== null && size > limit ? `Larger than the ${format(limit)} limit` : null;
+}

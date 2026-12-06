@@ -157,7 +157,7 @@ describe("files and images (D1553)", () => {
         composer().dispatchEvent(Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: transfer }));
       });
       await view.waitFor(() => q(`${ACTIVE} .msg-chips-notice`));
-      expect(q(`${ACTIVE} .msg-chips-notice`)?.textContent).toContain("Your role can't attach files here");
+      expect(q(`${ACTIVE} .msg-chips-notice`)?.textContent).toContain(role === "viewer" ? "Viewers can't attach files." : "Guests can't attach files.");
       await view.unmount();
     }
   });

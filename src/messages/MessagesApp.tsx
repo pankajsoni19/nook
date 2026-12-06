@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArchiveRestore, Bell, BellOff, BellRing, ChevronLeft, CircleAlert, Hash, LogIn, Lock, PanelLeftOpen, Pin, Plus, Upload, Users, WifiOff, X } from "lucide-react";
+import { Archive, ArchiveRestore, Ban, Bell, BellOff, BellRing, ChevronLeft, CircleAlert, Hash, LogIn, Lock, PanelLeftOpen, Pin, Plus, Upload, Users, WifiOff, X } from "lucide-react";
 import { defaultNotifyLevel, isDmKind, type BrowseChannel, type ChannelSummary, type ChannelView, type MembershipPatch, type MessageView } from "../../shared/messages";
 import type { WorkspaceAppProps } from "../workspaceModules/types";
 import type { Route } from "../router";
@@ -16,7 +16,7 @@ import type { RenderContext } from "../chat/markdown/render";
 import { ChannelList, DmAvatar, type ListView } from "./ChannelList";
 import { Composer } from "./Composer";
 import { FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
-import { useFileDrop } from "../ui/attachments/useFileDrop";
+import { dragHasFiles, useFileDrop } from "../ui/attachments/useFileDrop";
 import { PinsPane } from "./PinsPane";
 import { BellMenu, RowSettingsSheet } from "./ChannelSettings";
 import type { SettingsState } from "./settingsModel";
@@ -43,6 +43,7 @@ import type { MessagesState } from "./storeModel";
 import { unreadCountsOf } from "./badgeModel";
 import { forgetLiveUnread, publishLiveUnread } from "./sidebarBadge";
 import { claimMentionCaches } from "./useComposerMentions";
+import { claimLocalPreviews, dropRefusal } from "./attachModel";
 import "../files/files.css";
 import "./messages.css";
 
@@ -66,6 +67,8 @@ const SearchView = lazy(() => loadViews().then((module) => ({ default: module.Se
  */
 
 const NON_MEMBER_POLL_MS = 15_000;
+/** A drag of files the panes did not take: caught, so the browser does not navigate to the file. */
+const catchFileDrag = (event: { dataTransfer: Pick<DataTransfer, "types"> | null; preventDefault: () => void }) => { if (dragHasFiles(event)) event.preventDefault(); };
 const FLASH_MS = 1600;
 
 /** A kept pane can be shown again while its channel is still yours to read (cached, not dropped, A2). */
@@ -91,6 +94,8 @@ type Shared = {
   /** MSG-C (D1554): the forward dialog for a message. */
   openForward: (message: MessageView, inThread: boolean) => void;
   openHref: (href: string) => void;
+  /** Your team role (what the attach refusals name: "Guests can't attach files."). */
+  role: string;
 };
 
 type SheetState = { message: MessageView; inThread: boolean; canPost: boolean; canManage: boolean; channel: ChannelView; viaLongPress?: boolean };
@@ -104,6 +109,7 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   const store = messagesStoreFor(me);
   // B8: per-person caches outside the store (the @ list, mention pictures, the badge's last counts) start empty for someone else.
   claimMentionCaches(me.id);
+  claimLocalPreviews(me.id);
   forgetLiveUnread(me.id);
   const route = messagesRoute(props.route.path, props.route.search);
   const phone = useIsPhone();
@@ -254,8 +260,8 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   if (panes !== kept.panes || kept.me !== me.id) setKept({ me: me.id, panes });
 
   const openForward = useCallback((message: MessageView, inThread: boolean) => setForwarding({ message, inThread }), []);
-  const shared: Shared = useMemo(() => ({ store, me: me.id, phone, context, go, confirm: confirm.ask, openActionSheet: setSheet, navigateChannels, streamState, openForward, openHref }),
-    [store, me.id, phone, context, go, confirm.ask, navigateChannels, streamState, openForward, openHref]);
+  const shared: Shared = useMemo(() => ({ store, me: me.id, phone, context, go, confirm: confirm.ask, openActionSheet: setSheet, navigateChannels, streamState, openForward, openHref, role: props.role }),
+    [store, me.id, phone, context, go, confirm.ask, navigateChannels, streamState, openForward, openHref, props.role]);
 
   const canCreate = props.role === "admin" || props.role === "member";
   const canBrowse = props.role !== "guest";
@@ -339,7 +345,8 @@ export default function MessagesApp(props: WorkspaceAppProps) {
     </section>;
   }
 
-  return <main className={`app-page msg-app${threadOpen ? " msg-thread-open" : ""}`} data-pane={pane}>
+  // Review C B8: a file dragged anywhere in Messages (the list, a state pane) is never opened by the browser in place of the app.
+  return <main className={`app-page msg-app${threadOpen ? " msg-thread-open" : ""}`} data-pane={pane} onDragOver={catchFileDrag} onDrop={catchFileDrag}>
     <PageHeader title="Messages" />
     <div className="msg-layout">
       <aside className="msg-list-pane">
@@ -688,8 +695,10 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   }, [active, channelId, cache?.loaded, pinsLoaded, store]);
 
   const archived = Boolean(view?.archivedAt);
-  const canCompose = Boolean(view && view.you.canPost && !archived);
-  const drop = useFileDrop((files) => attachRef.current?.(files), { enabled: active && canCompose });
+  // Review C B8: every drag of files over the open pane is caught (the browser never opens the file in
+  // place of the app); where files cannot go, the overlay says why and the drop does nothing.
+  const dropNo = dropRefusal({ archived, canPost: Boolean(view?.you.canPost), canJoin: Boolean(view?.you.canJoin), canAttach: Boolean(view?.you.canAttach), loaded: Boolean(view), role: shared.role });
+  const drop = useFileDrop((files) => { if (!dropNo) attachRef.current?.(files); }, { enabled: active });
 
   useEditRequests(false, (id) => { if (activeRef.current && cache?.messages.some((item) => item.id === id)) setEditingId(id); });
 
@@ -754,8 +763,8 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
         </button>
       </> : <div className="msg-channel-title"><span className="msg-title-skeleton" /></div>}
     </header>
-    {drop.dragging && <div className="msg-drop-overlay" aria-hidden="true"><div><Upload /><strong>{view?.you.canAttach ? `Drop to share in ${named ?? "the conversation"}` : "Your role can't attach files here"}</strong>
-      {view?.you.canAttach && <span>Up to 10 files in one message</span>}</div></div>}
+    {drop.dragging && <div className={`msg-drop-overlay${dropNo ? " msg-drop-refused" : ""}`} aria-hidden="true"><div>{dropNo ? <Ban /> : <Upload />}<strong>{dropNo ?? `Drop to share in ${named ?? "the conversation"}`}</strong>
+      {!dropNo && <span>Up to 10 files in one message</span>}</div></div>}
     <div className="msg-timeline-wrap">
       <StreamBar state={shared.streamState} />
       {failed ? <div className="msg-state">
@@ -773,7 +782,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
       {view && !failed && (archived ? <ArchivedBar channel={view} onUnarchive={() => store.archive(view.id, false).then(() => undefined)} />
         : view.you.canPost ? <Composer scope={{ userId: shared.me, channelId: view.id }} label={composerPlaceholder(view, shared.me)} placeholder={composerPlaceholder(view, shared.me)} autoFocus={!route.threadId && !pinsOpen}
         canMentionChannel={view.you.canMentionChannel} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
-        canAttach={Boolean(view.you.canAttach)} attachRef={attachRef}
+        canAttach={Boolean(view.you.canAttach)} attachRef={attachRef} role={shared.role}
         onSend={(text, options) => { store.send(view.id, text, { files: options.files, confirmFiles: options.confirmFiles }); }}
         onEditLast={() => {
           const last = cache ? lastOwnEditable(cache.messages, shared.me) : null;
@@ -936,9 +945,10 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   const close = () => closeThread(shared, channel, rootId);
   const attachRef = useRef<((files: File[]) => void) | null>(null);
   const canCompose = channel.you.canPost && !channel.archivedAt;
-  const drop = useFileDrop((files) => attachRef.current?.(files), { enabled: active && canCompose && !thread?.gone });
-  // The thread's own drop zone: a drop here never reaches the channel's.
-  const stop = <T extends { stopPropagation: () => void }>(handler: (event: T) => void) => (event: T) => { handler(event); event.stopPropagation(); };
+  const dropNo = dropRefusal({ archived: Boolean(channel.archivedAt), canPost: channel.you.canPost, canAttach: Boolean(channel.you.canAttach), gone: Boolean(thread?.gone), role: shared.role });
+  const drop = useFileDrop((files) => { if (!dropNo) attachRef.current?.(files); }, { enabled: active });
+  // The thread's own drop zone: a drop it caught never reaches the channel's (one it left alone does: B8).
+  const stop = <T extends { stopPropagation: () => void; defaultPrevented: boolean }>(handler: (event: T) => void) => (event: T) => { handler(event); if (event.defaultPrevented) event.stopPropagation(); };
   // Escape anywhere in the thread (not in a picker or a dialog, which handle their own) closes it.
   useEffect(() => {
     if (!active) return undefined;
@@ -975,7 +985,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
 
   return <aside ref={paneRef} className={`msg-thread-pane${drop.dragging ? " msg-dropping" : ""}`} aria-label="Thread"
     onDragEnter={stop(drop.bind.onDragEnter)} onDragOver={stop(drop.bind.onDragOver)} onDragLeave={stop(drop.bind.onDragLeave)} onDrop={stop(drop.bind.onDrop)}>
-    {drop.dragging && <div className="msg-drop-overlay msg-drop-thread" aria-hidden="true"><div><Upload /><strong>{channel.you.canAttach ? "Drop to reply with files" : "Your role can't attach files here"}</strong></div></div>}
+    {drop.dragging && <div className={`msg-drop-overlay msg-drop-thread${dropNo ? " msg-drop-refused" : ""}`} aria-hidden="true"><div>{dropNo ? <Ban /> : <Upload />}<strong>{dropNo ?? "Drop to reply with files"}</strong></div></div>}
     <header className="msg-thread-header">
       {/* D1535: Back where the thread replaces the timeline (phones, a module under 780 px); Close otherwise. CSS shows one of them. */}
       <button type="button" className="msg-icon-button msg-back msg-thread-back" aria-label={`Back to ${where}`} onClick={close}><ChevronLeft /></button>
@@ -998,7 +1008,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
           editingId={editingId} pickingId={pickingId} flashId={null} permalinkId={null} />}
     </RowActionsContext.Provider>}
     {!thread?.gone && canCompose && <Composer scope={{ userId: shared.me, channelId: channel.id, threadRootId: rootId }} label="Reply in thread" placeholder="Reply…" broadcastTo={dm ? (channel.kind === "group_dm" ? "the conversation" : conversationTitle(channel, shared.me)) : `#${channel.name}`}
-      canAttach={Boolean(channel.you.canAttach)} attachRef={attachRef}
+      canAttach={Boolean(channel.you.canAttach)} attachRef={attachRef} role={shared.role}
       autoFocus={!shared.phone} onSend={(text, options) => { store.send(channel.id, text, { threadRootId: rootId, broadcast: options.broadcast, files: options.files, confirmFiles: options.confirmFiles }); }}
       canMentionChannel={channel.you.canMentionChannel} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
       onEditLast={() => {

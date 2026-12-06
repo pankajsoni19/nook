@@ -911,6 +911,7 @@ span.msg-image { cursor: default; }
 .msg-drop-overlay svg { width: 28px; height: 28px; }
 .msg-drop-overlay strong { font-size: .98rem; }
 .msg-drop-overlay span { color: #c9b07a; font-size: .8rem; }
+.msg-drop-refused > div { border-color: #5b5b63; background: #17171a; color: #e6e6ea; }
 .msg-thread-pane { position: relative; }
 
 /* ---------------------------------------------------------------- the channel list: starred, muted, row ⋯ */

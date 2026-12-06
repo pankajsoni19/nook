@@ -1,4 +1,5 @@
 import { audit, db, now } from "../db";
+import { config } from "../config";
 import { avatarUrlFor } from "../avatars";
 import { canWriteContent } from "../team/userRole";
 import { readPolicies } from "../team/policies";
@@ -397,7 +398,8 @@ export function bootstrap(userId: string): BootstrapResponse {
   const after = lastEventId();
   const rows = db.query(`SELECT ${SUMMARY_COLUMNS} FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
     JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL AND c.archived_at IS NULL AND cm.hidden = 0 ORDER BY c.name, c.id`).all({ userId }) as SummaryRow[];
-  return { channels: summariesOf(rows, userId), lastEventId: after };
+  // The upload size limit (review C): the composer refuses a larger file before sending any byte.
+  return { channels: summariesOf(rows, userId), lastEventId: after, uploadLimitBytes: config.maxUploadBytes };
 }
 
 /**

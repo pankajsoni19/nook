@@ -10,6 +10,7 @@ import {
 } from "./storeModel";
 import { purgeOtherUsersStorage } from "./composerModel";
 import { acked } from "./perf";
+import { setUploadLimit } from "./attachModel";
 import { firstUnreadSeq, type PendingMessage } from "./timelineModel";
 import type { MessageEventData } from "../../shared/messages";
 
@@ -86,6 +87,7 @@ export class MessagesStore {
   bootstrap() {
     return this.once("bootstrap", async () => {
       const result = await messagesApi.loadBootstrap();
+      setUploadLimit(result.uploadLimitBytes);
       this.lastEventId = Math.max(this.lastEventId, result.lastEventId);
       this.update((state) => applyBootstrap(state, result.channels));
       return result;

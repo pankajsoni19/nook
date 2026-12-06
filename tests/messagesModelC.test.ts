@@ -35,13 +35,13 @@ describe("attachment queue (D1553)", () => {
     expect(addToQueue(full.queue, [99], make, true).refused).toBe("That's the most: a message can have 10 files.");
     const viewer = addToQueue([], [1], make, false);
     expect(viewer.queue).toEqual([]);
-    expect(viewer.refused).toBe("Your role can't attach files here. You can still send text.");
+    expect(viewer.refused).toBe("You can't attach files here. You can still send text.");
     expect(attachRefusal(true, 0)).toBeNull();
   });
   test("remove and retry", () => {
     const list = [queued("a"), queued("b", { status: "failed", error: "Upload failed", progress: 0.4 })];
     expect(removeFromQueue(list, "a").map((item) => item.key)).toEqual(["b"]);
-    expect(retryQueued(list, "b")[1]).toMatchObject({ status: "uploading", progress: 0, error: null });
+    expect(retryQueued(list, "b")[1]).toMatchObject({ status: "waiting", progress: 0, error: null });
   });
   test("Send waits for uploads and says why; a failed file blocks it; files alone may go", () => {
     expect(sendGate([queued("a", { status: "uploading" }), queued("b", { status: "uploading" })], true)).toEqual({ canSend: false, reason: "Uploading 2 files…" });

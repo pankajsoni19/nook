@@ -438,7 +438,8 @@ export type ChannelMemberView = { user: MessageAuthor; role: MemberRole; joinedA
 /** Someone a manager may add (GET …/addable). */
 export type AddableUser = MessageAuthor & { role: "admin" | "member" | "viewer" | "guest" };
 
-export type BootstrapResponse = { channels: ChannelSummary[]; lastEventId: number };
+/** `uploadLimitBytes`: the largest file an upload may be (the server's MAX_UPLOAD_BYTES), so the composer refuses a larger one before sending it. */
+export type BootstrapResponse = { channels: ChannelSummary[]; lastEventId: number; uploadLimitBytes?: number };
 /**
  * `GET /api/messages/unread` (D1536): the caller's own counts only, for the sidebar badge outside the
  * Messages screen. `unreadChannels`: your channels with unread messages; `mentions`: the sum of your
