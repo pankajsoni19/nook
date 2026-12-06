@@ -9,3 +9,14 @@
 .workspace-hooks-table th { padding: 9px 12px; border-bottom: 1px solid #2a2a2e; color: #8d8d94; font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-align: left; text-transform: uppercase; white-space: nowrap; }
 .workspace-hooks-table td { padding: 9px 12px; border-bottom: 1px solid #1f1f22; color: #e1e1e3; overflow-wrap: anywhere; }
 .workspace-hooks-table tr:last-child td { border-bottom: 0; }
+/* Narrow (review MSG-D C, QA 390): each webhook is a small card of labelled lines, so STATE is never off-screen and hosts do not break mid-word. */
+@media (max-width: 600px) {
+  .workspace-hooks-table { overflow-x: visible; border: 0; border-radius: 0; }
+  .workspace-hooks-table table, .workspace-hooks-table tbody, .workspace-hooks-table tr, .workspace-hooks-table td { display: block; width: auto; }
+  .workspace-hooks-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .workspace-hooks-table tbody { display: grid; gap: 8px; }
+  .workspace-hooks-table tr { border: 1px solid #2a2a2e; border-radius: 12px; padding: 6px 0; background: #111113; }
+  .workspace-hooks-table td { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; border-bottom: 0; padding: 5px 12px; overflow-wrap: break-word; word-break: normal; }
+  .workspace-hooks-table td::before { content: attr(data-label); color: #8d8d94; font-size: .7rem; font-weight: 700; letter-spacing: .06em; line-height: 1.9; text-transform: uppercase; }
+  .workspace-hooks-table td > * { min-width: 0; }
+}

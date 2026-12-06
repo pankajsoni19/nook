@@ -103,7 +103,9 @@ export function WorkspaceSettings({ role }: { role: string | undefined }) {
         <PolicySwitch id={`${id}-hooks-in`} title="Incoming webhooks" help="Channel managers can create a secret URL that lets other tools post into their channel. Nothing can be read through it." checked={workspace.settings.messagesIncomingWebhooks} disabled={busy} onChange={(messagesIncomingWebhooks) => { void saveWorkspace({ messagesIncomingWebhooks }); }} />
         <PolicySwitch id={`${id}-hooks-out`} title="Outgoing webhooks" help="Channel managers can have a channel's messages sent to a web address they choose. Members see a notice in the channel." checked={workspace.settings.messagesOutgoingWebhooks} disabled={busy}
           onChange={(messagesOutgoingWebhooks) => { void (async () => {
-            if (messagesOutgoingWebhooks && !await confirm.ask({ title: "Switch on outgoing webhooks?", message: "Channel managers will be able to send their channel's messages, with the names of their files, to a web address outside this workspace. Each one asks them to confirm it's you, is recorded in the audit log, and shows a notice to the channel's members. You can switch it off at any time: sending stops at once.", confirmLabel: "Switch on" })) return;
+            // No toast over the question (QA 390: an earlier "Saved" covered its text); "Saved" comes after it closes.
+            if (messagesOutgoingWebhooks) notify.dismiss();
+            if (messagesOutgoingWebhooks && !await confirm.ask({ title: "Switch on outgoing webhooks?", message: "Channel managers will be able to send their channel's messages (their text, who wrote them, the channel's name, and the names, types and sizes of their files) to a web address outside this workspace. Each one asks them to confirm it's you, is recorded in the audit log, and shows a notice to the channel's members. You can switch it off at any time: sending stops at once.", confirmLabel: "Switch on" })) return;
             await saveWorkspace({ messagesOutgoingWebhooks });
           })(); }} />
       </ul>

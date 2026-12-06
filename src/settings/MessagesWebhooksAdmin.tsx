@@ -27,8 +27,8 @@ export function MessagesWebhooksOverview({ version }: { version: unknown }) {
       <table>
         <thead><tr><th scope="col">Channel</th><th scope="col">Webhook</th><th scope="col">Direction</th><th scope="col">Sends to</th><th scope="col">State</th></tr></thead>
         <tbody>{data.public.map((row, index) => <tr key={`${row.channelId}-${index}`}>
-          <td>#{row.channelName}</td><td>{row.webhookName}</td><td>{row.direction === "incoming" ? "Incoming" : "Outgoing"}</td><td>{row.host ?? "—"}</td>
-          <td>{!data.switches[row.direction] ? "Off for this workspace" : row.paused ? "Paused" : "Active"}</td>
+          <td data-label="Channel">#{row.channelName}</td><td data-label="Webhook">{row.webhookName}</td><td data-label="Direction">{row.direction === "incoming" ? "Incoming" : "Outgoing"}</td><td data-label="Sends to">{row.host ?? "—"}</td>
+          <td data-label="State">{!data.switches[row.direction] ? "Off for this workspace" : row.paused ? "Paused" : "Active"}</td>
         </tr>)}</tbody>
       </table>
     </div>}
