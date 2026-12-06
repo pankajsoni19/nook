@@ -68,7 +68,10 @@
 .msg-hook-shown-lead svg { width: 18px; height: 18px; flex: none; }
 .msg-hook-once { margin: 0; border: 1px solid #3a3020; border-radius: 10px; padding: 10px 12px; background: #19150d; color: #e7cf94; font-size: .84rem; line-height: 1.5; }
 .msg-hook-secret-label { color: #8d8d94; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-.msg-hook-secret { width: 100%; resize: none; border: 1px solid #333338; border-radius: 10px; padding: 10px 12px; background: #0b0b0d; color: #f5f5f5; font: .84rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; word-break: break-all; }
+.msg-hook-secret { flex: none; width: 100%; resize: none; border: 1px solid #333338; border-radius: 10px; padding: 10px 12px; background: #0b0b0d; color: #f5f5f5; font: .84rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; word-break: break-all; }
+/* Its rows show in full (the dialog body scrolls instead: QA 1280 cut the URL to one and a half lines). */
+.msg-hook-secret[rows="3"] { min-height: calc(4.5em + 22px); }
+.msg-hook-secret[rows="2"] { min-height: calc(3em + 22px); }
 .msg-hook-copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .msg-hook-copy { min-height: 36px; }
 .msg-hook-howto { display: grid; gap: 6px; color: #b7b7bd; font-size: .84rem; line-height: 1.5; }
