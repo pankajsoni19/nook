@@ -172,8 +172,10 @@ export function formatActive(selection: Selection, kind: FormatKind): boolean {
 }
 
 /**
- * Slack's shortcuts (D1561): Ctrl/⌘+B, I, Shift+X, Shift+C, K, Shift+7, Shift+8, Shift+9. Digits are
- * read from `code` (Shift+7 types "&" on a US keyboard, "/" on a German one). Alt never.
+ * Slack's shortcuts (D1561): Ctrl/⌘+B, I, Shift+X, Shift+C, K (and Slack's Shift+U), Shift+7, Shift+8,
+ * Shift+9. Digits are read from `code` (Shift+7 types "&" on a US keyboard, "/" on a German one). Alt
+ * never. Ctrl/⌘+Shift+C is Chrome's and Firefox's element inspector, which takes the key before the
+ * page on most systems: it still works where the page gets it, but no tooltip offers it (review C).
  */
 export function formatShortcut(event: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }, mac = false): FormatKind | null {
   const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
@@ -188,6 +190,7 @@ export function formatShortcut(event: { key: string; code?: string; ctrlKey: boo
   }
   if (letter === "x") return "strike";
   if (letter === "c") return "code";
+  if (letter === "u") return "link";
   if (digit === "7") return "number";
   if (digit === "8") return "bullet";
   if (digit === "9") return "quote";
@@ -196,7 +199,8 @@ export function formatShortcut(event: { key: string; code?: string; ctrlKey: boo
 
 /** The toolbar's shortcut hints ("Ctrl+B", "⌘B"). */
 export function shortcutLabel(kind: FormatKind, mac = false): string | null {
-  const keys: Partial<Record<FormatKind, string>> = { bold: "B", italic: "I", strike: "Shift+X", code: "Shift+C", link: "K", number: "Shift+7", bullet: "Shift+8", quote: "Shift+9" };
+  // No hint for code: Ctrl/⌘+Shift+C usually opens the browser's inspector instead (see formatShortcut).
+  const keys: Partial<Record<FormatKind, string>> = { bold: "B", italic: "I", strike: "Shift+X", link: "Shift+U", number: "Shift+7", bullet: "Shift+8", quote: "Shift+9" };
   const key = keys[kind];
   if (!key) return null;
   return mac ? `⌘${key.replace("Shift+", "⇧")}` : `Ctrl+${key}`;

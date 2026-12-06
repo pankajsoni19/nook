@@ -7,6 +7,7 @@ import { EmptyState } from "../ui/EmptyState";
 import { failureText } from "./api";
 import { MessageFiles } from "./MessageFiles";
 import { MessageMarkdown } from "./MessageText";
+import { NO_MENTIONS } from "./messageMentionsModel";
 import { useMessagesState, type MessagesStore } from "./store";
 import { fullTimeLabel } from "./timelineModel";
 import { whenLabel } from "./viewsModel";
@@ -72,7 +73,7 @@ export function PinsPane({ store, channel, me, context, active, onClose, onJump 
                   </div>
                   <div className="msg-pin-body">
                     {message.blocks?.length ? <p className="msg-card-fallback">{message.text}</p>
-                      : message.markdown ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? null} channelId={message.channelId} me={me} context={context} /></div>
+                      : message.markdown ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={me} context={context} /></div>
                         : message.forward ? <p className="msg-muted">Forwarded message</p> : null}
                     {(message.files?.length ?? 0) > 0 && <MessageFiles files={message.files} />}
                   </div>

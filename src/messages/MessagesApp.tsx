@@ -20,7 +20,7 @@ import { dragHasFiles, useFileDrop } from "../ui/attachments/useFileDrop";
 import { PinsPane } from "./PinsPane";
 import { BellMenu, RowSettingsSheet } from "./ChannelSettings";
 import type { SettingsState } from "./settingsModel";
-import { forwardedText } from "./forwardModel";
+import { anyForwardTarget, forwardedText } from "./forwardModel";
 import type { ConvertKind } from "./ChannelDialogs";
 import { ActionSheet, BrowseSheet, CreateChannelDialog, DetailsSheet, DmPeopleSheet, LAYER } from "./Sheets";
 import { DmPicker, DM_LAYER } from "./DmPicker";
@@ -31,7 +31,7 @@ import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseM
 import { messagesStoreFor, useMessagesState, type MessagesStore } from "./store";
 import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChannel } from "./storeModel";
 import { composerPlaceholder, conversationOrder, conversationTitle, dmIntroText, isSelfDm } from "./dmModel";
-import { authorActivity, plainMentions } from "./messageMentionsModel";
+import { authorActivity, channelMentionRule, plainMentions } from "./messageMentionsModel";
 import { mentionsRowCount, threadReadDue, threadsRowCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel } from "./timelineModel";
@@ -457,7 +457,7 @@ function useRowActionsValue(shared: Shared, channel: ChannelView | null, options
     // MSG-C: pins (D1555), forward (D1554), Mark unread for members while archived, the Pins panel from a system line, a file's confirm.
     canPin,
     onPin: async (message, on) => { await store.pin(message, on); },
-    onForward: (message) => shared.openForward(message, options.inThread),
+    onForward: anyForwardTarget(shared.store.state.channels) ? (message) => shared.openForward(message, options.inThread) : undefined,
     canMarkUnread: member,
     onOpenPins: () => shared.go([segment, "pins"]),
     onConfirmSend: (clientId) => store.retry(clientId, true),
@@ -522,7 +522,7 @@ function sheetActions(shared: Shared, sheet: SheetState) {
     onDelete: () => { void deleteWithConfirm(shared, message); },
     // Through the row on screen: a refusal (100 pins) is said under the message.
     onPin: channel.you.canPin && message.kind === "user" && !message.deleted ? (on: boolean) => window.dispatchEvent(new CustomEvent(ROW_NOTE_EVENT, { detail: { id: message.id, inThread: sheet.inThread, pin: on } })) : undefined,
-    onForward: message.kind === "user" && !message.deleted ? () => shared.openForward(message, sheet.inThread) : undefined,
+    onForward: message.kind === "user" && !message.deleted && anyForwardTarget(shared.store.state.channels) ? () => shared.openForward(message, sheet.inThread) : undefined,
     canMarkUnread: channel.you.role !== null || isDmKind(channel.kind)
   };
 }
@@ -544,6 +544,23 @@ function useEditRequests(inThread: boolean, onEdit: (id: string) => void) {
 // ---------------------------------------------------------------- the channel
 
 type ChannelRoute = Extract<MessagesRoute, { view: "channel" }>;
+
+/**
+ * Posting ended while the pane was open (archived, the role changed; review C): an open inline edit
+ * closes (its save would only be refused, again and again), and files waiting in the composer go with
+ * a quiet note (the composer itself is gone).
+ */
+function usePostingEnded(canPost: boolean, pendingFiles: { current: number }, closeEditors: () => void) {
+  const could = useRef(canPost);
+  useEffect(() => {
+    if (could.current && !canPost) {
+      closeEditors();
+      if (pendingFiles.current > 0) notify.warning(pendingFiles.current === 1 ? "Your file was not sent: you can't post here any more." : `Your ${pendingFiles.current} files were not sent: you can't post here any more.`);
+      pendingFiles.current = 0;
+    }
+    could.current = canPost;
+  }, [canPost]); // eslint-disable-line react-hooks/exhaustive-deps
+}
 
 function ChannelPane({ shared, route, active }: { shared: Shared; route: ChannelRoute; active: boolean }) {
   const { store, phone } = shared;
@@ -675,13 +692,26 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     return () => { live = false; if (timer !== null) window.clearTimeout(timer); };
   }, [channelId, route.messageId, cache?.loaded, store]);
 
-  // Previewing a public channel (not a member): no stream events, so poll while visible.
+  // Previewing a public channel (not a member): no stream events (D1523), so poll while visible: the
+  // channel itself first (made private or binned: a 404 drops the cache and the pane says it is not
+  // available; archived or renamed: the view follows), then its new messages. Coming back to the tab
+  // checks at once (review C B2).
   const previewing = view !== null && view.you.level === "read";
   useEffect(() => {
     if (!previewing || !channelId || !active) return undefined;
-    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void store.revalidate(channelId).catch(() => undefined); }, NON_MEMBER_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [previewing, channelId, store, active]);
+    const check = () => {
+      if (document.visibilityState !== "visible") return;
+      void store.loadChannel(route.shortId).then(() => store.revalidate(channelId)).catch(() => undefined);
+    };
+    const timer = window.setInterval(check, NON_MEMBER_POLL_MS);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", check); window.removeEventListener("focus", check); };
+  }, [previewing, channelId, store, active, route.shortId]);
+
+  // Not available, then yours again (a channel restored from the Bin, re-added): the pane loads by itself.
+  const listedAgain = useMessagesState(store, (state) => state.channels.some((item) => item.shortId === route.shortId));
+  useEffect(() => { if (status === "missing" && listedAgain && active) setReload((value) => value + 1); }, [listedAgain]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(() => { if (activeRef.current && cache?.loaded && view) endSwitch(); }, [cache?.loaded, view !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -695,6 +725,8 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   }, [active, channelId, cache?.loaded, pinsLoaded, store]);
 
   const archived = Boolean(view?.archivedAt);
+  const pendingFiles = useRef(0);
+  usePostingEnded(Boolean(view?.you.canPost) && !archived, pendingFiles, () => setEditingId(null));
   // Review C B8: every drag of files over the open pane is caught (the browser never opens the file in
   // place of the app); where files cannot go, the overlay says why and the drop does nothing.
   const dropNo = dropRefusal({ archived, canPost: Boolean(view?.you.canPost), canJoin: Boolean(view?.you.canJoin), canAttach: Boolean(view?.you.canAttach), loaded: Boolean(view), role: shared.role });
@@ -707,7 +739,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   const paneProps = { "data-active": active ? "true" : "false", inert: !active || undefined, "aria-hidden": active ? undefined : true } as const;
   if (status === "missing") {
     return <section className="msg-channel-pane msg-state-pane" {...paneProps}><div className="msg-state">
-      <EmptyState icon={Hash} title="This channel is not available" action={{ label: "All channels", onClick: () => shared.go([]) }}>It may have been renamed away, made private, or you are no longer in it.</EmptyState>
+      <EmptyState icon={Hash} title="This conversation isn't available any more." action={{ label: "All channels", onClick: () => shared.go([]) }}>It may come back if someone restores it or adds you to it.</EmptyState>
     </div></section>;
   }
   // A load that failed keeps the channel's header (its name from your list when known), with Retry below it.
@@ -781,8 +813,8 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     <div ref={composerRef} className="msg-composer-slot">
       {view && !failed && (archived ? <ArchivedBar channel={view} onUnarchive={() => store.archive(view.id, false).then(() => undefined)} />
         : view.you.canPost ? <Composer scope={{ userId: shared.me, channelId: view.id }} label={composerPlaceholder(view, shared.me)} placeholder={composerPlaceholder(view, shared.me)} autoFocus={!route.threadId && !pinsOpen}
-        canMentionChannel={view.you.canMentionChannel} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
-        canAttach={Boolean(view.you.canAttach)} attachRef={attachRef} role={shared.role}
+        canMentionChannel={channelMentionRule(view).allowed} channelRule={channelMentionRule(view)} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
+        canAttach={Boolean(view.you.canAttach)} attachRef={attachRef} role={shared.role} pendingFilesRef={pendingFiles}
         onSend={(text, options) => { store.send(view.id, text, { files: options.files, confirmFiles: options.confirmFiles }); }}
         onEditLast={() => {
           const last = cache ? lastOwnEditable(cache.messages, shared.me) : null;
@@ -945,6 +977,8 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   const close = () => closeThread(shared, channel, rootId);
   const attachRef = useRef<((files: File[]) => void) | null>(null);
   const canCompose = channel.you.canPost && !channel.archivedAt;
+  const pendingFiles = useRef(0);
+  usePostingEnded(canCompose, pendingFiles, () => setEditingId(null));
   const dropNo = dropRefusal({ archived: Boolean(channel.archivedAt), canPost: channel.you.canPost, canAttach: Boolean(channel.you.canAttach), gone: Boolean(thread?.gone), role: shared.role });
   const drop = useFileDrop((files) => { if (!dropNo) attachRef.current?.(files); }, { enabled: active });
   // The thread's own drop zone: a drop it caught never reaches the channel's (one it left alone does: B8).
@@ -1008,9 +1042,9 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
           editingId={editingId} pickingId={pickingId} flashId={null} permalinkId={null} />}
     </RowActionsContext.Provider>}
     {!thread?.gone && canCompose && <Composer scope={{ userId: shared.me, channelId: channel.id, threadRootId: rootId }} label="Reply in thread" placeholder="Reply…" broadcastTo={dm ? (channel.kind === "group_dm" ? "the conversation" : conversationTitle(channel, shared.me)) : `#${channel.name}`}
-      canAttach={Boolean(channel.you.canAttach)} attachRef={attachRef} role={shared.role}
+      canAttach={Boolean(channel.you.canAttach)} attachRef={attachRef} role={shared.role} pendingFilesRef={pendingFiles}
       autoFocus={!shared.phone} onSend={(text, options) => { store.send(channel.id, text, { threadRootId: rootId, broadcast: options.broadcast, files: options.files, confirmFiles: options.confirmFiles }); }}
-      canMentionChannel={channel.you.canMentionChannel} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
+      canMentionChannel={channelMentionRule(channel).allowed} channelRule={channelMentionRule(channel)} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
       onEditLast={() => {
         const last = thread ? lastOwnEditable(thread.replies, shared.me) : null;
         if (!last) return false;

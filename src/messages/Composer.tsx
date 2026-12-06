@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject } from "react";
-import { CaseSensitive, SendHorizontal, SmilePlus } from "lucide-react";
+import { CaseSensitive, Megaphone, SendHorizontal, SmilePlus } from "lucide-react";
 import { MESSAGE_LIMITS, type MessageFile } from "../../shared/messages";
 import { LazyEmojiPickerPanel } from "../ui/emojiPickerLazy";
 import { useSheet } from "../ui/Listbox";
@@ -9,7 +9,7 @@ import { grow } from "./MessageRow";
 import { beginSend } from "./perf";
 import { useComposerPicker } from "./useComposerEmoji";
 import { useComposerSuggest } from "./useComposerMentions";
-import { displayMentions } from "./messageMentionsModel";
+import { channelMentionNote, displayMentions, type ChannelMentionRule } from "./messageMentionsModel";
 import { pendingFileView, sendGate } from "./attachModel";
 import { AttachButton, FileChips, useAttachQueue } from "./ComposerFiles";
 import { FormatBar, formatTextarea, isMac } from "./FormatBar";
@@ -51,11 +51,15 @@ type ComposerProps = {
   attachRef?: MutableRefObject<((files: File[]) => void) | null>;
   /** Your team role (a refused attach names it: "Guests can't attach files."). */
   role?: string;
+  /** Review C B3: whether `@channel` may be used here, or why not (the @ list's row and the note under the box). */
+  channelRule?: ChannelMentionRule;
+  /** How many files wait in the box (the pane says they were dropped when posting ends, review C). */
+  pendingFilesRef?: MutableRefObject<number>;
 };
 
 const DRAFT_SAVE_MS = 250;
 
-export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef, role }: ComposerProps) {
+export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef, role, channelRule, pendingFilesRef }: ComposerProps) {
   // A draft is kept in the stored syntax; the box shows its mentions as @Name (D1545).
   const [opened] = useState(() => displayMentions(readDraft(scope), null));
   const initial = opened.text;
@@ -75,6 +79,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const valueRef = useRef(value);
   valueRef.current = value;
   const files = useAttachQueue({ canAttach, role });
+  if (pendingFilesRef) pendingFilesRef.current = files.queue.length;
 
   // Another channel or thread: its own draft (pending files are not carried over).
   const loadedScope = useRef(scopeKey);
@@ -138,7 +143,9 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     textRef.current?.focus({ preventScroll: true });
   };
 
-  const emoji = useComposerSuggest({ ref: textRef, value, onText: change, channelId: scope.channelId, userId: scope.userId, canMentionChannel, initialTokens: opened.tokens, activity });
+  const emoji = useComposerSuggest({ ref: textRef, value, onText: change, channelId: scope.channelId, userId: scope.userId, canMentionChannel, initialTokens: opened.tokens, activity, channelRule });
+  // `@channel` in the box: why it will not notify anyone, or how many it will tell (a note, never a dialog).
+  const atNote = channelRule ? channelMentionNote(value, channelRule) : null;
   const storedRef = useRef(emoji.stored);
   storedRef.current = emoji.stored;
   const picker = useComposerPicker({ textRef, boxRef, buttonRef: emojiRef, rootRef: pickerRoot, value, write: emoji.write });
@@ -152,7 +159,9 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     if (!emoji.open && !event.nativeEvent.isComposing) {
       const format = formatShortcut({ key: event.key, code: event.nativeEvent.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey }, isMac());
       const element = textRef.current;
-      if (format && element && (format !== "link" || element.selectionStart !== element.selectionEnd)) {
+      // Ctrl/⌘+Shift+U (Slack's) asks for a link with or without a selection.
+      const linkKey = format === "link" && event.shiftKey;
+      if (format && element && (format !== "link" || linkKey || element.selectionStart !== element.selectionEnd)) {
         event.preventDefault();
         if (format === "link") { setLinkAsking(true); setLinkRequest((count) => count + 1); }
         else formatTextarea(element, format, emoji.write);
@@ -210,6 +219,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
         </button>
       </div>
     </div>
+    {atNote && <p className="msg-composer-note" role="status"><Megaphone aria-hidden="true" /><span>{atNote}</span></p>}
     <div className="msg-composer-foot">
       {broadcastTo && <label className="msg-broadcast"><input type="checkbox" checked={broadcast} onChange={(event) => setBroadcast(event.target.checked)} />Also send to {broadcastTo}</label>}
       {/* The thread pane is narrow: next to "Also send to #channel" the hint shows only when it matters (over the limit, uploading). */}

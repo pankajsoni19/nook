@@ -209,7 +209,8 @@ describe("search operators (D1560)", () => {
   test("the list's keys (as Messages' other lists)", () => {
     expect(suggestKeyAction("ArrowDown", { open: true, count: 2 })).toBe("down");
     expect(suggestKeyAction("Tab", { open: true, count: 2 })).toBe("pick");
-    expect(suggestKeyAction("Enter", { open: true, count: 2 })).toBe("pick");
+    expect(suggestKeyAction("Enter", { open: true, count: 2, active: 0 })).toBe("pick");
+    expect(suggestKeyAction("Enter", { open: true, count: 2, active: -1 })).toBeNull();
     expect(suggestKeyAction("Escape", { open: true, count: 0 })).toBe("close");
     expect(suggestKeyAction("Enter", { open: false, count: 2 })).toBeNull();
     expect(suggestKeyAction("a", { open: true, count: 2 })).toBeNull();
@@ -352,8 +353,8 @@ describe("the reducer: pins, settings, archive", () => {
   });
   test("system lines for MSG-C", () => {
     expect(systemText({ type: "pinned", actor: PRIYA, users: [], messageId: "m" })).toBe("Priya Patel pinned a message.");
-    expect(systemText({ type: "archived", actor: PRIYA, users: [] })).toBe("Priya Patel archived the channel.");
-    expect(systemText({ type: "converted", actor: PRIYA, users: [], from: "group_dm", to: "private" })).toBe("Priya Patel made this conversation a private channel.");
+    expect(systemText({ type: "archived", actor: PRIYA, users: [] })).toBe("Priya Patel archived this channel. It is read-only now.");
+    expect(systemText({ type: "converted", actor: PRIYA, users: [], from: "group_dm", to: "private" })).toBe("Priya Patel turned this conversation into a private channel.");
   });
 });
 

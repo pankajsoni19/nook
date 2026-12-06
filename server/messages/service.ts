@@ -68,6 +68,12 @@ type StoredSystem = { type: SystemEventType; actorId?: string | null; userIds?: 
 export type StoredForward = {
   v: 1; sourceMessageId: string; sourceChannelId: string; author: { name: string; kind: "person" | "integration" }; createdAt: string;
   text?: string; markdown: string; blocks: MessageBlock[] | null; source: { kind: ForwardSource["kind"]; name?: string }; files: Array<{ name: string; notShared: true }>;
+  /**
+   * The people the source message's mention rows recorded when it was forwarded (id → name then), so
+   * the card draws only those as chips (review C A2, D1548). Absent on snapshots stored before it:
+   * every mention token then shows as plain `@label` text.
+   */
+  mentions?: Record<string, string>;
 };
 
 /** A forward snapshot's plain text: as stored by an older snapshot, else from its Markdown and blocks. */
@@ -165,7 +171,9 @@ function forwardView(stored: StoredForward, viewerId: string, readable: Map<stri
     ...(href ? { sourceMessageId: stored.sourceMessageId } : {}),
     author: stored.author, createdAt: stored.createdAt, text: forwardText(stored), markdown: stored.markdown, blocks: stored.blocks,
     source: { kind: stored.source.kind, ...(showName ? { name: stored.source.name } : {}), ...(href ? { href } : {}) },
-    files: stored.files
+    files: stored.files,
+    // A forward never mentions anyone (D1548): only the mentions recorded on the source, never @channel, never "you".
+    mentions: { users: { ...(stored.mentions ?? {}) }, channel: false, me: false }
   };
 }
 
@@ -280,14 +288,15 @@ const UNREAD_SQL = `(cm.muted = 0 AND EXISTS (SELECT 1 FROM messages um WHERE um
  * The person's badge count for a conversation (D1539; alias `c`, member row `cm`): unread messages that
  * mention them (directly or by @channel; a reply kept in its thread counts against their thread read
  * position, else the channel's) plus, in a DM or group DM, every unread timeline message from others.
- * Muted (D1557, Slack): only direct @mentions count, in channels and DMs alike.
+ * Muted, or the level "Nothing" (D1557, Slack; review C B6): only direct @mentions count, in channels
+ * and DMs alike: an `@channel` (and, in a DM, an ordinary message) neither notifies nor counts.
  */
-const MENTION_COUNT_SQL = `((CASE WHEN c.kind IN ('dm','group_dm') AND cm.muted = 0 THEN (SELECT COUNT(*) FROM messages dm WHERE dm.channel_id = c.id AND dm.seq > cm.last_read_seq
+const MENTION_COUNT_SQL = `((CASE WHEN c.kind IN ('dm','group_dm') AND cm.muted = 0 AND cm.notify <> 'none' THEN (SELECT COUNT(*) FROM messages dm WHERE dm.channel_id = c.id AND dm.seq > cm.last_read_seq
       AND (dm.thread_root_id IS NULL OR dm.broadcast = 1) AND dm.author_kind = 'user' AND dm.author_user_id IS NOT cm.user_id AND dm.deleted_at IS NULL) ELSE 0 END)
   + (SELECT COUNT(*) FROM message_mentions mm JOIN messages mu ON mu.id = mm.message_id
       WHERE mm.user_id = cm.user_id AND mu.channel_id = c.id AND mu.deleted_at IS NULL AND mu.author_user_id IS NOT cm.user_id
-        AND (cm.muted = 0 OR mm.kind = 'user')
-        AND (c.kind NOT IN ('dm','group_dm') OR cm.muted = 1 OR (mu.thread_root_id IS NOT NULL AND mu.broadcast = 0))
+        AND ((cm.muted = 0 AND cm.notify <> 'none') OR mm.kind = 'user')
+        AND (c.kind NOT IN ('dm','group_dm') OR cm.muted = 1 OR cm.notify = 'none' OR (mu.thread_root_id IS NOT NULL AND mu.broadcast = 0))
         AND mu.seq > CASE WHEN mu.thread_root_id IS NULL OR mu.broadcast = 1 THEN cm.last_read_seq
           ELSE COALESCE((SELECT tf.last_read_seq FROM thread_follows tf WHERE tf.root_id = mu.thread_root_id AND tf.user_id = cm.user_id), cm.last_read_seq) END))`;
 
@@ -666,6 +675,8 @@ function claimOwnership(channel: ChannelRow, actorId: string): { member: Channel
       throw new MessagesError(403, "NOT_OWNER", "Only the channel's owners can do this");
     }
     db.query("UPDATE channel_members SET role = 'owner' WHERE channel_id = ? AND user_id = ?").run(channel.id, actorId);
+    // Members see who runs the channel now (review C): "Daniel is now the owner of this channel."
+    systemMessage(channel.id, { type: "owner", actorId }, events, actorId);
     events.push({ channelId: channel.id, type: "member.changed", actorId, targetUserId: actorId });
     audit(actorId, null, "messages.owner_claimed", { channelId: channel.id });
   });

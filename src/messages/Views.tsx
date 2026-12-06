@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AtSign, ChevronLeft, CircleAlert, CircleHelp, Hash, Lock, MessagesSquare, Search, SearchX, X } from "lucide-react";
-import { hitPlace, isDmKind, type ChannelBrief, type ChannelSummary, type FollowedThread, type MentionHit, type MessageAuthor, type MessageView, type SearchHit } from "../../shared/messages";
+import { hitFilesLine, hitPlace, isDmKind, type ChannelBrief, type ChannelSummary, type FollowedThread, type MentionHit, type MessageAuthor, type MessageView, type SearchHit } from "../../shared/messages";
 import type { RenderContext } from "../chat/markdown/render";
 import { Avatar } from "../ui/Avatar";
 import { EmptyState } from "../ui/EmptyState";
 import { Select } from "../ui/Select";
 import { dmCandidates, errorCode, errorStatus, failureText, loadMentions, loadThreads, retryAfterSeconds, searchMessages, searchSuggest } from "./api";
-import { applySuggestion, localSuggestions, OPERATORS, operatorsOnly, personOperator, plainWords, readOperator, setOperator, suggestKeyAction, tokenAt, type Suggestion } from "./searchOperatorsModel";
+import { applySuggestion, localSuggestions, nameFilters, OPERATORS, operatorProblems, operatorsOnly, personOperator, plainWords, rankSuggestions, readOperator, setOperator, suggestKeyAction, tokenAt, type Suggestion } from "./searchOperatorsModel";
 import { DmAvatar } from "./ChannelList";
+import { kindIcon } from "../files/format";
 import { conversationTitle } from "./dmModel";
 import { MessageMarkdown } from "./MessageText";
-import { plainMentions } from "./messageMentionsModel";
+import { NO_MENTIONS, plainMentions } from "./messageMentionsModel";
 import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeModel";
 import { fullTimeLabel, repliesLabel } from "./timelineModel";
 import { appendPage, conversationOptions, highlightParts, pagingStep, searchProblem, whenLabel } from "./viewsModel";
@@ -63,7 +64,7 @@ function BriefMessage({ message, shared, small = false }: { message: MessageView
       <div className="msg-meta"><span className="msg-author">{message.author?.name ?? "Unknown"}</span><span className="msg-time"><time dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{whenLabel(message.createdAt)}</time></span></div>
       {message.deleted ? <p className="msg-tombstone">This message was deleted.</p>
         : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
-          : <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? null} channelId={message.channelId} me={shared.me} context={shared.context} /></div>}
+          : <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={shared.me} context={shared.context} /></div>}
       {message.editedAt && !message.deleted && <span className="msg-edited">(edited)</span>}
     </div>
   </div>;
@@ -207,6 +208,12 @@ export function MentionsView({ shared, active }: { shared: ViewShared; active: b
 
 // ---------------------------------------------------------------- Search
 
+/** A hit's files in one line (review C B4): the first file's kind and name, "+2 more". */
+function HitFilesLine({ files }: { files: NonNullable<SearchHit["files"]> }) {
+  const Icon = kindIcon(files.items[0]?.previewKind ?? "none");
+  return <span className="msg-hit-files" title={files.items.map((item) => item.name).join(", ")}><Icon aria-hidden="true" /><span>{hitFilesLine(files)}</span></span>;
+}
+
 const SEARCH_DEBOUNCE_MS = 300;
 
 export function SearchView({ shared, active, query }: { shared: ViewShared; active: boolean; query: SearchQuery }) {
@@ -269,8 +276,10 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
     named.sort((left, right) => Number(left.dm) - Number(right.dm) || left.label.localeCompare(right.label));
     return [...options, ...named.map(({ value, label }) => ({ value, label }))];
   }, [shared.channels, dmPeople]);
-  const inValue = readOperator(query.q, "in") ?? "";
-  const conversationOptions = inValue && !conversations.some((option) => option.value === inValue) ? [...conversations, { value: inValue, label: inValue.replace(/^in:/, "") }] : conversations;
+  // An `in:` naming no conversation of yours (a partly typed `in:fi`) is not shown as a filter (review C B1): the page says "Nothing matches in:fi".
+  const typedIn = readOperator(query.q, "in") ?? "";
+  const inValue = conversations.some((option) => option.value === typedIn) ? typedIn : "";
+  const conversationOptions = conversations;
   const [people, setPeople] = useState<MessageAuthor[]>([]);
   const findPeople = useCallback((q: string) => { dmCandidates(q).then((result) => setPeople(result.people), () => undefined); }, []);
   useEffect(() => { findPeople(""); }, [findPeople]);
@@ -290,24 +299,28 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
   // The operator suggestion list (D1560): keys as Messages' other lists (↑/↓, Enter or Tab pick, Escape closes).
   const [caret, setCaret] = useState(0);
   const [listOpen, setListOpen] = useState(false);
-  const [activeRow, setActiveRow] = useState(0);
+  // No row is highlighted until ↓/↑ (review C B1): Enter searches what was typed.
+  const [activeRow, setActiveRow] = useState(-1);
   const [remote, setRemote] = useState<{ token: string; items: Suggestion[] } | null>(null);
   const token = tokenAt(text, caret);
   const local = localSuggestions(token);
+  const remoteQuery = token.text.slice(0, caret - token.start).slice(0, 60);
   useEffect(() => {
     if (!local.remote || !listOpen) return undefined;
-    const q = token.text.slice(0, caret - token.start).slice(0, 60);
+    const q = remoteQuery;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       searchSuggest(q, controller.signal).then((result) => setRemote({ token: q, items: result.suggestions.filter((item) => item.operator.startsWith(`${token.operator}:`)).map((item) => ({ key: `${item.kind}:${item.id}:${item.operator}`, label: item.label, detail: item.operator, insert: item.operator, private: item.private, remote: true })) }), () => undefined);
     }, 120);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [local.remote, listOpen, token.text, token.start, token.operator, caret]);
-  const suggestions = local.remote ? (remote?.items ?? []) : local.items;
+  // Rows answer the word being typed now: an older query's rows are never shown or picked (review C B1).
+  const fresh = remote && remote.token === remoteQuery ? remote.items : [];
+  const suggestions = rankSuggestions(local.remote ? [...local.items, ...fresh.filter((item) => !local.items.some((own) => own.insert === item.insert))] : local.items, token);
   const showList = listOpen && suggestions.length > 0;
   const pickingValue = showList && token.operator !== null;
   useEffect(() => { setOperatorOpen(pickingValue); }, [pickingValue]);
-  useEffect(() => { setActiveRow(0); }, [token.text]);
+  useEffect(() => { setActiveRow(-1); }, [token.text]);
   const readCaret = () => { const input = inputRef.current; if (input) setCaret(input.selectionStart ?? input.value.length); };
   const pick = (suggestion: Suggestion) => {
     const current = inputRef.current?.value ?? text;
@@ -326,17 +339,17 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
     <form className="msg-search-field" role="search" noValidate onSubmit={(event) => { event.preventDefault(); setListOpen(false); apply({ q: inputRef.current?.value ?? text }); }}>
       <Search aria-hidden="true" />
       <input ref={inputRef} type="search" defaultValue={query.q} maxLength={200} placeholder="Search messages, or use in: from: has:" aria-label="Search messages" enterKeyHint="search"
-        role="combobox" aria-autocomplete="list" aria-expanded={showList} aria-controls={showList ? listId : undefined} aria-activedescendant={showList ? `${listId}-${Math.min(activeRow, suggestions.length - 1)}` : undefined}
+        role="combobox" aria-autocomplete="list" aria-expanded={showList} aria-controls={showList ? listId : undefined} aria-activedescendant={showList && activeRow >= 0 ? `${listId}-${Math.min(activeRow, suggestions.length - 1)}` : undefined}
         onInput={(event) => { setText(event.currentTarget.value); setCaret(event.currentTarget.selectionStart ?? event.currentTarget.value.length); setListOpen(true); }}
         onSelect={readCaret} onBlur={() => window.setTimeout(() => setListOpen(false), 120)}
         onKeyDown={(event) => {
-          const action = suggestKeyAction(event.key, { open: showList || (listOpen && event.key === "Escape" && suggestions.length > 0), count: suggestions.length });
+          const action = suggestKeyAction(event.key, { open: showList || (listOpen && event.key === "Escape" && suggestions.length > 0), count: suggestions.length, active: activeRow });
           if (!action) return;
           event.preventDefault();
           if (action === "close") { setListOpen(false); return; }
           if (action === "down") setActiveRow((value) => (value + 1) % suggestions.length);
-          else if (action === "up") setActiveRow((value) => (value - 1 + suggestions.length) % suggestions.length);
-          else pick(suggestions[Math.min(activeRow, suggestions.length - 1)]!);
+          else if (action === "up") setActiveRow((value) => (value <= 0 ? suggestions.length : value) - 1);
+          else pick(suggestions[Math.min(Math.max(activeRow, 0), suggestions.length - 1)]!);
         }} />
       {showList && <ul id={listId} className="msg-suggest-list" role="listbox" aria-label="Search operators">
         {suggestions.map((item, index) => <li key={item.key} id={`${listId}-${index}`} role="option" aria-selected={index === activeRow} className={index === activeRow ? "active" : ""}
@@ -360,12 +373,17 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
   const openHit = (hit: SearchHit) => shared.openHref(hit.message.href);
   const words = plainWords(query.q);
   const onlyOperators = operatorsOnly(query.q);
+  const problems = operatorProblems(query.q);
+  const named = nameFilters(query.q);
   return <ViewPane title="Search" icon={Search} shared={shared} active={active} label="Search messages" toolbar={toolbar}>
+    {problems.length > 0 && <p className="msg-muted msg-search-note" role="note">{problems.join(" ")}</p>}
     {!query.q.trim() ? <div className="msg-state"><EmptyState icon={Search} title="Search your conversations">Find messages in the channels and direct messages you can read. Narrow it down with the filters, or type operators such as in:#general, from:me or has:file (the ? lists them all).</EmptyState></div>
       : paged.status === "loading" || paged.step === "next" ? (late || paged.step === "next" ? <><p className="msg-muted msg-search-status" role="status">Searching…</p><SkeletonRows count={4} /></> : null)
         : paged.status === "error" ? <div className="msg-state"><EmptyState icon={CircleAlert} title={failure?.title ?? "Search could not load"} action={{ label: "Try again", onClick: () => setAttempt((value) => value + 1) }}>{failure?.text ?? paged.error}</EmptyState></div>
           : paged.step === "stuck" ? <p className="msg-muted msg-search-status" role="status">{onlyOperators ? "Nothing yet in the newest messages: keep searching older ones." : "No matches in the newest messages yet."}</p>
-          : paged.step === "empty" ? <div className="msg-state"><EmptyState icon={SearchX} title="No messages match">{`Nothing found for “${query.q}”${query.channel || query.from ? " with these filters" : ""}. Check the spelling, or try fewer words or operators.`}</EmptyState></div>
+          : paged.step === "empty" ? <div className="msg-state"><EmptyState icon={SearchX} title={named.length ? `Nothing matches ${named.join(" ")}` : "No messages match"}>{named.length
+            ? "Check the name, or pick a conversation or a person from the filters."
+            : `Nothing found for “${query.q}”${query.channel || query.from ? " with these filters" : ""}. Check the spelling, or try fewer words or operators.`}</EmptyState></div>
             : <ul className="msg-hit-list" aria-label="Results">
               {paged.items.map((hit) => <li key={hit.message.id}>
                 <a href={hit.message.href} className="msg-hit msg-search-hit" onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); openHit(hit); }}>
@@ -378,7 +396,8 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
                         : <><span className="msg-hit-in">in</span><ConversationLabel channel={hit.channel} me={shared.me} /></>}
                       <span className="msg-time"><time dateTime={hit.message.createdAt} title={fullTimeLabel(hit.message.createdAt)}>{whenLabel(hit.message.createdAt)}</time></span>
                     </span>
-                    <span className="msg-hit-snippet">{highlightParts(plainMentions(hit.snippet, null), words).map((part, index) => part.hit ? <mark key={index}>{part.text}</mark> : <span key={index}>{part.text}</span>)}</span>
+                    {hit.snippet && <span className="msg-hit-snippet">{highlightParts(plainMentions(hit.snippet, null), words).map((part, index) => part.hit ? <mark key={index}>{part.text}</mark> : <span key={index}>{part.text}</span>)}</span>}
+                    {hit.files && <HitFilesLine files={hit.files} />}
                   </span>
                 </a>
               </li>)}

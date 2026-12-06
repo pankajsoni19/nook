@@ -598,6 +598,8 @@ describe("search operators (D1560)", () => {
     await act(async () => { input.setSelectionRange(9, 9); input.dispatchEvent(new Event("select", { bubbles: true })); });
     await view.waitFor(() => q(".msg-suggest-list"));
     expect(qa(".msg-suggest-list li").map((item) => item.querySelector(".msg-suggest-label")?.textContent)).toEqual(["has:"]);
+    // No row is highlighted until ↓ (review C B1): ↓ then Enter picks it.
+    await key(input, { key: "ArrowDown" });
     await key(input, { key: "Enter" });
     expect(input.value).toBe("deploy has:");
     await typeInto(input, "deploy has:fi");

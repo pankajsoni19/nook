@@ -9,11 +9,12 @@ import type { SidebarBadge } from "../workspaceModules/types";
  */
 
 /** Your counts from the channel list (what the server sums for the unread endpoint). */
-export function unreadCountsOf(channels: readonly Pick<ChannelSummary, "unread" | "mentionCount">[]): UnreadCounts {
+export function unreadCountsOf(channels: readonly (Pick<ChannelSummary, "unread" | "mentionCount"> & { muted?: boolean })[]): UnreadCounts {
   let unreadChannels = 0;
   let mentions = 0;
   for (const channel of channels) {
-    if (channel.unread) unreadChannels += 1;
+    // A muted conversation is never a dot (D1557); a direct mention in it still counts (the server sends that count).
+    if (channel.unread && !channel.muted) unreadChannels += 1;
     mentions += Math.max(0, channel.mentionCount || 0);
   }
   return { unreadChannels, mentions };

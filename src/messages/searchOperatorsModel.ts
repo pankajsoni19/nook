@@ -58,10 +58,59 @@ export function localSuggestions(token: Token): { items: Suggestion[]; remote: b
     case "is": return { items: "thread".startsWith(value) && value !== "thread" ? [{ key: "is:thread", label: "is:thread", insert: "is:thread" }] : [], remote: false };
     case "before": case "after": case "on":
       return { items: DATE_VALUES.filter((item) => item.startsWith(value) && item !== value).map((item) => ({ key: `${token.operator}:${item}`, label: `${token.operator}:${item}`, detail: "or a day as YYYY-MM-DD", insert: `${token.operator}:${item}` })), remote: false };
-    case "in": case "from": return { items: [], remote: true };
+    // `from:me` is offered here (the server's list is other people's names): first when "me" is typed.
+    case "from": return { items: "me".startsWith(value.replace(/^@/, "")) && value !== "me" ? [{ key: "from:me", label: "from:me", detail: "Your own messages", insert: "from:me" }] : [], remote: true };
+    case "in": return { items: [], remote: true };
     default: return { items: [], remote: false };
   }
 }
+
+const bareValue = (value: string) => value.toLowerCase().replace(/^["#@]+|"$/g, "").replace(/^[#@]/, "").trim();
+const DATE_VALUE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Whether the value typed is already a whole value (`me`, `today`, `yesterday`, a date): Enter searches it as it is. */
+export const completeAsTyped = (token: Token) => {
+  const value = bareValue(token.value);
+  return value === "me" && token.operator === "from" || (["before", "after", "on"].includes(token.operator ?? "") && (value === "today" || value === "yesterday" || DATE_VALUE.test(value)));
+};
+
+/**
+ * The list's order (review C B1): a value that is complete as typed first (`from:me`, `from:@Mo`
+ * when "Mo" is a name exactly), then values that start with what was typed, then the rest, each group
+ * as the server ordered it. `from:me` typed never shows "Montgomery" first.
+ */
+export function rankSuggestions(items: readonly Suggestion[], token: Token): Suggestion[] {
+  const typed = bareValue(token.value);
+  if (!typed) return [...items];
+  const rank = (item: Suggestion) => {
+    const value = bareValue(item.insert.replace(/^[A-Za-z]+:/, ""));
+    const label = bareValue(item.label);
+    if (value === typed || label === typed) return 0;
+    if (value.startsWith(typed) || label.startsWith(typed)) return 1;
+    return 2;
+  };
+  return items.map((item, index) => ({ item, index, rank: rank(item) })).sort((left, right) => left.rank - right.rank || left.index - right.index).map((entry) => entry.item);
+}
+
+/**
+ * What the search page says about operators it cannot use (review C B1): a date operator without a
+ * date, `has:` and `is:` with a value they do not take. Never about `in:` or `from:` naming something:
+ * that must not confirm or deny it exists (T785); an empty page says "Nothing matches in:#nope".
+ */
+export function operatorProblems(q: string): string[] {
+  const problems: string[] = [];
+  for (const part of splitQuery(q)) {
+    if (part.operator === null) continue;
+    const value = part.value.toLowerCase();
+    if (["before", "after", "on"].includes(part.operator) && value && !(value === "today" || value === "yesterday" || DATE_VALUE.test(value))) problems.push(`${part.operator}: needs a date like 2026-12-01, today or yesterday.`);
+    else if (part.operator === "has" && value && !(HAS_VALUES as readonly string[]).includes(value)) problems.push(`has: takes file, link, pin or reaction.`);
+    else if (part.operator === "is" && value && value !== "thread") problems.push("is: takes thread.");
+  }
+  return [...new Set(problems)];
+}
+
+/** The `in:` and `from:` operators of a query as typed ("in:#nope from:@Bo"), for "Nothing matches …". */
+export const nameFilters = (q: string) => splitQuery(q).filter((part) => (part.operator === "in" || part.operator === "from") && part.value).map((part) => part.raw);
 
 /** Writes a pick over the word being typed, with one space after it; returns the text and the caret. */
 export function applySuggestion(text: string, token: Token, insert: string): { text: string; caret: number } {
@@ -115,15 +164,17 @@ export const operatorsOnly = (q: string) => {
 export const plainWords = (q: string) => splitQuery(q).filter((part) => part.operator === null || !["in", "from", "has", "before", "after", "on", "is"].includes(part.operator)).map((part) => part.raw).join(" ");
 
 /**
- * The suggestion list's keys (the same rules as Messages' other lists): ↓/↑ move (wrapping), Enter or
- * Tab pick, Escape closes; anything else is typing.
+ * The suggestion list's keys (review C B1): no row is highlighted until ↓/↑ moves to one (wrapping);
+ * Enter then picks it, and with none highlighted Enter searches the field as typed (`from:me` stays
+ * `from:me`). Tab picks the highlighted row, else the first. Escape closes; anything else is typing.
  */
-export function suggestKeyAction(key: string, state: { open: boolean; count: number }): "down" | "up" | "pick" | "close" | null {
+export function suggestKeyAction(key: string, state: { open: boolean; count: number; active?: number }): "down" | "up" | "pick" | "close" | null {
   if (!state.open) return null;
   if (key === "Escape") return "close";
   if (!state.count) return null;
   if (key === "ArrowDown") return "down";
   if (key === "ArrowUp") return "up";
-  if (key === "Enter" || key === "Tab") return "pick";
+  if (key === "Tab") return "pick";
+  if (key === "Enter") return (state.active ?? 0) >= 0 ? "pick" : null;
   return null;
 }

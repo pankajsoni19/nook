@@ -127,6 +127,10 @@ function snapshotOf(message: MessageRow, channel: ChannelRow, forwarderId: strin
   }
   const author = message.author_user_id ? usersById([message.author_user_id]).get(message.author_user_id) ?? null : null;
   const kind = sourceKind(channel);
+  // Review C A2 (D1548): the people the source's mention rows recorded, by their names now; any other token stays text.
+  const recorded = (db.query("SELECT user_id FROM message_mentions WHERE message_id = ? AND kind = 'user'").all(message.id) as Array<{ user_id: string }>).map((row) => row.user_id);
+  const named = usersById(recorded);
+  const mentions = Object.fromEntries(recorded.flatMap((id) => { const user = named.get(id); return user ? [[id, user.name]] : []; }));
   return {
     names,
     stored: {
@@ -136,7 +140,8 @@ function snapshotOf(message: MessageRow, channel: ChannelRow, forwarderId: strin
       markdown: message.body_md, blocks: message.blocks_json ? JSON.parse(message.blocks_json) : null,
       // The name travels only for a public channel (D1554): never a private channel's or a DM's people.
       source: { kind, ...(kind === "public" && channel.name ? { name: channel.name } : {}) },
-      files: notShared
+      files: notShared,
+      mentions
     },
     carried
   };

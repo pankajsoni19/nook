@@ -16,7 +16,7 @@ import { echoPainted } from "./perf";
 import { useComposerSuggest } from "./useComposerMentions";
 import { MessageMarkdown } from "./MessageText";
 import { MessageReactions } from "./MessageReactions";
-import { authorActivity, displayMentions, notInChannelText } from "./messageMentionsModel";
+import { authorActivity, displayMentions, NO_MENTIONS, notInChannelText } from "./messageMentionsModel";
 import { reactionCapReached, reactionKeyForGlyph } from "./reactionModel";
 import { useMessagesState, type MessagesStore } from "./store";
 import type { PostNotice } from "./storeModel";
@@ -322,7 +322,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
           // A card made only of block types this client does not know (a newer schema): its text, as plain text (A9).
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
             // A files-only message (or a forward without a comment) has no text to draw.
-            : message.markdown || (!files.length && !message.forward) ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? null} channelId={message.channelId} me={actions.me} context={actions.context} /></div> : null}
+            : message.markdown || (!files.length && !message.forward) ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={actions.me} context={actions.context} /></div> : null}
         {message.forward ? <ForwardCard message={message} /> : <MessageFiles files={files} />}
         {message.editedAt && <span className="msg-edited" title={`Edited ${fullTimeLabel(message.editedAt)}`}>(edited)</span>}
       </>;
@@ -520,7 +520,7 @@ function ForwardCard({ message }: { message: MessageView }) {
     </div>
     {forward.blocks?.length && hasKnownBlock(forward.blocks) ? <BlockCard blocks={forward.blocks} context={actions.context} />
       : forward.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{forward.text}</p></div>
-        : forward.markdown ? <div className="msg-body"><MessageMarkdown markdown={forward.markdown} mentions={null} channelId={message.channelId} me={actions.me} context={actions.context} /></div> : null}
+        : forward.markdown ? <div className="msg-body"><MessageMarkdown markdown={forward.markdown} mentions={forward.mentions ?? NO_MENTIONS} channelId={message.channelId} me={actions.me} context={actions.context} /></div> : null}
     <MessageFiles files={files} />
     <NotSharedFiles files={forward.files ?? []} />
     {forward.source.href && <button type="button" className="msg-broadcast-link msg-forward-view" onClick={() => actions.onOpenHref?.(forward.source.href!)}>View original</button>}

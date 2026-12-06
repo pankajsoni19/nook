@@ -10,10 +10,16 @@ export const FORWARD_MAX = MESSAGE_LIMITS.forwardTargets;
 
 export type ForwardTarget = { id: string; label: string; kind: ChannelSummary["kind"]; private: boolean };
 
-/** Your conversations as forward targets: channels by name, then DMs by their people; filtered by a query. */
+/** A conversation you can post in, so a forward can go there (review C): one of yours, not archived. */
+export const canForwardTo = (channel: Pick<ChannelSummary, "archivedAt" | "role"> & { kind: ChannelSummary["kind"] }) => !channel.archivedAt && (channel.role !== null || isDmKind(channel.kind));
+
+/** Whether a message can be forwarded anywhere at all (else Forward is not offered). */
+export const anyForwardTarget = (channels: readonly ChannelSummary[]) => channels.some(canForwardTo);
+
+/** Your conversations you can post in as forward targets: channels by name, then DMs by their people; filtered by a query. */
 export function forwardTargets(channels: readonly ChannelSummary[], title: (channel: ChannelSummary) => string, query = ""): ForwardTarget[] {
   const needle = query.trim().toLowerCase().replace(/^[#@]/, "");
-  const all = channels.map((channel) => ({ id: channel.id, label: isDmKind(channel.kind) ? title(channel) : `#${channel.name}`, kind: channel.kind, private: channel.kind === "private" }));
+  const all = channels.filter(canForwardTo).map((channel) => ({ id: channel.id, label: isDmKind(channel.kind) ? title(channel) : `#${channel.name}`, kind: channel.kind, private: channel.kind === "private" }));
   all.sort((left, right) => Number(isDmKind(left.kind)) - Number(isDmKind(right.kind)) || left.label.localeCompare(right.label));
   return needle ? all.filter((item) => item.label.toLowerCase().replace(/^#/, "").includes(needle)) : all;
 }

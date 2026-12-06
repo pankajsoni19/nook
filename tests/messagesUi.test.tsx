@@ -151,7 +151,7 @@ describe("states", () => {
     server.override("GET", /\/messages\/channels\/9zzzz00000$/, () => answer(404, { code: "NOT_FOUND" }));
     window.history.pushState(null, "", "/messages/gone-9zzzz00000");
     window.dispatchEvent(new PopStateEvent("popstate"));
-    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This channel is not available"));
+    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This conversation isn't available any more."));
   });
 
   test("a channel whose messages fail shows the error and Retry", async () => {
@@ -878,7 +878,7 @@ describe("MSG-A review fixes", () => {
     await view.waitFor(() => q(".msg-thread-pane")?.textContent?.includes("Secret reply"));
     server.override("GET", /^\/messages\/channels\/[^/?]+$/, () => answer(404, { error: "Not found", code: "NOT_FOUND" }));
     await emit("member.changed", { type: "member.changed", channelId: CHANNEL_ID, userId: ME.id, removed: true });
-    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This channel is not available"));
+    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This conversation isn't available any more."));
     expect(q(".msg-thread-pane")).toBeNull();
     expect(document.body.textContent).not.toContain("Secret reply");
     expect(document.body.textContent).not.toContain("Latest from Priya");
@@ -891,7 +891,7 @@ describe("MSG-A review fixes", () => {
     server.override("GET", /^\/messages\/channels\/[^/?]+$/, () => answer(404, { error: "Not found", code: "NOT_FOUND" }));
     server.override("GET", /^\/messages\/channels\/[^/]+\/messages/, () => answer(404, { error: "Not found", code: "NOT_FOUND" }));
     await emit("reset", {}, 60);
-    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This channel is not available"));
+    await view.waitFor(() => q(".msg-state")?.textContent?.includes("This conversation isn't available any more."));
     expect(rowWith("Latest from Priya")).toBeNull();
     expect(q(".msg-channel-rows .msg-channel-row")).toBeNull();
   });

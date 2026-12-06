@@ -8,6 +8,7 @@ import { account, channelRow, isUuid, levelAtLeast, mayBrowse, readableChannelSq
 import { pickablePeople } from "./people";
 import { clearBell } from "./notifications";
 import { searchRows, type SearchRow } from "./search";
+import { filesOf } from "./files";
 import { parseSearch, resolveOperators } from "./operators";
 import {
   authorOf, channelBriefs, channelView, invalid, keyNames, mayMentionChannel, MessagesError, messageRow, messageViews, notFound, requireChannel, requireMessage,
@@ -259,6 +260,9 @@ export function searchHits(rows: readonly SearchRow[], userId: string): SearchHi
   const { channels, briefs } = briefsFor(messages, userId);
   const authors = usersById(messages.flatMap((row) => row.author_user_id ? [row.author_user_id] : []));
   const keys = keyNames(messages.flatMap((row) => row.via_key_id ? [row.via_key_id] : []));
+  // The hits' files (review C B4): a file-only message has no words, so its hit shows what it carries.
+  // Hits are readable rows only (searchRows' access predicate); a file in its owner's Bin is left out.
+  const files = filesOf(messages.map((row) => row.id));
   return rows.flatMap((hit) => {
     const row = byId.get(hit.id);
     const channel = row ? channels.get(row.channel_id) : undefined;
@@ -269,7 +273,9 @@ export function searchHits(rows: readonly SearchRow[], userId: string): SearchHi
       via: row.via_key_id && author?.kind === "person" ? keys.get(row.via_key_id) ?? "API key" : null,
       createdAt: row.created_at, editedAt: row.edited_at, href: messageViews([row], channel, userId)[0]!.href
     };
-    return [{ message: brief, snippet: hit.snippet, channel: briefs.get(channel.id)! as ChannelBrief }];
+    const live = (files.get(row.id) ?? []).filter((file) => !file.removed && file.name);
+    return [{ message: brief, snippet: hit.snippet, channel: briefs.get(channel.id)! as ChannelBrief,
+      ...(live.length ? { files: { items: live.slice(0, 3).map((file) => ({ name: file.name!, previewKind: file.previewKind })), count: live.length } } : {}) }];
   });
 }
 

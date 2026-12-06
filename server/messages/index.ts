@@ -1,7 +1,7 @@
 import { registerWorkspaceModule } from "../workspaceModules";
 import { db } from "../db";
 import { registerReactionTarget } from "../reactions/targets";
-import { hitPlace, MESSAGE_LIMITS, messagesPath } from "../../shared/messages";
+import { hitFilesLine, hitPlace, MESSAGE_LIMITS, messagesPath } from "../../shared/messages";
 import { channelLevel, channelRow, isUuid, levelAtLeast, readableChannelSql, type ChannelRow } from "./access";
 import { registerMessagesRoutes, MESSAGES_READ_ONLY_WRITES } from "./routes";
 import { messagesMcpTools, MESSAGES_AGENT_TOOLS } from "./mcp";
@@ -101,7 +101,8 @@ registerWorkspaceModule({
           return {
           kind: "message" as const, id: hit.message.id,
           title: `${author} ${where.joiner} ${where.place}`,
-          snippet: hit.snippet, href: hit.message.href, updatedAt: hit.message.editedAt ?? hit.message.createdAt
+          // A file-only message: its files stand in for the words (review C B4).
+          snippet: hit.snippet || hitFilesLine(hit.files), href: hit.message.href, updatedAt: hit.message.editedAt ?? hit.message.createdAt
           };
         }),
         truncated: hasMore

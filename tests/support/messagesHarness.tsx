@@ -50,6 +50,14 @@ export type FakeData = {
   };
 };
 
+/** The mentions a posted message's Markdown records, as the fake server answers them: `users` by the label written. */
+export function recordedMentions(markdown: string, channelId: string): MessageView["mentions"] {
+  const users: Record<string, string> = {};
+  for (const match of markdown.matchAll(/@\[([^\]\n]{1,120})\]\(user:([0-9a-f-]{36})\)/gi)) users[match[2]!.toLowerCase()] = match[1]!;
+  const channel = new RegExp(`@\\[[^\\]\\n]{1,120}\\]\\(channel:${channelId}\\)`, "i").test(markdown);
+  return { users, channel, me: false };
+}
+
 export function fakeServer(data: FakeData) {
   const calls: Call[] = [];
   const overrides: Array<[string, RegExp, Handler]> = [];
@@ -73,8 +81,10 @@ export function fakeServer(data: FakeData) {
       const posted: MessageView = {
         id: `00000000-0000-4000-a000-${String(seq).padStart(12, "0")}`, seq, channelId: m[1]!, threadRootId: call.body.threadRootId ?? null, broadcast: Boolean(call.body.broadcast), kind: "user",
         author: ME, via: null, markdown: call.body.markdown, blocks: null, text: call.body.markdown, system: null, clientId: call.body.clientId, createdAt: new Date().toISOString(),
-        editedAt: null, deleted: false, replyCount: 0, lastReplyAt: null, replyUsers: [], reactions: [], href: `/messages/x/m/${seq}`
-      };
+        editedAt: null, deleted: false, replyCount: 0, lastReplyAt: null, replyUsers: [], reactions: [], href: `/messages/x/m/${seq}`,
+        // As the server records them (D1538): the mentions written, by the label written (review C A2: the client trusts only these).
+        mentions: recordedMentions(call.body.markdown ?? "", m[1]!)
+      } as MessageView;
       if (posted.threadRootId) (data.threads[posted.threadRootId] ??= []).push(posted);
       if (!posted.threadRootId || posted.broadcast) (data.messages[m[1]!] ??= []).push(posted);
       return { message: posted, duplicate: false };

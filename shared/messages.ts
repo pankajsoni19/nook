@@ -188,7 +188,8 @@ export function extractMentions(markdown: string): { userIds: string[]; channelI
 export type AuthorKind = "person" | "integration";
 export type MessageAuthor = { id: string; name: string; avatarUrl: string | null; kind: AuthorKind };
 
-export type SystemEventType = "joined" | "left" | "added" | "removed" | "renamed" | "pinned" | "archived" | "unarchived" | "converted";
+/** `owner`: the actor took ownership of a channel left without a live owner (D1543; review C). */
+export type SystemEventType = "joined" | "left" | "added" | "removed" | "renamed" | "pinned" | "archived" | "unarchived" | "converted" | "owner";
 /** A system message as readers see it: names resolved when read. */
 export type SystemMessage = {
   type: SystemEventType;
@@ -239,6 +240,12 @@ export type ForwardView = {
   blocks: MessageBlock[] | null;
   source: ForwardSource;
   files: Array<{ name: string; notShared: true }>;
+  /**
+   * Who the snapshot may draw as mention chips (review C A2, D1548): only the people the source's mention
+   * rows recorded when it was forwarded; `channel` and `me` are always false (a forward never mentions
+   * anyone). Every other `@[label](user:…)` or `@[channel](channel:…)` token renders as plain text.
+   */
+  mentions: MessageMentions;
 };
 
 export type MessageView = {
@@ -468,7 +475,12 @@ export type ThreadsPage = { threads: FollowedThread[]; nextCursor: string | null
 export type MentionHit = { message: MessageView; channel: ChannelBrief };
 export type MentionsPage = { mentions: MentionHit[]; nextCursor: string | null };
 /** `GET /search` (D1541). */
-export type SearchHit = { message: MessageBrief; snippet: string; channel: ChannelBrief };
+/** A hit's files (review C B4): the first three live files' names and kinds, and how many it has in all. */
+export type HitFiles = { items: Array<{ name: string; previewKind: MessageFile["previewKind"] }>; count: number };
+export type SearchHit = { message: MessageBrief; snippet: string; channel: ChannelBrief; files?: HitFiles };
+
+/** A hit's files as one short line: "report.pdf", "report.pdf +2 more". */
+export const hitFilesLine = (files: HitFiles | null | undefined) => !files?.items.length ? "" : files.count > 1 ? `${files.items[0]!.name} +${files.count - 1} more` : files.items[0]!.name;
 export type SearchPage = { hits: SearchHit[]; nextCursor: string | null };
 export type ThreadPage = { root: MessageView; replies: MessageView[]; hasMore: boolean };
 

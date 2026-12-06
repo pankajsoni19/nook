@@ -111,7 +111,8 @@ export function applyMembership(state: MessagesState, channelId: string, members
   let next = state;
   const listed = state.channels.find((item) => item.id === channelId);
   if (listed && (listed.notify !== membership.notify || listed.notifyIsDefault !== membership.notifyIsDefault || listed.muted !== membership.muted || listed.starred !== membership.starred)) {
-    next = { ...next, channels: next.channels.map((item) => item.id === channelId ? { ...item, ...membership } : item) };
+    // Muted: no longer unread (the server's rule, review C B6); its mention count is the server's to send.
+    next = { ...next, channels: next.channels.map((item) => item.id === channelId ? { ...item, ...membership, ...(membership.muted ? { unread: false } : {}) } : item) };
   }
   return withCache(next, channelId, (cache) => {
     const you = cache.view?.you;
@@ -374,10 +375,11 @@ export function applyEvent(state: MessagesState, event: MessageEventData): Messa
       if (!event.message) return state;
       let next = receiveMessage(state, event.message);
       const message = event.message;
-      // Someone else's message in the timeline makes the channel unread until you read it (the server's rule).
+      // Someone else's message in the timeline makes the channel unread until you read it (the server's rule);
+      // a muted conversation never turns unread (D1557: the server's UNREAD_SQL has `cm.muted = 0`, review C B6).
       if (isTimelineMessage(message) && message.kind === "user" && message.author?.id !== state.me) {
         const summary = next.channels.find((item) => item.id === message.channelId);
-        if (summary && !summary.unread && message.seq > summary.lastReadSeq) next = { ...next, channels: next.channels.map((item) => item.id === summary.id ? { ...item, unread: true } : item) };
+        if (summary && !summary.muted && !summary.unread && message.seq > summary.lastReadSeq) next = { ...next, channels: next.channels.map((item) => item.id === summary.id ? { ...item, unread: true } : item) };
       }
       // The conversation's newest sequence (DMs are listed by recent activity).
       if (isTimelineMessage(message)) {
@@ -629,7 +631,7 @@ export function nextUnreadChannel(channels: readonly ChannelSummary[], currentId
   for (let step = 1; step <= channels.length; step += 1) {
     const index = ((at < 0 ? (direction === 1 ? -1 : 0) : at) + direction * step + channels.length * 2) % channels.length;
     const candidate = channels[index]!;
-    if (candidate.unread && candidate.id !== currentId) return candidate;
+    if (candidate.unread && !candidate.muted && candidate.id !== currentId) return candidate;
   }
   return null;
 }
