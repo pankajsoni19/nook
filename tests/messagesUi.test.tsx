@@ -345,7 +345,7 @@ describe("access follows ChannelView.you", () => {
     const own = await view.waitFor(() => rowWith("My own words"));
     expect(toolbarLabels(own)).toEqual(["Add reaction", "Reply in thread", "Edit message"]);
     expect(toolbarLabels(rowWith("Latest from Priya")!)).toEqual(["Add reaction", "Reply in thread"]);
-    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Follow thread", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
+    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Follow thread", "Forward message…", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
     await view.click(q(".msg-members-button")!);
     await view.waitFor(() => qa(".msg-member").length === 3);
     expect(q('.msg-details input[id$="-name"]')).not.toBeNull();
@@ -369,8 +369,8 @@ describe("access follows ChannelView.you", () => {
   test("member: posts, edits and deletes only their own; no rename, no remove", async () => {
     const { view } = await openChannel(data({}, ACCESS.member));
     await view.waitFor(() => rowWith("Latest from Priya"));
-    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Follow thread", "Copy link", "Copy text", "Mark unread"]);
-    expect(await menuLabels(view, rowWith("My own words")!)).toEqual(["Follow thread", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
+    expect(await menuLabels(view, rowWith("Latest from Priya")!)).toEqual(["Follow thread", "Forward message…", "Copy link", "Copy text", "Mark unread"]);
+    expect(await menuLabels(view, rowWith("My own words")!)).toEqual(["Follow thread", "Forward message…", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
     await view.click(q(".msg-members-button")!);
     await view.waitFor(() => qa(".msg-member").length === 3);
     expect(q('.msg-details input[id$="-name"]')).toBeNull();
@@ -396,7 +396,7 @@ describe("access follows ChannelView.you", () => {
     expect(composer()).toBeNull();
     const row = rowWith("Latest from Priya")!;
     expect(toolbarLabels(row)).toEqual([]);
-    expect(await menuLabels(view, row)).toEqual(["Follow thread", "Copy link", "Copy text"]);
+    expect(await menuLabels(view, row)).toEqual(["Follow thread", "Forward message…", "Copy link", "Copy text"]);
     // Reactions read-only: no Add reaction on a chip row.
     await view.click(view.button("Join channel")!);
     await view.waitFor(() => composer());
@@ -499,7 +499,7 @@ describe("threads, sheets and Back", () => {
     expect(q(".msg-app")?.getAttribute("data-pane")).toBe("channel");
     await view.click(rowWith("Latest from Priya")!.querySelector(".msg-row-more")!);
     const sheet = await view.waitFor(() => q(".msg-action-sheet"));
-    expect([...sheet.querySelectorAll(".msg-action-list button")].map((button) => button.textContent?.trim())).toEqual(["Reply in thread", "Follow thread", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
+    expect([...sheet.querySelectorAll(".msg-action-list button")].map((button) => button.textContent?.trim())).toEqual(["Reply in thread", "Follow thread", "Forward message…", "Copy link", "Copy text", "Mark unread", "Delete message…"]);
     expect(sheet.querySelectorAll(".msg-quick-reactions button")).toHaveLength(7);
     await wait(50);
     await browser(view, "back");
@@ -765,6 +765,8 @@ describe("emoji: the thread composer", () => {
     expect(q(".msg-thread-pane")).not.toBeNull();
     await key(box, { key: "Escape" });
     await view.waitFor(() => !q(".msg-thread-pane"));
+    // Closing the thread gives focus back to its row a moment later (closeThread): let it land in this test, not the next.
+    await wait(100);
   });
 });
 

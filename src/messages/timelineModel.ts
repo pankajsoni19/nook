@@ -1,4 +1,4 @@
-import type { MessageAuthor, MessageView, SystemMessage } from "../../shared/messages";
+import type { MessageAuthor, MessageFile, MessageView, SystemMessage } from "../../shared/messages";
 
 /**
  * The timeline's rows (docs/plan/MESSAGES.md §5.6): day dividers, the "New" line, messages grouped
@@ -28,6 +28,12 @@ export type PendingMessage = {
   retryable?: boolean;
   createdAt: string;
   author: MessageAuthor;
+  /** MSG-C (D1553): the files sent with it, drawn as the sent message will draw them (same boxes). */
+  files?: MessageFile[];
+  /** Picked from Files after a confirm (sent as `confirmFiles`). */
+  confirmFiles?: boolean;
+  /** 409 CONFIRM_REQUIRED: the document the person must agree to share before it goes. */
+  confirmName?: string | null;
 };
 
 export type TimelineItem =

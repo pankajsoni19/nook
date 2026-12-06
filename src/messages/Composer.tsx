@@ -1,14 +1,19 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { SendHorizontal, SmilePlus } from "lucide-react";
-import { MESSAGE_LIMITS } from "../../shared/messages";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject } from "react";
+import { CaseSensitive, SendHorizontal, SmilePlus } from "lucide-react";
+import { MESSAGE_LIMITS, type MessageFile } from "../../shared/messages";
 import { LazyEmojiPickerPanel } from "../ui/emojiPickerLazy";
 import { useSheet } from "../ui/Listbox";
+import { usePasteFiles } from "../ui/attachments/usePasteFiles";
 import { composerHint, composerKeyAction, isTouchDevice, readDraft, sendableText, writeDraft, type ComposerAction, type DraftScope } from "./composerModel";
 import { grow } from "./MessageRow";
 import { beginSend } from "./perf";
 import { useComposerPicker } from "./useComposerEmoji";
 import { useComposerSuggest } from "./useComposerMentions";
 import { displayMentions } from "./messageMentionsModel";
+import { pendingFileView, sendGate } from "./attachModel";
+import { AttachButton, FileChips, useAttachQueue } from "./ComposerFiles";
+import { FormatBar, formatTextarea, isMac } from "./FormatBar";
+import { formatShortcut, readFormatBar, writeFormatBar } from "./formatModel";
 
 /**
  * The composer (docs/plan/MESSAGES.md §5.6 "Composer", D1514): an auto-growing textarea in a bordered
@@ -16,13 +21,19 @@ import { displayMentions } from "./messageMentionsModel";
  * the draft is kept per channel and per thread on this device, saved as you type. Emoji (the `:shortcode`
  * list, `:name:` conversion, the picker) are lane EMOJI's shared pieces (useComposerEmoji.tsx); while the
  * list is open it takes Enter, Tab, the arrows and Escape, so Enter picks and never sends.
+ *
+ * MSG-C: files (§8.2: the attach menu, paste, a drop on the pane through `attachRef`, chips with
+ * progress; Send waits for uploads and says why), and the formatting row ("Aa", §8.6, D1561) with
+ * Slack's shortcuts while no suggestion list is open. The row's open state is kept per person.
  */
+
+export type SendOptions = { broadcast: boolean; files: MessageFile[]; confirmFiles: boolean };
 
 type ComposerProps = {
   scope: DraftScope;
   label: string;
   placeholder: string;
-  onSend: (text: string, options: { broadcast: boolean }) => void;
+  onSend: (text: string, options: SendOptions) => void;
   /** Up in an empty composer: edit your last message (true when there was one). */
   onEditLast?: () => boolean;
   onEscape?: () => void;
@@ -34,16 +45,23 @@ type ComposerProps = {
   canMentionChannel?: boolean;
   /** Who wrote last in the conversation (the @ list's order). */
   activity?: () => ReadonlyMap<string, number>;
+  /** You may attach files (D1553 `you.canAttach`); without it there is no attach button, and a pasted or dropped file says why. */
+  canAttach?: boolean;
+  /** The pane's drop zone hands dropped files to this composer. */
+  attachRef?: MutableRefObject<((files: File[]) => void) | null>;
 };
 
 const DRAFT_SAVE_MS = 250;
 
-export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity }: ComposerProps) {
+export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef }: ComposerProps) {
   // A draft is kept in the stored syntax; the box shows its mentions as @Name (D1545).
   const [opened] = useState(() => displayMentions(readDraft(scope), null));
   const initial = opened.text;
   const [value, setValue] = useState(initial);
   const [broadcast, setBroadcast] = useState(false);
+  const [formatOpen, setFormatOpen] = useState(() => readFormatBar(scope.userId));
+  const [linkRequest, setLinkRequest] = useState(0);
+  const [linkAsking, setLinkAsking] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const emojiRef = useRef<HTMLButtonElement>(null);
   const pickerRoot = useRef<HTMLDivElement>(null);
@@ -54,8 +72,9 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const scopeKey = `${scope.channelId}:${scope.threadRootId ?? ""}`;
   const valueRef = useRef(value);
   valueRef.current = value;
+  const files = useAttachQueue({ canAttach });
 
-  // Another channel or thread: its own draft.
+  // Another channel or thread: its own draft (pending files are not carried over).
   const loadedScope = useRef(scopeKey);
   useEffect(() => {
     if (loadedScope.current === scopeKey) return;
@@ -65,7 +84,16 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     emoji.setTokens(draft.tokens);
     setValue(draft.text);
     setBroadcast(false);
+    files.reset();
   }, [scopeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A file pasted into the box (an image from the clipboard) joins the files; a text paste is the browser's.
+  usePasteFiles(textRef, files.addFiles);
+  useEffect(() => {
+    if (!attachRef) return undefined;
+    attachRef.current = files.addFiles;
+    return () => { if (attachRef.current === files.addFiles) attachRef.current = null; };
+  }, [attachRef, files.addFiles]);
 
   // An empty box rests at one line (CSS): a long placeholder that wraps must not make it taller (QA 390).
   useEffect(() => {
@@ -87,14 +115,18 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     saveTimer.current = window.setTimeout(() => { saveTimer.current = null; writeDraft(scope, storedRef.current(next)); }, DRAFT_SAVE_MS);
   };
 
+  const typed = sendableText(value);
+  const gate = sendGate(files.queue, typed !== null);
+
   const send = () => {
-    const typed = sendableText(value);
-    const text = typed === null ? null : sendableText(emoji.stored(typed));
-    if (text === null) return;
+    if (!gate.canSend) return;
+    const text = typed === null ? "" : sendableText(emoji.stored(typed)) ?? "";
+    if (!text && !files.queue.length) return;
     beginSend();
-    onSend(text, { broadcast: Boolean(broadcastTo) && broadcast });
+    onSend(text, { broadcast: Boolean(broadcastTo) && broadcast, files: files.queue.map(pendingFileView), confirmFiles: files.queue.some((item) => item.confirmed) });
     // "Also send to #channel" is for one reply: it unticks after each send (Slack).
     setBroadcast(false);
+    files.clear();
     if (textRef.current) textRef.current.value = "";
     setValue("");
     valueRef.current = "";
@@ -114,7 +146,18 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     if (emoji.keyDown(event)) return;
     // Any Enter while a list is open (Ctrl/⌘+Enter too) never sends: the list is what the key is about.
     if (emoji.open && event.key === "Enter") { event.preventDefault(); return; }
-    const action = composerKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch, empty: value.length === 0 });
+    // Formatting shortcuts (D1561), only with no list open. ⌘K/Ctrl+K is a link only over a selection: otherwise it stays the app's search.
+    if (!emoji.open && !event.nativeEvent.isComposing) {
+      const format = formatShortcut({ key: event.key, code: event.nativeEvent.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey }, isMac());
+      const element = textRef.current;
+      if (format && element && (format !== "link" || element.selectionStart !== element.selectionEnd)) {
+        event.preventDefault();
+        if (format === "link") { setLinkAsking(true); setLinkRequest((count) => count + 1); }
+        else formatTextarea(element, format, emoji.write);
+        return;
+      }
+    }
+    const action = composerKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch, empty: value.length === 0 && !files.queue.length });
     if (!action) return;
     if (action === "send") { event.preventDefault(); send(); return; }
     if (action === "edit-last") { if (onEditLast?.()) event.preventDefault(); return; }
@@ -129,9 +172,19 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     onNavigate?.(action);
   };
 
-  const sendable = sendableText(value) !== null;
+  const toggleFormat = () => {
+    const next = !formatOpen;
+    setFormatOpen(next);
+    writeFormatBar(scope.userId, next);
+    textRef.current?.focus({ preventScroll: true });
+  };
+
+  const sendable = gate.canSend && (typed !== null || files.queue.length > 0);
+  const hint = gate.reason ?? composerHint({ touch, length: value.length });
   return <div className="msg-composer">
-    <div ref={boxRef} className="msg-composer-box">
+    <div ref={boxRef} className={`msg-composer-box${formatOpen ? " msg-format-open" : ""}`}>
+      <FileChips files={files} />
+      {(formatOpen || linkAsking) && <FormatBar textRef={textRef} write={emoji.write} showBar={formatOpen} linkRequest={linkRequest} onLinkDone={() => setLinkAsking(false)} />}
       {/*
         Uncontrolled on purpose: React keeps a controlled textarea's defaultValue (its child text) in step
         with every keystroke, and a text node changing under the shell's :has() rules restyled the whole
@@ -141,17 +194,22 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
         enterKeyHint={touch ? "enter" : "send"} {...emoji.props} onKeyDown={onKeyDown} />
       {emoji.list}
       <div ref={pickerRoot} className="msg-composer-tools">
+        {canAttach && <AttachButton files={files} />}
+        <button type="button" className="msg-composer-tool msg-format-toggle" aria-label="Formatting" title="Show formatting" aria-pressed={formatOpen}
+          onMouseDown={(event) => event.preventDefault()} onClick={toggleFormat}><CaseSensitive /></button>
         <button ref={emojiRef} type="button" className="msg-composer-tool" aria-label="Insert emoji" title="Insert emoji" aria-haspopup="dialog" aria-expanded={picker.open}
           onMouseDown={(event) => event.preventDefault()} onClick={picker.toggle}><SmilePlus /></button>
         {picker.open && <LazyEmojiPickerPanel insert sheet={sheet} anchorRef={picker.anchorRef} containerRef={pickerRoot} title="Insert emoji"
           onPick={picker.insert} onClose={picker.close} returnFocus={picker.restore} />}
-        <button type="button" className="msg-send" onClick={send} disabled={!sendable} aria-label="Send message"><SendHorizontal aria-hidden="true" /><span>Send</span></button>
+        <button type="button" className="msg-send" onClick={send} disabled={!sendable} aria-label={gate.reason ? `Send message (${gate.reason})` : "Send message"} title={gate.reason ?? undefined}>
+          <SendHorizontal aria-hidden="true" /><span>Send</span>
+        </button>
       </div>
     </div>
     <div className="msg-composer-foot">
       {broadcastTo && <label className="msg-broadcast"><input type="checkbox" checked={broadcast} onChange={(event) => setBroadcast(event.target.checked)} />Also send to {broadcastTo}</label>}
-      {/* The thread pane is narrow: next to "Also send to #channel" the hint shows only when it matters (over the limit). */}
-      {(!broadcastTo || value.length > MESSAGE_LIMITS.body) && <span className="msg-composer-hint" aria-live="off">{composerHint({ touch, length: value.length })}</span>}
+      {/* The thread pane is narrow: next to "Also send to #channel" the hint shows only when it matters (over the limit, uploading). */}
+      {(!broadcastTo || value.length > MESSAGE_LIMITS.body || gate.reason) && <span className={`msg-composer-hint${gate.reason ? " msg-composer-wait" : ""}`} aria-live="off">{hint}</span>}
     </div>
   </div>;
 }

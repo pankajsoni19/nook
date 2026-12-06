@@ -14,7 +14,7 @@ export type MessagesRoute =
   | { view: "threads" }
   | { view: "mentions" }
   | { view: "search"; query: SearchQuery }
-  | { view: "channel"; segment: string; shortId: string; threadId: string | null; messageId: string | null };
+  | { view: "channel"; segment: string; shortId: string; threadId: string | null; messageId: string | null; panel?: "pins" | null };
 
 /** The search page's query (`/messages/search?q=&channel=&from=`): the words, a conversation's ref, a person's id. */
 export type SearchQuery = { q: string; channel: string; from: string };
@@ -35,6 +35,8 @@ export function parseMessagesSegments(segments: readonly string[]): string[] {
   if (isViewSegment(first)) return segments.length === 1 ? [first] : [];
   if (!first || !SEGMENT.test(first) || !shortIdOfSegment(first)) return [];
   if ((kind === "t" || kind === "m") && isMessageId(id) && segments.length === 3) return [first, kind, id];
+  // MSG-C (D1555): the Pins panel is a route of its own (the thread pane's place; a full pane on phones, Back closes it).
+  if (kind === "pins" && segments.length === 2) return [first, "pins"];
   return [first];
 }
 
@@ -45,7 +47,7 @@ export function messagesRoute(path: readonly string[], search = ""): MessagesRou
   if (segment === "search") return { view: "search", query: parseSearchQuery(search) };
   const shortId = shortIdOfSegment(segment);
   if (!segment || !shortId) return { view: "home" };
-  return { view: "channel", segment, shortId, threadId: kind === "t" && isMessageId(id) ? id : null, messageId: kind === "m" && isMessageId(id) ? id : null };
+  return { view: "channel", segment, shortId, threadId: kind === "t" && isMessageId(id) ? id : null, messageId: kind === "m" && isMessageId(id) ? id : null, ...(kind === "pins" ? { panel: "pins" as const } : {}) };
 }
 
 /** A route's segments (what WorkspaceRoute.path holds). */
@@ -54,6 +56,7 @@ export function routeSegments(route: MessagesRoute): string[] {
   if (route.view !== "channel") return [route.view];
   if (route.threadId) return [route.segment, "t", route.threadId];
   if (route.messageId) return [route.segment, "m", route.messageId];
+  if (route.panel === "pins") return [route.segment, "pins"];
   return [route.segment];
 }
 
@@ -98,7 +101,7 @@ export const channelSegment = (channel: { name: string; shortId: string }) => ch
 export function phonePane(route: MessagesRoute): "list" | "channel" | "thread" | "view" {
   if (route.view === "home") return "list";
   if (route.view !== "channel") return "view";
-  return route.threadId ? "thread" : "channel";
+  return route.threadId || route.panel === "pins" ? "thread" : "channel";
 }
 
 /**

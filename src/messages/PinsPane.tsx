@@ -1,0 +1,93 @@
+import { useEffect, useState } from "react";
+import { ChevronLeft, CircleAlert, CornerDownRight, Pin, PinOff, X } from "lucide-react";
+import type { ChannelView } from "../../shared/messages";
+import type { RenderContext } from "../chat/markdown/render";
+import { Avatar } from "../ui/Avatar";
+import { EmptyState } from "../ui/EmptyState";
+import { failureText } from "./api";
+import { MessageFiles } from "./MessageFiles";
+import { MessageMarkdown } from "./MessageText";
+import { useMessagesState, type MessagesStore } from "./store";
+import { fullTimeLabel } from "./timelineModel";
+import { whenLabel } from "./viewsModel";
+
+/**
+ * The Pins panel (docs/plan/MESSAGES.md §8.3, D1555): a conversation's pinned messages, newest pin
+ * first, each with "Jump to message" and (when you may) Unpin; an empty state. It takes the thread
+ * pane's place on a computer (the same layout ladder, D1535) and is a full pane at 390 with Back; it is
+ * a route (`…/pins`), so Back and Forward reach it. It stays live: a pin or unpin anywhere
+ * (`message.updated`) changes the list (storeModel `trackPin`).
+ */
+export function PinsPane({ store, channel, me, context, active, onClose, onJump }: {
+  store: MessagesStore;
+  channel: ChannelView;
+  me: string;
+  context: RenderContext;
+  active: boolean;
+  onClose: () => void;
+  onJump: (messageId: string) => void;
+}) {
+  const pins = useMessagesState(store, (state) => state.pins?.[channel.id] ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    setError(null);
+    store.loadPins(channel.id).catch((reason) => setError(failureText(reason, "Could not load the pinned messages")));
+  }, [store, channel.id, attempt, active]);
+  // Escape closes the panel (not inside a dialog or a field that handles it).
+  useEffect(() => {
+    if (!active) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector(".file-dialog")) return;
+      if ((event.target as HTMLElement | null)?.closest("textarea, input")) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  const where = channel.kind === "dm" || channel.kind === "group_dm" ? "this conversation" : `#${channel.name}`;
+  return <aside className="msg-thread-pane msg-pins-pane" aria-label="Pinned messages">
+    <header className="msg-thread-header">
+      <button type="button" className="msg-icon-button msg-back msg-thread-back" aria-label={`Back to ${where}`} onClick={onClose}><ChevronLeft /></button>
+      <div className="msg-thread-title"><h2>Pinned</h2><span>{pins ? `${pins.length} in ${where}` : where}</span></div>
+      <button type="button" className="msg-icon-button msg-thread-close" aria-label="Close pinned messages" title="Close (Escape)" onClick={onClose}><X /></button>
+    </header>
+    <div className="msg-pins-scroll">
+      {error && !pins ? <div className="msg-state msg-thread-state"><EmptyState compact icon={CircleAlert} title="Pinned messages could not load" action={{ label: "Retry", onClick: () => setAttempt((value) => value + 1) }}>{error}</EmptyState></div>
+        : !pins ? <p className="msg-muted msg-pins-loading" role="status">Loading…</p>
+          : !pins.length ? <div className="msg-state msg-thread-state"><EmptyState compact icon={Pin} title="No pinned messages yet">
+            {channel.you.canPin ? "Pin an important message from its ⋯ menu to keep it here for everyone." : "Messages pinned here show up in this list."}
+          </EmptyState></div>
+            : <ul className="msg-pin-list">
+              {pins.map((entry) => {
+                const message = entry.message;
+                return <li key={message.id} className="msg-pin">
+                  <div className="msg-pin-head">
+                    <Avatar name={message.author?.name ?? "?"} url={message.author?.avatarUrl} integration={message.author?.kind === "integration"} className="msg-avatar msg-avatar-sm" />
+                    <span className="msg-author">{message.author?.name ?? "Unknown"}</span>
+                    <span className="msg-time"><time dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{whenLabel(message.createdAt)}</time></span>
+                  </div>
+                  <div className="msg-pin-body">
+                    {message.blocks?.length ? <p className="msg-card-fallback">{message.text}</p>
+                      : message.markdown ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? null} channelId={message.channelId} me={me} context={context} /></div>
+                        : message.forward ? <p className="msg-muted">Forwarded message</p> : null}
+                    {(message.files?.length ?? 0) > 0 && <MessageFiles files={message.files} />}
+                  </div>
+                  <p className="msg-pin-by"><Pin aria-hidden="true" /><span>Pinned by {entry.pinnedBy?.id === me ? "you" : entry.pinnedBy?.name ?? "someone"} · {whenLabel(entry.pinnedAt)}</span></p>
+                  {rowError?.id === message.id && <p className="msg-inline-error" role="alert">{rowError.text}</p>}
+                  <div className="msg-pin-actions">
+                    <button type="button" className="msg-button" onClick={() => onJump(message.id)}><CornerDownRight aria-hidden="true" />Jump to message</button>
+                    {channel.you.canPin && <button type="button" className="msg-button" onClick={() => {
+                      setRowError(null);
+                      store.pin(message, false).catch((reason) => setRowError({ id: message.id, text: failureText(reason, "Could not unpin") }));
+                    }}><PinOff aria-hidden="true" />Unpin</button>}
+                  </div>
+                </li>;
+              })}
+            </ul>}
+    </div>
+  </aside>;
+}

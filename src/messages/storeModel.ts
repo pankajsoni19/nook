@@ -1,5 +1,5 @@
 import type { ReactionAggregate } from "../../shared/reactions";
-import type { ChannelSummary, ChannelView, MessageAuthor, MessageEventData, MessageView, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
+import type { ChannelSummary, ChannelView, MembershipState, MessageAuthor, MessageEventData, MessageView, PinsPage, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
 import type { PendingMessage } from "./timelineModel";
 import { trackThreadBadge } from "./viewsModel";
 
@@ -66,11 +66,70 @@ export type MessagesState = {
   notices: Record<string, PostNotice>;
   /** Your followed threads with unread replies, by root id (the Threads row's count, D1540). */
   threadBadges: Record<string, number>;
+  /** MSG-C (D1555): each conversation's pinned messages once loaded, newest pin first; kept live from `message.updated`. */
+  pins?: Record<string, PinEntry[]>;
 };
+
+export type PinEntry = PinsPage["pins"][number];
 
 export type PostNotice = { notInChannel: MessageAuthor[]; warnings: PostWarning[] };
 
-export const initialState = (me: string): MessagesState => ({ me, channels: [], ready: false, caches: {}, threads: {}, dropped: {}, notices: {}, threadBadges: {} });
+export const initialState = (me: string): MessagesState => ({ me, channels: [], ready: false, caches: {}, threads: {}, dropped: {}, notices: {}, threadBadges: {}, pins: {} });
+
+// ---------------------------------------------------------------- MSG-C: pins, archive, your settings
+
+/** A conversation's pins as loaded (`GET /channels/:ref/pins`). */
+export function setPins(state: MessagesState, channelId: string, pins: PinEntry[]): MessagesState {
+  return { ...state, pins: { ...(state.pins ?? {}), [channelId]: pins } };
+}
+
+/**
+ * A message's pin changed (a `message.updated` frame, your own pin or unpin): the conversation's loaded
+ * pins follow (a new pin first, an unpin out, a pinned message's new text in place). Unloaded: unchanged.
+ */
+export function trackPin(state: MessagesState, message: MessageView): MessagesState {
+  const list = state.pins?.[message.channelId];
+  if (!list) return state;
+  const at = list.findIndex((entry) => entry.message.id === message.id);
+  if (!message.pinned || message.deleted) return at < 0 ? state : setPins(state, message.channelId, list.filter((_, index) => index !== at));
+  const entry: PinEntry = { message, pinnedBy: message.pinned.by, pinnedAt: message.pinned.at };
+  if (at >= 0) {
+    if (list[at]!.message === message) return state;
+    return setPins(state, message.channelId, list.map((item, index) => index === at ? entry : item));
+  }
+  return setPins(state, message.channelId, [entry, ...list].sort((left, right) => right.pinnedAt.localeCompare(left.pinnedAt)));
+}
+
+/** A message removed (deleted without replies): out of its conversation's pins. */
+const untrackPin = (state: MessagesState, channelId: string, messageId: string): MessagesState => {
+  const list = state.pins?.[channelId];
+  return list?.some((entry) => entry.message.id === messageId) ? setPins(state, channelId, list.filter((entry) => entry.message.id !== messageId)) : state;
+};
+
+/** Your own level, mute and star (D1557, D1558) on the list row and the open conversation's `you`. */
+export function applyMembership(state: MessagesState, channelId: string, membership: MembershipState): MessagesState {
+  let next = state;
+  const listed = state.channels.find((item) => item.id === channelId);
+  if (listed && (listed.notify !== membership.notify || listed.notifyIsDefault !== membership.notifyIsDefault || listed.muted !== membership.muted || listed.starred !== membership.starred)) {
+    next = { ...next, channels: next.channels.map((item) => item.id === channelId ? { ...item, ...membership } : item) };
+  }
+  return withCache(next, channelId, (cache) => {
+    const you = cache.view?.you;
+    if (!cache.view || !you || (you.notify === membership.notify && you.notifyIsDefault === membership.notifyIsDefault && you.muted === membership.muted && you.starred === membership.starred)) return cache;
+    return { ...cache, view: { ...cache.view, you: { ...you, ...membership } } };
+  });
+}
+
+/** A conversation's archived state, kind or name changed (D1556, D1559): the open view follows; an archived one leaves your list. */
+function applySummaryToView(state: MessagesState, summary: ChannelSummary): MessagesState {
+  return withCache(state, summary.id, (cache) => {
+    const view = cache.view;
+    if (!view) return cache;
+    const archivedAt = summary.archivedAt ?? null;
+    if (view.name === summary.name && view.topic === summary.topic && view.kind === summary.kind && (view.archivedAt ?? null) === archivedAt) return cache;
+    return { ...cache, view: { ...view, name: summary.name, topic: summary.topic, href: summary.href, revision: summary.revision, kind: summary.kind, archivedAt } };
+  });
+}
 
 /** A root seen in a frame or an answer keeps the Threads row's count current. */
 export function withThreadBadge(state: MessagesState, root: MessageView): MessagesState {
@@ -199,8 +258,14 @@ export function applyChannelView(state: MessagesState, view: ChannelView): Messa
   const next = withCache(state, view.id, (cache) => ({ ...cache, view }));
   // Your channel's name and topic in the list follow the channel.
   const summary = next.channels.find((item) => item.id === view.id);
-  if (!summary || (summary.name === view.name && summary.topic === view.topic && summary.href === view.href)) return next;
-  return { ...next, channels: upsertSummary(next.channels, { ...summary, name: view.name, topic: view.topic, href: view.href, revision: view.revision }) };
+  if (!summary) return next;
+  // Archived meanwhile (another device, a stream gap): it leaves your list (D1556).
+  if (view.archivedAt) return { ...next, channels: next.channels.filter((item) => item.id !== view.id) };
+  const you = view.you;
+  const settings = you.notify ? { notify: you.notify, notifyIsDefault: you.notifyIsDefault, muted: you.muted, starred: you.starred } : {};
+  if (summary.name === view.name && summary.topic === view.topic && summary.href === view.href && summary.kind === view.kind
+    && (!you.notify || (summary.notify === you.notify && summary.notifyIsDefault === you.notifyIsDefault && summary.muted === you.muted && summary.starred === you.starred))) return next;
+  return { ...next, channels: upsertSummary(next.channels, { ...summary, name: view.name, topic: view.topic, href: view.href, revision: view.revision, kind: view.kind, ...settings }) };
 }
 
 export function applyThreadPage(state: MessagesState, rootId: string, page: ThreadPage, append = false): MessagesState {
@@ -323,18 +388,21 @@ export function applyEvent(state: MessagesState, event: MessageEventData): Messa
     }
     case "message.updated":
     case "thread.updated":
-      return event.message ? withThreadBadge(replaceMessage(state, event.message), event.message) : state;
+      return event.message ? trackPin(withThreadBadge(replaceMessage(state, event.message), event.message), event.message) : state;
     case "message.deleted":
-      return event.message ? replaceMessage(state, event.message) : removeMessage(state, event.channelId, event.messageId);
+      return event.message ? trackPin(replaceMessage(state, event.message), event.message) : untrackPin(removeMessage(state, event.channelId, event.messageId), event.channelId, event.messageId);
     case "reaction.changed":
       return event.reactions ? setReactions(state, event.messageId, event.reactions) : state;
     case "channel.created":
     case "channel.updated": {
       if (!event.channel) return state;
       const summary = event.channel;
-      let next: MessagesState = { ...state, channels: upsertSummary(state.channels, summary) };
-      next = withCache(next, summary.id, (cache) => cache.view && (cache.view.name !== summary.name || cache.view.topic !== summary.topic)
-        ? { ...cache, view: { ...cache.view, name: summary.name, topic: summary.topic, href: summary.href, revision: summary.revision } } : cache);
+      // Archived (D1556): out of your list (Browse → Archived reaches it); unarchived: back in it.
+      const listed = state.channels.some((item) => item.id === summary.id);
+      let next: MessagesState = summary.archivedAt
+        ? (listed ? { ...state, channels: state.channels.filter((item) => item.id !== summary.id) } : state)
+        : { ...state, channels: upsertSummary(state.channels, summary) };
+      next = applySummaryToView(next, summary);
       return next;
     }
     case "member.changed": {
@@ -373,6 +441,8 @@ export function applyReadUpdated(state: MessagesState, event: ReadUpdatedData): 
     next = { ...next, channels: next.channels.map((item) => item.id === event.channelId ? { ...item, lastReadSeq: event.lastReadSeq, unread: event.unread, mentionCount: event.mentionCount } : item) };
   }
   next = withCache(next, event.channelId, (cache) => cache.view && cache.view.you.lastReadSeq !== event.lastReadSeq ? { ...cache, view: { ...cache.view, you: { ...cache.view.you, lastReadSeq: event.lastReadSeq } } } : cache);
+  // Your level, mute or star changed on another device (D1557): the summary carries them.
+  if (event.channel && event.channel.notify) next = applyMembership(next, event.channelId, { notify: event.channel.notify, notifyIsDefault: event.channel.notifyIsDefault, muted: event.channel.muted, starred: event.channel.starred });
   if (event.threadRootId) next = applyThreadState(next, event.threadRootId, { following: event.following, threadUnread: event.threadUnread });
   return next;
 }
@@ -417,7 +487,8 @@ export function dropChannel(state: MessagesState, channelId: string, always = tr
   delete caches[channelId];
   const threads = threaded ? Object.fromEntries(Object.entries(state.threads).filter(([, thread]) => thread.channelId !== channelId)) : state.threads;
   const channels = listed ? state.channels.filter((item) => item.id !== channelId) : state.channels;
-  return { ...state, channels, caches, threads, dropped: { ...state.dropped, [channelId]: channelEpoch(state, channelId) + 1 } };
+  const pins = state.pins?.[channelId] ? Object.fromEntries(Object.entries(state.pins).filter(([id]) => id !== channelId)) : state.pins;
+  return { ...state, channels, caches, threads, pins, dropped: { ...state.dropped, [channelId]: channelEpoch(state, channelId) + 1 } };
 }
 
 /**
@@ -468,7 +539,8 @@ export function applyBootstrap(state: MessagesState, channels: ChannelSummary[])
   let next: MessagesState = { ...state, channels: merged, ready: true };
   const listed = new Set(channels.map((item) => item.id));
   for (const cache of Object.values(state.caches)) {
-    if (listed.has(cache.channelId) || cache.view?.you.role === null) continue;
+    // An archived conversation is out of the list but still readable (D1556): its cache stays.
+    if (listed.has(cache.channelId) || cache.view?.you.role === null || cache.view?.archivedAt) continue;
     next = dropChannel(next, cache.channelId);
   }
   return next;
@@ -570,3 +642,6 @@ export function lastOwnEditable(messages: readonly MessageView[], me: string): M
   }
   return null;
 }
+
+/** Changes fields of a pending send (MSG-C: the file it asks to share, the confirm given). */
+export const changePendingFor = (state: MessagesState, clientId: string, patch: Partial<PendingMessage>) => changePending(state, clientId, (item) => ({ ...item, ...patch }));

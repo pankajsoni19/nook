@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from "react";
 import type { ReactionKey } from "../../shared/reactions";
-import { MESSAGE_LIMITS, type ChannelView, type FollowedThread, type MessageAuthor, type MessageView } from "../../shared/messages";
+import { defaultNotifyLevel, MESSAGE_LIMITS, type ChannelView, type FollowedThread, type MembershipPatch, type MessageAuthor, type MessageFile, type MessageView } from "../../shared/messages";
 import * as messagesApi from "./api";
 import {
   addPending, applyBootstrap, applyChannelView, applyEvent, applyIfCurrent, applyThreadPage, applyTimelinePage, channelEpoch, dropChannel, emptyCache, ensureThread,
   failPending, findPending, initialState, markThreadGone, networkFailedSends, newClientId, receiveMessage, removePending, renamePending, replaceMessage, retryPending,
-  patchFound, setReactions, bumpOpened, forgetChannelExtras, setThreadFailed, trimCache, setNotice, removeFromNotice, applyThreadState, type MessagesState
+  patchFound, setReactions, bumpOpened, forgetChannelExtras, setThreadFailed, trimCache, setNotice, removeFromNotice, applyThreadState, setPins, trackPin, applyMembership,
+  changePendingFor, type MessagesState
 } from "./storeModel";
 import { purgeOtherUsersStorage } from "./composerModel";
 import { acked } from "./perf";
@@ -260,9 +261,13 @@ export class MessagesStore {
 
   applyEvent(event: MessageEventData, id?: number) {
     if (id !== undefined && id > this.lastEventId) this.lastEventId = id;
+    // Archived, unarchived or converted (D1556, D1559): what you may do changed with it, so the channel is fetched again.
+    const known = event.type === "channel.updated" && event.channel ? this.state.caches[event.channelId]?.view : null;
+    const refetch = Boolean(known && event.type === "channel.updated" && event.channel && ((known.archivedAt ?? null) !== (event.channel.archivedAt ?? null) || known.kind !== event.channel.kind));
     if (event.type === "message.created" && event.message?.clientId) acked(event.message.clientId);
     if (event.type === "reaction.changed") this.reactionFrames.set(event.messageId, (this.reactionFrames.get(event.messageId) ?? 0) + 1);
     this.update((state) => applyEvent(state, event));
+    if (refetch) void this.loadChannel(event.channelId).catch(() => undefined);
     // Your own role changed (promoted, demoted): every control follows `you`, so the channel is fetched again (A5).
     if (event.type === "member.changed" && event.userId === this.me.id && !event.removed && this.state.caches[event.channelId]?.view) {
       void this.loadChannel(event.channelId).catch(() => undefined);
@@ -276,10 +281,11 @@ export class MessagesStore {
    * window that does not reach the newest messages (a permalink, an unread jump), the newest page loads
    * first and the row shows under it, as in Slack (A3): a message is never placed after a gap.
    */
-  send(channelId: string, markdown: string, options: { threadRootId?: string | null; broadcast?: boolean } = {}): PendingMessage {
+  send(channelId: string, markdown: string, options: { threadRootId?: string | null; broadcast?: boolean; files?: MessageFile[]; confirmFiles?: boolean } = {}): PendingMessage {
     const pending: PendingMessage = {
       clientId: newClientId(), channelId, threadRootId: options.threadRootId ?? null, broadcast: Boolean(options.threadRootId && options.broadcast),
-      markdown, status: "sending", error: null, createdAt: new Date().toISOString(), author: this.me
+      markdown, status: "sending", error: null, createdAt: new Date().toISOString(), author: this.me,
+      ...(options.files?.length ? { files: options.files, confirmFiles: Boolean(options.confirmFiles) } : {})
     };
     const inTimeline = !pending.threadRootId || pending.broadcast;
     if (inTimeline && this.state.caches[channelId]?.hasMoreAfter) {
@@ -298,7 +304,8 @@ export class MessagesStore {
     try {
       const result = await messagesApi.postMessage(pending.channelId, {
         markdown: pending.markdown, clientId: pending.clientId,
-        ...(pending.threadRootId ? { threadRootId: pending.threadRootId, broadcast: pending.broadcast } : {})
+        ...(pending.threadRootId ? { threadRootId: pending.threadRootId, broadcast: pending.broadcast } : {}),
+        ...(pending.files?.length ? { fileIds: pending.files.map((file) => file.id), ...(pending.confirmFiles ? { confirmFiles: true } : {}) } : {})
       });
       const { message } = result;
       acked(pending.clientId);
@@ -311,6 +318,12 @@ export class MessagesStore {
         const clientId = newClientId();
         this.update((state) => renamePending(state, pending.clientId, clientId));
         return this.post({ ...pending, clientId }, true);
+      }
+      // 409 CONFIRM_REQUIRED (D1553): a file from Files outside your Attachments folder. The row asks, naming it.
+      if (messagesApi.errorCode(reason) === "CONFIRM_REQUIRED") {
+        const name = (reason as { payload?: { documentName?: unknown } }).payload?.documentName;
+        this.update((state) => changePendingFor(failPending(state, pending.clientId, "Not sent yet"), pending.clientId, { confirmName: typeof name === "string" ? name : "this file" }));
+        return;
       }
       // Unreachable (offline, the server down or restarting): sent again by itself when the stream is back.
       // (No answer at all, or a proxy saying Nook is down or restarting; not a 500, which a retry would repeat.)
@@ -325,12 +338,13 @@ export class MessagesStore {
     for (const clientId of networkFailedSends(this.state)) this.retry(clientId);
   }
 
-  /** Sends a failed message again with the same clientId (a retry never duplicates). */
-  retry(clientId: string) {
+  /** Sends a failed message again with the same clientId (a retry never duplicates). `confirm`: the person agreed to share the file it asked about. */
+  retry(clientId: string, confirm = false) {
     const pending = findPending(this.state, clientId);
     if (!pending || pending.status !== "failed") return;
     this.update((state) => retryPending(state, clientId));
-    void this.post({ ...pending, status: "sending", error: null });
+    if (confirm) this.update((state) => changePendingFor(state, clientId, { confirmFiles: true, confirmName: null }));
+    void this.post({ ...pending, status: "sending", error: null, ...(confirm ? { confirmFiles: true, confirmName: null } : {}) });
   }
 
   discard(clientId: string) {
@@ -342,14 +356,14 @@ export class MessagesStore {
    * it: a reaction or another change that arrived meanwhile stays (A7). Only when that fetch fails too is
    * the text from before the edit restored, and only if nothing newer replaced the optimistic view.
    */
-  async edit(message: MessageView, markdown: string) {
-    const optimistic = { ...message, markdown, editedAt: message.editedAt ?? new Date().toISOString() };
+  async edit(message: MessageView, markdown: string, removeFileIds: string[] = []) {
+    const optimistic = { ...message, markdown, editedAt: message.editedAt ?? new Date().toISOString(), ...(removeFileIds.length ? { files: (message.files ?? []).filter((file) => !removeFileIds.includes(file.id)) } : {}) };
     this.update((state) => replaceMessage(state, optimistic));
     try {
-      const result = await messagesApi.editMessage(message.id, markdown);
+      const result = await messagesApi.editMessage(message.id, markdown, removeFileIds);
       this.update((state) => setNotice(replaceMessage(state, result.message), message.id, { notInChannel: result.notInChannel ?? [], warnings: result.warnings ?? [] }));
     } catch (reason) {
-      await this.refetchMessage(message.id, (current) => current.markdown === markdown ? { ...current, markdown: message.markdown, editedAt: message.editedAt } : null);
+      await this.refetchMessage(message.id, (current) => current.markdown === markdown ? { ...current, markdown: message.markdown, editedAt: message.editedAt, files: message.files } : null);
       throw reason;
     }
   }
@@ -506,6 +520,80 @@ export class MessagesStore {
   /** Your read position in a thread (forward only; the badge and the thread's bell row follow). */
   /** The newest reply seq this tab marked read per thread (a non-follower's read position is not sent to the client, B3). */
   readonly markedThreads = new Map<string, number>();
+
+  // ---------------------------------------------------------------- MSG-C (D1553–D1559)
+
+  /** Pins or unpins (D1555); the answer's view replaces the message everywhere (the stream says the same). */
+  async pin(message: MessageView, on: boolean) {
+    const { message: fresh } = await messagesApi.setPin(message.id, on);
+    this.update((state) => trackPin(replaceMessage(state, fresh), fresh));
+    return fresh;
+  }
+
+  /** A conversation's pins (the header's count and the Pins panel). */
+  loadPins(channelId: string) {
+    return this.once(`pins:${channelId}@${this.epoch(channelId)}`, async () => {
+      const epoch = this.epoch(channelId);
+      const page = await messagesApi.loadPins(channelId);
+      this.current(channelId, epoch, (state) => setPins(state, channelId, page.pins));
+      return page.pins;
+    });
+  }
+
+  /** Your level, mute or star (D1557, D1558): shown at once, put back when the server refuses. */
+  async setMembership(channelId: string, patch: MembershipPatch) {
+    const listed = this.state.channels.find((item) => item.id === channelId);
+    const view = this.state.caches[channelId]?.view;
+    const before = listed?.notify ? { notify: listed.notify, notifyIsDefault: listed.notifyIsDefault, muted: listed.muted, starred: listed.starred }
+      : view?.you.notify ? { notify: view.you.notify, notifyIsDefault: view.you.notifyIsDefault, muted: view.you.muted, starred: view.you.starred } : null;
+    if (before) {
+      const kind = listed?.kind ?? view!.kind;
+      const notify = patch.notify === "default" ? defaultNotifyLevel(kind) : patch.notify ?? before.notify;
+      this.update((state) => applyMembership(state, channelId, { notify, notifyIsDefault: patch.notify ? patch.notify === "default" || patch.notify === defaultNotifyLevel(kind) : before.notifyIsDefault, muted: patch.muted ?? before.muted, starred: patch.starred ?? before.starred }));
+    }
+    try {
+      const result = await messagesApi.updateMembership(channelId, patch);
+      this.update((state) => applyMembership(state, channelId, result));
+      return result;
+    } catch (reason) {
+      if (before) this.update((state) => applyMembership(state, channelId, before));
+      throw reason;
+    }
+  }
+
+  /** Archive or unarchive (D1556): the view follows; an archived channel leaves your list, an unarchived one comes back. */
+  async archive(channelId: string, on: boolean) {
+    const { channel } = await messagesApi.archiveChannel(channelId, on);
+    this.update((state) => applyChannelView(state, channel));
+    if (!on) {
+      const bootstrap = await messagesApi.loadBootstrap().catch(() => null);
+      if (bootstrap) this.update((state) => applyBootstrap(state, bootstrap.channels));
+    }
+    return channel;
+  }
+
+  /** To the Bin (D1556): everything cached of it goes (it is 404 for everyone while binned). */
+  async binChannel(channelId: string) {
+    const result = await messagesApi.binChannel(channelId);
+    this.update((state) => dropChannel(state, channelId));
+    return result;
+  }
+
+  /** A group DM made a private channel, or a channel switched kind (D1559). */
+  async convert(channelId: string, body: { to: "public" | "private"; name?: string; confirmName?: string }) {
+    const result = await messagesApi.convertChannel(channelId, body);
+    this.update((state) => applyChannelView(state, result.channel));
+    const bootstrap = await messagesApi.loadBootstrap().catch(() => null);
+    if (bootstrap) this.update((state) => applyBootstrap(state, bootstrap.channels));
+    return result;
+  }
+
+  /** Forwards one message (D1554); the new messages arrive in their conversations through the stream too. */
+  async forward(messageId: string, targets: string[], comment: string) {
+    const result = await messagesApi.forwardMessage(messageId, targets, comment);
+    this.update((state) => result.messages.reduce((next, message) => receiveMessage(next, message), state));
+    return result;
+  }
 
   markThreadRead(rootId: string, seq: number) {
     return this.once(`thread-read:${rootId}:${seq}`, async () => {
