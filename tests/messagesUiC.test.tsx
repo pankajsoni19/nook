@@ -341,6 +341,128 @@ describe("forward (D1554)", () => {
     await browser(view, "forward");
     await view.waitFor(() => q(".msg-forward-dialog"));
   });
+
+  test("CONFIRM_REQUIRED names your Files items inline: Cancel keeps the dialog and sends nothing; Share and forward sends again with confirmFiles", async () => {
+    const { view, server } = await open(data({}, { channels: channels() }));
+    await pick(view, rowWith("Latest from Priya")!, "Forward message");
+    await view.waitFor(() => q(".msg-forward-dialog"));
+    const search = q(".msg-forward-search input") as HTMLInputElement;
+    await typeInto(search, "alpha");
+    await key(search, { key: "Enter" });
+    server.override("POST", /\/forward$/, () => answer(409, { error: "Confirm", code: "CONFIRM_REQUIRED", files: [{ id: uuid(40), name: "report.pdf" }] }));
+    await view.click(q(".msg-forward-dialog .primary-button")!);
+    await view.waitFor(() => q(".msg-forward-confirm"));
+    expect(q(".msg-forward-confirm")?.textContent).toBe("People in the conversations you picked will be able to open: report.pdf");
+    expect(q(".msg-forward-dialog .file-dialog-error")).toBeNull();
+    expect(server.callsTo("POST", /\/forward$/).at(-1)!.body.confirmFiles).toBeUndefined();
+    // Cancel answers the question only: the dialog, the choice and the comment stay; nothing more is sent.
+    await view.click([...document.querySelectorAll<HTMLElement>(".msg-forward-dialog .secondary-button")].find((button) => button.textContent === "Cancel")!);
+    expect(q(".msg-forward-confirm")).toBeNull();
+    expect(q(".msg-forward-dialog")).not.toBeNull();
+    expect(qa(".msg-target-chip")).toHaveLength(1);
+    expect(server.callsTo("POST", /\/forward$/)).toHaveLength(1);
+    // Asked again, then agreed: the same request with confirmFiles.
+    await view.click(q(".msg-forward-dialog .primary-button")!);
+    await view.waitFor(() => q(".msg-forward-confirm"));
+    server.clearOverrides();
+    const share = [...document.querySelectorAll<HTMLElement>(".msg-forward-dialog .primary-button")].find((button) => button.textContent === "Share and forward")!;
+    await view.click(share);
+    await view.waitFor(() => !q(".msg-forward-dialog"));
+    const sent = server.callsTo("POST", /\/forward$/);
+    expect(sent).toHaveLength(3);
+    expect(sent.at(-1)!.body).toMatchObject({ targets: ["01a2451e-0000-7000-8000-00000000f00"], confirmFiles: true });
+  });
+
+  test("FORWARD_TOO_LARGE is said inline and the dialog stays", async () => {
+    const { view, server } = await open(data({}, { channels: channels() }));
+    await pick(view, rowWith("Latest from Priya")!, "Forward message");
+    await view.waitFor(() => q(".msg-forward-dialog"));
+    const search = q(".msg-forward-search input") as HTMLInputElement;
+    await typeInto(search, "beta");
+    await key(search, { key: "Enter" });
+    server.override("POST", /\/forward$/, () => answer(400, { error: "This message is too large to forward; copy the part you need instead", code: "FORWARD_TOO_LARGE" }));
+    await view.click(q(".msg-forward-dialog .primary-button")!);
+    await view.waitFor(() => q(".msg-forward-dialog .file-dialog-error"));
+    expect(q(".msg-forward-dialog .file-dialog-error")?.textContent?.trim()).toBe("This message is too long to forward.");
+    expect(q(".msg-forward-confirm")).toBeNull();
+    expect(q(".msg-forward-dialog .primary-button")?.textContent).toBe("Forward");
+  });
+});
+
+// ---------------------------------------------------------------- a file's owner withdraws it
+
+describe("files withdrawn by their owner (review C)", () => {
+  const filesOnly = (seq: number, extra: Partial<MessageView> = {}) => message(seq, { author: ME, markdown: "", text: "", files: [doc(uuid(50 + seq), `withdrawn-${seq}.txt`)], pinned: null, forward: null, ...extra });
+  const emit = (type: string, frame: unknown, id: number) => act(async () => { FakeEventSource.last!.emit(type, frame, id); });
+
+  test("timeline and Pins: an emptied files-only message leaves both (no empty row); one that keeps text loses only the file", async () => {
+    const fake = data();
+    const pinned = filesOnly(6, { pinned: { by: ME, at: "2026-12-05T12:00:00Z" } });
+    fake.messages[CHANNEL_ID]!.push(pinned);
+    fake.c = { pins: { [CHANNEL_ID]: [{ message: pinned, pinnedBy: ME, pinnedAt: "2026-12-05T12:00:00Z" }] } };
+    const { view } = await open(fake, { path: [SEGMENT, "pins"] });
+    await view.waitFor(() => q(".msg-pins-pane .msg-pin") && rowWith("withdrawn-6.txt"));
+    const rows = qa(`${ACTIVE} .msg-rows > .msg-row`).length;
+    // message.updated: one of message 3's files withdrawn; its text and other files stay.
+    const three = fake.messages[CHANNEL_ID]![2]!;
+    await emit("message.updated", { type: "message.updated", channelId: CHANNEL_ID, messageId: three.id, message: { ...three, files: three.files!.slice(1) } }, 70);
+    await view.waitFor(() => !rowWith("Notes and a long one")?.textContent?.includes("meeting-notes.txt"));
+    expect(rowWith("Notes and a long one")!.textContent).toContain("quarterly-report");
+    // message.deleted (no replies, no message): gone from the timeline and the Pins panel.
+    await emit("message.deleted", { type: "message.deleted", channelId: CHANNEL_ID, messageId: pinned.id }, 71);
+    await view.waitFor(() => !rowWith("withdrawn-6.txt"));
+    expect(qa(`${ACTIVE} .msg-rows > .msg-row`)).toHaveLength(rows - 1);
+    expect(qa(`${ACTIVE} .msg-rows > .msg-row`).every((row) => (row.textContent ?? "").trim().length > 0)).toBe(true);
+    await view.waitFor(() => !q(".msg-pins-pane .msg-pin"));
+    expect(q(".msg-pins-pane")?.textContent).toContain("No pinned messages yet");
+    expect(q(`${ACTIVE} .msg-pins-count`)).toBeNull();
+  });
+
+  test("thread pane: an emptied files-only reply leaves; an emptied root with replies becomes the deleted line", async () => {
+    const fake = data();
+    const root = filesOnly(6, { replyCount: 2, lastReplyAt: new Date().toISOString(), replyUsers: [PRIYA] });
+    fake.messages[CHANNEL_ID]!.push(root);
+    fake.threads[root.id] = [message(7, { threadRootId: root.id, markdown: "Thanks for these" }), filesOnly(8, { threadRootId: root.id })];
+    const { view } = await open(fake, { path: [SEGMENT, "t", root.id] });
+    const pane = () => q(`${ACTIVE} .msg-thread-pane`);
+    await view.waitFor(() => pane()?.textContent?.includes("withdrawn-8.txt"));
+    await emit("message.deleted", { type: "message.deleted", channelId: CHANNEL_ID, messageId: messageId(8) }, 72);
+    await view.waitFor(() => !pane()?.textContent?.includes("withdrawn-8.txt"));
+    expect(pane()!.textContent).toContain("Thanks for these");
+    // The root had replies: it stays as a tombstone (the server sends it), in the thread and the timeline.
+    await emit("message.deleted", { type: "message.deleted", channelId: CHANNEL_ID, messageId: root.id, message: { ...root, deleted: true, files: [], markdown: "", text: "" } }, 73);
+    await view.waitFor(() => !pane()?.textContent?.includes("withdrawn-6.txt"));
+    expect(pane()!.textContent).toContain("This message was deleted.");
+    expect(rowWith("withdrawn-6.txt")).toBeNull();
+  });
+
+  test("a kept (hidden) pane follows too: back on it, the emptied message is gone and the updated one changed", async () => {
+    const other = { id: "02b2451e-53d2-751e-b208-1302a86d00e6", shortId: "7a0yduhnbh", name: "random" };
+    const fake = data({}, {
+      channels: [summary({ notify: "mentions", notifyIsDefault: true, muted: false, starred: false, archivedAt: null }), summary({ ...other, href: `/messages/random-${other.shortId}` })]
+    });
+    fake.views.push(channelView({ ...other, href: `/messages/random-${other.shortId}`, archivedAt: null }, MSGC_YOU));
+    fake.messages[other.id] = [message(1, { id: messageId(901), channelId: other.id, markdown: "Chatter in random" })];
+    fake.messages[CHANNEL_ID]!.push(filesOnly(6));
+    const { view } = await open(fake);
+    await view.waitFor(() => rowWith("withdrawn-6.txt"));
+    const engineering = q(ACTIVE)!;
+    await view.click(qa(".msg-channel-row").find((row) => row.querySelector(".msg-channel-name")?.textContent === "random")!);
+    await view.waitFor(() => rowWith("Chatter in random"));
+    expect(engineering.isConnected).toBe(true);
+    expect(engineering.getAttribute("data-active")).toBe("false");
+    const three = fake.messages[CHANNEL_ID]![2]!;
+    // The server's state after the withdrawals (a refetch on return sees the same).
+    fake.messages[CHANNEL_ID] = fake.messages[CHANNEL_ID]!.filter((item) => item.id !== messageId(6)).map((item) => item.id === three.id ? { ...three, files: [] } : item);
+    await emit("message.updated", { type: "message.updated", channelId: CHANNEL_ID, messageId: three.id, message: { ...three, files: [] } }, 74);
+    await emit("message.deleted", { type: "message.deleted", channelId: CHANNEL_ID, messageId: messageId(6) }, 75);
+    await view.waitFor(() => !engineering.textContent?.includes("withdrawn-6.txt"));
+    expect(engineering.textContent).not.toContain("meeting-notes.txt");
+    await view.click(qa(".msg-channel-row").find((row) => row.querySelector(".msg-channel-name")?.textContent === "engineering")!);
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    expect(rowWith("withdrawn-6.txt")).toBeNull();
+    expect(rowWith("Notes and a long one")!.querySelector(".msg-files")).toBeNull();
+  });
 });
 
 // ---------------------------------------------------------------- archive, delete, convert

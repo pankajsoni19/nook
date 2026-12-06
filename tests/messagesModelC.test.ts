@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { addToQueue, attachRefusal, FILES_MAX, imageBox, imageGrid, IMAGE_MAX, IMAGE_MAX_PHONE_WIDTH, isPreviewImage, localPreview, nameParts, pendingFileView, rememberLocalPreview, removeFromQueue, resetLocalPreviewsForTests, retryQueued, sendGate, transferKind, type QueuedFile } from "../src/messages/attachModel";
 import { applyFormat, formatActive, formatShortcut, insertLink, normalizeLinkUrl, readFormatBar, writeFormatBar, formatBarKey, type Selection } from "../src/messages/formatModel";
 import { applySuggestion, localSuggestions, operatorsOnly, personOperator, plainWords, readOperator, setOperator, splitQuery, suggestKeyAction, tokenAt } from "../src/messages/searchOperatorsModel";
-import { addTarget, FORWARD_MAX, forwardedText, forwardHint, forwardSourceLabel, forwardTargets, refusalText, removeTarget } from "../src/messages/forwardModel";
+import { addTarget, FORWARD_MAX, FORWARD_TOO_LARGE_TEXT, filesToConfirm, forwardedText, forwardHint, forwardSourceLabel, forwardTargets, refusalText, removeTarget, shareFilesText } from "../src/messages/forwardModel";
 import { bellState, levelPatch, notifyOptions, rowLook } from "../src/messages/settingsModel";
 import { dmActivity, listSections, conversationOrder } from "../src/messages/dmModel";
-import { applyEvent, applyMembership, initialState, setPins, trackPin, applyBootstrap, applyChannelView, type MessagesState } from "../src/messages/storeModel";
+import { applyEvent, applyMembership, initialState, setPins, trackPin, applyBootstrap, applyChannelView, applyThreadPage, applyTimelinePage, type MessagesState } from "../src/messages/storeModel";
 import { messagesRoute, parseMessagesSegments, phonePane, routeSegments } from "../src/messages/routeModel";
 import { systemText } from "../src/messages/timelineModel";
 import { resultGroups, moduleResultRenderer } from "../src/shell/paletteSearch";
@@ -243,6 +243,18 @@ describe("forward (D1554)", () => {
     expect(refusalText("NOT_FOUND")).toBe("No longer available");
     expect(forwardedText(["#a", "#b", "#c"])).toBe("Forwarded to #a and 2 more");
   });
+  test("CONFIRM_REQUIRED names the files to share; other answers are not a question; FORWARD_TOO_LARGE in words", () => {
+    expect(filesToConfirm("CONFIRM_REQUIRED", { files: [{ id: "a", name: "report.pdf" }, { id: "b", name: "plan.txt" }] })).toEqual([{ id: "a", name: "report.pdf" }, { id: "b", name: "plan.txt" }]);
+    // Malformed entries are skipped; a missing name stays empty; a missing list still asks.
+    expect(filesToConfirm("CONFIRM_REQUIRED", { files: [null, { name: "x" }, { id: "c" }] })).toEqual([{ id: "c", name: "" }]);
+    expect(filesToConfirm("CONFIRM_REQUIRED", undefined)).toEqual([]);
+    expect(filesToConfirm("FORWARD_REFUSED", { files: [{ id: "a", name: "report.pdf" }] })).toBeNull();
+    expect(filesToConfirm(null, null)).toBeNull();
+    expect(shareFilesText([{ id: "a", name: "report.pdf" }])).toBe("People in the conversations you picked will be able to open: report.pdf");
+    expect(shareFilesText([{ id: "a", name: "report.pdf" }, { id: "c", name: " " }])).toBe("People in the conversations you picked will be able to open: report.pdf, an untitled file");
+    expect(shareFilesText([])).toBe("People in the conversations you picked will be able to open: your files");
+    expect(FORWARD_TOO_LARGE_TEXT).toBe("This message is too long to forward.");
+  });
 });
 
 describe("levels, mute, star (D1557, D1558)", () => {
@@ -288,6 +300,25 @@ describe("the reducer: pins, settings, archive", () => {
     expect(state.pins![CHANNEL_ID]).toEqual([]);
     const unloaded = ready();
     expect(trackPin(unloaded, pinned(3, "x"))).toBe(unloaded);
+  });
+  test("a file's owner withdraws it: updated in place everywhere (pins too); an emptied message leaves the timeline, its thread and the pins", () => {
+    const file = (id: string): MessageFile => ({ id, removed: false, name: `${id}.txt`, mime: "text/plain", size: 1, previewKind: "text", width: null, height: null, url: null, downloadUrl: null });
+    const at = "2026-12-05T10:00:00Z";
+    const kept = message(1, { markdown: "Two files", files: [file("a"), file("b")], pinned: { by: PRIYA, at } });
+    const emptied = message(2, { markdown: "", text: "", files: [file("c")], pinned: { by: PRIYA, at } });
+    const reply = message(3, { threadRootId: kept.id, markdown: "", text: "", files: [file("d")] });
+    let state = applyTimelinePage(applyChannelView(ready(), channelView()), CHANNEL_ID, { messages: [kept, emptied], hasMoreBefore: false, hasMoreAfter: false }, "latest");
+    state = applyThreadPage(state, kept.id, { root: kept, replies: [reply], hasMore: false });
+    state = setPins(state, CHANNEL_ID, [kept, emptied].map((item) => ({ message: item, pinnedBy: PRIYA, pinnedAt: at })));
+    state = applyEvent(state, { type: "message.updated", channelId: CHANNEL_ID, messageId: kept.id, message: { ...kept, files: [file("b")] } });
+    expect(state.caches[CHANNEL_ID]!.messages[0]!.files!.map((item) => item.id)).toEqual(["b"]);
+    expect(state.threads[kept.id]!.root!.files!.map((item) => item.id)).toEqual(["b"]);
+    expect(state.pins![CHANNEL_ID]!.find((entry) => entry.message.id === kept.id)!.message.files!.map((item) => item.id)).toEqual(["b"]);
+    state = applyEvent(state, { type: "message.deleted", channelId: CHANNEL_ID, messageId: emptied.id });
+    state = applyEvent(state, { type: "message.deleted", channelId: CHANNEL_ID, messageId: reply.id });
+    expect(state.caches[CHANNEL_ID]!.messages.map((item) => item.id)).toEqual([kept.id]);
+    expect(state.threads[kept.id]!.replies).toEqual([]);
+    expect(state.pins![CHANNEL_ID]!.map((entry) => entry.message.id)).toEqual([kept.id]);
   });
   test("your settings: the row and the open view follow a PATCH and a read.updated from another device", () => {
     let state = applyChannelView(ready([summary({ notify: "mentions", notifyIsDefault: true, muted: false, starred: false })]), channelView({}, { notify: "mentions", notifyIsDefault: true, muted: false, starred: false } as never));
