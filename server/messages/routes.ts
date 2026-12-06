@@ -14,7 +14,7 @@ import { searchRetryAfter } from "./search";
 import { followedThreads, hideConversation, markThreadRead, mentionable, mentionsOf, openDm, resetDmCreateLimit, searchMessages, setFollow } from "./reach";
 import { eventStream } from "./stream";
 import { clickAction } from "./cards";
-import { adminWebhooks, channelWebhooks, createWebhook, resendDelivery, revokeWebhook, rotateWebhook, testWebhook, updateWebhook, webhookDeliveries } from "./webhooks";
+import { adminWebhooks, channelWebhooks, createWebhook, resendDelivery, retryWebhookNow, revokeWebhook, rotateWebhook, testWebhook, updateWebhook, webhookDeliveries } from "./webhooks";
 import { OUTGOING_EVENTS, WEBHOOK_DIRECTIONS } from "../../shared/messageWebhooks";
 import { ACTION_ID, BLOCK_LIMITS } from "../../shared/messageBlocks";
 import {
@@ -357,6 +357,11 @@ export function registerMessagesRoutes(router: ModuleRouter) {
   router.post("/api/messages/webhooks/:id/test", handle(async (c) => {
     await parseJson(c.req.raw, empty);
     return testWebhook(c.req.param("id") ?? "", userId(c));
+  }));
+  // Retry now (D1577): the webhook's waiting deliveries are due at once.
+  router.post("/api/messages/webhooks/:id/retry", handle(async (c) => {
+    await parseJson(c.req.raw, empty);
+    return retryWebhookNow(c.req.param("id") ?? "", userId(c));
   }));
   router.post("/api/messages/webhook-deliveries/:id/resend", handle(async (c) => {
     await parseJson(c.req.raw, empty);

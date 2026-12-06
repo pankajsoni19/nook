@@ -298,9 +298,12 @@ export function handleMessagesFeedStream(request: Request, requestUrl: URL, auth
         try { controller.close(); } catch { /* already closed */ }
       };
       stop = close;
+      /** The buffer's room just after our last write: more room since means the consumer read (progress). */
+      let roomAfterWrite: number | null = null;
       const write = (text: string) => {
         if (closed) return;
         try { controller.enqueue(encoder.encode(text)); } catch { close(); }
+        roomAfterWrite = controller.desiredSize;
       };
       let key = opened;
       /** The key and (with channelId) its reach now; false ends the stream with `gone`. */
@@ -318,10 +321,15 @@ export function handleMessagesFeedStream(request: Request, requestUrl: URL, auth
       // The client went away: the slot goes back at once, whether or not `cancel` runs (review MSG-D M2).
       if (request.signal.aborted) close();
       else request.signal.addEventListener("abort", close, { once: true });
-      /** Frames queued and not read since this time (null: the consumer keeps up). */
+      /**
+       * Frames queued and nothing read since this time (null: the consumer keeps up). Progress, not
+       * emptiness (review MSG-D B12): a slow consumer that drains some of the buffer restarts the clock.
+       */
       let stalledSince: number | null = null;
       const stalled = () => {
-        if (controller.desiredSize === null || controller.desiredSize > 0) { stalledSince = null; return false; }
+        const room = controller.desiredSize;
+        if (room === null || room > 0) { stalledSince = null; return false; }
+        if (roomAfterWrite !== null && room > roomAfterWrite) { roomAfterWrite = room; stalledSince = Date.now(); return false; }
         stalledSince ??= Date.now();
         return Date.now() - stalledSince >= FEED_TIMING.stallMs;
       };

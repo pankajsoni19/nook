@@ -22,14 +22,18 @@ import { MESSAGE_LIMITS } from "../../shared/messages";
  * | `actions`                                | link buttons for buttons with a url; the rest dropped         |
  * | `rich_text`                              | a `section` of Markdown (lists, quotes, preformatted)         |
  * | `image`, anything else                   | dropped (counted)                                             |
- * | legacy `attachments[]`                   | pretext → section; colour good/warning/danger → a `status`    |
- * |                                          | pill "Good"/"Warning"/"Danger"; title → `header` (once; a     |
- * |                                          | linked title → a bold link section); text → section, fields,  |
- * |                                          | footer → `context`; images dropped                            |
+ * | `> quote` / `&gt; quote` lines           | Markdown quotes                                               |
+ * | legacy `attachments[]`                   | pretext → section; colour good/warning/danger with a title    |
+ * |                                          | (≤ 80 chars, not linked) → a `status` pill labelled with the  |
+ * |                                          | title (shown once); otherwise a pill "Good"/"Warning"/"Danger"|
+ * |                                          | and the title → `header` (a linked title → a bold link        |
+ * |                                          | section); text → section, fields, footer → `context`; images  |
+ * |                                          | dropped                                                       |
  *
- * The whole output is then neutralised once: nothing in it can read as Nook's mention syntax
- * (`@[…](user:…)` / `@[…](channel:…)`), except the one @channel token the mapper puts in itself when
- * the webhook may use it (review MSG-D L8).
+ * The Markdown output (the message text and each section's text) is then neutralised once: nothing in
+ * it can read as Nook's mention syntax (`@[…](user:…)` / `@[…](channel:…)`), except the one @channel
+ * token the mapper puts in itself when the webhook may use it (review MSG-D L8). Plain-text fields are
+ * drawn as text and keep their characters (review MSG-D B12).
  *
  * When `blocks` yield anything, `text` is only the fallback (Slack shows the blocks, not the text);
  * otherwise `text` is the message, with `attachments` under it. `username` and `icon_emoji` are
@@ -107,11 +111,13 @@ const MENTION_TARGET = new RegExp(`\\]([${UNSEEN}]*)\\((\\s*<?\\s*(?:user|channe
  */
 export const neutralizeMentionSyntax = (value: string) => value.replace(AT_BRACKET, "$1$2\\[").replace(MENTION_TARGET, "]$1\\($2");
 
-function neutralizeBlocks(value: unknown): unknown {
-  if (typeof value === "string") return neutralizeMentionSyntax(value);
-  if (Array.isArray(value)) return value.map(neutralizeBlocks);
-  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "url" ? item : neutralizeBlocks(item)]));
-  return value;
+/**
+ * Only the fields a card renders as Markdown (a section's `text`) are neutralised: plain-text fields
+ * (header, context, field labels and values, status, button text) are drawn as React text, where
+ * mention syntax is inert, so they keep their characters (`ssh root@[2001:db8::1]`, review MSG-D B12).
+ */
+function neutralizeBlocks(blocks: readonly MessageBlock[]): MessageBlock[] {
+  return blocks.map((block) => block.type === "section" && block.text ? { ...block, text: neutralizeMentionSyntax(block.text) } : block);
 }
 
 const SAFE_LINK = /^(https?:\/\/|mailto:)/i;
@@ -170,12 +176,16 @@ function plainPart(value: string, context: Context, forBlocks: boolean) {
 export function mrkdwnToMarkdown(input: string, context: Context, forBlocks = false): string {
   let out = "";
   let position = 0;
+  // A per-call marker no input can know (the sentinel's random part behind another first character).
+  const quote = `\u0000q${context.sentinel.slice(1)}`;
   while (position < input.length) {
     const fence = input.indexOf("```", position);
     const end = fence < 0 ? -1 : input.indexOf("```", fence + 3);
     const textEnd = fence < 0 || end < 0 ? input.length : fence;
+    // `> quote` lines (Slack sends `&gt;`) stay quotes: marked here, put back as `> ` below (the other `>` are escaped).
+    const lineStart = position === 0 || input[position - 1] === "\n";
+    const text = input.slice(position, textEnd).replace(/(^|\n)(?:&gt;|>) ?/g, (all, before: string, offset: number) => !before && offset === 0 && !lineStart ? all : `${before}${quote}`);
     // Inline code spans inside the text part.
-    const text = input.slice(position, textEnd);
     let last = 0;
     const span = /`[^`\n]+`/g;
     for (let match = span.exec(text); match; match = span.exec(text)) {
@@ -188,7 +198,7 @@ export function mrkdwnToMarkdown(input: string, context: Context, forBlocks = fa
     out += `\`\`\`${body.startsWith("\n") ? "" : "\n"}${body}${body.endsWith("\n") ? "" : "\n"}\`\`\``;
     position = end + 3;
   }
-  return out;
+  return out.split(quote).join("> ");
 }
 
 /** A Slack text object (`mrkdwn` or `plain_text`) as Markdown, or null when it is not one. */
@@ -379,10 +389,13 @@ function mapAttachment(attachment: unknown, context: Context): MessageBlock[] {
   const tone = color ? COLOR_TONES[color] : undefined;
   const pretext = str(attachment.pretext);
   if (pretext) { const section = rawSection(mrkdwnToMarkdown(pretext, context, true), context); if (section) out.push(section); }
-  // The colour as a status pill with its own word, just above the title (the title shows once, as the header).
-  if (tone && (STATUS_TONES as readonly string[]).includes(tone.tone)) out.push({ type: "status", tone: tone.tone, label: tone.word });
+  // The colour as a status pill: labelled with the title when there is one that fits (the title then
+  // shows once, coloured: "Danger" alone read oddly above it), else with its own word above the title.
   const link = str(attachment.title_link);
-  if (title) {
+  const toned = tone && (STATUS_TONES as readonly string[]).includes(tone.tone) ? tone : undefined;
+  const titledPill = Boolean(toned && title && !(link && SAFE_LINK.test(link)) && title.length <= BLOCK_LIMITS.statusLabel);
+  if (toned) out.push({ type: "status", tone: toned.tone, label: titledPill ? title! : toned.word });
+  if (title && !titledPill) {
     if (link && SAFE_LINK.test(link)) out.push({ type: "section", text: cut(context, `**[${title.replace(/[[\]]/g, (char) => `\\${char}`)}](${linkTarget(link)})**`, BLOCK_LIMITS.text) });
     else out.push({ type: "header", text: title });
   }
@@ -447,7 +460,7 @@ export function mapSlackPayload(payload: unknown, options: SlackMapOptions): Sla
   if (Array.isArray(payload.blocks) && payload.blocks.length > 200) context.dropped += payload.blocks.length - 200;
   const fromAttachments = Array.isArray(payload.attachments) ? payload.attachments.slice(0, 50).flatMap((attachment) => mapAttachment(attachment, context)) : [];
   if (Array.isArray(payload.attachments) && payload.attachments.length > 50) context.dropped += payload.attachments.length - 50;
-  const blocks = fitBlocks(neutralizeBlocks([...fromBlocks, ...(fromBlocks.length && fromAttachments.length ? [{ type: "divider" } as MessageBlock] : []), ...fromAttachments]) as MessageBlock[], context);
+  const blocks = fitBlocks(neutralizeBlocks([...fromBlocks, ...(fromBlocks.length && fromAttachments.length ? [{ type: "divider" } as MessageBlock] : []), ...fromAttachments]), context);
   const raw = str(payload.text) ?? "";
   // With blocks shown, `text` is only Slack's notification fallback (not shown, as in Slack).
   const showText = !fromBlocks.length;

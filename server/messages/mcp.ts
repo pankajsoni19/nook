@@ -39,6 +39,14 @@ function mapError(error: unknown): never {
 const run = <T>(fn: () => T): T => { try { return fn(); } catch (error) { return mapError(error); } };
 const runAsync = async <T>(fn: () => Promise<T>): Promise<T> => { try { return await fn(); } catch (error) { return mapError(error); } };
 
+/**
+ * Every Messages tool's arguments are strict (review MSG-D C): an unknown argument is refused with its
+ * name (and a hint where a mistake is likely, e.g. `threadId` on post_message), never silently ignored.
+ */
+const strictArgs = <Shape extends z.ZodRawShape>(shape: Shape, hint = "") => z.strictObject(shape, {
+  error: (issue) => issue.code === "unrecognized_keys" ? `Unknown argument${issue.keys.length === 1 ? "" : "s"}: ${issue.keys.join(", ")}.${hint}` : undefined
+});
+
 function memberMessage(id: string, key: McpKeyContext) {
   try {
     const found = requireMessage(id, key.userId);
@@ -97,7 +105,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "list", lists: ["channel"] },
     write: false,
-    inputSchema: z.object({ query: z.string().max(80).optional().describe("Part of the name or topic"), cursor: z.string().max(80).optional(), limit: z.number().int().min(1).max(100).optional() }),
+    inputSchema: strictArgs({ query: z.string().max(80).optional().describe("Part of the name or topic"), cursor: z.string().max(80).optional(), limit: z.number().int().min(1).max(100).optional() }),
     outputSchema: z.object({ channels: z.array(CHANNEL_OUT), nextCursor: z.string().nullable() }),
     handler: (args, key) => {
       const limit = args.limit ?? 50;
@@ -119,7 +127,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "items", items: [{ arg: "channelId", kind: "channel" }] },
     write: false,
-    inputSchema: z.object({ channelId }),
+    inputSchema: strictArgs({ channelId }),
     outputSchema: z.object({ channel: CHANNEL_OUT }),
     handler: ({ channelId: ref }, key) => ({ channel: channelOut(memberChannel(ref, key), key) })
   }),
@@ -130,7 +138,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "items", items: [{ arg: "channelId", kind: "channel" }] },
     write: false,
-    inputSchema: z.object({ channelId, before: seq.optional(), after: seq.optional(), around: seq.optional(), limit: z.number().int().min(1).max(100).optional() }),
+    inputSchema: strictArgs({ channelId, before: seq.optional(), after: seq.optional(), around: seq.optional(), limit: z.number().int().min(1).max(100).optional() }),
     outputSchema: z.object({ messages: z.array(MESSAGE_OUT), hasMoreBefore: z.boolean(), hasMoreAfter: z.boolean() }),
     handler: (args, key) => run(() => {
       const channel = memberChannel(args.channelId, key);
@@ -145,7 +153,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "items", items: [{ arg: "messageId", kind: "message" }] },
     write: false,
-    inputSchema: z.object({ messageId, after: seq.optional(), limit: z.number().int().min(1).max(100).optional() }),
+    inputSchema: strictArgs({ messageId, after: seq.optional(), limit: z.number().int().min(1).max(100).optional() }),
     outputSchema: z.object({ root: MESSAGE_OUT, replies: z.array(MESSAGE_OUT), hasMore: z.boolean() }),
     handler: (args, key) => run(() => {
       memberMessage(args.messageId, key);
@@ -160,7 +168,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "items", items: [{ arg: "messageId", kind: "message" }] },
     write: false,
-    inputSchema: z.object({ messageId }),
+    inputSchema: strictArgs({ messageId }),
     outputSchema: z.object({ message: MESSAGE_OUT }),
     handler: ({ messageId: id }, key) => run(() => ({ message: agentMessage(messageView(memberMessage(id, key).message, key.userId)) }))
   }),
@@ -171,7 +179,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "list", lists: ["channel"], items: [{ arg: "channelId", kind: "channel", ifAbsent: "allow" }] },
     write: false,
-    inputSchema: z.object({
+    inputSchema: strictArgs({
       query: z.string().min(1).max(200).describe("Words to find"), channelId: channelId.optional(),
       limit: z.number().int().min(1).max(MESSAGE_LIMITS.searchMax).optional().describe(`At most ${MESSAGE_LIMITS.searchMax} (default ${MESSAGE_LIMITS.searchPage})`)
     }),
@@ -212,7 +220,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     write: true,
     dailyBucket: "message_post",
     annotations: { idempotentHint: false },
-    inputSchema: z.object({ channelId, text, blocks, clientId, fileIds }),
+    inputSchema: strictArgs({ channelId, text, blocks, clientId, fileIds }, " To reply in a thread, use reply_in_thread with the message's id (messageId)."),
     outputSchema: z.object({ message: MESSAGE_OUT, duplicate: z.boolean() }),
     handler: (args, key) => runAsync(async () => {
       const channel = memberChannel(args.channelId, key);
@@ -232,7 +240,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     write: true,
     dailyBucket: "message_post",
     annotations: { idempotentHint: false },
-    inputSchema: z.object({ messageId, text, blocks, clientId, fileIds, broadcast: z.boolean().optional().describe("Also send to the channel") }),
+    inputSchema: strictArgs({ messageId, text, blocks, clientId, fileIds, broadcast: z.boolean().optional().describe("Also send to the channel") }),
     outputSchema: z.object({ message: MESSAGE_OUT, duplicate: z.boolean() }),
     handler: (args, key) => runAsync(async () => {
       const { message, channel } = memberMessage(args.messageId, key);
@@ -251,7 +259,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "items", items: [{ arg: "channelId", kind: "channel" }] },
     write: false,
-    inputSchema: z.object({ channelId }),
+    inputSchema: strictArgs({ channelId }),
     outputSchema: z.object({ pins: z.array(z.object({ message: MESSAGE_OUT, pinnedBy: z.string().nullable(), pinnedAt: z.string() })) }),
     handler: ({ channelId: ref }, key) => run(() => {
       const channel = memberChannel(ref, key);
@@ -266,7 +274,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     access: { mode: "items", items: [{ arg: "messageId", kind: "message" }] },
     write: true,
     annotations: { idempotentHint: true },
-    inputSchema: z.object({ messageId }),
+    inputSchema: strictArgs({ messageId }),
     outputSchema: z.object({ message: MESSAGE_OUT }),
     handler: ({ messageId: id }, key) => run(() => viaKey(key, () => {
       memberMessage(id, key);
@@ -281,7 +289,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     access: { mode: "items", items: [{ arg: "messageId", kind: "message" }] },
     write: true,
     annotations: { idempotentHint: true },
-    inputSchema: z.object({ messageId }),
+    inputSchema: strictArgs({ messageId }),
     outputSchema: z.object({ message: MESSAGE_OUT }),
     handler: ({ messageId: id }, key) => run(() => viaKey(key, () => {
       memberMessage(id, key);
@@ -297,7 +305,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     write: true,
     dailyBucket: "message_post",
     annotations: { idempotentHint: true },
-    inputSchema: z.object({
+    inputSchema: strictArgs({
       messageId,
       text: text.optional().describe("The new text (Markdown); omit to keep the current text"),
       blocks: z.array(z.record(z.string(), z.unknown())).max(50).optional().describe("The new card (nook.blocks/v1, buttons allowed); [] removes it; omit to keep it")
@@ -316,7 +324,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "list", lists: ["channel"], items: [{ arg: "channelId", kind: "channel", ifAbsent: "allow" }] },
     write: false,
-    inputSchema: z.object({
+    inputSchema: strictArgs({
       cursor: z.string().regex(/^\d{1,15}$/).optional(), channelId: channelId.optional(),
       types: z.array(z.enum(MESSAGE_EVENT_TYPES)).min(1).max(MESSAGE_EVENT_TYPES.length).optional(), limit: z.number().int().min(1).max(MESSAGE_LIMITS.eventPageMax).optional(),
       wait: z.number().min(0).max(MESSAGE_LIMITS.feedWaitMaxSeconds).optional().describe(`Seconds to wait for an event when there is none yet (0–${MESSAGE_LIMITS.feedWaitMaxSeconds}; default 0)`)

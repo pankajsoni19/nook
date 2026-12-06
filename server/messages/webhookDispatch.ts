@@ -4,7 +4,7 @@ import { egressFetch, EgressError } from "../agents/egress";
 import { logger } from "../log";
 import { notify } from "../notify";
 import { messagesPath } from "../../shared/messages";
-import { DELIVERY_RETENTION_DAYS, OUTGOING_FAILURES_TO_PAUSE, OUTGOING_PER_MINUTE, OUTGOING_RETRY_MS } from "../../shared/messageWebhooks";
+import { DELIVERY_RETENTION_DAYS, OUTGOING_BREAKER_FAILURES, OUTGOING_FAILURES_TO_PAUSE, OUTGOING_PER_MINUTE, OUTGOING_RETRY_MS } from "../../shared/messageWebhooks";
 import { openWebhookSecret, outgoingChanged, pointsAtThisNook, setDispatchKick, webhookAllowlist, type WebhookRow } from "./webhooks";
 import { ACTIVE_WEBHOOK_SQL, webhookSwitch } from "./webhookState";
 
@@ -12,10 +12,17 @@ import { ACTIVE_WEBHOOK_SQL, webhookSwitch } from "./webhookState";
  * The outgoing webhook dispatcher (docs/plan/MESSAGES.md §9.4, D1575, T792–T796), modelled on the mail
  * dispatcher: an unref'd tick, single-flight; each due delivery is claimed (`sending`), and a claim
  * left by a crash goes back to `queued` after two minutes. A pool of 6 sends per instance (a finished
- * send frees its slot at once), one per webhook, in order (a webhook's next delivery waits for the one
- * before it), at most 2 per channel and 2 per creator; a webhook slower than 2 s waits 10 s before its
- * next send and goes after the fast ones (review MSG-D M5). Only webhooks that can send now are looked
- * at: rows of a paused webhook wait without taking a turn (review MSG-D H1).
+ * send frees its slot at once), one per webhook, at most 2 per channel and 2 per creator; a webhook
+ * slower than 2 s waits 10 s before its next send and goes after the fast ones (review MSG-D M5). Only
+ * webhooks that can send now are looked at: rows of a paused webhook wait without taking a turn
+ * (review MSG-D H1).
+ *
+ * Order (D1577): first attempts go in order, one in flight per webhook; a delivery that failed and
+ * waits for its retry time steps aside, so later ones are sent meanwhile (order is best-effort:
+ * receivers use `webhook-timestamp` and the message ids, not arrival order). After
+ * OUTGOING_BREAKER_FAILURES (3) failed attempts in a row across the webhook, its new deliveries wait
+ * behind the oldest failing one's next retry (a short circuit-breaker); a success closes it. Editing
+ * the URL, Resume and Retry now make the waiting deliveries due at once.
  *
  * A send is a POST through the egress guard (`egressFetch`: https, every address checked and the
  * connection pinned to it, no redirects, never this Nook (also checked here against the origins'
@@ -40,7 +47,7 @@ export const DISPATCH_SCAN = 200;
  * creator's or channel's slow webhooks never take every slot; a webhook whose send took longer than
  * `slowMs` waits `slowCooldownMs` before its next one and goes after the fast ones. Tests shorten them.
  */
-export const DISPATCH_FAIRNESS = { perChannel: 2, perCreator: 2, slowMs: 2_000, slowCooldownMs: 10_000 };
+export const DISPATCH_FAIRNESS = { perChannel: 2, perCreator: 2, slowMs: 2_000, slowCooldownMs: 10_000, scan: DISPATCH_SCAN };
 export const CLAIM_TIMEOUT_MS = 2 * 60_000;
 export const SEND_CAPS = { maxBytes: 65_536, firstByteMs: 5_000, idleMs: 5_000, totalMs: 5_000 };
 const MAX_RETRY_AFTER_MS = 6 * 3_600_000;
@@ -106,15 +113,21 @@ function failed(webhook: WebhookRow, nowMs: number) {
 
 const RETRYABLE_EGRESS = new Set(["TIMEOUT", "NETWORK", "DNS_FAILED"]);
 
+/** A message deleted since its delivery was queued: its content never leaves (review MSG-D M4, T796); true when dropped. */
+function droppedAsDeleted(delivery: DeliveryRow) {
+  if ((delivery.event_type !== "message.created" && delivery.event_type !== "message.updated") || !delivery.message_id) return false;
+  const message = db.query("SELECT deleted_at FROM messages WHERE id = ?").get(delivery.message_id) as { deleted_at: string | null } | null;
+  if (message && message.deleted_at === null) return false;
+  db.query("UPDATE message_webhook_deliveries SET status = 'failed', claimed_at = NULL, error_code = 'message_deleted', payload = '{}' WHERE id = ?").run(delivery.id);
+  return true;
+}
+
+/** Tests only: runs between the send-time checks and the request (a delete racing an in-flight send). */
+let beforeRequestHook: (() => void | Promise<void>) | null = null;
+export const setBeforeWebhookRequestForTests = (hook: (() => void | Promise<void>) | null) => { beforeRequestHook = hook; };
+
 async function send(delivery: DeliveryRow, webhook: WebhookRow, nowMs: number): Promise<keyof DispatchCounts> {
-  // A message deleted since its delivery was queued: its content never leaves (review MSG-D M4, T796).
-  if ((delivery.event_type === "message.created" || delivery.event_type === "message.updated") && delivery.message_id) {
-    const message = db.query("SELECT deleted_at FROM messages WHERE id = ?").get(delivery.message_id) as { deleted_at: string | null } | null;
-    if (!message || message.deleted_at !== null) {
-      db.query("UPDATE message_webhook_deliveries SET status = 'failed', claimed_at = NULL, error_code = 'message_deleted', payload = '{}' WHERE id = ?").run(delivery.id);
-      return "failed";
-    }
-  }
+  if (droppedAsDeleted(delivery)) return "failed";
   let secret: string;
   try {
     secret = openWebhookSecret(webhook.id, webhook.secret_ct ?? "");
@@ -129,10 +142,20 @@ async function send(delivery: DeliveryRow, webhook: WebhookRow, nowMs: number): 
   try {
     // Never this Nook, as the host resolves now, whatever the allowlist says (review MSG-D L6).
     if (await pointsAtThisNook(webhook.url!)) throw new EgressError("URL_REFUSED", "The endpoint must not be this Nook");
+    await beforeRequestHook?.();
+    // A delete (or an edit) that landed while the host was being resolved: checked again right before the request (review MSG-D B12).
+    if (droppedAsDeleted(delivery)) return "failed";
+    const fresh = db.query("SELECT payload FROM message_webhook_deliveries WHERE id = ? AND status = 'sending'").get(delivery.id) as { payload: string } | null;
+    const wiped = fresh?.payload === "{}" && (delivery.event_type === "message.created" || delivery.event_type === "message.updated");
+    if (!fresh || wiped) {
+      db.query("UPDATE message_webhook_deliveries SET status = 'failed', claimed_at = NULL, error_code = COALESCE(error_code, 'message_deleted') WHERE id = ? AND status = 'sending'").run(delivery.id);
+      return "failed";
+    }
+    const payload = fresh.payload;
     const response = await egressFetch(webhook.url!, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "webhook-id": delivery.id, "webhook-timestamp": String(timestamp), "webhook-signature": signWebhook(secret, delivery.id, timestamp, delivery.payload) },
-      body: delivery.payload
+      headers: { "Content-Type": "application/json", "webhook-id": delivery.id, "webhook-timestamp": String(timestamp), "webhook-signature": signWebhook(secret, delivery.id, timestamp, payload) },
+      body: payload
     }, SEND_CAPS, { allowlist: webhookAllowlist() });
     status = response.status;
     retryAfter = retryAfterMs(response.headers.get("Retry-After"), nowMs);
@@ -190,17 +213,36 @@ const slowUntil = new Map<string, number>();
 type HeadRow = DeliveryRow & { channel_id: string; created_by: string | null };
 
 /**
- * Each sendable webhook's oldest queued delivery, when due and nothing of that webhook is being sent.
- * Only webhooks that can send now (ACTIVE_WEBHOOK_SQL: not paused or revoked, creator live, channel
- * live and unarchived) are looked at, so rows held while a webhook is paused cost nothing and never
- * fill a batch (review MSG-D H1); they stay queued and go when the webhook resumes (within the 7 days).
+ * Each sendable webhook's next delivery, when nothing of that webhook is being sent (D1577): its
+ * oldest DUE queued delivery (one waiting for its retry time steps aside), or, while its breaker is
+ * open (OUTGOING_BREAKER_FAILURES failed attempts in a row), its oldest queued delivery whatever its
+ * time, so new ones wait behind the failing one's next retry. Only webhooks that can send now
+ * (ACTIVE_WEBHOOK_SQL: not paused or revoked, creator live, channel live and unarchived) are looked
+ * at, so rows held while a webhook is paused cost nothing (review MSG-D H1); they stay queued and go
+ * when it resumes (within the 7 days). Webhooks cooling down after a slow send, and channels and
+ * creators already at their fairness cap, are left out in SQL, so the LIMIT never fills with heads
+ * that cannot go now and hides everyone else's (review MSG-D B1).
  */
 const headsQuery = db.query(`SELECT d.*, w.channel_id, w.created_by FROM message_webhook_deliveries d
   JOIN message_webhooks w ON w.id = d.webhook_id JOIN channels wc ON wc.id = w.channel_id
   WHERE d.status = 'queued' AND d.next_at <= $now AND w.direction = 'outgoing' AND w.url IS NOT NULL AND ${ACTIVE_WEBHOOK_SQL}
-    AND d.id = (SELECT h.id FROM message_webhook_deliveries h WHERE h.webhook_id = d.webhook_id AND h.status = 'queued' ORDER BY h.created_at, h.id LIMIT 1)
+    AND d.id = (SELECT h.id FROM message_webhook_deliveries h WHERE h.webhook_id = d.webhook_id AND h.status = 'queued'
+      AND (w.failure_streak >= $breaker OR h.next_at <= $now) ORDER BY h.created_at, h.id LIMIT 1)
     AND NOT EXISTS (SELECT 1 FROM message_webhook_deliveries s WHERE s.webhook_id = d.webhook_id AND s.status = 'sending')
+    AND d.webhook_id NOT IN (SELECT value FROM json_each($skipHooks))
+    AND w.channel_id NOT IN (SELECT value FROM json_each($skipChannels))
+    AND COALESCE(w.created_by, '') NOT IN (SELECT value FROM json_each($skipCreators))
   ORDER BY d.next_at, d.created_at LIMIT $limit`);
+
+/** What the heads query leaves out now: cooling-down webhooks, and channels and creators at their cap. */
+function skipLists(nowMs: number) {
+  const full = (map: Map<string, number>, cap: number) => JSON.stringify([...map].filter(([, count]) => count >= cap).map(([key]) => key));
+  return {
+    skipHooks: JSON.stringify([...slowUntil].filter(([, until]) => until > nowMs).map(([id]) => id)),
+    skipChannels: full(inFlight.channels, DISPATCH_FAIRNESS.perChannel),
+    skipCreators: full(inFlight.creators, DISPATCH_FAIRNESS.perCreator)
+  };
+}
 
 /**
  * One run at `nowMs` (tests pass their own clock): a pool of DISPATCH_CONCURRENCY sends. A finished
@@ -224,8 +266,12 @@ export async function runWebhookDispatch(options: { nowMs?: number } = {}): Prom
           // The switch off (D1576): nothing more is sent; queued rows wait and expire with the log.
           if (!webhookSwitch("outgoing")) return done();
           const nowMs = clock();
-          const heads = headsQuery.all({ now: iso(nowMs), limit: DISPATCH_SCAN }) as HeadRow[];
+          // A full page after which something started (or was held) is asked again: the started
+          // webhooks and the channels and creators that reached their cap are then left out in SQL.
+          for (let pass = 0; pass < 50 && inFlight.total < DISPATCH_CONCURRENCY; pass += 1) {
+          const heads = headsQuery.all({ now: iso(nowMs), limit: DISPATCH_FAIRNESS.scan, breaker: OUTGOING_BREAKER_FAILURES, ...skipLists(nowMs) }) as HeadRow[];
           const ordered = [...heads.filter((head) => !slowUntil.has(head.webhook_id)), ...heads.filter((head) => slowUntil.has(head.webhook_id))];
+          let moved = false;
           for (const head of ordered) {
             if (inFlight.total >= DISPATCH_CONCURRENCY) break;
             const creator = head.created_by ?? "";
@@ -234,9 +280,10 @@ export async function runWebhookDispatch(options: { nowMs?: number } = {}): Prom
             const webhook = db.query("SELECT * FROM message_webhooks WHERE id = ?").get(head.webhook_id) as WebhookRow | null;
             if (!webhook?.url) continue;
             const wait = capWait(webhook.id, nowMs);
-            if (wait > 0) { hold(head.id, nowMs + wait); counts.held += 1; continue; }
+            if (wait > 0) { hold(head.id, nowMs + wait); counts.held += 1; moved = true; continue; }
             if (db.query("UPDATE message_webhook_deliveries SET status = 'sending', claimed_at = ? WHERE id = ? AND status = 'queued'").run(iso(nowMs), head.id).changes !== 1) continue;
             sendTimes.get(webhook.id)!.push(nowMs);
+            moved = true;
             inFlight.total += 1;
             bump(inFlight.channels, head.channel_id, 1);
             bump(inFlight.creators, creator, 1);
@@ -257,6 +304,8 @@ export async function runWebhookDispatch(options: { nowMs?: number } = {}): Prom
               bump(inFlight.creators, creator, -1);
               fill();
             });
+          }
+          if (!moved || heads.length < DISPATCH_FAIRNESS.scan) break;
           }
           done();
         } catch (error) {

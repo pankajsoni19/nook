@@ -19,6 +19,12 @@ export type DeliveryStatus = typeof DELIVERY_STATUSES[number];
 export const OUTGOING_RETRY_MS = [30_000, 120_000, 600_000, 3_600_000, 21_600_000] as const;
 /** Failed attempts in a row that pause an outgoing webhook and tell its creator (D1575). */
 export const OUTGOING_FAILURES_TO_PAUSE = 20;
+/**
+ * The short circuit-breaker (D1577): after this many failed attempts in a row across a webhook, its new
+ * deliveries wait behind the oldest failing one's next retry (a dead endpoint is not hammered). Below it,
+ * a delivery waiting for its retry time steps aside and later ones are sent meanwhile (order is best-effort).
+ */
+export const OUTGOING_BREAKER_FAILURES = 3;
 /** Deliveries one outgoing webhook may send a minute (excess waits, never dropped). */
 export const OUTGOING_PER_MINUTE = 60;
 /** How long deliveries (and so Send again) are kept. */
@@ -74,7 +80,14 @@ export type DeliveryView = {
   createdAt: string;
   sentAt: string | null;
   nextAt: string | null;
+  /** Whether Send again would work now (within the 7 days, payload kept, same URL, message unchanged). */
+  canResend: boolean;
 };
+
+/** Why a delivery cannot be sent again (`DELIVERY_EXPIRED`'s `reason`). */
+export type DeliveryExpiredReason = "too_old" | "message_deleted" | "message_edited" | "url_changed";
+/** Why an outgoing URL is refused (`URL_REFUSED`'s `reason`). */
+export type UrlRefusedReason = "not_https" | "private_address" | "this_instance" | "invalid" | "credentials";
 
 /** `GET /api/messages/admin/webhooks` (admins, D1576, D73): counts, and names for public channels only. */
 export type AdminWebhooksResponse = {

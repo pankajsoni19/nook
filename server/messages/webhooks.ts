@@ -21,8 +21,9 @@ import { onWorkspaceSettingsChanged } from "../workspaceSettings";
 import { isDmKind, MESSAGE_LIMITS } from "../../shared/messages";
 import {
   DELIVERY_RETENTION_DAYS, OUTGOING_EVENTS,
-  type AdminWebhooksResponse, type ChannelWebhooksResponse, type DeliveryView, type OutgoingEvent, type WebhookDirection, type WebhookPauseReason, type WebhookView
+  type AdminWebhooksResponse, type ChannelWebhooksResponse, type DeliveryExpiredReason, type DeliveryView, type OutgoingEvent, type UrlRefusedReason, type WebhookDirection, type WebhookPauseReason, type WebhookView
 } from "../../shared/messageWebhooks";
+import { logger } from "../log";
 import { account, channelLevel, channelRow, levelAtLeast, type ChannelRow } from "./access";
 import { notifyMessage } from "./notifications";
 import { indexMessage } from "./search";
@@ -47,6 +48,8 @@ import { ACTIVE_WEBHOOK_SQL, hostOf, outgoingHosts, webhookSwitch } from "./webh
  *   `whsec_` signing secret is shown once and sealed (AES-256-GCM) under a key derived from the
  *   workspace key.
  */
+
+const log = logger("messages");
 
 // ---------------------------------------------------------------- rows
 
@@ -122,9 +125,32 @@ function requireSwitch(direction: WebhookDirection) {
   }
 }
 
+/**
+ * Failed re-authentication attempts at the webhook routes (review MSG-D B10), as the vault's: 10 per
+ * 10 minutes per person, then 429 with Retry-After. Only attempts that carried a password or a code
+ * count (the dialogs first try without proof, to learn whether the step is needed); every failed one
+ * is audited (`messages.webhook_reauth_failed`, ids only). In memory: a restart forgets.
+ */
+export const WEBHOOK_REAUTH_LIMIT = { limit: 10, windowMs: 10 * 60_000 };
+const reauthFailures = new Map<string, number[]>();
+function reauthWait(userId: string, time = Date.now()) {
+  const stamps = (reauthFailures.get(userId) ?? []).filter((stamp) => stamp > time - WEBHOOK_REAUTH_LIMIT.windowMs);
+  reauthFailures.set(userId, stamps);
+  return stamps.length >= WEBHOOK_REAUTH_LIMIT.limit ? Math.max(1, Math.ceil((stamps[0]! + WEBHOOK_REAUTH_LIMIT.windowMs - time) / 1000)) : 0;
+}
+
 async function requireReauth(userId: string, input: ReauthInput, purpose: string, sessionId: string | undefined) {
+  const proof = Boolean(input.password || input.totpCode || input.recoveryCode);
+  const wait = reauthWait(userId);
+  if (wait) throw new MessagesError(429, "RATE_LIMITED", "Too many tries. Try again later.", { retryAfter: wait });
   const result = await checkReauth(userId, input, purpose, sessionId);
-  if (!result.ok) throw new MessagesError(401, result.code, result.error);
+  if (!result.ok) {
+    if (proof) {
+      reauthFailures.get(userId)!.push(Date.now());
+      audit(userId, null, "messages.webhook_reauth_failed", { purpose });
+    }
+    throw new MessagesError(401, result.code, result.error);
+  }
   if (result.recoveryCodeUsed) mailTwoFactor(userId, "recovery_used");
 }
 
@@ -146,20 +172,42 @@ export const openWebhookSecret = (webhookId: string, envelope: string) => openSe
 /** The private hosts outgoing webhooks may reach (MESSAGES_WEBHOOK_ALLOWED_HOSTS). */
 export const webhookAllowlist = () => config.messages.webhookAllowedHosts;
 
+/**
+ * Why a URL is refused, in words a channel manager can act on (review MSG-D B3): a `reason` code and
+ * text without configuration names (admins get a "How to allow it" link to OPERATIONS.md instead).
+ */
+export const URL_REFUSED_TEXT: Record<UrlRefusedReason, string> = {
+  not_https: "Use an https:// address.",
+  private_address: "This address is inside your network. An admin must allow it first.",
+  this_instance: "This address points at this Nook.",
+  invalid: "Enter a full address, starting with https://",
+  credentials: "Leave the name and password out of the address."
+};
+const refused = (reason: UrlRefusedReason, text = URL_REFUSED_TEXT[reason]) => invalid(text, "URL_REFUSED", { reason });
+
+/** The egress guard's refusal as a reason (its words name configuration; ours do not). */
+function refusalReason(error: EgressError): UrlRefusedReason {
+  if (error.code === "PRIVATE_ADDRESS") return "private_address";
+  if (/credentials/i.test(error.message)) return "credentials";
+  if (/this Nook/i.test(error.message)) return "this_instance";
+  if (/https|Plain http/i.test(error.message)) return "not_https";
+  return "invalid";
+}
+
 /** The save-time URL rules (T792): the egress guard's, with this feature's own allowlist; `localhost` names too. */
 export function checkOutgoingUrl(value: string): URL {
   let url: URL;
   try {
     url = checkSavedEndpoint(value, { allowlist: webhookAllowlist(), allowlistName: "MESSAGES_WEBHOOK_ALLOWED_HOSTS" });
   } catch (error) {
-    if (error instanceof EgressError) throw invalid(error.message, "URL_REFUSED");
+    if (error instanceof EgressError) throw refused(refusalReason(error));
     throw error;
   }
   const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "");
   const listed = webhookAllowlist().includes(host);
-  if (!listed && (host === "localhost" || host.endsWith(".localhost"))) throw invalid("The URL is a local address; list it in MESSAGES_WEBHOOK_ALLOWED_HOSTS to allow it", "URL_REFUSED");
-  if (isIP(host) && addressIsThisNook(host, portOf(url))) throw invalid("The URL must not be this Nook", "URL_REFUSED");
-  if (url.toString().length > 2048) throw invalid("The URL is too long", "URL_REFUSED");
+  if (!listed && (host === "localhost" || host.endsWith(".localhost"))) throw refused("private_address");
+  if (isIP(host) && addressIsThisNook(host, portOf(url))) throw refused("this_instance");
+  if (url.toString().length > 2048) throw refused("invalid", "The address is too long.");
   return url;
 }
 
@@ -211,12 +259,18 @@ const WEBHOOK_SWITCH_FIELDS = [["messagesIncomingWebhooks", "incoming"], ["messa
  * An admin turned a direction's switch off or on (D1576): every channel with a live webhook of that
  * direction gets a `channel.updated`, so members' open banners and managers' Integrations follow at once.
  */
-onWorkspaceSettingsChanged((changed, actorId) => {
+export function webhookSwitchesChanged(changed: readonly string[], actorId: string | null) {
   const directions = WEBHOOK_SWITCH_FIELDS.filter(([field]) => changed.includes(field)).map(([, direction]) => direction);
   if (!directions.length) return;
   const rows = db.query(`SELECT DISTINCT w.channel_id FROM message_webhooks w JOIN channels c ON c.id = w.channel_id
     WHERE w.revoked_at IS NULL AND c.deleted_at IS NULL AND w.direction IN (SELECT value FROM json_each(?))`).all(JSON.stringify(directions)) as Array<{ channel_id: string }>;
   if (rows.length) write((events) => { for (const row of rows) events.push({ channelId: row.channel_id, type: "channel.updated", actorId }); });
+}
+// The shared settings module swallows a listener's error; ours is logged (review MSG-D B12).
+onWorkspaceSettingsChanged((changed, actorId) => {
+  try { webhookSwitchesChanged(changed, actorId); } catch (error) {
+    log.error("Webhook switch change not sent to open views", { err: error instanceof Error ? error.name : "unknown" });
+  }
 });
 
 const cleanWords = (words: readonly string[]) => {
@@ -226,11 +280,22 @@ const cleanWords = (words: readonly string[]) => {
   }
   return list;
 };
-const cleanName = (name: string) => {
-  const value = name.replace(/[\u0000-\u001f\u007f]/g, "").trim();
-  if (!value || value.length > MESSAGE_LIMITS.webhookName) throw invalid(`A name of 1 to ${MESSAGE_LIMITS.webhookName} characters`, "INVALID_NAME");
+/**
+ * A webhook's own name, at create and rename (review MSG-D B11): invisible and bidi characters stripped,
+ * NFKC, 1 to 80 characters, and refused (INVALID_NAME, with a reason and words) when it folds to a
+ * person's or an integration's name on the team, a reserved name, this instance's name, or carries a
+ * badge glyph, with the same fold as `vetUsername`. "bot" is allowed here: the BOT badge is shown anyway.
+ */
+export function cleanName(raw: string): string {
+  const value = raw.normalize("NFKC").replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
+  if (!value || value.length > MESSAGE_LIMITS.webhookName) throw invalid(`Give it a name of 1 to ${MESSAGE_LIMITS.webhookName} characters.`, "INVALID_NAME", { reason: "length" });
+  const folded = fold(value);
+  if (!folded || BADGES.test(value)) throw invalid("That name can't be used: leave out badge symbols.", "INVALID_NAME", { reason: "badge" });
+  if (RESERVED.includes(folded) || folded === fold(config.mail.instanceName)) throw invalid("That name is reserved. Choose another.", "INVALID_NAME", { reason: "reserved" });
+  const taken = (db.query("SELECT display_name, kind FROM users").all() as Array<{ display_name: string; kind: string }>).find((row) => fold(row.display_name) === folded);
+  if (taken) throw invalid(taken.kind === "person" ? "That name is taken by a person on the team." : "That name is taken by an integration on the team.", "INVALID_NAME", { reason: "taken" });
   return value;
-};
+}
 
 // ---------------------------------------------------------------- session routes
 
@@ -317,8 +382,11 @@ export async function updateWebhook(id: string, userId: string, input: PatchInpu
       .run(name, input.allowChannelMention === undefined ? webhook.allow_channel_mention : input.allowChannelMention ? 1 : 0, url, events ? JSON.stringify(events) : null, words ? JSON.stringify(words) : null, at, webhook.id);
     if (input.paused === true && webhook.paused_at === null) db.query("UPDATE message_webhooks SET paused_at = ?, pause_reason = 'manual' WHERE id = ?").run(at, webhook.id);
     if (input.paused === false && webhook.paused_at !== null) db.query("UPDATE message_webhooks SET paused_at = NULL, pause_reason = NULL, failure_streak = 0 WHERE id = ?").run(webhook.id);
+    // A new address or Resume: what waits for a retry is due at once (D1577), not at its old retry time.
+    if (!incoming && ((url !== null && url !== webhook.url) || (input.paused === false && webhook.paused_at !== null))) makeDue(webhook.id, at);
     audit(userId, null, "messages.webhook_updated", { webhookId: webhook.id, channelId: channel.id, direction: webhook.direction });
   })();
+  if (!incoming && url !== null && url !== webhook.url) kickDispatch();
   if (!incoming && ((url !== null && url !== webhook.url) || (input.paused !== undefined && input.paused !== (webhook.paused_at !== null)))) outgoingChanged(channel.id, userId);
   return { webhook: views([webhookRow(webhook.id)!])[0]! };
 }
@@ -367,14 +435,17 @@ export function webhookDeliveries(id: string, userId: string, cursor: string | n
   if (webhook.direction !== "outgoing") return { deliveries: [], nextCursor: null };
   const parsed = cursor ? /^(\d{4}-\d{2}-\d{2}T[0-9:.]{8,16}Z)~([0-9a-f-]{36})$/.exec(cursor) : null;
   if (cursor && !parsed) throw invalid("Invalid cursor", "INVALID_CURSOR");
-  const rows = db.query(`SELECT id, event_type, status, attempts, last_status, error_code, created_at, sent_at, next_at FROM message_webhook_deliveries
+  const rows = db.query(`SELECT id, webhook_id, event_type, message_id, status, attempts, last_status, error_code, created_at, sent_at, next_at, url_hash, payload = '{}' AS wiped FROM message_webhook_deliveries
     WHERE webhook_id = $id AND ($at = '' OR created_at < $at OR (created_at = $at AND id < $last)) ORDER BY created_at DESC, id DESC LIMIT 51`)
-    .all({ id: webhook.id, at: parsed?.[1] ?? "", last: parsed?.[2] ?? "" }) as Array<{ id: string; event_type: DeliveryView["type"]; status: DeliveryView["status"]; attempts: number; last_status: number | null; error_code: string | null; created_at: string; sent_at: string | null; next_at: string }>;
+    .all({ id: webhook.id, at: parsed?.[1] ?? "", last: parsed?.[2] ?? "" }) as Array<{ id: string; webhook_id: string; event_type: DeliveryView["type"]; message_id: string | null; status: DeliveryView["status"]; attempts: number; last_status: number | null; error_code: string | null; created_at: string; sent_at: string | null; next_at: string; url_hash: string | null; wiped: number }>;
   const page = rows.slice(0, 50);
+  // Send again is offered only when it would work (review MSG-D B2); the payload itself never leaves here.
+  const finished = (status: DeliveryView["status"]) => status === "sent" || status === "failed" || status === "dead";
   return {
     deliveries: page.map((row) => ({
       id: row.id, type: row.event_type, status: row.status, attempts: row.attempts, lastStatus: row.last_status, errorCode: row.error_code,
-      createdAt: row.created_at, sentAt: row.sent_at, nextAt: row.status === "queued" || row.status === "sending" ? row.next_at : null
+      createdAt: row.created_at, sentAt: row.sent_at, nextAt: row.status === "queued" || row.status === "sending" ? row.next_at : null,
+      canResend: finished(row.status) && resendBlock({ ...row, payload: row.wiped ? "{}" : "x" }, webhook) === null
     })),
     nextCursor: rows.length > 50 ? `${page.at(-1)!.created_at}~${page.at(-1)!.id}` : null
   };
@@ -395,7 +466,28 @@ function sendAgainRetryAfter(userId: string, time = Date.now()) {
   return 0;
 }
 /** Tests only. */
-export const resetWebhookLimits = () => { sendAgainWindows.clear(); incomingWindows.clear(); };
+export const resetWebhookLimits = () => { sendAgainWindows.clear(); incomingWindows.clear(); reauthFailures.clear(); };
+
+/** Queued deliveries of a webhook waiting for a later time (a retry, the per-minute cap) become due now (D1577). */
+const makeDue = (webhookId: string, at: string) =>
+  db.query("UPDATE message_webhook_deliveries SET next_at = ? WHERE webhook_id = ? AND status = 'queued' AND next_at > ?").run(at, webhookId, at).changes;
+
+/**
+ * `POST /webhooks/:id/retry` (D1577): "Retry now": the webhook's waiting deliveries are due at once
+ * (managers; charged to the Send again limit). A paused webhook stays paused: Resume sends them.
+ */
+export function retryWebhookNow(id: string, userId: string): { due: number } {
+  const { webhook, channel } = requireWebhook(id, userId);
+  if (webhook.direction !== "outgoing") throw invalid("Only outgoing webhooks retry deliveries", "INVALID");
+  refuseArchivedChannel(channel);
+  requireSwitch("outgoing");
+  const wait = sendAgainRetryAfter(userId);
+  if (wait) throw new MessagesError(429, "RATE_LIMITED", "Slow down a little.", { retryAfter: wait });
+  const due = makeDue(webhook.id, now());
+  audit(userId, null, "messages.webhook_retried", { webhookId: webhook.id, channelId: channel.id });
+  kickDispatch();
+  return { due };
+}
 
 let kick: (() => void) | null = null;
 /** webhookDispatch.ts registers its "run soon" here (no import cycle). */
@@ -407,25 +499,32 @@ export const kickDispatch = () => kick?.();
  * payload not wiped, made for the webhook's current URL, and its message neither deleted nor changed
  * since (so a message's old text never leaves after a delete or an edit).
  */
-function resendable(row: { webhook_id: string; event_type: string; message_id: string | null; payload: string; created_at: string; url_hash: string | null }, webhook: WebhookRow) {
-  if (Date.parse(row.created_at) < Date.now() - DELIVERY_RETENTION_DAYS * 86_400_000 || row.payload === "{}") return false;
-  if (!webhook.url || row.url_hash !== urlHash(webhook.url)) return false;
-  if (!row.message_id || row.event_type === "message.deleted") return true;
-  const message = db.query("SELECT deleted_at, edited_at, updated_at FROM messages WHERE id = ?").get(row.message_id) as { deleted_at: string | null; edited_at: string | null; updated_at: string | null } | null;
-  if (!message || message.deleted_at !== null) return false;
-  return !(message.edited_at && message.edited_at > row.created_at) && !(message.updated_at && message.updated_at > row.created_at);
+type ResendRow = { webhook_id: string; event_type: string; message_id: string | null; payload: string; created_at: string; url_hash: string | null; error_code: string | null };
+/** Why a stored delivery cannot be sent again (DELIVERY_EXPIRED's `reason`, review MSG-D B2), or null when it can. */
+function resendBlock(row: ResendRow, webhook: WebhookRow): DeliveryExpiredReason | null {
+  if (Date.parse(row.created_at) < Date.now() - DELIVERY_RETENTION_DAYS * 86_400_000) return "too_old";
+  if (row.message_id && row.event_type !== "message.deleted") {
+    const message = db.query("SELECT deleted_at, edited_at, updated_at FROM messages WHERE id = ?").get(row.message_id) as { deleted_at: string | null; edited_at: string | null; updated_at: string | null } | null;
+    if (!message || message.deleted_at !== null) return "message_deleted";
+    if ((message.edited_at && message.edited_at > row.created_at) || (message.updated_at && message.updated_at > row.created_at)) return "message_edited";
+  }
+  if (row.error_code === "message_deleted") return "message_deleted";
+  if (row.error_code === "superseded") return "message_edited";
+  if (!webhook.url || row.url_hash !== urlHash(webhook.url)) return "url_changed";
+  return row.payload === "{}" ? "too_old" : null;
 }
 
 /** `POST /webhook-deliveries/:id/resend`: the stored payload again as a NEW delivery (a new `webhook-id`), within the 7-day log. */
 export function resendDelivery(deliveryId: string, userId: string): { delivery: DeliveryView } {
   const row = /^[0-9a-f-]{36}$/i.test(deliveryId)
-    ? db.query("SELECT * FROM message_webhook_deliveries WHERE id = ?").get(deliveryId.toLowerCase()) as { id: string; webhook_id: string; event_type: DeliveryView["type"]; message_id: string | null; payload: string; created_at: string; url_hash: string | null } | null
+    ? db.query("SELECT * FROM message_webhook_deliveries WHERE id = ?").get(deliveryId.toLowerCase()) as (ResendRow & { id: string; event_type: DeliveryView["type"] }) | null
     : null;
   if (!row) throw notFound();
   const { webhook, channel } = requireWebhook(row.webhook_id, userId);
   refuseArchivedChannel(channel);
   requireSwitch("outgoing");
-  if (!resendable(row, webhook)) throw new MessagesError(409, "DELIVERY_EXPIRED", "This delivery can no longer be sent again");
+  const blocked = resendBlock(row, webhook);
+  if (blocked) throw new MessagesError(409, "DELIVERY_EXPIRED", "This delivery can no longer be sent again", { reason: blocked });
   const wait = sendAgainRetryAfter(userId);
   if (wait) throw new MessagesError(429, "RATE_LIMITED", "Slow down a little.", { retryAfter: wait });
   const id = Bun.randomUUIDv7();
@@ -434,7 +533,7 @@ export function resendDelivery(deliveryId: string, userId: string): { delivery: 
     .run(id, webhook.id, row.event_type, row.message_id, row.payload, at, at, row.url_hash);
   audit(userId, null, "messages.webhook_resent", { webhookId: webhook.id, channelId: channel.id, deliveryId: row.id });
   kickDispatch();
-  return { delivery: { id, type: row.event_type, status: "queued", attempts: 0, lastStatus: null, errorCode: null, createdAt: at, sentAt: null, nextAt: at } };
+  return { delivery: { id, type: row.event_type, status: "queued", attempts: 0, lastStatus: null, errorCode: null, createdAt: at, sentAt: null, nextAt: at, canResend: false } };
 }
 
 /** `POST /webhooks/:id/test`: queues a `ping` (no message content). */
@@ -450,7 +549,7 @@ export function testWebhook(id: string, userId: string): { delivery: DeliveryVie
   const payload = { type: "ping", timestamp: at, data: { channel: { id: channel.id, name: channel.name ?? "", kind: channel.kind }, webhook: { id: webhook.id, name: webhook.name } } };
   db.query(`INSERT INTO message_webhook_deliveries (id, webhook_id, event_type, payload, next_at, created_at, url_hash) VALUES (?, ?, 'ping', ?, ?, ?, ?)`).run(id2, webhook.id, JSON.stringify(payload), at, at, urlHash(webhook.url ?? ""));
   kickDispatch();
-  return { delivery: { id: id2, type: "ping", status: "queued", attempts: 0, lastStatus: null, errorCode: null, createdAt: at, sentAt: null, nextAt: at } };
+  return { delivery: { id: id2, type: "ping", status: "queued", attempts: 0, lastStatus: null, errorCode: null, createdAt: at, sentAt: null, nextAt: at, canResend: false } };
 }
 
 /** `GET /admin/webhooks` (admins, D1576): counts per direction; names for public channels only (D73). */
