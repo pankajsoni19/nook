@@ -716,7 +716,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   const segmentNow = view ? channelSegment(view) : route.segment;
   // MSG-C: the pins button (with its count) and, for members, the bell (level, mute, star).
   const headerTools = view ? <div className="msg-header-tools">
-    <button type="button" className={`msg-icon-button msg-pins-button${pinsOpen ? " active" : ""}`} aria-pressed={pinsOpen}
+    <button type="button" className={`msg-icon-button msg-pins-button${pinCount ? " has-count" : ""}${pinsOpen ? " active" : ""}`} aria-pressed={pinsOpen}
       aria-label={pinCount ? `${pinCount} pinned ${pinCount === 1 ? "message" : "messages"}` : "Pinned messages"} title="Pinned messages"
       onClick={() => pinsOpen ? backTo(shared, [segmentNow]) : shared.go([segmentNow, "pins"])}>
       <Pin aria-hidden="true" />{pinCount ? <span className="msg-pins-count">{pinCount}</span> : null}

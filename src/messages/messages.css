@@ -788,7 +788,7 @@ span.msg-image { cursor: default; }
 
 .msg-menu-root { position: relative; }
 .msg-menu.msg-menu-above { top: auto; bottom: calc(100% + 6px); }
-.msg-menu-item { min-width: 0; }
+.msg-menu-item { min-width: 0; padding: 0 12px; }
 .msg-menu-label { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-menu-check { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--yellow); }
 .msg-menu-check svg { width: 15px; height: 15px; color: var(--yellow); }
@@ -800,6 +800,7 @@ span.msg-image { cursor: default; }
 
 .msg-header-tools { flex: none; display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .msg-pins-button { width: auto; min-width: 32px; gap: 4px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; }
+.msg-pins-button.has-count { min-width: 64px; padding: 0 12px; }
 .msg-pins-button.active { background: #2b271d; color: var(--yellow); }
 .msg-pins-count { font-size: .8rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .msg-bell.quiet { color: #77777e; }
@@ -891,7 +892,7 @@ span.msg-image { cursor: default; }
 .msg-tabs button:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
 .msg-tabs svg { width: 15px; height: 15px; }
 .msg-settings-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.msg-setting { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 12px; border: 0; border-radius: 10px; padding: 6px 10px; background: transparent; color: #e4e4e7; text-align: left; cursor: pointer; }
+.msg-setting { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 12px; border: 0; border-radius: 10px; padding: 6px 12px; background: transparent; color: #e4e4e7; text-align: left; cursor: pointer; }
 .msg-setting:hover { background: var(--panel-hover); }
 .msg-setting:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
 .msg-setting > svg { width: 18px; height: 18px; flex: none; color: #a1a1a8; }
