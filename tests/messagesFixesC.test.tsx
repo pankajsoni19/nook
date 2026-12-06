@@ -370,6 +370,20 @@ describe("posting ends while the pane is open (review C)", () => {
   });
 });
 
+describe("links from the keyboard (review C)", () => {
+  test("Ctrl+Shift+U with the formatting row closed asks for the address; a bare domain gets https", async () => {
+    const { view } = await open();
+    const box = composer();
+    await typeInto(box, "see the site");
+    await act(async () => { box.setSelectionRange(8, 12); });
+    await key(box, { key: "U", ctrlKey: true, shiftKey: true });
+    const prompt = await view.waitFor(() => q(".msg-link-prompt input") as HTMLInputElement | null, 2000);
+    await typeInto(prompt!, "example.com");
+    await key(prompt!, { key: "Enter" });
+    await view.waitFor(() => box.value === "see the [site](https://example.com)", 2000);
+  });
+});
+
 describe("the header's pin count (review C)", () => {
   test("drawn from the channel at once; an unpin on another device lowers it", async () => {
     const fake = data({}, { c: { pins: { [CHANNEL_ID]: [] } } }, { pinCount: 2 });

@@ -59,7 +59,7 @@ export function localSuggestions(token: Token): { items: Suggestion[]; remote: b
     case "before": case "after": case "on":
       return { items: DATE_VALUES.filter((item) => item.startsWith(value) && item !== value).map((item) => ({ key: `${token.operator}:${item}`, label: `${token.operator}:${item}`, detail: "or a day as YYYY-MM-DD", insert: `${token.operator}:${item}` })), remote: false };
     // `from:me` is offered here (the server's list is other people's names): first when "me" is typed.
-    case "from": return { items: "me".startsWith(value.replace(/^@/, "")) && value !== "me" ? [{ key: "from:me", label: "from:me", detail: "Your own messages", insert: "from:me" }] : [], remote: true };
+    case "from": return { items: "me".startsWith(value.replace(/^@/, "")) ? [{ key: "from:me", label: "from:me", detail: "Your own messages", insert: "from:me" }] : [], remote: true };
     case "in": return { items: [], remote: true };
     default: return { items: [], remote: false };
   }

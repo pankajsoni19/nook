@@ -220,7 +220,8 @@ describe("search: Enter searches as typed (review C B1)", () => {
     const token = tokenAt("from:me", 7);
     expect(completeAsTyped(token)).toBe(true);
     const local = localSuggestions(token);
-    expect(local.items).toEqual([]);
+    // The typed value is offered first (recognised), and still not highlighted: Enter searches it as typed.
+    expect(local.items.map((item) => item.insert)).toEqual(["from:me"]);
     const typedMe = tokenAt("from:m", 6);
     expect(localSuggestions(typedMe).items.map((item) => item.insert)).toEqual(["from:me"]);
     const ranked = rankSuggestions([remote("Bartholomew Montgomery", 'from:"@Bartholomew Montgomery"'), remote("Mo Member", 'from:"@Mo Member"'), remote("Me", "from:@Me")], tokenAt("from:me", 7));

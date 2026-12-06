@@ -40,7 +40,8 @@ export function FormatBar({ textRef, write, linkRequest, onLinkDone, showBar = t
     if (!element) return;
     setAsking({ start: element.selectionStart, end: element.selectionEnd });
   };
-  const seen = useRef(linkRequest);
+  // Mounted for a keyboard link request (the row closed): that request counts (review C: Ctrl+Shift+U with the row closed).
+  const seen = useRef(showBar ? linkRequest : 0);
   useEffect(() => { if (linkRequest !== seen.current) { seen.current = linkRequest; openLink(); } }, [linkRequest]); // eslint-disable-line react-hooks/exhaustive-deps
   const run = (kind: FormatKind) => {
     const element = textRef.current;
