@@ -265,7 +265,9 @@ export class MessagesStore {
     if (id !== undefined && id > this.lastEventId) this.lastEventId = id;
     // Archived, unarchived or converted (D1556, D1559): what you may do changed with it, so the channel is fetched again.
     const known = event.type === "channel.updated" && event.channel ? this.state.caches[event.channelId]?.view : null;
-    const refetch = Boolean(known && event.type === "channel.updated" && event.channel && ((known.archivedAt ?? null) !== (event.channel.archivedAt ?? null) || known.kind !== event.channel.kind));
+    // MSG-D (D1575): a frame that changes nothing the list shows (an outgoing webhook added, paused or removed) refetches too, so the banner follows.
+    const quiet = Boolean(known && event.type === "channel.updated" && event.channel && known.name === event.channel.name && known.topic === event.channel.topic);
+    const refetch = Boolean(known && event.type === "channel.updated" && event.channel && ((known.archivedAt ?? null) !== (event.channel.archivedAt ?? null) || known.kind !== event.channel.kind || quiet));
     if (event.type === "message.created" && event.message?.clientId) acked(event.message.clientId);
     if (event.type === "reaction.changed") this.reactionFrames.set(event.messageId, (this.reactionFrames.get(event.messageId) ?? 0) + 1);
     this.update((state) => applyEvent(state, event));

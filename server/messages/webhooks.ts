@@ -161,6 +161,12 @@ export function checkOutgoingUrl(value: string): URL {
   return url;
 }
 
+/**
+ * The channel's banner hosts may have changed (an outgoing webhook added, given a new address, paused,
+ * resumed or removed): a `channel.updated` frame, so members' open views fetch the channel again (D1575).
+ */
+export const outgoingChanged = (channelId: string, actorId: string | null) => write((events) => { events.push({ channelId, type: "channel.updated", actorId }); });
+
 const cleanWords = (words: readonly string[]) => {
   const list = [...new Set(words.map((word) => word.trim().toLowerCase()).filter(Boolean))];
   if (list.length > MESSAGE_LIMITS.outgoingWords || list.some((word) => word.length > MESSAGE_LIMITS.outgoingWordLength)) {
@@ -229,6 +235,7 @@ export async function createWebhook(ref: string, userId: string, input: CreateIn
     audit(userId, null, "messages.webhook_created", { webhookId: id, channelId: channel.id, direction: input.direction });
   })();
   const webhook = views([webhookRow(id)!])[0]!;
+  if (input.direction === "outgoing") outgoingChanged(channel.id, userId);
   return token ? { webhook, url: incomingUrl(token) } : { webhook, secret: secret! };
 }
 
@@ -258,6 +265,7 @@ export async function updateWebhook(id: string, userId: string, input: PatchInpu
     if (input.paused === false && webhook.paused_at !== null) db.query("UPDATE message_webhooks SET paused_at = NULL, pause_reason = NULL, failure_streak = 0 WHERE id = ?").run(webhook.id);
     audit(userId, null, "messages.webhook_updated", { webhookId: webhook.id, channelId: channel.id, direction: webhook.direction });
   })();
+  if (!incoming && ((url !== null && url !== webhook.url) || (input.paused !== undefined && input.paused !== (webhook.paused_at !== null)))) outgoingChanged(channel.id, userId);
   return { webhook: views([webhookRow(webhook.id)!])[0]! };
 }
 
@@ -295,6 +303,7 @@ export async function revokeWebhook(id: string, userId: string, input: ReauthInp
     db.query("UPDATE message_webhook_deliveries SET status = 'failed', error_code = 'revoked', payload = '{}' WHERE webhook_id = ? AND status IN ('queued','sending')").run(webhook.id);
     audit(userId, null, "messages.webhook_revoked", { webhookId: webhook.id, channelId: channel.id, direction: webhook.direction });
   })();
+  if (webhook.direction === "outgoing") outgoingChanged(channel.id, userId);
   return { revoked: true };
 }
 

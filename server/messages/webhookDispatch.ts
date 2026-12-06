@@ -5,7 +5,7 @@ import { logger } from "../log";
 import { notify } from "../notify";
 import { messagesPath } from "../../shared/messages";
 import { DELIVERY_RETENTION_DAYS, OUTGOING_FAILURES_TO_PAUSE, OUTGOING_PER_MINUTE, OUTGOING_RETRY_MS } from "../../shared/messageWebhooks";
-import { openWebhookSecret, setDispatchKick, webhookAllowlist, type WebhookRow } from "./webhooks";
+import { openWebhookSecret, outgoingChanged, setDispatchKick, webhookAllowlist, type WebhookRow } from "./webhooks";
 import { ACTIVE_WEBHOOK_SQL, webhookSwitch } from "./webhookState";
 
 /**
@@ -72,7 +72,10 @@ const hold = (id: string, nextMs: number) => db.query("UPDATE message_webhook_de
 
 function pause(webhook: WebhookRow, reason: "gone" | "failures", nowMs: number) {
   const changed = db.query("UPDATE message_webhooks SET paused_at = ?, pause_reason = ?, updated_at = ? WHERE id = ? AND paused_at IS NULL").run(iso(nowMs), reason, iso(nowMs), webhook.id).changes;
-  if (!changed || !webhook.created_by) return;
+  if (!changed) return;
+  // The banner loses this host (D1575).
+  outgoingChanged(webhook.channel_id, null);
+  if (!webhook.created_by) return;
   const channel = db.query("SELECT name, short_id FROM channels WHERE id = ?").get(webhook.channel_id) as { name: string | null; short_id: string } | null;
   if (!channel) return;
   // The creator hears it in the bell (no message content; the channel and the webhook's names only).
