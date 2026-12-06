@@ -83,6 +83,9 @@ export const countLabel = (count: number) => count > 99 ? "99+" : String(count);
 
 // ---------------------------------------------------------------- the people picker
 
+/** The "New message" picker's history layer (DmPicker.tsx, loaded when opened). */
+export const DM_LAYER = "messages.dm";
+
 /** At most this many other people in one conversation (D1537). */
 export const PICKER_MAX = MESSAGE_LIMITS.dmOthersMax;
 

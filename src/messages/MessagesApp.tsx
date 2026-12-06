@@ -22,15 +22,14 @@ import { BellMenu, RowSettingsSheet } from "./ChannelSettings";
 import type { SettingsState } from "./settingsModel";
 import { anyForwardTarget, forwardedText } from "./forwardModel";
 import type { ConvertKind } from "./ChannelDialogs";
-import { ActionSheet, BrowseSheet, CreateChannelDialog, DetailsSheet, DmPeopleSheet, LAYER } from "./Sheets";
-import { DmPicker, DM_LAYER } from "./DmPicker";
+import { ActionSheet, BrowseSheet, CreateChannelDialog, LAYER } from "./Sheets";
 import { useLayerOpener, whenHistorySettled } from "../historyDialogs";
 import { ChannelIntro, Timeline } from "./Timeline";
 import { addMembers, failureText, errorStatus } from "./api";
 import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseMessagesRoute, phonePane, type MessagesRoute } from "./routeModel";
 import { messagesStoreFor, useMessagesState, type MessagesStore } from "./store";
 import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChannel } from "./storeModel";
-import { composerPlaceholder, conversationOrder, conversationTitle, dmIntroText, isSelfDm } from "./dmModel";
+import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmIntroText, isSelfDm } from "./dmModel";
 import { authorActivity, channelMentionRule, plainMentions } from "./messageMentionsModel";
 import { mentionsRowCount, threadReadDue, threadsRowCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
@@ -50,6 +49,11 @@ import "./messages.css";
 /** MSG-C dialogs (forward, conversions), loaded when first opened (the chunk budget, §5.7). */
 const ForwardDialog = lazy(() => import("./ChannelDialogs").then((module) => ({ default: module.ForwardDialog })));
 const ConvertDialog = lazy(() => import("./ChannelDialogs").then((module) => ({ default: module.ConvertDialog })));
+// MSG-D: a conversation's details and the "New message" picker load when first opened (the main chunk keeps its 60 KB budget).
+const loadDetails = () => import("./DetailsSheet");
+const DetailsSheet = lazy(() => loadDetails().then((module) => ({ default: module.DetailsSheet })));
+const DmPeopleSheet = lazy(() => loadDetails().then((module) => ({ default: module.DmPeopleSheet })));
+const DmPicker = lazy(() => import("./DmPicker").then((module) => ({ default: module.DmPicker })));
 /** The Threads, Mentions and Search views (their own routes), loaded on first use and fetched once the list is ready. */
 const loadViews = () => import("./Views");
 const ThreadsView = lazy(() => loadViews().then((module) => ({ default: module.ThreadsView })));
@@ -392,7 +396,7 @@ export default function MessagesApp(props: WorkspaceAppProps) {
       <RowSettingsSheet id={rowSheet.id} name={isDmKind(rowSheet.kind) ? conversationTitle(rowSheet, me.id) : `#${rowSheet.name}`}
         state={settingsOf(rowSheet.kind, channels.find((item) => item.id === rowSheet.id) ?? rowSheet)} onChange={(patch) => changeSettings(rowSheet, patch)} onClose={() => setRowSheet(null)} />
     </HistoryDialogReopen.Provider>}
-    {dmPicking && <HistoryDialogReopen.Provider value={reopenDm}><DmPicker me={me.id} onClose={() => setDmPicking(false)} onOpen={openDm} /></HistoryDialogReopen.Provider>}
+    {dmPicking && <HistoryDialogReopen.Provider value={reopenDm}><Suspense fallback={null}><DmPicker me={me.id} onClose={() => setDmPicking(false)} onOpen={openDm} /></Suspense></HistoryDialogReopen.Provider>}
     {externalLink && <ExternalLinkSheet href={externalLink} onClose={() => setExternalLink(null)} />}
     {confirm.confirmElement}
   </main>;
@@ -846,15 +850,15 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
           if (channelSegment(result.channel) !== route.segment) window.setTimeout(() => whenHistorySettled(() => shared.go([channelSegment(result.channel)], { replace: true })), 0);
         }} />
     </Suspense></HistoryDialogReopen.Provider>}
-    {details && view && dm && <HistoryDialogReopen.Provider value={reopenDetails}><DmPeopleSheet channel={view} me={shared.me} title={title ?? "Direct message"} onClose={() => setDetails(false)}
+    {details && view && dm && <HistoryDialogReopen.Provider value={reopenDetails}><Suspense fallback={null}><DmPeopleSheet channel={view} me={shared.me} title={title ?? "Direct message"} onClose={() => setDetails(false)}
       hidden={Boolean(converting)} onConvert={() => setConverting("group")}
       onHide={async () => {
         await shared.store.hide(view.id);
         setDetails(false);
         // The sheet's history layer goes first, then the address moves to the list.
         window.setTimeout(() => { whenHistorySettled(() => shared.go([], { replace: true })); }, 0);
-      }} /></HistoryDialogReopen.Provider>}
-    {details && view && !dm && <HistoryDialogReopen.Provider value={reopenDetails}><DetailsSheet channel={view} me={shared.me} onClose={() => setDetails(false)} askConfirm={shared.confirm}
+      }} /></Suspense></HistoryDialogReopen.Provider>}
+    {details && view && !dm && <HistoryDialogReopen.Provider value={reopenDetails}><Suspense fallback={null}><DetailsSheet channel={view} me={shared.me} onClose={() => setDetails(false)} askConfirm={shared.confirm}
       onRename={async (patch) => { await store.rename(view.id, patch); }}
       onJoin={async () => { await store.join(view.id); }}
       onArchive={async (on) => { await store.archive(view.id, on); }}
@@ -867,7 +871,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
         notify.success(`You left #${view.name}`);
         if (view.kind === "private") shared.go([], { replace: true });
         else setReload((value) => value + 1);
-      }} /></HistoryDialogReopen.Provider>}
+      }} /></Suspense></HistoryDialogReopen.Provider>}
   </section>;
 }
 

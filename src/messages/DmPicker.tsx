@@ -5,7 +5,7 @@ import { ModalDialog } from "../files/Dialog";
 import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
 import { Avatar } from "../ui/Avatar";
 import { dmCandidates, failureText } from "./api";
-import { addChosen, PICKER_MAX, pickerHint, pickerKeyAction, pickerResults, removeChosen } from "./dmModel";
+import { addChosen, DM_LAYER, PICKER_MAX, pickerHint, pickerKeyAction, pickerResults, removeChosen } from "./dmModel";
 
 /**
  * "New message" (docs/plan/MESSAGES.md §7.2, D1537): a people picker. Type to search (`/dm-candidates`:
@@ -15,7 +15,6 @@ import { addChosen, PICKER_MAX, pickerHint, pickerKeyAction, pickerResults, remo
  * Back closes it.
  */
 
-export const DM_LAYER = "messages.dm";
 
 export function DmPicker({ me, onClose, onOpen }: { me: string; onClose: () => void; onOpen: (userIds: string[]) => Promise<ChannelView> }) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${DM_LAYER}:new` });
