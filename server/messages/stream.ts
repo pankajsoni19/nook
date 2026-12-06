@@ -16,11 +16,12 @@ import { channelSummary, memberCount, memberView, messageRow, messageView, readU
  * themselves) and renders each frame for them when it is sent, so a removed member's next event simply
  * is not sent and a resume after removal replays nothing of that channel. Frames: `id`, `event`, `data`.
  * Resume: `Last-Event-ID` (EventSource) or `?after=`; a cursor the log no longer covers, or a gap of
- * more than 1,000 events, gets `event: reset` and the client refetches.
+ * more than 1,000 events, gets `event: reset` and the client refetches. `block_action` rows (a card
+ * button click, D1570) are never sent here: they are for the card's author's keys (server/messages/keyFeed.ts).
  */
 
 /** The rows after `after` that `userId` may receive now (membership checked in the query, at send time). */
-const DELIVERABLE = `FROM message_events e WHERE e.id > $after AND (
+const DELIVERABLE = `FROM message_events e WHERE e.id > $after AND e.type <> 'block_action' AND (
     (e.channel_id IN (SELECT cm.channel_id FROM channel_members cm JOIN channels c ON c.id = cm.channel_id AND c.deleted_at IS NULL WHERE cm.user_id = $userId)
       AND (e.type <> 'read.updated' OR e.target_user_id = $userId))
     OR (e.type = 'member.changed' AND e.target_user_id = $userId))`;
@@ -79,6 +80,9 @@ export function eventData(event: EventRow, userId: string): MessageEventData | n
       if (event.target_user_id !== userId) return null;
       return readUpdate(event.channel_id, userId, event.message_id);
     }
+    // A card click is for the card's author's keys only (D1570, T787): never the web app's stream.
+    case "block_action":
+      return null;
   }
 }
 

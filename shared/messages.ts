@@ -77,7 +77,24 @@ export const MESSAGE_LIMITS = {
   /** The largest image side the server records (larger claims get no dimensions, T784). */
   imageSideMax: 50_000,
   /** Operator value suggestions (`GET /search/suggest`, D1560). */
-  suggestMax: 10
+  suggestMax: 10,
+  /** Card button clicks (D1570): per person per 10 s, and per message per minute. */
+  actionClicksPerPerson: 10,
+  actionClicksPersonWindowMs: 10_000,
+  actionClicksPerMessage: 30,
+  actionClicksMessageWindowMs: 60_000,
+  /** The feed held open (D1572): `wait` seconds at most; open long-polls and streams per key and per instance. */
+  feedWaitMaxSeconds: 25,
+  feedSlotsPerKey: 2,
+  feedSlotsPerInstance: 100,
+  /** Webhooks per channel and direction (D1574, D1575). */
+  webhooksPerChannel: 10,
+  webhookName: 80,
+  /** Posts a minute per incoming webhook (D1574). */
+  incomingPerMinute: 60,
+  /** Outgoing word filters (D1575). */
+  outgoingWords: 10,
+  outgoingWordLength: 50
 } as const;
 
 /** Lower-case letters, digits, `-` and `_`, 1–80 (Slack's rule, without the 21-character limit). */
@@ -185,8 +202,14 @@ export function extractMentions(markdown: string): { userIds: string[]; channelI
   return { userIds, channelIds };
 }
 
-export type AuthorKind = "person" | "integration";
-export type MessageAuthor = { id: string; name: string; avatarUrl: string | null; kind: AuthorKind };
+export type AuthorKind = "person" | "integration" | "webhook";
+/**
+ * Who wrote a message. `webhook` (MSG-D, D1574): a message an incoming webhook posted: `id` is the
+ * webhook's id (null once it was deleted with its channel's purge), `name` the name it posted under
+ * (its own, or a `username` override that is never a team member's name), `addedBy` the person who
+ * created it, `emoji` a catalog shortcode shown as its picture (`icon_emoji`). Always shown with a BOT badge.
+ */
+export type MessageAuthor = { id: string; name: string; avatarUrl: string | null; kind: AuthorKind; addedBy?: { id: string; name: string } | null; emoji?: string | null };
 
 /** `owner`: the actor took ownership of a channel left without a live owner (D1543; review C). */
 export type SystemEventType = "joined" | "left" | "added" | "removed" | "renamed" | "pinned" | "archived" | "unarchived" | "converted" | "owner";
@@ -295,6 +318,13 @@ export type MessageView = {
   pinned: MessagePin | null;
   /** A forwarded message's snapshot (D1554), or null. */
   forward: ForwardView | null;
+  /**
+   * MSG-D (D1571): when a key last replaced this message's text or card with `update_message` (no
+   * "(edited)" mark: `editedAt` is only for text a person edited), else null.
+   */
+  updatedAt: string | null;
+  /** MSG-D (D1574): parts of an incoming webhook's message that could not be shown ("2 parts of this message could not be shown"); 0 otherwise. */
+  droppedParts: number;
 };
 
 export type MessageMentions = { users: Record<string, string>; channel: boolean; me: boolean };
@@ -369,6 +399,12 @@ export type ChannelView = {
   /** When it was archived (D1556): read-only, out of members' lists, still readable by URL. */
   archivedAt: string | null;
   you: ChannelYou;
+  /**
+   * MSG-D (D1575): the destination hosts of this channel's active outgoing webhooks (sorted, unique),
+   * shown to every reader as "Messages here are sent to <host>" (the banner); [] when none or when the
+   * admin switch is off. Channel managers see the details in channel details → Integrations.
+   */
+  outgoing: { hosts: string[] };
 };
 
 /** Notification levels per conversation (D1557). */
@@ -488,7 +524,9 @@ export type ThreadPage = { root: MessageView; replies: MessageView[]; hasMore: b
 
 export const MESSAGE_EVENT_TYPES = [
   "message.created", "message.updated", "message.deleted", "thread.updated", "reaction.changed",
-  "channel.created", "channel.updated", "member.changed", "read.updated"
+  "channel.created", "channel.updated", "member.changed", "read.updated",
+  // MSG-D (D1570): a card button click, for the card's author's keys only (never the web app's stream).
+  "block_action"
 ] as const;
 export type MessageEventType = typeof MESSAGE_EVENT_TYPES[number];
 

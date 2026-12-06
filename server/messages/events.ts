@@ -11,15 +11,26 @@ import { MESSAGE_LIMITS, type MessageEventType } from "../../shared/messages";
  * `list_message_events`. Rows older than 7 days are swept hourly by an unref'd timer.
  */
 
-export type EventInput = { channelId: string; type: MessageEventType; messageId?: string | null; actorId?: string | null; targetUserId?: string | null };
+/** `detail`: a `block_action`'s button (`actionId` and the stored `value`, D1570); no other type carries one. */
+export type EventInput = { channelId: string; type: MessageEventType; messageId?: string | null; actorId?: string | null; targetUserId?: string | null; detail?: Record<string, unknown> | null };
 
-export type EventRow = { id: number; channel_id: string; type: MessageEventType; message_id: string | null; actor_id: string | null; target_user_id: string | null; created_at: string };
+export type EventRow = { id: number; channel_id: string; type: MessageEventType; message_id: string | null; actor_id: string | null; target_user_id: string | null; created_at: string; detail_json?: string | null };
 
-const insert = db.query("INSERT INTO message_events (channel_id, type, message_id, actor_id, target_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?)");
+const insert = db.query("INSERT INTO message_events (channel_id, type, message_id, actor_id, target_user_id, created_at, detail_json) VALUES (?, ?, ?, ?, ?, ?, ?)");
+
+/** Every write's hook (outgoing webhooks, server/messages/outgoing.ts): called with the events a write appended, inside its transaction. */
+let afterAppend: ((events: readonly EventInput[]) => void) | null = null;
+export const setEventHook = (hook: typeof afterAppend) => { afterAppend = hook; };
 
 /** Appends one event (call inside the write's transaction). */
 export function appendEvent(event: EventInput, at = now()) {
-  insert.run(event.channelId, event.type, event.messageId ?? null, event.actorId ?? null, event.targetUserId ?? null, at);
+  insert.run(event.channelId, event.type, event.messageId ?? null, event.actorId ?? null, event.targetUserId ?? null, at, event.detail ? JSON.stringify(event.detail) : null);
+}
+
+/** Appends a write's events and runs the hook (call inside the write's transaction). */
+export function appendEvents(events: readonly EventInput[], at = now()) {
+  for (const event of events) appendEvent(event, at);
+  if (events.length) afterAppend?.(events);
 }
 
 /** The newest event id ever written (0 before the first), from AUTOINCREMENT's counter, so a swept log keeps it. */

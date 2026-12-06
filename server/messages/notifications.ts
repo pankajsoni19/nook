@@ -84,9 +84,11 @@ function preferencesOf(channel: Pick<ChannelRow, "id" | "kind">) {
  * just added (members only). `fresh`: a new message (DMs and followed threads notify only then; an edit
  * notifies newly added mentions only). Returns who was notified.
  */
-export function notifyMessage(input: { channel: ChannelRow; row: PostedRow; authorId: string; mentions: Array<{ userId: string; kind: "user" | "channel" }>; fresh: boolean }): string[] {
-  const { channel, row, authorId } = input;
-  const author = (db.query("SELECT display_name FROM users WHERE id = ?").get(authorId) as { display_name: string } | null)?.display_name ?? "Someone";
+export function notifyMessage(input: { channel: ChannelRow; row: PostedRow; authorId: string | null; authorName?: string; mentions: Array<{ userId: string; kind: "user" | "channel" }>; fresh: boolean; mentionsOnly?: boolean }): string[] {
+  const { channel, row } = input;
+  // An incoming webhook's message (D1574) has no author account: its name is given, and it notifies mentions only.
+  const authorId = input.authorId ?? "";
+  const author = input.authorName ?? (db.query("SELECT display_name FROM users WHERE id = ?").get(authorId) as { display_name: string } | null)?.display_name ?? "Someone";
   const notified = new Set<string>([authorId]);
   const dedupeKey = bellKey(row);
   const href = hrefOf(channel, row);
@@ -97,15 +99,19 @@ export function notifyMessage(input: { channel: ChannelRow; row: PostedRow; auth
     for (const id of fresh) notified.add(id);
     if (!fresh.length) return;
     notify({
-      userIds: fresh, module: "messages", topic: TOPICS[reason], title: titleFor(reason, author, channel), href, actor: authorId, dedupeKey, push: true,
+      userIds: fresh, module: "messages", topic: TOPICS[reason], title: titleFor(reason, author, channel), href, actor: input.authorId, dedupeKey, push: true,
       email: {
-        template: MESSAGES_MAIL_TEMPLATE, payload: { channelId: channel.id, messageId: row.id, actorId: authorId, reason },
+        template: MESSAGES_MAIL_TEMPLATE, payload: { channelId: channel.id, messageId: row.id, actorId: input.authorId, reason },
         coalesceKey: `messages.unread:${dedupeKey.slice("messages:".length)}`, windowMs: WINDOW_MS.activity
       }
     });
   };
   send("mention", input.mentions.filter((item) => item.kind === "user").map((item) => item.userId));
   send("channel", input.mentions.filter((item) => item.kind === "channel").map((item) => item.userId));
+  if (input.mentionsOnly) {
+    notified.delete(authorId);
+    return [...notified];
+  }
   // Every new timeline message: a DM's members (default All) and channel members who chose All (D1557).
   if (input.fresh && !isThreadReply(row)) {
     const others = (db.query("SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id <> ?").all(channel.id, authorId) as Array<{ user_id: string }>).map((item) => item.user_id);
@@ -171,7 +177,9 @@ function resolveUnread(payload: Record<string, unknown>, recipient: { id: string
   const follow = row.thread_root_id ? db.query("SELECT last_read_seq FROM thread_follows WHERE root_id = ? AND user_id = ?").get(row.thread_root_id, recipient.id) as { last_read_seq: number } | null : null;
   const readUpTo = isThreadReply(row) ? Math.max(follow?.last_read_seq ?? 0, 0) : member?.last_read_seq ?? 0;
   if (readUpTo >= row.seq) return { skip: "empty" as const };
-  const actor = typeof payload.actorId === "string" ? (db.query("SELECT display_name FROM users WHERE id = ?").get(payload.actorId) as { display_name: string } | null)?.display_name ?? "Someone" : "Someone";
+  // A webhook's message (D1574) names its webhook.
+  const hook = (db.query("SELECT webhook_name FROM messages WHERE id = ?").get(row.id) as { webhook_name: string | null } | null)?.webhook_name ?? null;
+  const actor = typeof payload.actorId === "string" ? (db.query("SELECT display_name FROM users WHERE id = ?").get(payload.actorId) as { display_name: string } | null)?.display_name ?? "Someone" : hook ?? "Someone";
   const reason = REASONS.has(payload.reason as MessagesNotifyReason) ? payload.reason as MessagesNotifyReason : "mention";
   return { data: { actor, reason, where: conversationWords(channel), href: appLink(hrefOf(channel, row)) } satisfies UnreadMail };
 }

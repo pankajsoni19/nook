@@ -13,6 +13,8 @@ import { dmCandidates } from "./people";
 import { searchRetryAfter } from "./search";
 import { followedThreads, hideConversation, markThreadRead, mentionable, mentionsOf, openDm, resetDmCreateLimit, searchMessages, setFollow } from "./reach";
 import { eventStream } from "./stream";
+import { clickAction } from "./cards";
+import { ACTION_ID, BLOCK_LIMITS } from "../../shared/messageBlocks";
 import {
   addableUsers, addMembers, bootstrap, unreadCounts, browseChannels, createChannel, deleteMessage, editMessage, joinChannel, leaveChannel, listMembers, markRead, markUnread,
   MessagesError, postMessage, readChannel, readMessage, removeMember, requirePostable, setMemberRole, thread, timeline, updateChannel
@@ -146,7 +148,9 @@ export const MESSAGES_READ_ONLY_WRITES = [
   { method: "PUT" as const, path: "/api/messages/messages/:id/pin", why: "pin a message where they may post (D1555)" },
   { method: "DELETE" as const, path: "/api/messages/messages/:id/pin", why: "unpin a message where they may post (D1555)" },
   { method: "POST" as const, path: "/api/messages/messages/:id/forward", why: "forward a message to conversations they may post in (D1554)" },
-  { method: "PATCH" as const, path: "/api/messages/channels/:ref/membership", why: "own notification level, mute and star (D1557, D1558)" }
+  { method: "PATCH" as const, path: "/api/messages/channels/:ref/membership", why: "own notification level, mute and star (D1557, D1558)" },
+  // MSG-D (docs/plan/MESSAGES.md §9.1, D1570): a card's button is answered by members who may post there.
+  { method: "POST" as const, path: "/api/messages/messages/:id/actions", why: "click a card's button where they may post (D1570)" }
 ];
 
 export function registerMessagesRoutes(router: ModuleRouter) {
@@ -302,6 +306,11 @@ export function registerMessagesRoutes(router: ModuleRouter) {
       if (wait) return rateLimited(c, wait);
     }
     return c.json(forwardMessage({ userId: userId(c) }, c.req.param("id") ?? "", body), 201);
+  }));
+  // A card's button (D1570): the server reads the value from the stored card; the event goes to the card's author only.
+  router.post("/api/messages/messages/:id/actions", handle(async (c) => {
+    const body = await parseJson(c.req.raw, z.object({ actionId: z.string().min(1).max(BLOCK_LIMITS.actionId).regex(ACTION_ID) }).strict());
+    return clickAction(userId(c), c.req.param("id") ?? "", body.actionId);
   }));
   router.put("/api/messages/messages/:id/follow", handle(async (c) => {
     await parseJson(c.req.raw, empty);

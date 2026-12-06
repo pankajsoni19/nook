@@ -65,7 +65,7 @@ beforeAll(async () => {
 describe("migration 172", () => {
   test("is registered and its tables refuse bad rows", () => {
     expect(registeredMigrationIds).toContain(172);
-    expect(registeredMigrationIds.at(-1)).toBe(175);
+    expect(registeredMigrationIds.at(-1)).toBe(176);
     for (const table of ["channels", "channel_members", "message_seq", "messages", "message_events"]) {
       expect(db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)).not.toBeNull();
     }

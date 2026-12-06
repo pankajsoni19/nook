@@ -17,10 +17,15 @@ import { DEFAULT_UNIT_PREFERENCES, DEFAULT_WORKSPACE_SETTINGS, type UnitPreferen
  * reads them (the app needs the currency and whether to offer public links).
  */
 
-const KEYS = { publicForms: "public_forms", publicBookingPages: "public_booking_pages", publicTownhall: "public_townhall", defaultCurrency: "default_currency" } as const satisfies Record<keyof WorkspaceSettings, string>;
+const KEYS = {
+  publicForms: "public_forms", publicBookingPages: "public_booking_pages", publicTownhall: "public_townhall", defaultCurrency: "default_currency",
+  // Messages' webhooks (D1576, migration 176).
+  messagesIncomingWebhooks: "messages_incoming_webhooks", messagesOutgoingWebhooks: "messages_outgoing_webhooks"
+} as const satisfies Record<keyof WorkspaceSettings, string>;
+const KEY_LIST = `(${Object.values(KEYS).map((key) => `'${key}'`).join(",")})`;
 
 export function readWorkspaceSettings(): WorkspaceSettings {
-  const rows = db.query("SELECT key, value_json FROM team_settings WHERE key IN ('public_forms','public_booking_pages','public_townhall','default_currency')").all() as Array<{ key: string; value_json: string }>;
+  const rows = db.query(`SELECT key, value_json FROM team_settings WHERE key IN ${KEY_LIST}`).all() as Array<{ key: string; value_json: string }>;
   const stored = new Map(rows.map((row) => [row.key, row.value_json]));
   const read = <T>(key: string, valid: (value: unknown) => value is T, fallback: T): T => {
     const json = stored.get(key);
@@ -37,18 +42,22 @@ export function readWorkspaceSettings(): WorkspaceSettings {
     publicForms: read(KEYS.publicForms, isBool, DEFAULT_WORKSPACE_SETTINGS.publicForms),
     publicBookingPages: read(KEYS.publicBookingPages, isBool, DEFAULT_WORKSPACE_SETTINGS.publicBookingPages),
     publicTownhall: read(KEYS.publicTownhall, isBool, DEFAULT_WORKSPACE_SETTINGS.publicTownhall),
-    defaultCurrency: read(KEYS.defaultCurrency, isCurrency, DEFAULT_WORKSPACE_SETTINGS.defaultCurrency)
+    defaultCurrency: read(KEYS.defaultCurrency, isCurrency, DEFAULT_WORKSPACE_SETTINGS.defaultCurrency),
+    messagesIncomingWebhooks: read(KEYS.messagesIncomingWebhooks, isBool, DEFAULT_WORKSPACE_SETTINGS.messagesIncomingWebhooks),
+    messagesOutgoingWebhooks: read(KEYS.messagesOutgoingWebhooks, isBool, DEFAULT_WORKSPACE_SETTINGS.messagesOutgoingWebhooks)
   };
 }
 
-const revision = () => (db.query("SELECT COALESCE(SUM(revision), 0) AS revision FROM team_settings WHERE key IN ('public_forms','public_booking_pages','public_townhall','default_currency')").get() as { revision: number }).revision;
+const revision = () => (db.query(`SELECT COALESCE(SUM(revision), 0) AS revision FROM team_settings WHERE key IN ${KEY_LIST}`).get() as { revision: number }).revision;
 
 export const workspaceSettingsPutSchema = z.object({
   settings: z.object({
     publicForms: z.boolean().optional(),
     publicBookingPages: z.boolean().optional(),
     publicTownhall: z.boolean().optional(),
-    defaultCurrency: z.string().refine(isCurrency, "Use a three-letter currency code such as USD").optional()
+    defaultCurrency: z.string().refine(isCurrency, "Use a three-letter currency code such as USD").optional(),
+    messagesIncomingWebhooks: z.boolean().optional(),
+    messagesOutgoingWebhooks: z.boolean().optional()
   }).strict(),
   revision: z.number().int().min(0)
 }).strict();

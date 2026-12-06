@@ -224,6 +224,16 @@ async function callsTool(request: Request, name: string) {
 }
 const callsRunAgent = (request: Request) => callsTool(request, "run_agent");
 
+/** Whether a JSON-RPC body is one message (not a batch) calling tool `name`. */
+async function callsOnlyTool(request: Request, name: string) {
+  try {
+    const value = JSON.parse(await request.clone().text()) as { method?: unknown; params?: { name?: unknown } } | unknown[];
+    return !Array.isArray(value) && value !== null && typeof value === "object" && value.method === "tools/call" && value.params?.name === name;
+  } catch {
+    return false;
+  }
+}
+
 export async function handleMcpRequest(request: Request, clientIp: string | null = null) {
   const authenticated = authenticateMcpRequest(request, clientIp);
   if (authenticated instanceof Response) return authenticated;
@@ -231,6 +241,7 @@ export async function handleMcpRequest(request: Request, clientIp: string | null
   const token = /^bearer (.+)$/i.exec((request.headers.get("authorization") ?? "").trim())![1]!;
   if (activeRequests >= REQUEST_SLOTS.mcp) return mcpJsonError("MCP server is busy", 503);
   activeRequests += 1;
+  let slotHeld = true;
   try {
     let bounded: Request;
     try {
@@ -245,6 +256,13 @@ export async function handleMcpRequest(request: Request, clientIp: string | null
     // run_agent waits for the agent's answer (up to 5 minutes), and search_knowledge for a query
     // embedding (up to 30 s to its first byte): no idle timeout for them (QA D1, server/longRequests.ts).
     if (runsAgent || await callsTool(bounded, "search_knowledge")) keepRequestOpen(request);
+    // A lone list_message_events call may wait up to 25 s (Messages D1572): it gives its MCP slot back
+    // and holds one of the Messages feed pool instead (2 per key, 100 per instance), so feeds never starve tool calls.
+    if (await callsOnlyTool(bounded, "list_message_events")) {
+      keepRequestOpen(request);
+      activeRequests -= 1;
+      slotHeld = false;
+    }
     // Effective grants and scopes: grants ∩ the holder's current role ∩ team policy (T81, D263).
     const { scopes, grants } = key.actor;
     const context: McpKeyContext = { keyId: key.id, userId: key.user_id, name: key.name, scopes, grants, kind: key.actor.kind };
@@ -252,6 +270,6 @@ export async function handleMcpRequest(request: Request, clientIp: string | null
     const response = await mcpHandler.fetch(bounded, { authInfo });
     return mcpResponse(response.body, { status: response.status, statusText: response.statusText, headers: response.headers });
   } finally {
-    activeRequests -= 1;
+    if (slotHeld) activeRequests -= 1;
   }
 }
