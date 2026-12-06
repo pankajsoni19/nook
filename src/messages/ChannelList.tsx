@@ -1,4 +1,4 @@
-import { memo, useRef, type ReactNode } from "react";
+import { memo, useMemo, useRef, type ReactNode } from "react";
 import { Archive, AtSign, BellOff, Compass, Hash, Lock, MessagesSquare, Plus, Search, SquarePen, Star, X } from "lucide-react";
 import { defaultNotifyLevel, isDmKind, type ChannelSummary, type MembershipPatch, type MessageAuthor } from "../../shared/messages";
 import { EmptyState } from "../ui/EmptyState";
@@ -119,6 +119,16 @@ function ConversationRow({ row, me, active, icon, title, label, onOpen, onSettin
   </li>;
 }
 
+/**
+ * A row re-renders only when what it shows changes (closing QA C: a cached switch re-rendered every row,
+ * its icons and ⋯ menu included, only to move "active"). A listed row is its summary (replaced when it
+ * changes); a previewed one is compared field by field. Callbacks are ChannelList's stable ones.
+ */
+const sameRow = (a: Row, b: Row) => a.summary ? a.summary === b.summary && !b.preview
+  : !b.summary && a.id === b.id && a.name === b.name && a.kind === b.kind && a.href === b.href && a.archived === b.archived;
+const ListRow = memo(ConversationRow, (a, b) => sameRow(a.row, b.row) && a.active === b.active && a.title === b.title && a.label === b.label && a.me === b.me
+  && a.onOpen === b.onOpen && a.onSettings === b.onSettings && a.onRowSheet === b.onRowSheet && Boolean(a.trailing) === Boolean(b.trailing));
+
 const plainClick = (event: React.MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
 export const ChannelList = memo(function ChannelList({ channels, preview = null, activeId, view = null, me = "", ready, failed = false, canBrowse, canCreate, emptyAction = true, threadsCount = 0, mentionsCount = 0,
@@ -126,19 +136,30 @@ export const ChannelList = memo(function ChannelList({ channels, preview = null,
   const rows = listRows(channels, preview);
   // D1558: a Starred section first, only when something is starred (channels and DMs together).
   const { starred, channels: channelRows, dms } = listSections(rows);
+  // Stable callbacks that call the latest props (the parent passes fresh arrows each render), so rows can skip.
+  const latest = useRef({ onOpen, onSettings, onRowSheet, onHide });
+  latest.current = { onOpen, onSettings, onRowSheet, onHide };
+  const stable = useMemo(() => ({
+    open: (channel: PreviewChannel) => latest.current.onOpen(channel),
+    settings: (channel: ChannelSummary, patch: MembershipPatch) => latest.current.onSettings?.(channel, patch),
+    rowSheet: (channel: ChannelSummary) => latest.current.onRowSheet?.(channel),
+    hide: (channel: ChannelSummary) => latest.current.onHide?.(channel)
+  }), []);
+  const settingsProp = onSettings ? stable.settings : undefined;
+  const rowSheetProp = onRowSheet ? stable.rowSheet : undefined;
   const channelRow = (channel: Row) => {
     const Icon = channel.archived ? Archive : channel.kind === "private" ? Lock : Hash;
     const look = rowLook(channel);
-    return <ConversationRow key={channel.id} row={channel} me={me} active={channel.id === activeId} icon={<Icon aria-hidden="true" />} title={channel.name} onOpen={onOpen} onSettings={onSettings} onRowSheet={onRowSheet}
+    return <ListRow key={channel.id} row={channel} me={me} active={channel.id === activeId} icon={<Icon aria-hidden="true" />} title={channel.name} onOpen={stable.open} onSettings={settingsProp} onRowSheet={rowSheetProp}
       label={look.count > 0 ? `${channel.name}, ${look.count} ${look.count === 1 ? "mention" : "mentions"}${look.muted ? ", muted" : ""}` : look.bold ? `${channel.name}, unread` : channel.preview ? `${channel.name}, ${channel.archived ? "archived" : "previewing"}` : look.muted ? `${channel.name}, muted` : undefined} />;
   };
   const dmRow = (row: Row) => {
     const summary = row.summary!;
     const title = conversationTitle(summary, me);
     const look = rowLook(row);
-    return <ConversationRow key={row.id} row={row} me={me} active={row.id === activeId} icon={<DmAvatar people={summary.people} me={me} />} title={title} onOpen={onOpen} onSettings={onSettings} onRowSheet={onRowSheet}
+    return <ListRow key={row.id} row={row} me={me} active={row.id === activeId} icon={<DmAvatar people={summary.people} me={me} />} title={title} onOpen={stable.open} onSettings={settingsProp} onRowSheet={rowSheetProp}
       label={look.count > 0 ? `${title}, ${look.count} unread` : look.bold ? `${title}, unread` : look.muted ? `${title}, muted` : title}
-      trailing={onHide && <button type="button" className="msg-dm-close" aria-label={`Close conversation with ${title}`} title="Close conversation" onClick={() => onHide(summary)}><X /></button>} />;
+      trailing={onHide && <button type="button" className="msg-dm-close" aria-label={`Close conversation with ${title}`} title="Close conversation" onClick={() => stable.hide(summary)}><X /></button>} />;
   };
   const viewRow = (id: "threads" | "mentions", label: string, Icon: typeof Hash, count: number, onClick?: () => void) => onClick && <a href={`/messages/${id}`}
     className={`msg-channel-row msg-view-row${view === id ? " active" : ""}${count > 0 ? " unread" : ""}`} aria-current={view === id ? "page" : undefined}

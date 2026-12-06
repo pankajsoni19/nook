@@ -6,7 +6,7 @@ import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
 import { failureText } from "./api";
 import { Menu, type MenuItem } from "./Menu";
 import { bellState, levelPatch, notifyOptions, type SettingsState } from "./settingsModel";
-import { LAYER } from "./Sheets";
+import { LAYER, SHEET_CLICK_GRACE_MS } from "./Sheets";
 
 /**
  * Notification level, mute and star (docs/plan/MESSAGES.md §8.5, D1557, D1558): the same choices from
@@ -51,9 +51,14 @@ export function RowSettingsMenu({ name, state, onChange }: { name: string; state
 export function RowSettingsSheet({ id, name, state, onChange, onClose }: { id: string; name: string; state: SettingsState; onChange: (patch: MembershipPatch) => Promise<unknown>; onClose: () => void }) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.rowMenu}:${id}` });
   const [error, setError] = useState<string | null>(null);
-  const run = (patch: MembershipPatch) => { setError(null); onChange(patch).then(onClose, (reason) => setError(failureText(reason, "Could not change it"))); };
+  // As the message action sheet (B5): it opens under the finger of a long press, so the click of that finger
+  // lifting (on Mute, say) in its first moment is not a choice, and does not close it either.
+  const [openedAt] = useState(() => performance.now());
+  const settled = () => performance.now() - openedAt >= SHEET_CLICK_GRACE_MS;
+  const close = () => { if (settled()) onClose(); };
+  const run = (patch: MembershipPatch) => { if (!settled()) return; setError(null); onChange(patch).then(onClose, (reason) => setError(failureText(reason, "Could not change it"))); };
   const items = settingsItems(state, run);
-  return <ModalDialog title={name} eyebrow="Conversation" onClose={onClose} className="msg-dialog msg-action-sheet msg-settings-sheet">
+  return <ModalDialog title={name} eyebrow="Conversation" onClose={close} className="msg-dialog msg-action-sheet msg-settings-sheet">
     {error && <p className="file-dialog-error msg-sheet-error" role="alert">{error}</p>}
     <ul className="msg-action-list" role="menu" aria-label={`Settings for ${name}`}>
       {items.map((item) => item.separator ? <li key={item.id} role="separator" className={`msg-sheet-separator${item.label ? "" : " msg-sheet-rule"}`}>{item.label && <span>{item.label}</span>}</li>
