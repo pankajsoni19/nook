@@ -49,6 +49,8 @@
 .msg-hook-words label small { color: #6f6f76; font-weight: 500; letter-spacing: normal; text-transform: none; }
 .msg-hook-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 42px; border: 1px solid #333338; border-radius: 10px; padding: 5px 8px; background: #0b0b0d; cursor: text; }
 .msg-hook-chips:focus-within { border-color: #6b582f; }
+/* The box shows the focus (its border), not the input inside it. */
+.msg-hook-chips input:focus, .msg-hook-chips input:focus-visible { outline: none; }
 .file-dialog-form .msg-hook-chips input { flex: 1 1 120px; min-width: 100px; min-height: 30px; border: 0; padding: 0 4px; background: transparent; }
 .msg-hook-chip { display: inline-flex; align-items: center; gap: 2px; border-radius: 7px; padding: 0 2px 0 9px; background: #2b271d; color: #f5cf79; font-size: .8rem; font-weight: 650; }
 .msg-hook-chip button { width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
