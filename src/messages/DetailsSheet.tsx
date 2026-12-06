@@ -42,9 +42,11 @@ type DetailsProps = {
   onOpenSettings?: () => void;
   /** The history layer's name (Sheets.tsx LAYER.details + the channel id), so Forward can reopen it. */
   layerKey: string;
+  /** Opened at a section (the outgoing banner's "See which": Integrations). */
+  at?: "integrations";
 };
 
-export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm, onArchive, onDelete, onConvert, hidden = false, admin = false, onOpenSettings, layerKey }: DetailsProps) {
+export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, onClaimed, askConfirm, onArchive, onDelete, onConvert, hidden = false, admin = false, onOpenSettings, layerKey, at }: DetailsProps) {
   useHistoryDialogGuard(true, onClose, { layerKey });
   // MSG-D: the channel's webhooks (managers) or what leaves it (everyone); the dialogs open over the sheet.
   const webhooks = useChannelWebhooks(channel.id, `${channel.outgoing?.hosts.join(",")}|${channel.archivedAt}`);
@@ -59,6 +61,13 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
   const [aboutError, setAboutError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const fieldId = useId();
+  // Opened from the banner: at Integrations, once it has loaded (its height is known then).
+  const scrolledTo = useRef(false);
+  useEffect(() => {
+    if (at !== "integrations" || scrolledTo.current || !webhooks.data) return;
+    scrolledTo.current = true;
+    document.getElementById(`${fieldId}-integrations`)?.closest("section")?.scrollIntoView({ block: "start" });
+  }, [at, webhooks.data, fieldId]);
   const normalized = normalizeChannelName(name);
   const nameProblem = channelNameProblem(normalized);
   const loadMembers = useCallback(async () => {

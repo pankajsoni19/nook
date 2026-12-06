@@ -30,13 +30,18 @@
 .file-dialog.msg-hook-dialog { width: min(520px, calc(100vw - 32px)); }
 .file-dialog.msg-hook-dialog.msg-hook-wide { width: min(600px, calc(100vw - 32px)); }
 .msg-hook-form { gap: 8px; }
+/* The shared re-auth fields (a label around its input): the label above, the field full width. */
+.msg-hook-form label:has(> input[name]) { display: grid; gap: 6px; }
+.msg-hook-form label:has(> input[name]) > input { width: 100%; }
+.msg-hook-form label:has(> input[name]) > small { color: #8d8d94; font-size: .76rem; font-weight: 500; letter-spacing: normal; line-height: 1.45; text-transform: none; }
+.msg-hook-form .inline-auth-switch { justify-self: start; }
 .msg-hook-form input[type="text"], .msg-hook-form input:not([type]) { width: 100%; }
 .msg-hook-check { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 10px; min-height: 36px; padding: 6px 0; cursor: pointer; }
 .msg-hook-check input { width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; accent-color: var(--yellow); }
 .msg-hook-check span { display: grid; gap: 2px; }
 .msg-hook-check strong { color: #ededee; font-size: .88rem; font-weight: 650; }
 .msg-hook-check small { color: #8d8d94; font-size: .78rem; line-height: 1.45; }
-.msg-hook-check code, .msg-hook-howto code { border-radius: 4px; padding: 0 4px; background: #1d1d20; color: #e1e1e3; font-size: .78rem; }
+.msg-hook-check code, .msg-hook-howto p code { border-radius: 4px; padding: 0 4px; background: #1d1d20; color: #e1e1e3; font-size: .78rem; }
 .msg-hook-events { display: grid; gap: 0; margin: 4px 0 0; border: 0; padding: 0; }
 .msg-hook-events legend { margin-bottom: 2px; padding: 0; color: #8d8d94; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .msg-hook-events .msg-hook-check { min-height: 32px; padding: 4px 0; }
@@ -63,7 +68,7 @@
 .msg-hook-secret-label { color: #8d8d94; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .msg-hook-secret { width: 100%; resize: none; border: 1px solid #333338; border-radius: 10px; padding: 10px 12px; background: #0b0b0d; color: #f5f5f5; font: .84rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; word-break: break-all; }
 .msg-hook-copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.msg-hook-copy-row .primary-button { min-height: 40px; margin: 0; }
+.msg-hook-copy { min-height: 36px; }
 .msg-hook-howto { display: grid; gap: 6px; color: #b7b7bd; font-size: .84rem; line-height: 1.5; }
 .msg-hook-howto p { margin: 0; }
 .msg-hook-howto-title { color: #ededee; font-weight: 700; }
@@ -89,7 +94,7 @@
   .msg-hook-check { min-height: 44px; }
   .msg-hook-events .msg-hook-check { min-height: 44px; }
   .msg-hook-chip button { width: 36px; height: 36px; }
-  .msg-hook-copy-row .primary-button { min-height: 44px; }
+  .msg-hook-copy { min-height: 44px; }
   .msg-hook-log-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "time event" "status status" "attempts resend"; }
   .msg-hook-log-row time { grid-area: time; }
   .msg-hook-log-event { grid-area: event; justify-self: end; }

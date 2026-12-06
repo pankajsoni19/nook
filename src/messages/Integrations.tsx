@@ -254,7 +254,7 @@ function ShownOnce({ shown, onDone }: { shown: Shown; onDone: () => void }) {
     <label className="msg-hook-secret-label" htmlFor="msg-hook-secret">{url ? "Webhook URL" : "Signing secret"}</label>
     <textarea ref={fieldRef} id="msg-hook-secret" className="msg-hook-secret" readOnly value={shown.value} rows={url ? 3 : 2} spellCheck={false} onFocus={(event) => event.currentTarget.select()} />
     <div className="msg-hook-copy-row">
-      <button type="button" className="primary-button" onClick={copy}><Copy aria-hidden="true" />{copied ? "Copied" : url ? "Copy URL" : "Copy secret"}</button>
+      <button type="button" className="msg-button msg-button-primary msg-hook-copy" onClick={copy}><Copy aria-hidden="true" />{copied ? "Copied" : url ? "Copy URL" : "Copy secret"}</button>
       {copyFailed && <span className="file-dialog-error" role="alert">Copy failed. The text is selected: copy it with your keyboard.</span>}
     </div>
     {url ? <div className="msg-hook-howto">
@@ -266,7 +266,7 @@ function ShownOnce({ shown, onDone }: { shown: Shown; onDone: () => void }) {
       <p>Each request carries Standard Webhooks headers: <code>webhook-id</code>, <code>webhook-timestamp</code> and <code>webhook-signature</code>. Check the signature with any Standard Webhooks library using this secret, and refuse requests whose timestamp is more than 5 minutes old.</p>
     </div>}
     <footer className="file-dialog-actions">
-      <button type="button" className="primary-button" onClick={onDone}>{url ? "I've copied it" : "I've copied it"}</button>
+      <button type="button" className="primary-button" onClick={onDone}>I've copied it</button>
     </footer>
   </div>;
 }
@@ -572,7 +572,7 @@ function DeliveryLog({ webhook, onClose, reopen }: { webhook: WebhookView; onClo
         : !rows.length ? <p className="msg-hook-log-empty" role="status">Nothing sent in the last 7 days. Use Send test from the webhook's menu to try it.</p>
           : <ul className="msg-hook-log-list">
             {rows.map((delivery) => {
-              const status = deliveryStatusLabel(delivery, now);
+              const status = deliveryStatusLabel(delivery, now, webhook.paused || !webhook.active);
               return <li key={delivery.id} className="msg-hook-log-row">
                 <time dateTime={delivery.createdAt} title={fullTimeLabel(delivery.createdAt)}>{whenLabel(delivery.createdAt)}</time>
                 <span className="msg-hook-log-event">{DELIVERY_EVENT_LABELS[delivery.type]}</span>

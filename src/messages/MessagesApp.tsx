@@ -599,7 +599,8 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   const [reload, setReload] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pickingId, setPickingId] = useState<string | null>(null);
-  const [details, setDetails] = useState(false);
+  // `"integrations"`: opened from the outgoing banner, at its Integrations section (MSG-D).
+  const [details, setDetails] = useState<boolean | "integrations">(false);
   const reopenDetails = useCallback(() => setDetails(true), []);
   useLayerOpener(LAYER.details, (id) => { if (id === channelId) setDetails(true); });
   // MSG-C (D1559): a conversion dialog (from the details sheet or a group DM's people sheet).
@@ -796,7 +797,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
           {/* A DM (D1537): its people, no topic; the people button lists them (no roles, no add, no leave). */}
           <button type="button" className="msg-dm-title" onClick={() => setDetails(true)} title={`${title}: people in this conversation`}>
             <DmAvatar people={view.people} me={shared.me} size="header" />
-            <h1><span>{title}</span>{dmBot(view, shared.me) && <span className="msg-bot-badge">BOT</span>}{view.you.muted && <BellOff className="msg-title-muted" aria-label="Muted" />}</h1>
+            <h1 className={dmBot(view, shared.me) ? "msg-dm-bot-title" : undefined}><span>{title}</span>{dmBot(view, shared.me) && <span className="msg-bot-badge">BOT</span>}{view.you.muted && <BellOff className="msg-title-muted" aria-label="Muted" />}</h1>
           </button>
           {headerTools}
           {view.kind === "group_dm" && <button type="button" className="msg-members-button" onClick={() => setDetails(true)} aria-label={`${view.memberCount} people. Conversation details`} title="People in this conversation">
@@ -818,7 +819,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
       {!dropNo && <span>Up to 10 files in one message</span>}</div></div>}
     <div className="msg-timeline-wrap">
       {/* D1575: a private channel whose messages an outgoing webhook sends out says so to every member (it comes with the channel: no shift). */}
-      {view && showsOutgoingBanner(view) && <p className="msg-outgoing-banner" role="note"><Send aria-hidden="true" /><span>{outgoingBannerText(view.outgoing.hosts)}{view.outgoing.hosts.length > 2 && <> <button type="button" className="msg-broadcast-link" onClick={() => setDetails(true)}>See which</button></>}</span></p>}
+      {view && showsOutgoingBanner(view) && <p className="msg-outgoing-banner" role="note"><Send aria-hidden="true" /><span>{outgoingBannerText(view.outgoing.hosts)}{view.outgoing.hosts.length > 2 && <> <button type="button" className="msg-broadcast-link" onClick={() => setDetails("integrations")}>See which</button></>}</span></p>}
       <StreamBar state={shared.streamState} />
       {failed ? <div className="msg-state">
         <EmptyState icon={CircleAlert} title="This channel could not load" action={{ label: "Retry", onClick: () => setReload((value) => value + 1) }}>Check your connection, then try again.</EmptyState>
@@ -867,7 +868,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
         // The sheet's history layer goes first, then the address moves to the list.
         window.setTimeout(() => { whenHistorySettled(() => shared.go([], { replace: true })); }, 0);
       }} /></Suspense></HistoryDialogReopen.Provider>}
-    {details && view && !dm && <HistoryDialogReopen.Provider value={reopenDetails}><Suspense fallback={null}><DetailsSheet layerKey={`${LAYER.details}:${view.id}`} channel={view} me={shared.me} onClose={() => setDetails(false)} askConfirm={shared.confirm}
+    {details && view && !dm && <HistoryDialogReopen.Provider value={reopenDetails}><Suspense fallback={null}><DetailsSheet layerKey={`${LAYER.details}:${view.id}`} at={details === "integrations" ? "integrations" : undefined} channel={view} me={shared.me} onClose={() => setDetails(false)} askConfirm={shared.confirm}
       admin={shared.role === "admin"} onOpenSettings={() => { setDetails(false); window.setTimeout(() => whenHistorySettled(() => shared.openHref("/settings/workspace")), 0); }}
       onRename={async (patch) => { await store.rename(view.id, patch); }}
       onJoin={async () => { await store.join(view.id); }}

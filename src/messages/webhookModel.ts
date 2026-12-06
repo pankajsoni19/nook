@@ -39,7 +39,9 @@ export function managersSummary(webhooks: readonly Pick<WebhookView, "direction"
     incoming ? `${incoming} incoming ${incoming === 1 ? "webhook" : "webhooks"}` : null,
     outgoing ? (hosts.length ? `sends to ${hosts.length > 2 ? `${hosts.length} services` : hostList(hosts)}` : `${outgoing} outgoing ${outgoing === 1 ? "webhook" : "webhooks"}`) : null
   ].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "No webhooks yet.";
+  if (!parts.length) return "No webhooks yet.";
+  const line = parts.join(" · ");
+  return line[0]!.toUpperCase() + line.slice(1);
 }
 
 /** The switch-off line where a direction's Add button would be. */
@@ -87,14 +89,17 @@ export function addWords(current: readonly string[], typed: string): { words: st
 export const EVENT_LABELS: Record<OutgoingEvent, string> = { "message.created": "New messages", "message.updated": "Edited messages", "message.deleted": "Deleted messages" };
 
 /** A delivery's status in words: "Sent 200", "Retrying (attempt 3, next in 9 min)", "Failed 500", "Dead". */
-export function deliveryStatusLabel(delivery: Pick<DeliveryView, "status" | "attempts" | "lastStatus" | "errorCode" | "nextAt">, now = Date.now()): { text: string; tone: "ok" | "wait" | "error" } {
+export function deliveryStatusLabel(delivery: Pick<DeliveryView, "status" | "attempts" | "lastStatus" | "errorCode" | "nextAt">, now = Date.now(), held = false): { text: string; tone: "ok" | "wait" | "error" } {
   const code = delivery.lastStatus ? ` ${delivery.lastStatus}` : delivery.errorCode ? ` (${errorWords(delivery.errorCode)})` : "";
   if (delivery.status === "sent") return { text: `Sent${code}`, tone: "ok" };
   if (delivery.status === "dead") return { text: `Dead${code}`, tone: "error" };
   if (delivery.status === "failed") return { text: `Failed${code}`, tone: "error" };
   if (delivery.status === "sending") return { text: "Sending…", tone: "wait" };
+  // The webhook is paused (by you, after failures, a 410, or its switch is off): queued deliveries wait, untried.
+  if (held) return { text: delivery.attempts ? `Held while paused · last${code || " failed"}` : "Held while paused", tone: "wait" };
   if (delivery.attempts === 0) return { text: "Queued", tone: "wait" };
-  return { text: `Retrying (attempt ${delivery.attempts + 1}${delivery.nextAt ? `, next in ${untilLabel(delivery.nextAt, now)}` : ""})${code ? ` · last${code}` : ""}`, tone: "wait" };
+  const due = delivery.nextAt ? Date.parse(delivery.nextAt) - now : 0;
+  return { text: `Retrying (attempt ${delivery.attempts + 1}, ${due > 1000 ? `next in ${untilLabel(delivery.nextAt!, now)}` : "now"})${code ? ` · last${code}` : ""}`, tone: "wait" };
 }
 
 const errorWords = (code: string) => code === "timeout" ? "timed out" : code === "revoked" ? "removed" : code.replace(/_/g, " ").toLowerCase();

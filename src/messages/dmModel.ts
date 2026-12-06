@@ -65,7 +65,8 @@ export function composerPlaceholder(conversation: { kind: ChannelKind; name: str
   if (isSelfDm(conversation, me)) return "Jot something down";
   // A 1:1 DM: the first name ("Message Priya"), so the placeholder fits a phone's box (review C).
   const others = (conversation.people ?? []).filter((person) => person.id !== me);
-  if (conversation.kind === "dm" && others.length === 1) return `Message ${others[0]!.name.trim().split(/\s+/)[0] || others[0]!.name}`;
+  // A bot keeps its whole name ("Message Deploy Bot", MSG-D): its first word is rarely a name.
+  if (conversation.kind === "dm" && others.length === 1) return others[0]!.kind === "integration" ? `Message ${others[0]!.name}` : `Message ${others[0]!.name.trim().split(/\s+/)[0] || others[0]!.name}`;
   return `Message ${conversation.people && conversation.people.length > 3 ? `${conversation.people.length} people` : conversationTitle(conversation, me)}`;
 }
 
