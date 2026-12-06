@@ -2,24 +2,87 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.53.0 — 2026-12-06
 
-Messages, wave MSG-C. Migration 175 adds tables, columns and indexes only.
+Messages: files and images, pins, forwarding, per-conversation notifications, and search operators.
 
-- **Files on messages.** Attach up to 10 files to a message (uploads, or files from your Files after you confirm); a message can be files only. Whoever can read the conversation can open them, nobody else: not through Files, search, or API keys outside their reach. Image sizes are read from the file itself. Viewers and guests can open files but not attach them.
-- **Pins and forwarding.** Pin up to 100 messages per conversation. Forward a message to up to five conversations with a comment: the copy names a private source only as "a private conversation", links back only for people who can read it, and carries only files you uploaded.
-- **Archive, delete, convert.** Managers archive a channel (read-only, still readable); owners move it to the Bin for 30 days and restore it from there. Owners switch a channel between public and private (typing its name to open a private one); a group conversation can become a private channel.
-- **Your own settings per conversation.** All new messages, Mentions, or Nothing; mute (only direct @mentions still count); star.
-- **Search operators.** `in:`, `from:`, `has:file|link|pin|reaction`, `before:`, `after:`, `on:`, `is:thread`, in the search page, ⌘K and for agents; names you cannot see match nothing.
-- **Agents.** `list_pins`, `pin_message`, `unpin_message`; files in message outputs; `fileIds` on `post_message` and `reply_in_thread` (with Write files).
-- **On screen: files and images.** The paperclip (upload or From Files), paste and drag and drop add files as chips with progress; Send waits for them and says why. Images preview in boxes sized before they load (nothing moves) and open in the app's viewer with Download; other files show as rows with Download; a removed file says so. Remove a file from your own message by editing it.
-- **On screen: pins, forward.** Pin and unpin from a message's menu; pinned messages are marked and listed in a Pinned panel beside the conversation (its own page on a phone) with Jump and Unpin. Forward opens a picker of up to five conversations with an optional comment; a refusal marks which conversation and sends nothing; forwarded messages show as cards naming their source.
-- **On screen: archive, Bin, conversions, settings.** Archive, unarchive, delete and make private or public from a channel's details; an archived channel shows a bar instead of the message box and is listed under Browse › Archived; a group conversation's people sheet converts it to a private channel. The bell in each conversation (and each list row's menu, a long press on a phone) sets the level, mute and star; starred conversations get their own section, muted ones are grey.
-- **On screen: search operators and formatting.** The search box suggests operators and their values as you type, the Conversation and From pickers write them into the box, and a help popover lists them. An **Aa** row in the message box adds bold, italic, strikethrough, code, links, lists, quotes and code blocks, with Slack's shortcuts.
-- **Security review fixes.** A file posted in more than 20 messages opens for everyone in each of those conversations (it could answer "not found"); forwarding a very large message says it is too long, in the Forward dialog, instead of failing; forwarding your own Files items asks first in the Forward dialog, naming them ("Share and forward" or Cancel), as posting them does; removing your file from a message through Files updates the conversation and deletes a message left empty; restoring a channel whose name was just taken says so; a large channel is purged in small steps without holding up other work.
-- **Review fixes (MSG-C).** Attaching many files works: three upload at a time (the rest wait, a busy server is retried by itself) and a file over the size limit is refused before sending. A forwarded message shows as mention chips only the people its original mentioned. In search, Enter searches what you typed (`from:me` stays yours), a partly typed `in:` is not turned into a filter, odd values get a clear line, and file-only hits show their files. A public channel you are reading that becomes private, is deleted or archived updates at once; a deleted channel that is restored opens again by itself. `@channel` shows, before you send, why it will not notify anyone or how many it will tell. Bold or italic around a mention keeps it a mention. Under Nothing or mute, `@channel` no longer adds to a conversation's number. Taking ownership of an ownerless channel leaves a line for everyone. Also: Ctrl+Z undoes formatting, emoji and mention picks; Ctrl+Shift+U adds a link; the image viewer steps through a message's images and names who sent it; drops where files cannot go are caught and explained; one time format; smaller images are not blown up; larger touch targets for small links on a phone.
-- **Fixes from the last wave.** Private channels show a lock in ⌘K; the full emoji picker says "Loading emoji…" while it loads; only one message toolbar shows at a time; a just-opened empty direct message keeps its place after a reload; Forward reopens the phone's emoji sheet after Back closed it.
-- **Closing QA fixes (MSG-C).** An image in a thread at laptop width stays inside the thread instead of running past its edge; a group conversation's pin and bell sit at the right of its header; a list row's menu is no longer cut at the list's edge at laptop width; a file that did not upload shows "Not uploaded" in full on a phone; a large image fits the viewer without scrolling; on a phone, lifting the finger after a long press on a list row no longer picks the choice that opened under it (it could mute the conversation); switching between open conversations is quicker (the list no longer redraws every row).
+This release adds what people do every day around a conversation: share files and images, pin and forward messages, choose how each conversation notifies you, archive, delete or convert channels, search precisely, and format without remembering Markdown. The rest of the plan ([docs/plan/MESSAGES.md](docs/plan/MESSAGES.md)) comes in later releases.
+
+**Files and images**
+
+- **Attach files.** The paperclip in the message box and the thread box offers **Upload from computer** and **From Files**; you can also paste an image or a file, or drop files onto the conversation. Up to 10 files go with one message, and a message can be files only. Each file shows as a chip with its progress. Three upload at a time and the rest wait, a busy server is retried by itself, and a file over the size limit is refused before it is sent. **Send** waits for the uploads and says why. Drafts keep only the text.
+- **Where uploads go.** Uploads land in your **Files › Attachments** folder and count toward your storage. A file picked **From Files** from outside that folder asks first, since people in the conversation will be able to open it.
+- **How they look.** Images preview in boxes sized before they load, so nothing moves (several as a grid), and small images are not blown up. A click opens the app's viewer with **Download** and who sent it; with several images, ← / → step through them. Other files show as a row with their type, name, size, and **Download**. Image sizes are read from the file itself.
+- **Who can open them.** Whoever can read the message, and only while they can: leaving the conversation, the message being deleted, the conversation going to the Bin, or the uploader deleting the file (the message then says **File removed**) ends it. Nobody else finds the file in Files, search, or through API keys outside their reach.
+- **Who can attach.** Admins and members. Viewers and guests open and download files in their conversations but cannot attach them; a pasted or dropped file says why. Files dropped where they cannot go (an archived channel, one you are only reading) are caught and explained.
+- **Taking a file off.** Edit your message and press × on the file; it stays in your Files. Removing your file from a message through Files updates the conversation, and a message left empty is deleted.
+
+**Pins**
+
+- **Pin to conversation** in a message's menu (or the phone sheet) pins it for everyone, up to 100 per conversation; anyone who can post may pin and unpin. The message says who pinned it, and a line in the conversation says so too.
+- The pin button at the top right, with the count, opens **Pinned** beside the conversation (its own page on a phone), newest first, each with **Jump to message** and **Unpin**. Nothing can be pinned in an archived channel.
+
+**Forward**
+
+- **Forward message…** sends a message to up to five conversations you can post in, with an optional comment of your own. Each gets a card naming the original author, the time, and where it came from: a public channel by name, otherwise only "a private conversation" or "a direct message". **View original** shows only to people who can read the original.
+- A forward mentions nobody new: only the people the original mentioned show as chips. Files go along only if you uploaded them; others show "File not shared". Forwarding items from your own Files asks first in the Forward dialog, naming them (**Share and forward** or **Cancel**), as posting them does.
+- If any conversation refuses (you are not a member, it is archived), nothing is sent and the dialog marks which one. A message too long to forward says so in the dialog instead of failing.
+
+**Archive, delete, and convert**
+
+- **Archive channel** (managers and owners, in a channel's details): the channel becomes read-only but stays readable, searchable, and linkable. It leaves everyone's list, a bar with **Unarchive** takes the message box's place, and archived channels are listed under **Browse channels › Archived**.
+- **Delete channel…** (owners): the channel goes to the Bin for 30 days with everything in it, unreadable for everyone meanwhile, and an owner restores it from **Settings › Bin**. Restoring a channel whose name another channel took meanwhile says so. A large channel is purged in small steps without holding up other work.
+- **Make private…** and **Make public…** (owners; making a channel public means typing its name, since everyone on the team will be able to read its full history, files included). A line in the channel records the change.
+- **Convert to private channel…** in a group conversation's people sheet turns it into a private channel with the same people and history, you as owner. It cannot be undone. Direct messages are never archived, deleted, or converted.
+- A public channel you are reading that becomes private, is deleted, or is archived updates at once; a deleted channel that is restored opens again by itself.
+
+**Notification level, mute, and starred**
+
+- **Your level per conversation.** The bell at the top of a conversation (or the ⋯ on its row in the list, or a long press on a phone) sets **All new messages**, **Mentions** (the default for channels), or **Nothing**. Direct messages default to All.
+- **Mute conversation** greys its row, drops the bold, and stops its notifications; only a direct @mention of you still shows as a number. Under **Nothing** or mute, `@channel` neither notifies you nor adds to the number.
+- **Star conversation** puts it in a **Starred** section at the top of the list, channels and direct messages together.
+
+**Search operators**
+
+- `in:`, `from:`, `has:file|link|pin|reaction`, `before:`, `after:`, `on:`, and `is:thread` work on the search page, in ⌘K, and for agents, on their own or with words; several narrow together. An operator naming a conversation or person you cannot see matches nothing.
+- As you type, the search box suggests operators and their values, and **?** lists them. Enter searches exactly what you typed (`from:me` stays yours), a partly typed `in:` is not turned into a filter, and a value an operator cannot use gets a clear line. The **Conversation** and **From** pickers write `in:` and `from:` into the box.
+- A hit that is only files shows its files.
+
+**Formatting toolbar**
+
+- **Aa** in the message box and the thread box shows a row for bold, italic, strikethrough, code, link, lists, quote, and code block, with Slack's shortcuts (Ctrl+Shift+U adds a link). The message is still stored as Markdown.
+- Ctrl+Z undoes a format, an emoji pick, or a mention pick like typing. Bold or italic around a mention keeps it a mention.
+
+**For agents**
+
+- **Files.** `post_message` and `reply_in_thread` take `fileIds` (up to 10) when the key also has **Files: write**: files the key's owner uploaded as attachments. Messages from the read tools now carry `files`, `pinned`, and `forward`.
+- **Pins.** `list_pins`, `pin_message`, and `unpin_message`.
+- **Search.** `search_messages` accepts the search operators.
+- No tool archives, deletes, converts, forwards, or changes your settings.
+- **New endpoints** for the web app, under `/api/messages`: `PUT` and `DELETE /messages/:id/pin` and `GET /channels/:ref/pins` for pins, `POST /messages/:id/forward`, `POST /channels/:ref/archive` and `/unarchive`, `DELETE /channels/:ref` to move a channel to the Bin, `POST /channels/:ref/convert`, `PATCH /channels/:ref/membership` for your level, mute, and star, and `GET /search/suggest` for operator suggestions. Posting takes `fileIds` (uploaded with `POST /api/files?attachTo=message`), editing takes `removeFileIds`, and `GET /channels?archived=1` lists archived channels. The Bin has a new `channel` type.
+
+**Fixes and speed**
+
+- The stall on the first click after a popup inside Messages (such as the reaction picker) opened and closed is gone.
+- Switching between open conversations is quicker: the list no longer redraws every row.
+- A file posted in more than 20 messages now opens for everyone in each of those conversations; it could answer "not found".
+- `@channel` shows, before you send, why it will not notify anyone or how many people it will tell.
+- Taking ownership of a channel without an owner leaves a line for everyone.
+- One time format across Messages, and larger touch targets for small links on a phone.
+- An image in a thread at laptop width stays inside the thread, a large image fits the viewer without scrolling, and a file that did not upload shows "Not uploaded" in full on a phone.
+- A group conversation's pin and bell sit at the right of its header, and a list row's menu is no longer cut off at the list's edge at laptop width.
+- On a phone, lifting the finger after a long press on a list row no longer picks the choice that opened under it (it could mute the conversation).
+- Carried over from the last release: private channels show a lock in ⌘K; the full emoji picker says "Loading emoji…" while it loads; only one message toolbar shows at a time; a just-opened empty direct message keeps its place after a reload; the browser's Forward reopens the phone's emoji sheet after Back closed it; message search results and ⌘K rows show plain text instead of Markdown marks (messages indexed before this release keep their old text until edited).
+
+**Not in this release (planned for later releases)**
+
+- Interactive agent cards, and incoming and outgoing webhooks, come next.
+- Forwarding a whole thread, keywords, do-not-disturb, scheduled send, bookmarks, and custom sidebar sections are deferred.
+
+**Upgrading**
+
+- Back up first (`./scripts/backup.sh --force`). Migration 175 runs once on the first boot. It only adds tables, columns, and indexes (files on messages, pins, forwards, starred conversations), and marks existing messages that hold a web link for `has:link`. It can only be undone by restoring that backup.
+- No new settings. Pull, rebuild with `APP_VERSION=0.53.0`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0530).
 
 ## v0.52.0 — 2026-12-06
 
