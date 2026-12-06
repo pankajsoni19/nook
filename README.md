@@ -1,6 +1,6 @@
 # Nook
 
-**A private, self-hosted workspace for a household or a small trusted team: notes, files, tasks, calendars, forms, time, goals, contacts, bookings, reports, and AI chat in one Docker container.**
+**A private, self-hosted workspace for a household or a small trusted team: notes, files, tasks, calendars, team messaging, forms, time, goals, contacts, bookings, reports, and AI chat in one Docker container.**
 
 Everything stays on storage you control. Notes are portable Markdown files with immutable version history, files keep their bytes, and nothing is shared until you share it. Built with Bun, Hono, SQLite, React, and Tiptap.
 
@@ -21,6 +21,8 @@ The home screen shows what needs you now: cards due soon and assigned to you, re
 - Markdown editor with slash commands, checklists, code blocks, quotes, pasted or dropped images, and tables.
 - Drafts save automatically; **Publish** records an immutable version you can diff and restore.
 - **Download as PDF**, folders, and sharing by note or folder.
+- **Comments** in threads beside the note: on the whole note or on selected text (highlighted in the note), with replies, @mentions, reactions, files, and Resolve. Share a note or folder at **Can comment** to let readers join in; comments never change the note or its versions.
+- **Emoji as you write**: type `:` and a name (`:tada:`) for a list by the cursor, or open the picker with `/emoji`, in notes, card descriptions, comments, and Messages. Emoji stay plain text.
 - Full-text search across titles and bodies: accent- and case-insensitive, prefix and phrase matching, and it never shows what you cannot read.
 
 ### Files
@@ -54,6 +56,17 @@ Calendars with agenda and month views, repeating events, links to notes, cards, 
 ### Whiteboards
 
 Sketches, diagrams, and floor plans with the Excalidraw editor, saved as `.excalidraw` files in your Files folders. Boards save as you draw (a conflict between two devices never overwrites silently), work offline for a moment, pinch-zoom on phones, export PNG and SVG, and share view-only through the same Access sheet as files. Place pictures from Files (or upload, drop, or paste them; they are stored as files and shown only to people who can open them), link shapes to notes, files, cards, boards, and events, restore earlier versions from History, duplicate boards, import `.excalidraw` files, show a board as a card in a note, and find boards by their text in search. The editor loads only when you open a board and makes no requests outside your Nook.
+
+### Messages
+
+Team chat for people, integrations, and agents, at `/messages`.
+
+- **Channels and direct messages**: public and private channels with owners and managers, direct messages and group conversations of up to nine people, a note to self, and one-level threads beside the channel. Membership decides everything: admins do not see private channels or direct messages they are not in, and there are no read receipts, typing indicators, or online status.
+- **Mentions and notifications**: @people and `@channel`, **Threads** and **Mentions** views, and per conversation **All**, **Mentions**, or **Nothing**, mute, and star. The bell, push, and email name who and where, never the words.
+- **Search** across everything you can read, in Messages and ⌘K, with operators such as `in:`, `from:`, `has:file`, and `before:`.
+- **Files, pins, and forwarding**: up to 10 files or images per message, open only to people who can read it; pins; forwarding to up to five conversations without revealing a private source; archive, delete to the Bin, and switching a channel between private and public.
+- **Agents**: Nook keys with **Read messages** (`messages:read`) and **Post messages** (`messages:write`), optionally for chosen channels only, read and post over MCP and REST. Posts can carry structured `nook.blocks/v1` cards, and cards can carry buttons whose clicks reach only the key that posted them, which answers by updating its card (`update_message`). The event feed (`list_message_events`) can be held open or streamed. Integrations post as bots, and people can message them directly.
+- **Webhooks**: incoming webhook URLs that Slack-compatible tools post to, and outgoing webhooks that send a channel's messages to an https address, signed with Standard Webhooks headers, through the same outbound guard as agent chat, with a delivery log. Each direction has an admin switch in **Settings → Workspace**: incoming on by default, outgoing off by default. `MESSAGES_WEBHOOK_ALLOWED_HOSTS` lets outgoing webhooks reach hosts inside your network; see [docs/OPERATIONS.md](docs/OPERATIONS.md#messages-webhooks-and-the-agents-feed).
 
 ### Workspace modules
 
@@ -101,13 +114,13 @@ Team secrets per environment (dev, staging, prod, or your own): values, logins, 
 ### Everywhere
 
 - **Sidebar and ⌘K**: one collapsible sidebar on every app with each app's sections, folder trees, pinning, and a layout that follows you across devices; **⌘K** (Ctrl+K) searches every app as you type and runs commands, and **?** shows the shortcuts.
-- **@mentions** in comments, descriptions, notes, and answers notify the people who can read the item, on the bell, by push, and by email.
-- **Attachments everywhere**: events, cards, comments, rows, notes, whiteboards, and chat take files (Take photo on phones, Choose files, or From Files); they live in your private **Files › Attachments** folder, photo locations are removed, and removing one offers Undo.
-- **Friendly URLs**: boards, cards, notes, files, whiteboards, collections, and reports have short, readable links; sensitive items keep opaque ones.
+- **@mentions** in comments, descriptions, notes, and answers notify the people who can read the item (in Messages, the people in the conversation), on the bell, by push, and by email.
+- **Attachments everywhere**: events, cards, comments, rows, notes, whiteboards, messages, and chat take files (Take photo on phones, Choose files, or From Files); they live in your private **Files › Attachments** folder, photo locations are removed, and removing one offers Undo.
+- **Friendly URLs**: boards, cards, notes, files, whiteboards, collections, channels, and reports have short, readable links; sensitive items keep opaque ones.
 - **Shared Bin**: deleted items from every app wait 30 days with their history and sharing, with Undo right after a delete and **Settings → Bin** for the rest.
 - **Settings → Modules**: turn apps on or off for your account on every device. Nothing is deleted and sharing is unchanged.
 - **Mobile first**: every app, item, and view has its own URL, phones get focused single-column screens, and browser Back and Forward work everywhere (Back closes an open dialog or sheet first).
-- **MCP server and REST API**: Streamable HTTP for trusted AI clients and `/api/v1` for scripts, with revocable keys scoped per module and down to chosen items and IP addresses. Agents write drafts and proposals; publishing stays with you.
+- **MCP server and REST API**: Streamable HTTP for trusted AI clients and `/api/v1` for scripts, with revocable keys scoped per module and down to chosen items and IP addresses. Agents write drafts and proposals and publishing stays with you; in Messages, what a key posts is marked with the key's name.
 - **Storage**: files on local disk or in an S3-compatible bucket (`STORAGE_BACKEND=s3`), with per-file limits, per-user quotas, and a free-disk floor.
 
 <p align="center">
@@ -123,7 +136,7 @@ Team secrets per environment (dev, staging, prod, or your own): values, logins, 
 - Hashed API keys and feed tokens, rate limits on sign-in, search, and MCP, and payload-less Web Push to allowlisted push services only.
 - A hardened container: non-root user, read-only root filesystem, dropped capabilities, and `no-new-privileges`.
 - Online backups while Nook runs (a consistent SQLite snapshot and the data directory, checked by SHA-256, including S3-stored files), kept on disk or in S3, optional Litestream point-in-time replication, one-command restore, and restore drills (Settings → Backups).
-- Confirming it's you (password, Google, or two-factor) before sensitive actions such as API keys, protected vault values, and two-factor changes.
+- Confirming it's you (password, Google, or two-factor) before sensitive actions such as API keys, protected vault values, Messages webhooks, and two-factor changes.
 
 Nook is designed for one host on a trusted network. Prefer HTTPS through Tailscale Serve or a reverse proxy.
 
@@ -156,7 +169,7 @@ Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [
 ## Documentation
 
 - [Documentation site](https://pankajsoni19.github.io/nook/): every app, configuration, security, backups, and upgrades.
-- [docs/USING.md](docs/USING.md): the user guide for every app and module, the sidebar, the Bin, Team, Chat, and MCP keys.
+- [docs/USING.md](docs/USING.md): the user guide for every app and module, the sidebar, the Bin, Team, Chat, Messages (with its agent and webhook interfaces), and MCP keys.
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): configuration reference, storage, backup and restore, upgrades, and development setup.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the server, storage, and client fit together.
 - [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md), [docs/plan/](docs/plan/), and [TODO.md](TODO.md): plan, API contracts, threat model, and tracker.

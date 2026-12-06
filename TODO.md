@@ -14,7 +14,13 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 - [ ] **Messages module** (lane MESSAGES; research in docs/plan/research/2026-09-30-messages-module.md, reopened 2026-12-05 after the 2026-10-12 "not planned"; plan in docs/plan/MESSAGES.md, decision log in docs/plan/MESSAGES_DECISIONS.md; migrations 172–175 released, 176–189 held; D1500–D1699, T760–T859): Slack-style messaging with channels, DMs, threads, @mentions and a clean UI, and authenticated agents that send structured data in and get structured data out. Built wave by wave, each a runnable slice released on its own: **MSG-A shipped in v0.51.0** (channels, threads, realtime, unread, reactions, agent cards and tools); **MSG-B shipped in v0.52.0** (DMs, mentions, notifications, thread follows, search, full emoji reactions); **MSG-C shipped in v0.53.0** (files and images, pins, archive and delete, forward, notification levels and mute, star, conversions, search operators, formatting toolbar); **MSG-D** (interactive agent cards, the feed held open, bots in DMs, incoming and outgoing webhooks, each behind an admin switch) is built, server and screens, awaiting release.
 
-- [ ] **README and docs refresh** (root director, after lanes NCOMMENTS, EMOJI and MESSAGES have merged): bring README.md, docs/USING.md, docs/ARCHITECTURE.md, docs/OPERATIONS.md and the docs site in line with the product as it then stands (note comments, emoji, Messages and its agent and structured-data interfaces), checked against the running app rather than the lanes' own notes.
+## Leftovers (docs refresh)
+
+- [ ] docs/OPERATIONS.md still carries internal ids in older sections (decision numbers, "Wave 24/27/34/40–44", "lane BACKUP/AGENTSQL/…"), mostly in the Agent chat, Vault, Backups and pre-0.48 upgrade notes. Reword them in plain language.
+- [ ] docs/ARCHITECTURE.md predates most modules: its migration table stops at 022, the API surface list has no workspace modules, Vault, Chat, Reports or REST v1 routes, the Bin's `type=` list is partial, "UI → Apps" still describes the Today launcher before the sidebar, and there are no sections for Vault, Chat and agents, the workspace module framework, or the Inbox. Note comments, Emoji and Messages were added in the refresh.
+- [ ] docs/USING.md → Settings lists the Account sections without Backups, Report data sources and Report owners (admins).
+- [ ] README "Workspace modules" still says seven modules: Messages registers through the same framework but has no Insights or access container, so it got its own README section instead of joining the list. Decide whether the README should call it the eighth.
+- [ ] The refresh was checked against the code and the as-built plans; the running app was not opened for it.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 

@@ -4,9 +4,9 @@ This document describes how Nook (formerly MyNotes) is built. For using the apps
 
 ## Runtime
 
-One Bun process runs a Hono app that serves the built React SPA, the `/api` JSON API, document uploads and content, and the `/mcp` endpoint. SQLite uses WAL mode. All note content is read and written through a storage service that validates UUIDs, uses fixed derived paths, and performs atomic file replacement. Uploaded documents use a second, UUID-only store beside the notes (see [Documents](#documents)).
+One Bun process runs a Hono app that serves the built React SPA, the `/api` JSON API (with the REST tools under `/api/v1`), document uploads and content, the public pages and webhooks under `/p/` and `/api/public/`, and the `/mcp` endpoint. SQLite uses WAL mode. All note content is read and written through a storage service that validates UUIDs, uses fixed derived paths, and performs atomic file replacement. Uploaded documents use a second, UUID-only store beside the notes (see [Documents](#documents)).
 
-Upload slots, per-resource locks (`withResourceLock`, keyed `note:<id>` and `document:<id>`), the auth rate limiter, and the sweeper all live in process memory, so exactly one instance may use a data directory.
+Upload slots, per-resource locks (`withResourceLock`, keyed `note:<id>` and `document:<id>`), the auth rate limiter, the sweeper, the Messages stream hub and its slots, and the outgoing webhook dispatcher all live in process memory, so exactly one instance may use a data directory.
 
 Request bodies are bounded in two layers. Bun's `maxRequestBodySize` is `max(MAX_UPLOAD_BYTES, 2_100_000) + 1 MiB`, which admits uploads. JSON and MCP bodies are read through `readBoundedBody`, which aborts with 413 as soon as more than 2.1 MB arrive, whether or not a `Content-Length` was sent.
 
@@ -16,7 +16,7 @@ Passwords use Bun's asynchronous Argon2id implementation. A random opaque sessio
 
 TOTP two-factor authentication is compatible with Google Authenticator (`SHA-1`, 6 digits, 30-second period). Secrets and revealable one-time recovery codes are encrypted at rest with AES-256-GCM using purpose-separated authenticated encryption and a key supplied outside the database through `.env`. Recovery-code viewing or regeneration requires password plus a fresh TOTP code. Accepted counters and recovery-code consumption are atomically persisted so credentials cannot be replayed. When TOTP is required, authenticated users without an enrolled factor can access only enrollment, session-status, and logout endpoints. Enabling or disabling a factor revokes every other session.
 
-Database changes live in ordered files under `server/migrations`. Startup runs each pending migration in a SQLite transaction and records it in `schema_migrations` before routes are served. Released migrations are append-only:
+Database changes live in ordered files under `server/migrations`. Startup runs each pending migration in a SQLite transaction and records it in `schema_migrations` before routes are served. Released migrations are append-only. The table lists the early ones; later modules describe theirs in their own sections below, and [OPERATIONS.md](OPERATIONS.md#upgrades) lists what each release's migrations do:
 
 | Id | Name | Adds |
 | --- | --- | --- |
@@ -208,7 +208,8 @@ All `/api` routes except health, about, login, register, and the calendar feed n
 - **Reminders and notifications:** `GET/POST /api/reminders`, `DELETE /api/reminders/:id`, `GET /api/notifications`, `POST /api/notifications/read`
 - **Web Push:** `GET /api/push/config`, `GET/POST/DELETE /api/push/subscriptions`, `POST /api/push/test`
 - **Calendar feeds:** `GET/POST /api/calendars/:id/feeds`, `DELETE /api/feeds/:id`, and the token-authenticated `GET /api/calendars/:id/feed.ics?token=`
-- **Bin:** `GET /api/bin?type=note|document|card|board|collection|collection_row|calendar|event`, `POST /api/bin/:type/:id/restore`, `DELETE /api/bin/:type/:id`, `DELETE /api/bin`
+- **Messages:** `/api/messages/…` for the web app (channels, direct messages, messages, threads, reactions, pins, forward, search, unread, the session stream `GET /api/messages/events`, card clicks, and webhooks; see [Messages](#messages)), the key stream `GET /api/v1/messages/events`, and the public incoming webhook `POST /api/public/messages/hooks/:token`
+- **Bin:** `GET /api/bin?type=note|document|card|board|collection|collection_row|calendar|event|channel|…` (each module adds its own types), `POST /api/bin/:type/:id/restore`, `DELETE /api/bin/:type/:id`, `DELETE /api/bin`
 - **Search:** `GET /api/search?q=&scope=notes&folder=all|shared|<uuid>&limit=20`
 - **MCP:** `/mcp` (outside `/api`): Streamable HTTP with a `Bearer` API key, `Host` and `Origin` checks, a failed-auth rate limit, and bounded bodies. Tools are registered per key scope; see [MCP](#mcp).
 
@@ -307,6 +308,49 @@ Wave 45 (plan of record `docs/plan/WAVES_45-48_REPORTS.md`), in `server/reports/
 
 Client: `src/reports/` (lazy chunk): `ReportsApp.tsx` routes between `ReportsHome.tsx` (`/reports`) and `ReportPage.tsx` (`/reports/:id`, the SQL console and the `SchemaBrowser.tsx` sheet); `src/reportsRoute.ts` has the Back rules; `src/settings/ReportDataSources.tsx` is Settings → Report data sources (admins, `/settings/datasources`); `src/settings/ReportOwnerReview.tsx` is Settings → Report owners (admins, `/settings/report-owners`, D500: reports nobody can manage, `server/reports/ownerReview.ts`). Sheets use `useHistoryDialogGuard`, so Back closes them first.
 
+## Note comments
+
+Threaded comments on notes (plan of record `docs/plan/NOTE_COMMENTS.md`), in `server/notes/comments.ts` with routes in `server/notes/commentRoutes.ts` and MCP tools in `server/notes/mcpCommentTools.ts`. A thread is a root row of the generic `item_comments` table (`item_kind = 'note'`) and its replies, written through the shared `addComment`, so mentions, notifications, mail, files, reactions, and Undo are the ones every other comment uses. Migration 165 adds what notes need beyond that:
+
+- `note_comment_threads`: the anchor (the quoted text with a little context before and after) and the resolved state, keyed by the root comment's id. A root without a row is an open thread on the whole note.
+- `note_comment_reads`: one person's "read up to" time per note, for the unread count on **Comments**.
+- **Can comment**: `note_shares.level` and `folder_shares.level` widen to `view`, `comment`, `edit`, and `notes.share_role` / `folders.share_role` hold the level of the "everyone signed in" audience (`view` or `comment`).
+
+Access is computed again on every call: anyone who can read the note reads its threads; `comment` and up (with a team role that writes content) start and reply; the thread's author, `edit` and up, or the owner resolve and reopen. A missing, binned, or unreadable note and a thread of another note are the same 404. Anchors are matched against the text the reader sees (`shared/noteAnchors.ts`): editors and the owner see the draft, readers the published note, and `server/notes/publishedAnchors.ts` sends a reader the quote (and its context) only as far as the published text holds it, so text that exists only in a draft never reaches them or a key. Comments are not part of versions; a binned note hides them, and a purge removes them with the note. The client is `src/notes/comments/` (the panel, its model, and the thread links).
+
+## Emoji
+
+Emoji are plain text everywhere; there is no server part and no migration (plan of record `docs/plan/EMOJI.md`). `scripts/buildEmojiCatalog.ts` builds `src/ui/emojiCatalog.json` from the pinned `emojibase-data` devDependency (up to Emoji 15.0, with GitHub's shortcodes, emojibase's names, and Slack-style aliases); `--check` fails when the committed file is stale. The catalog is a lazy chunk (`src/ui/emojiData.ts` loads `emojiRuntime.ts` on first use), so the main bundle does not carry it.
+
+- `src/ui/emojiTrigger.ts` is the pure rule for where a `:shortcode` starts (never inside code, `10:30`, or a URL), shared by the rich editor (`src/editor/emoji.tsx`) and every textarea (`src/ui/emojiTextarea.tsx`, which `MentionTextarea` uses, so comment boxes and Messages' boxes have it).
+- The picker (`src/ui/emojiPickerLazy.tsx`) is another lazy chunk. Skin tone and Recently used are kept in `localStorage` for the browser, not the account.
+- Reactions use the twelve keys of `shared/reactions.ts` everywhere except Messages, which registers its reaction kind with the full catalog (migration 174 lets the `reactions` table hold any emoji key).
+
+## Messages
+
+Team chat (plan of record `docs/plan/MESSAGES.md`, decisions in `docs/plan/MESSAGES_DECISIONS.md`), in `server/messages/` and `src/messages/` (a lazy chunk). It registers through the workspace module framework (`registerWorkspaceModule`): its routes under `/api/messages`, the public incoming webhook route, MCP tools, the `channel` Bin type, its mail category, and two ⌘K search scopes (channels by name and topic, and message text). Migrations 172–176 add:
+
+| Table | Holds |
+| --- | --- |
+| `channels` | public and private channels, direct messages and group conversations (`kind`, with `dm_key` making the same people open the same conversation), name, topic, `last_seq`, archive and Bin columns |
+| `channel_members` | role (owner, manager, member), read position (`last_read_seq`), notification level, mute, star, and a closed direct message's `hidden` |
+| `messages`, `message_seq` | Markdown text, optional `nook.blocks/v1` blocks, thread root, the key a message was posted through, the incoming webhook that posted it, forwards, and one global `seq` |
+| `message_events` | the event log (ids only, never text), kept 7 days; its ids are the stream and feed cursors |
+| `message_mentions`, `thread_follows` | recorded mentions and followed threads |
+| `message_fts` | the message search index (FTS5, rowid = `seq`) |
+| `message_files`, `message_pins` | files on messages (with image sizes) and pins |
+| `message_webhooks`, `message_webhook_deliveries` | incoming and outgoing webhooks, and the outgoing outbox |
+
+- **Access.** `server/messages/access.ts` is the module's one predicate: a channel is readable when it is live, the person is not blocked, and they are a member, or the channel is public and they are an admin, member, or viewer (guests and integrations read only channels they were added to). Every route, tool, stream frame, reaction, search hit, file, and key grant asks it. Admins get nothing extra.
+- **Realtime.** Every write appends `message_events` rows inside its own transaction and wakes the open streams after the commit (`events.ts`). `GET /api/messages/events` (`stream.ts`) is one Server-Sent Events stream per tab that holds only a cursor: on each wake it reads the rows after it that concern the person now (membership is checked in the query, at send time) and renders each frame for them, so a removed member's next event is simply not sent. Resume uses `Last-Event-ID`; a cursor the log no longer covers, or a gap of more than 1,000 events, gets `event: reset` and the client refetches. Streams take slots (8 per person, 500 per instance).
+- **Agents.** `mcp.ts` holds the tools for `messages:read` / `messages:write`; `keyFeed.ts` works out what a key reaches (its owner's conversations within the grant; direct messages only when named, except an integration's own) and serves the feed: `list_message_events` (optionally held open with `wait`, up to 25 s) and the key stream `GET /api/v1/messages/events`. Both re-check the key on every wake and take slots of their own pool (2 per key, 100 per instance), apart from tool calls and browser streams. Chat agents are offered the read tools only.
+- **Cards and buttons.** `shared/messageBlocks.ts` is the `nook.blocks/v1` schema both sides run. A click (`POST /api/messages/messages/:id/actions`, `cards.ts`) looks the button up in the stored card, never trusting the browser for its value, and writes a `block_action` event addressed to the card's author; only that identity's keys see it, and the session stream never does. `update_message` replaces only a message its key's owner posted through a key.
+- **Files.** A file is an attachment link with host kind `message` (`server/attachments/hosts.ts`) to a document in its uploader's Files; `message_files` mirrors the link with the image's width and height, read from the stored bytes (`imageSize.ts`). The document routes ask the host, which asks the channel predicate, so a file opens for whoever can read the message now.
+- **Search and notifications.** `search.ts` keeps `message_fts` in each message's transaction and puts the access predicate inside the FTS query, before `LIMIT`; `operators.ts` parses `in:`, `from:`, `has:`, `before:`, `after:`, `on:`, and `is:thread`. `notifications.ts` sends mentions, `@channel`, direct messages, and followed-thread replies through the shared `notify()` and the `messages` mail category, naming who and where, never the text.
+- **Incoming webhooks.** `POST /api/public/messages/hooks/:token` (`webhooks.ts`) looks up the token's SHA-256 (the token itself is never stored), answers `ok` or a short error word, and the same 404 for unknown, revoked, and switched-off URLs. `slackPayload.ts` is a pure translation of Slack's text, Block Kit, and attachments into Markdown and `nook.blocks/v1`, counting what it drops. The message is authored by the webhook (its id, name, and emoji on the row; no hidden account) and mentions nobody unless the webhook may use `@channel`.
+- **Outgoing webhooks.** `outgoing.ts` is an outbox: it hooks the event writer, so a delivery row is queued inside the same transaction as the message change, only for channels (never direct messages), never for a message an incoming webhook posted, and only while the admin switch is on and the webhook works. `webhookDispatch.ts` is an unref'd 5 s single-flight tick, like the mail dispatcher: a fair pool of 6 sends (one per webhook, two per channel and per creator), each a POST through the egress guard (`server/agents/egress.ts` `egressFetch`: https, every resolved address checked and the connection pinned to it, no redirects, never this Nook, private hosts only from `MESSAGES_WEBHOOK_ALLOWED_HOSTS`) with the Standard Webhooks headers and 5 s in all, retries with backoff, and a 7-day log without content. Signing secrets are sealed with AES-256-GCM under a key derived from `DATA_DIR/workspace.key`. The two admin switches live in `team_settings` (`webhookState.ts`).
+- **Client.** `src/messages/`: `MessagesApp.tsx` and its panes, `store.ts` (the client's cache of conversations, kept current by the stream; the last three opened stay mounted), `useMessageStream.ts` (the EventSource, closed on `pagehide`), and pure models (`*Model.ts`) for the composer, mentions, layout, search operators, card clicks, and webhooks. The sidebar badge (`sidebarBadge.ts`) polls `GET /api/messages/unread` outside Messages.
+
 ## UI
 
 ### Apps
@@ -317,7 +361,7 @@ Tiptap provides an Outline-like block editor with Markdown serialization, keyboa
 
 ### URL routing and history
 
-`src/router.ts` maps paths to routes with pure `parseRoute`/`formatRoute`: `/`, `/notes`, `/notes/folder/:id`, `/notes/shared`, `/notes/:noteId`, the same shapes under `/files`, `/tasks`, `/tasks/:boardId`, `/tasks/:boardId/card/:cardId`, `/collections`, `/collections/:c`, `/collections/:c/view/:v`, `/collections/:c/row/:r`, `/calendar`, `/calendar/month/:yyyy-mm`, `/calendar/event/:eventId`, `/notifications`, `/settings` and `/settings/:section` (the Settings page, Wave 37), `/settings/bin` (the Bin inside it, Wave 38; `/bin` still parses), and `/settings/team/…` (Team inside it; `/team/…` still parses). Unknown paths resolve to Home; ids must be UUIDs and are lowercased. `navigate()` pushes (or replaces) a real history entry on desktop and mobile, and `popstate` re-parses `location.pathname`.
+`src/router.ts` maps paths to routes with pure `parseRoute`/`formatRoute`: `/`, `/notes`, `/notes/folder/:id`, `/notes/shared`, `/notes/:noteId`, the same shapes under `/files`, `/tasks`, `/tasks/:boardId`, `/tasks/:boardId/card/:cardId`, `/collections`, `/collections/:c`, `/collections/:c/view/:v`, `/collections/:c/row/:r`, `/calendar`, `/calendar/month/:yyyy-mm`, `/calendar/event/:eventId`, `/notifications`, `/settings` and `/settings/:section` (the Settings page, Wave 37), `/settings/bin` (the Bin inside it, Wave 38; `/bin` still parses), and `/settings/team/…` (Team inside it; `/team/…` still parses). Modules registered through the workspace module framework parse their own paths (Messages: `/messages/…` in `src/messages/routeModel.ts`). Unknown paths resolve to Home; ids must be UUIDs and are lowercased. `navigate()` pushes (or replaces) a real history entry on desktop and mobile, and `popstate` re-parses `location.pathname`.
 
 History state layers hints over the URL:
 
