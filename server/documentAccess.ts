@@ -5,7 +5,8 @@ import type { PreviewKind } from "./mimeSniff";
 import { readableCollectionPredicate } from "./collections/access";
 import { AUDIENCE_ALL_USERS } from "./team/roles";
 import { groupGrantExists } from "./access/groups";
-import { attachmentLinkReadBranch, CODE_READ_HOSTS } from "./attachments/hosts";
+import type { Database } from "bun:sqlite";
+import { attachmentLinkReadBranch, CODE_READ_HOSTS, LINK_TABLE_HOSTS, type HostSpec } from "./attachments/hosts";
 
 export type Visibility = "private" | "selected" | "all_users";
 
@@ -116,13 +117,34 @@ const readablePredicate = readableDocumentPredicate;
  * registered kind (events, published notes, chat messages, whiteboards) that `$userId` can read. One
  * branch generated from server/attachments/hosts.ts; single reads only, never lists.
  */
-const attachmentLinkPredicate = attachmentLinkReadBranch({ documentReadable: (alias) => readableDocumentPredicate.replace(/\bd\./g, `${alias}.`) });
+const hostSqlContext = { documentReadable: (alias: string) => readableDocumentPredicate.replace(/\bd\./g, `${alias}.`) };
+const attachmentLinkPredicate = attachmentLinkReadBranch(hostSqlContext);
 
 /**
  * Readable by `$userId`: its own sharing, a readable card it is attached to, a readable collection row,
  * or a readable host in the attachment registry (exported for batch checks, C10b).
  */
-export const readableSinglePredicate = `(${readablePredicate} OR ${attachedToReadableCard} OR (d.deleted_at IS NULL AND ${collectionAttachmentPredicate}) OR ${attachmentLinkPredicate})`;
+const singlePredicate = (linkBranch: string) => `(${readablePredicate} OR ${attachedToReadableCard} OR (d.deleted_at IS NULL AND ${collectionAttachmentPredicate}) OR ${linkBranch})`;
+export const readableSinglePredicate = singlePredicate(attachmentLinkPredicate);
+
+/**
+ * `readableSinglePredicate` for a database that may be migrated only part way (the migration tests run
+ * it on a 046-level database, before Messages exists). A host whose `tables` the database lacks is left
+ * out of the link branch, so its links grant nothing there (closed). A fully migrated connection gets
+ * exactly `readableSinglePredicate`, remembered per connection; a partial one is not remembered, so
+ * tables a later migration adds in the same process are picked up on the next call.
+ */
+const completeConnections = new WeakSet<Database>();
+export function readableSinglePredicateFor(database: Database) {
+  if (completeConnections.has(database)) return readableSinglePredicate;
+  const present = new Set((database.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name));
+  const hasTables = (spec: HostSpec) => (spec.tables ?? []).every((table) => present.has(table));
+  if (LINK_TABLE_HOSTS.every(hasTables)) {
+    completeConnections.add(database);
+    return readableSinglePredicate;
+  }
+  return singlePredicate(attachmentLinkReadBranch(hostSqlContext, hasTables));
+}
 
 /**
  * D1363, T690: a live document linked from a host whose read rule is code (item comments), checked

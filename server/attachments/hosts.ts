@@ -64,6 +64,12 @@ export type HostSpec = {
   hasParts: boolean;
   /** SQL that is true when the live host whose id is the SQL expression `hostId` is readable by `$userId`. */
   readableSql: (hostId: string, ctx: HostSqlContext) => string;
+  /**
+   * Tables `readableSql` needs that come from a migration after 046 (where `attachment_links` and every
+   * older host's tables exist). A database migrated only part way (the migration tests) leaves such a
+   * host's branch out of `readableSinglePredicateFor`, so it grants nothing there (fails closed).
+   */
+  tables?: readonly string[];
   /** The live host's owner (the person whose item it is), or null when missing or binned. */
   ownerOf: (hostId: string) => string | null;
   /** A short title for the owner's "where is this used" list (D409); null when the caller may not see it. */
@@ -299,6 +305,7 @@ const messageHost: HostSpec = {
   hasParts: false,
   readableSql: (hostId) => `EXISTS (SELECT 1 FROM messages hmsg JOIN channels hch ON hch.id = hmsg.channel_id
     WHERE hmsg.id = ${hostId} AND hmsg.deleted_at IS NULL AND ${readableChannelSql("hch")})`,
+  tables: ["messages", "channels", "channel_members"],
   ownerOf: (hostId) => messageAccess?.ownerOf(hostId) ?? null,
   title: (hostId) => messageAccess?.title(hostId) ?? null,
   keyReaches: (key, hostId) => messageAccess?.keyReaches(key, hostId) ?? false,
@@ -326,10 +333,11 @@ export const LINK_TABLE_HOSTS: readonly HostSpec[] = HOST_KINDS.map((kind) => HO
 
 /**
  * The generated branch of `readableSinglePredicate` (D394, T340): a live document with a live link from
- * a live host of a registered kind that `$userId` can read. Links of unknown kinds grant nothing.
+ * a live host of a registered kind that `$userId` can read. Links of unknown kinds grant nothing, and
+ * so do links of a kind `include` leaves out (a host whose tables a database does not have yet).
  */
-export function attachmentLinkReadBranch(ctx: HostSqlContext) {
-  const hosts = LINK_TABLE_HOSTS.filter((spec) => !spec.readable).map((spec) => `(al.host_kind = '${spec.kind}' AND ${spec.readableSql("al.host_id", ctx)})`).join("\n      OR ");
+export function attachmentLinkReadBranch(ctx: HostSqlContext, include: (spec: HostSpec) => boolean = () => true) {
+  const hosts = LINK_TABLE_HOSTS.filter((spec) => !spec.readable && include(spec)).map((spec) => `(al.host_kind = '${spec.kind}' AND ${spec.readableSql("al.host_id", ctx)})`).join("\n      OR ") || "0";
   return `(d.deleted_at IS NULL AND EXISTS (
     SELECT 1 FROM attachment_links al WHERE al.document_id = d.id AND (
       ${hosts}

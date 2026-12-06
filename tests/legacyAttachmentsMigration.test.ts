@@ -4,7 +4,7 @@ import "./support/harness";
 import { registeredMigrationIds, registeredMigrations, runMigrations } from "../server/migrations";
 import { legacyAttachmentsMigration } from "../server/migrations/047_legacy_attachments";
 
-const { readableDocumentPredicate, readableSinglePredicate } = await import("../server/documentAccess");
+const { readableDocumentPredicate, readableSinglePredicate, readableSinglePredicateFor } = await import("../server/documentAccess");
 
 /**
  * Migration 047 (uploads everywhere U8, decision Q3): the hidden `task_attachment` and
@@ -25,6 +25,11 @@ const legacyBase = readableDocumentPredicate
   .replace("OR (d.sharing_override = 1 AND", "OR (d.purpose = 'file' AND d.sharing_override = 1 AND")
   .replace("OR (d.sharing_override = 0 AND", "OR (d.purpose = 'file' AND d.sharing_override = 0 AND");
 const legacySingle = readableSinglePredicate.replace(readableDocumentPredicate, legacyBase);
+/**
+ * The same rule for a database at the level it has reached: hosts whose tables come from later
+ * migrations (Messages, 172) are left out of the link branch, as v0.34.0 had none of them.
+ */
+const legacySingleFor = (db: Database) => readableSinglePredicateFor(db).replace(readableDocumentPredicate, legacyBase);
 /** The Files list (listReadableDocuments): ownership and Files sharing, `purpose = 'file'` only. */
 const listPredicate = (base: string) => `(${base}) AND d.purpose = 'file'`;
 
@@ -187,9 +192,10 @@ describe("migration 047 legacy attachments", () => {
   test("access parity: the same people read each file before and after, and only its owner lists it in Files", () => {
     const db = v034Database();
     applyThrough(db, 46);
-    const readBefore = matrix(db, legacySingle);
+    const readBefore = matrix(db, legacySingleFor(db));
     const listedBefore = matrix(db, listPredicate(legacyBase));
     runMigrations(db);
+    expect(readableSinglePredicateFor(db)).toBe(readableSinglePredicate);
     const readAfter = matrix(db, readableSinglePredicate);
     const listedAfter = matrix(db, listPredicate(readableDocumentPredicate));
 
