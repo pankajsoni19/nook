@@ -75,5 +75,8 @@ describe("outgoing webhook changes reach open views (channel.updated)", () => {
     expect(updatesFor(channel.id)).toBe(before + 1);
     const view = await api(manager, "GET", `/messages/channels/${channel.id}`);
     expect((view.body as { channel: { outgoing: { hosts: string[] } } }).channel.outgoing.hosts).toEqual([]);
+    // Review MSG-D B4: its bell row opens the channel's details at Integrations, this webhook highlighted.
+    const bell = db.query("SELECT href FROM notifications WHERE user_id = ? AND dedupe_key = ?").get(manager.userId, `messages:w:${(created.body as { webhook: Json }).webhook.id as string}`) as { href: string } | null;
+    expect(bell?.href).toMatch(new RegExp(`^/messages/[^/]+-[0-9a-z]+/integrations/${(created.body as { webhook: Json }).webhook.id as string}$`));
   });
 });

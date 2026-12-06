@@ -438,12 +438,12 @@ describe("review MSG-D L8: mention syntax never comes out of the Slack mapping",
     expect(allowed.channelMention).toBe(true);
   });
 
-  test("a legacy attachment's title shows once, as the coloured status pill (review MSG-D C: no lone \"Danger\")", async () => {
+  test("a legacy attachment's colour pill only when it has no title; a title shows once, as its header (review MSG-D C)", async () => {
     const { mapSlackPayload } = await import("../server/messages/slackPayload");
     const mapped = mapSlackPayload({ attachments: [{ color: "danger", pretext: "Heads up", title: "Build failed", text: "main is red" }] }, { allowChannelMention: false, channelId: "c" })!;
     expect(mapped.blocks).toEqual([
       { type: "section", text: "Heads up" },
-      { type: "status", tone: "danger", label: "Build failed" },
+      { type: "header", text: "Build failed" },
       { type: "section", text: "main is red" }
     ]);
     // No title: the pill says its colour's word.

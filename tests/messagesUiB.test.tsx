@@ -135,7 +135,8 @@ describe("DMs (D1537)", () => {
     await view.click(q('[aria-label="New message"]')!);
     const input = await view.waitFor(() => q(".msg-dm-to input") as HTMLInputElement | null);
     await view.waitFor(() => qa(".msg-dm-option").length === 3);
-    await typeInto(input, "b");
+    // Typed, the list is ordered by match (MSG-D B7): "p" puts Priya first, then the others in the server's order.
+    await typeInto(input, "p");
     await wait(200);
     await key(input, { key: "ArrowDown" });
     await key(input, { key: "Enter" });

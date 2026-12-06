@@ -3,7 +3,7 @@ import { cardBlockedReason, cardVersion, linkTarget, shownElements } from "../sr
 import { CardClicks, CARD_ANSWER_MS, clickErrorText, clickNote, isWaiting } from "../src/messages/cardClicksModel";
 import { hostList, outgoingBannerText, showsOutgoingBanner } from "../src/messages/bannerModel";
 import {
-  addWords, checkDestination, curlExample, deliveryStatusLabel, incomingPrefixLabel, isReauthCode, managersSummary, membersSummary, privateWebhooksLine, switchOffText, untilLabel,
+  addWords, checkDestination, curlExample, deliveryStatusLabel, deliveryWaits, incomingPrefixLabel, isReauthCode, managersSummary, membersSummary, privateWebhooksLine, switchOffText, untilLabel,
   webhookCountsLine, webhookErrorText, webhookStateLabel, WORDS_MAX
 } from "../src/messages/webhookModel";
 import { chooseWithBots, composerPlaceholder, dmBot, dmIntroText, pickerHint } from "../src/messages/dmModel";
@@ -77,7 +77,7 @@ describe("card clicks: sending → sent → the bot's update or 10 s (D1570)", (
     clicks.start("m1", "approve", "v1");
     clicks.sent("m1", "Deploy Bot");
     await Bun.sleep(60);
-    expect(clicks.get("m1")).toEqual({ phase: "timeout" });
+    expect(clicks.get("m1")).toEqual({ phase: "timeout", baseline: "v1" });
     expect(isWaiting(clicks.get("m1"))).toBe(false);
     expect(clickNote(clicks.get("m1"))?.text).toBe("No answer yet. Try again?");
   });
@@ -90,13 +90,15 @@ describe("card clicks: sending → sent → the bot's update or 10 s (D1570)", (
     expect(clicks.get("m1")).toBeNull();
   });
 
-  test("a refusal is said and the buttons work again; a new version does not clear an error", () => {
+  test("a refusal is said and the buttons work again; a later card version clears it (review MSG-D B6)", () => {
     const clicks = new CardClicks(30);
     clicks.start("m1", "approve", "v1");
     clicks.failed("m1", "This button no longer works.");
     expect(isWaiting(clicks.get("m1"))).toBe(false);
     expect(clickNote(clicks.get("m1"))).toEqual({ text: "This button no longer works.", tone: "error" });
-    expect(clicks.seen("m1", "v2")).toBe(false);
+    expect(clicks.seen("m1", "v1")).toBe(false);
+    expect(clicks.seen("m1", "v2")).toBe(true);
+    expect(clicks.get("m1")).toBeNull();
   });
 
   test("refusals in words", () => {
@@ -177,17 +179,26 @@ describe("Integrations words and checks (D1574, D1575)", () => {
     expect(addWords(full, "one more")).toEqual({ words: full, problem: "At most 10 words." });
   });
 
-  test("delivery statuses: sent, queued, retrying with its next try, held while paused, failed, dead", () => {
+  test("delivery statuses in plain words (review MSG-D B1, B2): sent, queued, waiting to retry, behind the breaker, paused, not sent, gave up", () => {
     const now = Date.parse("2026-12-06T10:00:00.000Z");
     const row = (extra: Record<string, unknown>) => ({ status: "queued", attempts: 0, lastStatus: null, errorCode: null, nextAt: null, ...extra }) as Parameters<typeof deliveryStatusLabel>[0];
-    expect(deliveryStatusLabel(row({ status: "sent", attempts: 1, lastStatus: 200 }), now)).toEqual({ text: "Sent 200", tone: "ok" });
+    expect(deliveryStatusLabel(row({ status: "sent", attempts: 1, lastStatus: 200 }), now)).toEqual({ text: "Sent (answer 200)", tone: "ok" });
     expect(deliveryStatusLabel(row({}), now)).toEqual({ text: "Queued", tone: "wait" });
-    expect(deliveryStatusLabel(row({ attempts: 2, lastStatus: 500, nextAt: "2026-12-06T10:09:00.000Z" }), now).text).toBe("Retrying (attempt 3, next in 9 min) · last 500");
-    expect(deliveryStatusLabel(row({ attempts: 1, lastStatus: 500, nextAt: "2026-12-06T09:59:00.000Z" }), now).text).toBe("Retrying (attempt 2, now) · last 500");
-    expect(deliveryStatusLabel(row({ attempts: 1, lastStatus: 500 }), now, true).text).toBe("Held while paused · last 500");
-    expect(deliveryStatusLabel(row({ status: "failed", attempts: 1, errorCode: "revoked" }), now)).toEqual({ text: "Failed (removed)", tone: "error" });
-    expect(deliveryStatusLabel(row({ status: "dead", attempts: 6, lastStatus: 500 }), now)).toEqual({ text: "Dead 500", tone: "error" });
+    expect(deliveryStatusLabel(row({ attempts: 1, lastStatus: 500, nextAt: "2026-12-06T10:09:00.000Z" }), now).text).toBe("Waiting to retry (attempt 2, next in 9 min) · last answer 500");
+    expect(deliveryStatusLabel(row({ attempts: 1, lastStatus: 500, nextAt: "2026-12-06T09:59:00.000Z" }), now).text).toBe("Waiting to retry (attempt 2, now) · last answer 500");
+    expect(deliveryStatusLabel(row({}), now, { paused: false, failureStreak: 3 }).text).toBe("Waiting for an earlier delivery");
+    expect(deliveryStatusLabel(row({}), now, { paused: false, failureStreak: 2 }).text).toBe("Queued");
+    expect(deliveryStatusLabel(row({ attempts: 1, lastStatus: 500 }), now, true).text).toBe("Waiting: the webhook is paused · last answer 500");
+    expect(deliveryStatusLabel(row({}), now, { paused: true, failureStreak: 0 }).text).toBe("Waiting: the webhook is paused");
+    expect(deliveryStatusLabel(row({ status: "failed", attempts: 0, errorCode: "message_deleted" }), now)).toEqual({ text: "Not sent: the message was deleted", tone: "error" });
+    expect(deliveryStatusLabel(row({ status: "failed", attempts: 0, errorCode: "superseded" }), now).text).toBe("Not sent: the message was edited");
+    expect(deliveryStatusLabel(row({ status: "failed", attempts: 1, errorCode: "revoked" }), now).text).toBe("Not sent: the webhook was removed");
+    expect(deliveryStatusLabel(row({ status: "failed", attempts: 1, lastStatus: 404, errorCode: "http_404" }), now).text).toBe("Refused (answer 404)");
+    expect(deliveryStatusLabel(row({ status: "dead", attempts: 6, lastStatus: 500 }), now)).toEqual({ text: "Gave up after 6 attempts (last answer 500)", tone: "error" });
+    expect(deliveryStatusLabel(row({ status: "dead", attempts: 6, errorCode: "TIMEOUT" }), now).text).toBe("Gave up after 6 attempts (last: timed out)");
     expect(deliveryStatusLabel(row({ status: "failed", attempts: 1, errorCode: "timeout" }), now).text).toBe("Failed (timed out)");
+    expect(deliveryWaits(row({ attempts: 1, nextAt: "2026-12-06T10:09:00.000Z" }), now)).toBe(true);
+    expect(deliveryWaits(row({ status: "sent", attempts: 1 }), now)).toBe(false);
     expect(untilLabel("2026-12-06T10:00:40.000Z", now)).toBe("40 s");
     expect(untilLabel("2026-12-06T12:00:00.000Z", now)).toBe("2 h");
   });
@@ -195,8 +206,16 @@ describe("Integrations words and checks (D1574, D1575)", () => {
   test("management refusals in words", () => {
     expect(webhookErrorText("REAUTH_FAILED", 401, "x")).toBe("That password or code is not right. Try again.");
     expect(webhookErrorText("TOO_MANY_WEBHOOKS", 409, "x")).toMatch(/at most 10/);
-    expect(webhookErrorText("URL_REFUSED", 400, "The endpoint is a private or local address")).toBe("The endpoint is a private or local address");
-    expect(webhookErrorText("DELIVERY_EXPIRED", 409, "x")).toMatch(/older than 7 days/);
+    expect(webhookErrorText("URL_REFUSED", 400, "This address is inside your network.")).toBe("This address is inside your network.");
+    // Review MSG-D B3: by reason; an older server's words naming configuration are never shown.
+    expect(webhookErrorText("URL_REFUSED", 400, "x", null, "not_https")).toBe("Use an https:// address.");
+    expect(webhookErrorText("URL_REFUSED", 400, "x", null, "this_instance")).toBe("This address points at this Nook.");
+    expect(webhookErrorText("URL_REFUSED", 400, "list it in MESSAGES_WEBHOOK_ALLOWED_HOSTS")).toBe("That address can't be used.");
+    // Review MSG-D B2: DELIVERY_EXPIRED by reason.
+    expect(webhookErrorText("DELIVERY_EXPIRED", 409, "x", null, "too_old")).toBe("Not sent again: it is older than 7 days.");
+    expect(webhookErrorText("DELIVERY_EXPIRED", 409, "x", null, "message_deleted")).toBe("Not sent again: the message was deleted.");
+    expect(webhookErrorText("DELIVERY_EXPIRED", 409, "x", null, "url_changed")).toBe("Not sent again: the address changed since.");
+    expect(webhookErrorText("DELIVERY_EXPIRED", 409, "x")).toBe("This delivery can no longer be sent again.");
     expect(webhookErrorText("WEBHOOKS_OFF", 403, "x")).toMatch(/switched this kind of webhook off/);
     expect(webhookErrorText("RATE_LIMITED", 429, "x", 12)).toBe("Too many tries. Try again in 12 seconds.");
     expect(webhookErrorText(null, 404, "Not found")).toBe("This webhook is no longer available.");

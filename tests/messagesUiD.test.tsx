@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { installDom } from "./support/dom";
 import { answer, browser, emulate, fakeServer, FakeEventSource, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
@@ -17,6 +17,8 @@ import type { MessageBlock } from "../shared/messageBlocks";
 
 installDom("http://nook.test/messages");
 useMessagesHarnessCleanup();
+// A test that pretends the tab is hidden never leaves document.visibilityState as its own property (review MSG-D C).
+afterEach(() => { Reflect.deleteProperty(document, "visibilityState"); });
 
 const SEGMENT = `engineering-${SHORT_ID}`;
 const ACTIVE = '.msg-channel-pane[data-active="true"]';
@@ -316,10 +318,16 @@ describe("channel details → Integrations (D1574, D1575)", () => {
     expect(dialog()!.textContent).toContain("The address must start with https://");
     expect(server.callsTo("POST", /\/webhooks$/)).toHaveLength(0);
     await typeInto(url, "https://10.0.0.5/hooks");
-    expect(dialog()!.querySelector(".msg-hook-statement")?.textContent).toBe("Every matching message in #engineering, including its text and the names of its files, is sent to 10.0.0.5. Members will see a notice.");
-    server.override("POST", /\/webhooks$/, () => answer(400, { error: "The endpoint is a private or local address; list it in MESSAGES_WEBHOOK_ALLOWED_HOSTS to allow it", code: "URL_REFUSED" }));
+    expect(dialog()!.querySelector(".msg-hook-statement")?.textContent).toBe("Every matching message in #engineering is sent to 10.0.0.5: its text, who wrote it, the channel's name, and the names, types and sizes of its files (not the files themselves). Members will see a notice.");
+    server.override("POST", /\/webhooks$/, () => answer(400, { error: "This address is inside your network. An admin must allow it first.", code: "URL_REFUSED", reason: "private_address" }));
     await view.click(view.button("Continue", dialog()!)!);
-    await view.waitFor(() => dialog()?.textContent?.includes("The endpoint is a private or local address"));
+    await view.waitFor(() => dialog()?.textContent?.includes("This address is inside your network. An admin must allow it first."));
+    // Review MSG-D B3: the refusal names no configuration; the statement hides while the address is refused;
+    // an admin (this harness signs in as one) also gets "How to allow it", which names the setting.
+    expect(url.closest("form")!.querySelector("[id$='-url-hint']")!.textContent).not.toContain("MESSAGES_");
+    expect(dialog()!.querySelector(".msg-hook-allow-help summary")?.textContent).toBe("How to allow it");
+    expect(dialog()!.querySelector<HTMLAnchorElement>(".msg-hook-allow-help a")?.getAttribute("href")).toContain("docs/OPERATIONS.md#messages-outgoing-webhooks-to-internal-addresses");
+    expect(dialog()!.querySelector(".msg-hook-statement")).toBeNull();
     expect(url.getAttribute("aria-invalid")).toBe("true");
     // Words: Enter or a comma adds; the 11th is refused.
     const words = dialog()!.querySelector<HTMLInputElement>(".msg-hook-chips input")!;
@@ -365,30 +373,37 @@ describe("channel details → Integrations (D1574, D1575)", () => {
     await menu(view, "Pager relay", "Pause");
     await view.waitFor(() => server.callsTo("PATCH", /\/webhooks\//).length === 1);
     expect(server.callsTo("PATCH", /\/webhooks\//)[0]!.body).toEqual({ paused: true });
-    await view.waitFor(() => q(".msg-hook-note")?.textContent === "Paused.");
+    // The badge says it: no second "Paused." line (review MSG-D C).
+    await view.waitFor(() => server.callsTo("GET", /\/webhooks$/).length >= 2);
+    expect(q(".msg-hook-note")).toBeNull();
   });
 
   test("the delivery log: statuses, no content, Send again (refusals inline), paging by cursor, refreshing every 10 s only while visible; Back ×2 then Forward ×2", async () => {
-    const delivery = (id: number, extra: Partial<DeliveryView>): DeliveryView => ({ id: `01a24ca8-2222-7000-8000-${String(id).padStart(12, "0")}`, type: "message.created", status: "sent", attempts: 1, lastStatus: 200, errorCode: null, createdAt: "2026-12-06T10:00:00.000Z", sentAt: null, nextAt: null, ...extra });
+    const delivery = (id: number, extra: Partial<DeliveryView>): DeliveryView => ({ id: `01a24ca8-2222-7000-8000-${String(id).padStart(12, "0")}`, type: "message.created", status: "sent", attempts: 1, lastStatus: 200, errorCode: null, createdAt: "2026-12-06T10:00:00.000Z", sentAt: null, nextAt: null, canResend: true, ...extra });
     const fake = data({}, undefined, {}, { d: { webhooks: listing() } });
     const { view, server } = await open(fake, { phone: true });
     let loads = 0;
     server.override("GET", /\/deliveries(\?.*)?$/, (m) => {
       loads += 1;
       if (m[1]?.includes("cursor")) return { deliveries: [delivery(9, { status: "dead", attempts: 6, lastStatus: 500 })], nextCursor: null };
-      return { deliveries: [delivery(1, {}), delivery(2, { status: "queued", attempts: 2, lastStatus: 500, nextAt: new Date(Date.now() + 540_000).toISOString() }), delivery(3, { status: "failed", lastStatus: 410, type: "ping" })], nextCursor: "c1" };
+      return { deliveries: [delivery(1, {}), delivery(2, { status: "queued", attempts: 2, lastStatus: 500, nextAt: new Date(Date.now() + 540_000).toISOString(), canResend: false }), delivery(3, { status: "failed", lastStatus: 410, type: "ping" }), delivery(4, { status: "failed", errorCode: "message_deleted", lastStatus: null, attempts: 0, canResend: false })], nextCursor: "c1" };
     });
-    server.override("POST", /\/resend$/, () => answer(409, { error: "x", code: "DELIVERY_EXPIRED" }));
+    server.override("POST", /\/resend$/, () => answer(409, { error: "x", code: "DELIVERY_EXPIRED", reason: "message_edited" }));
     await details(view);
     await menu(view, "Pager relay", "Delivery log");
-    await view.waitFor(() => qa(".msg-hook-log-row").length === 3);
-    expect(qa(".msg-hook-log-status").map((element) => element.textContent)).toEqual(["Sent 200", "Retrying (attempt 3, next in 9 min) · last 500", "Failed 410"]);
+    await view.waitFor(() => qa(".msg-hook-log-row").length === 4);
+    expect(qa(".msg-hook-log-status").map((element) => element.textContent)).toEqual(["Sent (answer 200)", "Waiting to retry (attempt 3, next in 9 min) · last answer 500", "Refused (answer 410)", "Not sent: the message was deleted"]);
+    // Review MSG-D B2: Send again only where it would work; date and time on every row.
+    expect(qa(".msg-hook-log-row").map((row) => Boolean(row.querySelector(".msg-hook-resend")))).toEqual([true, false, true, false]);
+    expect(qa(".msg-hook-log-when time")[0]!.textContent).toMatch(/Dec/);
     expect(q(".msg-hook-log")!.textContent).toContain("Message content is not kept here.");
     await view.click(qa(".msg-hook-resend")[0]!);
-    await view.waitFor(() => q(".msg-hook-log .msg-hook-note-error")?.textContent?.includes("older than 7 days"));
+    await view.waitFor(() => q(".msg-hook-log .msg-hook-note-error")?.textContent === "Not sent again: the message was edited.");
+    // Refused: the row stops offering it.
+    await view.waitFor(() => !qa(".msg-hook-log-row")[0]!.querySelector(".msg-hook-resend"));
     await view.click(view.button("Show older", dialog()!)!);
-    await view.waitFor(() => qa(".msg-hook-log-row").length === 4);
-    expect(qa(".msg-hook-log-status").at(-1)!.textContent).toBe("Dead 500");
+    await view.waitFor(() => qa(".msg-hook-log-row").length === 5);
+    expect(qa(".msg-hook-log-status").at(-1)!.textContent).toBe("Gave up after 6 attempts (last answer 500)");
     // Hidden: no refresh; visible again: it refreshes.
     const before = loads;
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
@@ -397,6 +412,8 @@ describe("channel details → Integrations (D1574, D1575)", () => {
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
     await view.waitFor(() => loads === before + 1);
+    // The page's own visibilityState again (an own property left here leaked into later files).
+    Reflect.deleteProperty(document, "visibilityState");
     // Back closes the log, then the details; Forward shows the details, then the log again.
     await browser(view, "back");
     expect(q(".msg-hook-log")).toBeNull();
@@ -439,8 +456,10 @@ describe("bots in DMs (D1573)", () => {
     await view.waitFor(() => q(".msg-dm-group-label"));
     expect(q(".msg-dm-group-label")?.textContent).toBe("Bots");
     const options = qa(".msg-dm-option");
-    expect(options.map((option) => `${option.querySelector(".msg-dm-option-name")?.textContent}${option.querySelector(".msg-bot-badge") ? " BOT" : ""}`)).toEqual(["Priya Patel", "Deploy Bot BOT"]);
-    await view.click(options[0]!);
+    expect(options.map((option) => `${option.querySelector(".msg-dm-option-name")?.textContent}${option.querySelector(".msg-bot-badge") ? " BOT" : ""}`)).toEqual(["Deploy Bot BOT", "Priya Patel"]);
+    // Review MSG-D B7: with nothing typed, bots come first, then people (a "People" heading).
+    expect(qa(".msg-dm-group-label").map((label) => label.textContent)).toEqual(["Bots", "People"]);
+    await view.click(options[1]!);
     await view.click(qa(".msg-dm-option").find((option) => option.textContent?.includes("Deploy Bot"))!);
     expect(qa(".msg-dm-chip-name").map((chip) => chip.textContent)).toEqual(["Deploy Bot"]);
     expect(q(".msg-dm-hint")?.textContent).toBe("A conversation with a bot is one-to-one, so Priya Patel was taken out.");

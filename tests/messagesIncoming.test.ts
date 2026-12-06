@@ -315,7 +315,6 @@ describe("the Slack mapping (pure)", () => {
     expect(mapped.markdown).toBe("Alert");
     expect(mapped.blocks).toEqual([
       { type: "section", text: "From Grafana" },
-      { type: "status", tone: "danger", label: "Danger" },
       { type: "section", text: "**[CPU high](https://g.test/d)**" },
       { type: "section", text: "load is **9**" },
       { type: "section", fields: [{ label: "Host", value: "db1" }, { label: "Value", value: "97%" }] },
