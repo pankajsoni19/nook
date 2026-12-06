@@ -351,7 +351,7 @@ describe("T795, T796: retries, pauses, loops, caps, the log", () => {
     await tick();
     const log = await api(manager, "GET", `/messages/webhooks/${webhook.id}/deliveries`);
     expect(log.body.deliveries[0]).toMatchObject({ type: "message.created", status: "sent", attempts: 1, lastStatus: 200, errorCode: null, nextAt: null });
-    expect(Object.keys(log.body.deliveries[0]).sort()).toEqual(["attempts", "createdAt", "errorCode", "id", "lastStatus", "nextAt", "sentAt", "status", "type"]);
+    expect(Object.keys(log.body.deliveries[0]).sort()).toEqual(["attempts", "canResend", "createdAt", "errorCode", "id", "lastStatus", "nextAt", "sentAt", "status", "type"]);
     expect(JSON.stringify(log.body)).not.toContain("confidential");
     expect((await api(member, "GET", `/messages/webhooks/${webhook.id}/deliveries`)).status).toBe(404);
     const first = log.body.deliveries[0].id as string;

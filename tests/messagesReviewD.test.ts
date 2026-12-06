@@ -424,7 +424,8 @@ describe("review MSG-D L8: mention syntax never comes out of the Slack mapping",
     for (const text of texts) {
       for (const payload of [{ text }, { blocks: [{ type: "section", text: { type: "mrkdwn", text } }] }, { attachments: [{ text, title: text, fields: [{ title: text, value: text }] }] }]) {
         const mapped = mapSlackPayload(payload, { allowChannelMention: true, channelId })!;
-        const all = `${mapped.markdown}\n${JSON.stringify(mapped.blocks)}`;
+        // What is rendered as Markdown (the text and sections' text; plain-text fields are drawn as text, review MSG-D B12).
+        const all = `${mapped.markdown}\n${mapped.blocks.map((block) => block.type === "section" ? block.text ?? "" : "").join("\n")}`;
         expect([text, all.match(MENTION_PATTERN)]).toEqual([text, null]);
         expect([text, all.match(CHANNEL_MENTION_PATTERN)]).toEqual([text, null]);
         expect([text, /\]\((?:\s*<)?\s*(?:user|channel):/i.test(all)]).toEqual([text, false]);
@@ -437,15 +438,16 @@ describe("review MSG-D L8: mention syntax never comes out of the Slack mapping",
     expect(allowed.channelMention).toBe(true);
   });
 
-  test("a legacy attachment's title shows once (the header), the colour as a status pill above it", async () => {
+  test("a legacy attachment's title shows once, as the coloured status pill (review MSG-D C: no lone \"Danger\")", async () => {
     const { mapSlackPayload } = await import("../server/messages/slackPayload");
     const mapped = mapSlackPayload({ attachments: [{ color: "danger", pretext: "Heads up", title: "Build failed", text: "main is red" }] }, { allowChannelMention: false, channelId: "c" })!;
     expect(mapped.blocks).toEqual([
       { type: "section", text: "Heads up" },
-      { type: "status", tone: "danger", label: "Danger" },
-      { type: "header", text: "Build failed" },
+      { type: "status", tone: "danger", label: "Build failed" },
       { type: "section", text: "main is red" }
     ]);
+    // No title: the pill says its colour's word.
+    expect(mapSlackPayload({ attachments: [{ color: "good", text: "ok" }] }, { allowChannelMention: false, channelId: "c" })!.blocks[0]).toEqual({ type: "status", tone: "success", label: "Good" });
   });
 });
 
