@@ -17,6 +17,9 @@ import { render, type Rendered } from "./dom";
 import { popStateClosedDialog, takeDialogSentinelEntry, whenHistorySettled } from "../../src/historyDialogs";
 import { readHistoryDepth, withHistoryDepth } from "../../src/appShellNavigation";
 import { ME } from "./messagesFixtures";
+import type { ChannelWebhooksResponse } from "../../shared/messageWebhooks";
+import { resetCardClicksForTests } from "../../src/messages/CardActions";
+import { resetIntegrationsForTests } from "../../src/messages/Integrations";
 
 export type Call = { method: string; path: string; body: any };
 type Handler = (match: RegExpMatchArray, call: Call) => unknown;
@@ -47,6 +50,13 @@ export type FakeData = {
     suggestions?: SearchSuggestion[];
     archived?: BrowseChannel[];
     keyReachWidened?: boolean;
+  };
+  /** MSG-D routes' answers (absent: a member's empty Integrations, a click sent to Deploy Bot, a password account). */
+  d?: {
+    webhooks?: ChannelWebhooksResponse;
+    bots?: MessageAuthor[];
+    sentTo?: string;
+    twoFactor?: boolean;
   };
 };
 
@@ -118,7 +128,7 @@ export function fakeServer(data: FakeData) {
     ["PUT", /^\/reactions\/message\/([^/]+)\/([^/]+)$/, (m) => ({ reactions: [{ emoji: decodeURIComponent(m[2]!), count: 1, reacted: true, names: [], more: 0 }] })],
     ["DELETE", /^\/reactions\/message\/([^/]+)\/([^/]+)$/, () => ({ reactions: [] })],
     // MSG-B (docs/plan/API_CONTRACTS.md "Messages MSG-B"): empty answers unless a test sets `data.b` or an override.
-    ["GET", /^\/messages\/dm-candidates(?:\?.*)?$/, () => ({ people: data.b?.candidates ?? [] })],
+    ["GET", /^\/messages\/dm-candidates(?:\?.*)?$/, () => ({ people: data.b?.candidates ?? [], bots: data.d?.bots ?? [] })],
     ["POST", /^\/messages\/dms$/, () => data.b?.openDm ? { channel: data.b.openDm, created: true } : answer(400, { error: "Unknown", code: "UNKNOWN_USER" })],
     ["POST", /^\/messages\/channels\/([^/]+)\/hide$/, () => ({ hidden: true })],
     ["GET", /^\/messages\/channels\/([^/]+)\/mentionable(?:\?.*)?$/, () => ({ people: data.b?.mentionable ?? [], canMentionChannel: data.b?.canMentionChannel ?? false })],
@@ -160,6 +170,10 @@ export function fakeServer(data: FakeData) {
       data.views = data.views.map((item) => item.id === found.id ? changed : item);
       return { channel: changed, keyReachWidened: data.c?.keyReachWidened ?? found.kind === "group_dm" };
     }],
+    // MSG-D (docs/plan/API_CONTRACTS.md "Messages MSG-D"): defaults; tests override the rest.
+    ["POST", /^\/messages\/messages\/([^/]+)\/actions$/, () => ({ ok: true, sentTo: data.d?.sentTo ?? "Deploy Bot" })],
+    ["GET", /^\/messages\/channels\/([^/?]+)\/webhooks$/, () => data.d?.webhooks ?? { webhooks: [], canManage: false, switches: { incoming: true, outgoing: false }, outgoing: { hosts: [] } }],
+    ["GET", /^\/auth\/account$/, () => ({ methods: { password: true, google: false }, hasPassword: true, google: null, reauth: "password", reauthUntil: null, passwordReset: false, twoFactor: data.d?.twoFactor ?? false })],
     ["PATCH", /^\/messages\/channels\/([^/]+)\/membership$/, (m, call) => {
       const found = view(m[1]!);
       const level = call.body.notify === "default" || call.body.notify === undefined ? (call.body.notify === "default" ? "mentions" : found?.you.notify ?? "mentions") : call.body.notify;
@@ -229,6 +243,9 @@ export function cleanupMessagesHarness() {
   // Module-level state of the screen (Back targets) and the sidebar badge (live counts): each test starts clean.
   resetMessagesAppForTests();
   resetSidebarBadgeForTests();
+  // MSG-D: card click states and the Integrations dialogs Forward would reopen.
+  resetCardClicksForTests();
+  resetIntegrationsForTests();
   try { localStorage.clear(); } catch { /* none */ }
 }
 /**
