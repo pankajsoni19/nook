@@ -795,6 +795,7 @@ span.msg-image { cursor: default; }
 .msg-format-wrap { display: grid; gap: 6px; border-bottom: 1px solid #222226; padding: 4px 6px; }
 .msg-format-bar { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
 .msg-format-bar::-webkit-scrollbar { display: none; }
+.msg-format-loading .msg-format-bar { height: 30px; }
 .msg-format-button { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border: 0; border-radius: 7px; padding: 0; background: transparent; color: #a9a9b0; cursor: pointer; }
 .msg-format-button:hover { background: var(--panel-hover); color: #fff; }
 .msg-format-button:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
@@ -1001,6 +1002,7 @@ span.msg-image { cursor: default; }
   .msg-format-button { width: 44px; height: 44px; }
   .msg-format-button svg { width: 18px; height: 18px; }
   .msg-format-wrap { padding: 2px 4px; }
+  .msg-format-loading .msg-format-bar { height: 44px; }
   .msg-link-prompt input { height: 44px; }
   .msg-header-tools .msg-icon-button { width: 44px; height: 44px; }
   .msg-pins-button { min-width: 44px; }

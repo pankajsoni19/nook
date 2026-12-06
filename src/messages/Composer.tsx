@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject } from "react";
 import { CaseSensitive, Megaphone, SendHorizontal, SmilePlus } from "lucide-react";
 import { MESSAGE_LIMITS, type MessageFile } from "../../shared/messages";
 import { LazyEmojiPickerPanel } from "../ui/emojiPickerLazy";
@@ -12,8 +12,14 @@ import { useComposerSuggest } from "./useComposerMentions";
 import { channelMentionNote, displayMentions, type ChannelMentionRule } from "./messageMentionsModel";
 import { pendingFileView, sendGate } from "./attachModel";
 import { AttachButton, FileChips, useAttachQueue } from "./ComposerFiles";
-import { FormatBar, formatTextarea, isMac } from "./FormatBar";
-import { formatShortcut, readFormatBar, writeFormatBar } from "./formatModel";
+import { formatShortcut, isMac, readFormatBar, writeFormatBar } from "./formatKeys";
+
+/**
+ * The formatting row and what its buttons and shortcuts write load with the row or the first shortcut
+ * (review C: kept out of the Messages chunk). Loaded once the composer has focus, so a shortcut rarely waits.
+ */
+const loadFormatBar = () => import("./FormatBar");
+const FormatBar = lazy(() => loadFormatBar().then((module) => ({ default: module.FormatBar })));
 
 /**
  * The composer (docs/plan/MESSAGES.md §5.6 "Composer", D1514): an auto-growing textarea in a bordered
@@ -164,7 +170,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
       if (format && element && (format !== "link" || linkKey || element.selectionStart !== element.selectionEnd)) {
         event.preventDefault();
         if (format === "link") { setLinkAsking(true); setLinkRequest((count) => count + 1); }
-        else formatTextarea(element, format, emoji.write);
+        else void loadFormatBar().then((module) => module.formatTextarea(element, format, emoji.write));
         return;
       }
     }
@@ -197,14 +203,17 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   return <div className="msg-composer">
     <div ref={boxRef} className={`msg-composer-box${formatOpen ? " msg-format-open" : ""}`}>
       <FileChips files={files} />
-      {(formatOpen || linkAsking) && <FormatBar textRef={textRef} write={emoji.write} showBar={formatOpen} linkRequest={linkRequest} onLinkDone={() => setLinkAsking(false)} />}
+      {/* While its code loads, the open row keeps its height (nothing moves when it arrives). */}
+      {(formatOpen || linkAsking) && <Suspense fallback={formatOpen ? <div className="msg-format-wrap msg-format-loading" aria-hidden="true"><div className="msg-format-bar" /></div> : null}>
+        <FormatBar textRef={textRef} write={emoji.write} showBar={formatOpen} linkRequest={linkRequest} onLinkDone={() => setLinkAsking(false)} />
+      </Suspense>}
       {/*
         Uncontrolled on purpose: React keeps a controlled textarea's defaultValue (its child text) in step
         with every keystroke, and a text node changing under the shell's :has() rules restyled the whole
         page on each key (40-70 ms with 450 rows mounted; QA trace). The state mirrors the box for Send and the hint.
       */}
       <textarea ref={textRef} className="msg-composer-input" defaultValue={initial} rows={1} aria-label={label} placeholder={placeholder}
-        enterKeyHint={touch ? "enter" : "send"} {...emoji.props} onKeyDown={onKeyDown} />
+        enterKeyHint={touch ? "enter" : "send"} {...emoji.props} onKeyDown={onKeyDown} onFocus={preloadFormat} />
       {emoji.list}
       <div ref={pickerRoot} className="msg-composer-tools">
         {canAttach && <AttachButton files={files} />}
@@ -227,5 +236,14 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     </div>
   </div>;
 }
+
+/** The formatting code, fetched after the composer gets focus (idle), so the first shortcut finds it. */
+let formatPreloaded = false;
+const preloadFormat = () => {
+  if (formatPreloaded) return;
+  formatPreloaded = true;
+  const later = typeof window !== "undefined" && "requestIdleCallback" in window ? (run: () => void) => window.requestIdleCallback(run, { timeout: 2000 }) : (run: () => void) => window.setTimeout(run, 300);
+  later(() => { void loadFormatBar(); });
+};
 
 const maxHeight = () => typeof window === "undefined" ? 240 : Math.max(96, Math.min(240, Math.round(window.innerHeight * 0.3)));

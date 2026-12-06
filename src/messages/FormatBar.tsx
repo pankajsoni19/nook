@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { Bold, Code, Italic, Link, List, ListOrdered, Quote, SquareCode, Strikethrough, X, type LucideIcon } from "lucide-react";
 import { applyFormat, FORMAT_LABELS, insertLink, normalizeLinkUrl, shortcutLabel, type FormatKind } from "./formatModel";
+import { isMac } from "./formatKeys";
 
 /**
  * The formatting row (docs/plan/MESSAGES.md §8.6, D1561): bold, italic, strikethrough, code, link,
@@ -13,7 +14,7 @@ import { applyFormat, FORMAT_LABELS, insertLink, normalizeLinkUrl, shortcutLabel
 const ICONS: Record<FormatKind, LucideIcon> = { bold: Bold, italic: Italic, strike: Strikethrough, code: Code, link: Link, bullet: List, number: ListOrdered, quote: Quote, codeblock: SquareCode };
 const ORDER: FormatKind[] = ["bold", "italic", "strike", "code", "link", "bullet", "number", "quote", "codeblock"];
 
-export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+export { isMac };
 
 /** Applies one format to the textarea (not `link`: that asks first). */
 export function formatTextarea(element: HTMLTextAreaElement, kind: Exclude<FormatKind, "link">, write: (text: string) => void) {
