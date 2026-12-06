@@ -2,6 +2,17 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+Messages MSG-D (server side; the screens follow): agents become interactive, and channels get Slack-compatible webhooks.
+
+- **Buttons on agents' cards.** A message posted with an API key can carry buttons and links (`actions` in `nook.blocks/v1`). A click is recorded by the server from the stored card and reaches only the keys of whoever posted the card, as a `block_action` event; nobody else's keys, the web app, or webhooks see it. Agents answer by replacing their card with the new `update_message` tool (no "(edited)" mark; it cannot touch other messages or delete anything).
+- **The event feed without polling.** `list_message_events` can wait up to 25 seconds for the next event, and `GET /api/v1/messages/events` streams the same feed to a key. Both re-check the key while open and have their own slots, so they never hold up other tool calls.
+- **Bots in direct messages.** Admins and members can open a direct message with an integration; the integration's own key reads and answers it.
+- **Incoming webhooks** (on by default): a channel manager creates a secret URL that tools built for Slack can post to (text, Block Kit and attachments are translated; what cannot be shown is counted). It can only post, under a BOT badge, and notifies nobody unless "May use @channel" is on.
+- **Outgoing webhooks** (off by default): a channel manager can have the channel's messages sent to a URL, signed with Standard Webhooks headers, through the same outbound guard as agent chat, with retries, a delivery log without content, and Send again. Every member sees where the channel's messages go.
+- **Admin switches** for both in Settings → Workspace; new optional setting `MESSAGES_WEBHOOK_ALLOWED_HOSTS`. Migration 176; see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
+
 ## v0.53.0 — 2026-12-06
 
 Messages: files and images, pins, forwarding, per-conversation notifications, and search operators.
