@@ -114,6 +114,8 @@
 .msg-title-button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-title-button:hover { background: rgba(255, 255, 255, 0.06); }
 .msg-title-button:focus-visible { outline: 2px solid var(--focus-ring, #8ab4ff); outline-offset: 1px; }
+/* Phones: a 44 px tap target, its extra height taken back by negative margins (the header does not move). */
+@media (max-width: 760px) { .msg-title-button { margin: -12px -6px; padding: 12px 6px; } }
 .msg-channel-title h1 svg { width: 17px; height: 17px; flex: none; color: #8f8f96; }
 .msg-topic { min-width: 0; flex: 1 1 0; margin: 0; overflow: hidden; border-left: 1px solid #2c2c31; padding-left: 12px; color: #8d8d94; font-size: .84rem; text-overflow: ellipsis; white-space: nowrap; }
 .msg-title-skeleton { width: 140px; height: 12px; border-radius: 6px; background: #1c1c1f; }
