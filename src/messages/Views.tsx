@@ -14,7 +14,7 @@ import { MessageMarkdown } from "./MessageText";
 import { NO_MENTIONS, plainMentions } from "./messageMentionsModel";
 import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeModel";
 import { fullTimeLabel, hasKnownBlock, repliesLabel } from "./timelineModel";
-import { BlockCard, useCardHost, type CardHost } from "./Blocks";
+import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
 import { appendPage, conversationOptions, highlightParts, pagingStep, searchProblem, whenLabel } from "./viewsModel";
 
 /**
@@ -36,7 +36,7 @@ export type ViewShared = {
   onBack: () => void;
   onThreadsSeen?: (threads: FollowedThread[]) => void;
   /** MSG-D: a card button that asks first (cards in the Threads and Mentions views work as in the timeline). */
-  confirm?: CardHost["confirm"];
+  confirm?: CardConfirm;
 };
 
 // ---------------------------------------------------------------- shared pieces

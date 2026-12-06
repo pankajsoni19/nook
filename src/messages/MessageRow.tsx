@@ -9,7 +9,7 @@ import { useSheet } from "../ui/Listbox";
 import { EMOJI_LOAD_FAILED, emojiCatalogIfLoaded, loadEmojiCatalog, useEmojiCatalog } from "../ui/emojiData";
 import { LazyEmojiPickerPanel, preloadEmojiPicker } from "../ui/emojiPickerLazy";
 import type { RenderContext } from "../chat/markdown/render";
-import { BlockCard, useCardHost, type CardHost } from "./Blocks";
+import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
 import { failureText } from "./api";
 import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
 import { echoPainted } from "./perf";
@@ -82,7 +82,7 @@ export type RowActions = {
   onConfirmSend?: (clientId: string) => void;
   /** MSG-D (D1570): why a card's buttons are off here (archived, not joined, read-only), or null; and the confirm a button may ask for. */
   cardBlocked?: string | null;
-  confirm?: CardHost["confirm"];
+  confirm?: CardConfirm;
 };
 
 export const RowActionsContext = createContext<RowActions | null>(null);

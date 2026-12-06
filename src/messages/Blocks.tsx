@@ -20,10 +20,12 @@ import { cardVersion, linkTarget, shownElements } from "./cardActionsModel";
  */
 
 /** Where a card's buttons work: the message, its card's version, and why they are off (null: they work). */
-export type CardHost = { messageId: string; version: string; blocked: string | null; confirm: (request: ConfirmRequest) => Promise<boolean> };
+/** The confirm a button with `confirm` asks through (the app's dialog, never the browser's). */
+export type CardConfirm = (request: ConfirmRequest) => Promise<boolean>;
+export type CardHost = { messageId: string; version: string; blocked: string | null; confirm: CardConfirm };
 
 /** A card's live host in a conversation: its buttons click through that place's access (null: no buttons on this message). */
-export function useCardHost(message: { id: string; updatedAt?: string | null; blocks?: readonly MessageBlock[] | null }, blocked: string | null, confirm: CardHost["confirm"] | undefined): CardHost | null {
+export function useCardHost(message: { id: string; updatedAt?: string | null; blocks?: readonly MessageBlock[] | null }, blocked: string | null, confirm: CardConfirm | undefined): CardHost | null {
   const hasActions = Boolean(message.blocks?.some((block) => block.type === "actions"));
   const version = hasActions ? cardVersion(message) : "";
   return useMemo(() => hasActions && confirm ? { messageId: message.id, version, blocked, confirm } : null, [hasActions, message.id, version, blocked, confirm]);

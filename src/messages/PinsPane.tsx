@@ -10,7 +10,7 @@ import { MessageMarkdown } from "./MessageText";
 import { NO_MENTIONS } from "./messageMentionsModel";
 import { useMessagesState, type MessagesStore } from "./store";
 import { fullTimeLabel, hasKnownBlock } from "./timelineModel";
-import { BlockCard, useCardHost, type CardHost } from "./Blocks";
+import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
 import { cardBlockedReason } from "./cardActionsModel";
 import { whenLabel } from "./viewsModel";
 
@@ -30,7 +30,7 @@ export function PinsPane({ store, channel, me, context, active, onClose, onJump,
   onClose: () => void;
   onJump: (messageId: string) => void;
   /** MSG-D: a card button that asks first (cards here work as in the timeline). */
-  confirm?: CardHost["confirm"];
+  confirm?: CardConfirm;
 }) {
   const pins = useMessagesState(store, (state) => state.pins?.[channel.id] ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +100,7 @@ export function PinsPane({ store, channel, me, context, active, onClose, onJump,
 }
 
 /** A pinned card: its buttons work here as in the timeline (MSG-D). */
-function PinCard({ message, context, blocked, confirm }: { message: MessageView; context: RenderContext; blocked: string | null; confirm?: CardHost["confirm"] }) {
+function PinCard({ message, context, blocked, confirm }: { message: MessageView; context: RenderContext; blocked: string | null; confirm?: CardConfirm }) {
   const host = useCardHost(message, blocked, confirm);
   return <BlockCard blocks={message.blocks!} context={context} host={host} />;
 }
