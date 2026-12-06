@@ -774,3 +774,28 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Reasoning:** answers "did my click count?" without new server state or showing anyone else's choices.
 - **Fit:** D1570; `src/messages/cardClicksModel.ts`.
 - **Status:** reversible.
+
+## D1579: Smaller MSG-D rules settled while building and reviewing
+
+- **Date:** 2026-12-06/07. **Decided by:** workers (server and client implementers, reviewers) + director sign-off.
+- **Context:** details §9 left open, and what the three reviews changed.
+- **Decision detail:**
+  - A webhook's message has no user as author: it carries the webhook's id, name and emoji. No hidden account is created per webhook, so webhooks never appear among people, keys or pickers.
+  - `block_action` is its own event type; migration 176 rebuilt the event log to add it and kept the cursor sequence.
+  - A click by someone who cannot post there answers 404, like every other refusal. Forwarding a card keeps its links and drops its buttons.
+  - Any key of the same owner may update that owner's key-posted message. An update sets `updatedAt`, not the "(edited)" mark, and notifies nobody.
+  - A webhook keeps working when its creator leaves the channel and stops while the creator's account is blocked.
+  - Re-authentication is asked for: creating, rotating and revoking a webhook, changing an outgoing address, and turning "May use @channel" on. Not for renaming, pausing, resuming, turning @channel off, or changing what is sent. Attempts are limited and failures audited.
+  - A webhook's own name and a `username` override cannot be a team member's, an integration's, another webhook's or a reserved name; look-alike letters and invisible characters are folded first.
+  - With a switch off, nothing is queued; deliveries already queued are held and expire with the 7-day log. Paused webhooks, blocked creators and archived channels hold theirs the same way, and held rows never take the dispatcher's turns.
+  - When a message is deleted, its unsent deliveries are dropped and the stored copies of earlier ones are wiped; an edit replaces unsent copies. "Send again" is refused when the message was deleted or edited since, the address changed since, or the delivery is older than 7 days, and says which.
+  - The dispatcher is a fair pool: six sends at once, one per webhook, two per channel and per creator, and a short cool-down for slow receivers.
+  - A destination that resolves to this Nook is refused when sending as well as when saving.
+  - The key stream answers only GET, gives its slot back on abort or a stalled reader, and re-checks the key and its grant before every batch.
+  - Signing secrets are sealed under a key derived from the workspace key, so outgoing webhooks do not depend on the agents' secrets key.
+  - A legacy Slack attachment's title shows once, as the card's header; its colour becomes a status pill only when there is no title.
+  - In New message, bots are listed first when nothing is typed. Clicking a channel's name opens its details, which are a wide dialog on computers.
+  - The secret URL and the signing secret are held only by the screen that shows them; closing asks once if Copy was never pressed; Back and Forward never bring them back.
+- **Alternatives / reasoning:** each is the safer or the more familiar of two obvious options; the review findings behind them are in the wave report.
+- **Fit:** details under D1570–D1578; T787–T797.
+- **Status:** reversible, each one, except the stored shapes (event type, webhook columns) once 176 is released.
