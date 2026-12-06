@@ -812,8 +812,16 @@ export function markdownToText(markdown: string): string {
 /** A body without its trailing white space. Not `/\s+$/`: that is quadratic on a long run of spaces followed by a letter. */
 export const trimBody = (markdown: string) => markdown.trimEnd();
 
+/**
+ * The stored text projection (search, snippets, notifications): the text, then the card's words
+ * without its button labels, and without a header that only repeats the text's first line (review
+ * MSG-D C: snippets read "Deploy?… [Approve] [Reject]" and repeated the title).
+ */
 export function fallbackText(markdown: string, blocks: readonly MessageBlock[] | null) {
-  const parts = [markdownToText(markdown), blocks ? blocksToText(blocks) : ""].filter(Boolean);
+  const text = markdownToText(markdown);
+  const same = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
+  const firstLine = same(text.split("\n")[0] ?? "");
+  const parts = [text, blocks ? blocksToText(blocks, { buttons: false, skipHeader: (header) => same(header) === firstLine || same(header) === same(text) }) : ""].filter(Boolean);
   return parts.join("\n\n").slice(0, 110_000);
 }
 

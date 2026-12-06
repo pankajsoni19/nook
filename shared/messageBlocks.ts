@@ -145,11 +145,11 @@ const cellText = (cell: string | number | boolean | null) => cell === null ? "" 
  * The blocks as plain text, one block per paragraph: headers and sections as written, fields as
  * "Label: value", tables as tab-separated lines, lists with "- " or "1. ", status as "[label]".
  */
-export function blocksToText(blocks: readonly MessageBlock[]): string {
+export function blocksToText(blocks: readonly MessageBlock[], options: { buttons?: boolean; skipHeader?: (text: string) => boolean } = {}): string {
   const parts: string[] = [];
   for (const block of blocks) {
     switch (block.type) {
-      case "header": parts.push(block.text); break;
+      case "header": if (!options.skipHeader?.(block.text)) parts.push(block.text); break;
       case "section": parts.push([block.text ?? "", ...(block.fields ?? []).map((item) => `${item.label}: ${item.value}`)].filter(Boolean).join("\n")); break;
       case "divider": break;
       case "context": parts.push(block.elements.join(" · ")); break;
@@ -158,7 +158,7 @@ export function blocksToText(blocks: readonly MessageBlock[]): string {
       case "list": parts.push(block.items.map((item, index) => block.style === "number" ? `${index + 1}. ${item}` : `- ${item}`).join("\n")); break;
       case "status": parts.push(`[${block.label}]`); break;
       // Buttons and links by their labels: "[Approve] [Reject]".
-      case "actions": parts.push(block.elements.map((element) => `[${element.text}]`).join(" ")); break;
+      case "actions": if (options.buttons !== false) parts.push(block.elements.map((element) => `[${element.text}]`).join(" ")); break;
     }
   }
   return parts.filter((part) => part.length > 0).join("\n\n");
