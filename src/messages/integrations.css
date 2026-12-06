@@ -1,0 +1,135 @@
+/* Channel details → Integrations and its dialogs (MSG-D, D1574, D1575): loaded with the details sheet. */
+.msg-integrations { gap: 10px; }
+.msg-hook-summary { display: grid; gap: 2px; margin: 0; color: #c9c9ce; font-size: .86rem; line-height: 1.5; }
+.msg-hook-hosts { color: #8d8d94; font-size: .8rem; overflow-wrap: anywhere; }
+.msg-hook-group { display: grid; gap: 6px; border: 1px solid #242428; border-radius: 12px; padding: 10px 12px 12px; background: #111113; }
+.msg-hook-group-head { display: grid; gap: 1px; }
+.msg-hook-group-title { color: #ededee; font-size: .88rem; font-weight: 700; }
+.msg-hook-group-help { color: #8d8d94; font-size: .78rem; }
+.msg-hook-list { display: grid; gap: 2px; margin: 2px -6px 0; padding: 0; list-style: none; }
+.msg-hook-row { min-width: 0; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 10px; border-radius: 10px; padding: 6px; }
+.msg-hook-row:hover { background: #18181b; }
+.msg-hook-icon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: #1f2633; color: #9cc0ff; }
+.msg-hook-icon.outgoing { background: #2a2418; color: #e7cf94; }
+.msg-hook-icon svg { width: 16px; height: 16px; }
+.msg-hook-text { min-width: 0; display: grid; gap: 2px; }
+.msg-hook-name-line { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.msg-hook-name { min-width: 0; overflow: hidden; color: #ededee; font-size: .88rem; text-overflow: ellipsis; white-space: nowrap; }
+.msg-hook-state { flex: none; border-radius: 999px; padding: 1px 8px; font-size: .7rem; font-weight: 700; line-height: 1.6; }
+.msg-hook-state-ok { background: #15241a; color: #9ad5a0; }
+.msg-hook-state-paused { background: #2a1f14; color: #f3b56e; }
+.msg-hook-state-stopped { background: #3a1d22; color: #fda4af; }
+.msg-hook-state-off { background: #212125; color: #a9a9b0; }
+.msg-hook-meta { min-width: 0; color: #8d8d94; font-size: .76rem; line-height: 1.45; overflow-wrap: anywhere; }
+.msg-hook-note { color: #9ad5a0; font-size: .76rem; }
+.msg-hook-note-error { color: #fda4af; }
+.msg-hook-menu .more-menu-button, .msg-hook-menu > button { width: 36px; height: 36px; }
+.msg-hook-add { justify-self: start; margin-top: 4px; }
+.msg-hook-off { margin: 2px 0 0; color: #a9a9b0; font-size: .8rem; line-height: 1.5; }
+/* The dialogs. */
+.file-dialog.msg-hook-dialog { width: min(520px, calc(100vw - 32px)); }
+.file-dialog.msg-hook-dialog.msg-hook-wide { width: min(600px, calc(100vw - 32px)); }
+.msg-hook-form { gap: 8px; }
+/* The shared re-auth fields (a label around its input): the label above, the field full width. */
+.msg-hook-form label:has(> input[name]) { display: grid; gap: 6px; }
+.msg-hook-form label:has(> input[name]) > input { width: 100%; }
+.msg-hook-form label:has(> input[name]) > small { color: #8d8d94; font-size: .76rem; font-weight: 500; letter-spacing: normal; line-height: 1.45; text-transform: none; }
+.msg-hook-form .inline-auth-switch { justify-self: start; }
+.msg-hook-form input[type="text"], .msg-hook-form input:not([type]) { width: 100%; }
+.msg-hook-check { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 10px; min-height: 36px; padding: 6px 0; cursor: pointer; }
+.msg-hook-check input { width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; accent-color: var(--yellow); }
+.msg-hook-check span { display: grid; gap: 2px; }
+.msg-hook-check strong { color: #ededee; font-size: .88rem; font-weight: 650; }
+.msg-hook-check small { color: #8d8d94; font-size: .78rem; line-height: 1.45; }
+.msg-hook-check code, .msg-hook-howto p code { border-radius: 4px; padding: 0 4px; background: #1d1d20; color: #e1e1e3; font-size: .78rem; }
+.msg-hook-events { display: grid; gap: 0; margin: 4px 0 0; border: 0; padding: 0; }
+.msg-hook-events legend { margin-bottom: 2px; padding: 0; color: #8d8d94; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.msg-hook-events .msg-hook-check { min-height: 32px; padding: 4px 0; }
+.msg-hook-words { display: grid; gap: 6px; margin-top: 4px; }
+.msg-hook-words label small { color: #6f6f76; font-weight: 500; letter-spacing: normal; text-transform: none; }
+.msg-hook-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 42px; border: 1px solid #333338; border-radius: 10px; padding: 5px 8px; background: #0b0b0d; cursor: text; }
+.msg-hook-chips:focus-within { border-color: #6b582f; }
+/* The box shows the focus (its border), not the input inside it. */
+.msg-hook-chips input:focus, .msg-hook-chips input:focus-visible { outline: none; }
+.file-dialog-form .msg-hook-chips input { flex: 1 1 120px; min-width: 100px; min-height: 30px; border: 0; padding: 0 4px; background: transparent; }
+.msg-hook-chip { display: inline-flex; align-items: center; gap: 2px; border-radius: 7px; padding: 0 2px 0 9px; background: #2b271d; color: #f5cf79; font-size: .8rem; font-weight: 650; }
+.msg-hook-chip button { width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.msg-hook-chip button:hover { background: #3a3324; }
+.msg-hook-chip svg { width: 13px; height: 13px; }
+.msg-hook-statement, .msg-hook-warning { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 0; border: 1px solid #3a3020; border-radius: 10px; padding: 10px 12px; background: #19150d; color: #e7cf94; font-size: .84rem; line-height: 1.5; }
+.msg-hook-warning { border-color: #4a2a30; background: #1c1214; color: #f3c1c8; }
+.msg-hook-statement svg, .msg-hook-warning svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.msg-hook-reauth-intro { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 4px; color: #c9c9ce; font-size: .86rem; line-height: 1.5; }
+.msg-hook-reauth-intro svg { width: 16px; height: 16px; flex: none; margin-top: 3px; color: #c9a85c; }
+.msg-hook-ask { display: grid; gap: 10px; padding: 4px 20px 0; }
+/* Shown once. */
+.msg-hook-shown { display: grid; gap: 10px; padding: 4px 20px 0; }
+.msg-hook-shown-lead { display: flex; align-items: center; gap: 8px; margin: 0; color: #9ad5a0; font-size: .9rem; font-weight: 650; }
+.msg-hook-shown-lead svg { width: 18px; height: 18px; flex: none; }
+.msg-hook-once { margin: 0; border: 1px solid #3a3020; border-radius: 10px; padding: 10px 12px; background: #19150d; color: #e7cf94; font-size: .84rem; line-height: 1.5; }
+.msg-hook-secret-label { color: #8d8d94; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.msg-hook-secret { flex: none; width: 100%; resize: none; border: 1px solid #333338; border-radius: 10px; padding: 10px 12px; background: #0b0b0d; color: #f5f5f5; font: .84rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; word-break: break-all; }
+/* Its rows show in full (the dialog body scrolls instead: QA 1280 cut the URL to one and a half lines). */
+.msg-hook-secret[rows="3"] { min-height: calc(4.5em + 22px); }
+.msg-hook-secret[rows="2"] { min-height: calc(3em + 22px); }
+.msg-hook-copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.msg-hook-copy { min-height: 36px; }
+.msg-hook-howto { display: grid; gap: 6px; color: #b7b7bd; font-size: .84rem; line-height: 1.5; }
+.msg-hook-howto p { margin: 0; }
+.msg-hook-howto-title { color: #ededee; font-weight: 700; }
+.msg-hook-code { margin: 0; overflow-x: auto; border: 1px solid #2c2c31; border-radius: 10px; padding: 10px 12px; background: #0b0b0d; color: #e1e1e3; font: .78rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
+/* The curl example wraps (the URL anywhere): readable at every width, copied in one piece by its button (review MSG-D C). */
+.msg-hook-code-wrap { overflow-x: visible; white-space: pre-wrap; word-break: break-all; }
+.msg-hook-copy-example { justify-self: start; min-height: 36px; }
+.msg-hook-copy-status { color: #9ad5a0; font-size: .8rem; }
+.msg-hook-copy-status.msg-hook-copy-manual { color: #e7cf94; }
+.msg-hook-copy-status:empty { display: none; }
+/* "Close without copying?" in place of the footer. */
+.msg-hook-ask-close { flex-wrap: wrap; align-items: center; }
+.msg-hook-ask-close p { flex: 1 1 220px; margin: 0; color: #f3c1c8; font-size: .86rem; line-height: 1.45; }
+.msg-hook-allow-help { color: #b7b7bd; font-size: .8rem; line-height: 1.5; }
+.msg-hook-allow-help summary { width: fit-content; color: #c9a85c; cursor: pointer; }
+.msg-hook-allow-help p { margin: 4px 0 0; }
+.msg-hook-allow-help a { color: #c9a85c; text-underline-offset: 2px; }
+/* A row opened from its bell row, for a moment (review MSG-D B4). */
+.msg-hook-row.msg-hook-flash { background: #2a2414; box-shadow: inset 0 0 0 1px #6b582f; transition: background .6s ease, box-shadow .6s ease; }
+.msg-hook-note .msg-broadcast-link { margin-left: 4px; }
+.msg-hook-log-waiting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid #3a3020; border-radius: 10px; padding: 8px 10px 8px 12px; background: #19150d; color: #e7cf94; font-size: .84rem; }
+.msg-hook-log-when { display: grid; gap: 1px; min-width: 0; }
+.msg-hook-log-sent { color: #77777e; font-size: .72rem; white-space: nowrap; }
+/* The delivery log. */
+.msg-hook-log { display: grid; align-content: start; gap: 10px; padding: 4px 20px 12px; }
+.msg-hook-log-empty { margin: 8px 0; border: 1px dashed #303035; border-radius: 12px; padding: 18px 16px; color: #9a9aa1; font-size: .86rem; text-align: center; }
+.msg-hook-log-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.msg-hook-log-row { display: grid; grid-template-columns: 116px 92px minmax(0, 1fr) 76px auto; align-items: center; gap: 4px 10px; min-height: 44px; border-bottom: 1px solid #1f1f22; padding: 6px 0; font-size: .82rem; }
+.msg-hook-log-row time { color: #a9a9b0; white-space: nowrap; }
+.msg-hook-log-event { color: #ededee; }
+.msg-hook-log-status { min-width: 0; overflow-wrap: anywhere; font-weight: 650; }
+.msg-hook-log-ok { color: #9ad5a0; }
+.msg-hook-log-wait { color: #f3b56e; }
+.msg-hook-log-error { color: #fda4af; }
+.msg-hook-log-attempts { color: #8d8d94; white-space: nowrap; }
+.msg-hook-log-row > .msg-hook-note { grid-column: 1 / -1; }
+.msg-hook-resend { min-width: 0; }
+@media (max-width: 760px) {
+  .msg-hook-row { grid-template-columns: 32px minmax(0, 1fr) 44px; }
+  .msg-hook-menu .more-menu-button, .msg-hook-menu > button { width: 44px; height: 44px; }
+  .msg-hook-add { min-height: 44px; }
+  .msg-hook-check { min-height: 44px; }
+  .msg-hook-events .msg-hook-check { min-height: 44px; }
+  /* 44 px targets (review MSG-D C): the chip and its remove button. */
+  .msg-hook-chip { min-height: 44px; }
+  .msg-hook-chip button { width: 44px; height: 44px; }
+  .file-dialog-form .msg-hook-chips input { min-height: 44px; }
+  .msg-hook-copy-example { min-height: 44px; }
+  .msg-hook-log-waiting .msg-button { min-height: 44px; }
+  .msg-hook-note .msg-broadcast-link { min-height: 44px; display: inline-flex; align-items: center; }
+  .msg-hook-copy { min-height: 44px; }
+  .msg-hook-log-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "time event" "status status" "attempts resend"; }
+  .msg-hook-log-when { grid-area: time; }
+  .msg-hook-log-event { grid-area: event; justify-self: end; }
+  .msg-hook-log-status { grid-area: status; }
+  .msg-hook-log-attempts { grid-area: attempts; }
+  .msg-hook-resend { grid-area: resend; min-height: 44px; }
+  .msg-hook-off .msg-broadcast-link { display: inline-flex; align-items: center; min-height: 44px; }
+}

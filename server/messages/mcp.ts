@@ -1,15 +1,15 @@
 import * as z from "zod/v4";
-import { config } from "../config";
 import { db, withAuditContext } from "../db";
 import { defineTool, McpToolError, type McpKeyContext, type McpToolSpec } from "../mcpToolKit";
-import { keyReach } from "../keyResources";
 import { BLOCK_TYPES } from "../../shared/messageBlocks";
 import { MESSAGE_EVENT_TYPES, MESSAGE_LIMITS, type MessageView } from "../../shared/messages";
-import { channelLevel, channelRow, keyReachesKind, levelAtLeast, memberChannelSql, type ChannelRow } from "./access";
+import { levelAtLeast, type ChannelRow } from "./access";
 import { searchRetryAfter, searchRows } from "./search";
 import { searchHits } from "./reach";
-import { firstEventId, lastEventId, type EventRow } from "./events";
-import { channelView, memberCount, messageRow, messageView, MessagesError, postMessage, requireMessage, requirePostable, thread, timeline } from "./service";
+import { firstEventId } from "./events";
+import { channelView, messageView, MessagesError, postMessage, requireMessage, requirePostable, thread, timeline } from "./service";
+import { agentMessage, cursorExpired, grantIds, KEY_REACH_SQL, memberChannel, reaches, url, waitForFeed } from "./keyFeed";
+import { updateKeyMessage } from "./cards";
 import { FileRefusal, prepareFiles } from "./files";
 import { listPins, setPin } from "./manage";
 import { parseSearch, resolveOperators } from "./operators";
@@ -30,42 +30,22 @@ const VISIBLE = "Everyone in the channel sees what you post, as you (marked \"vi
 function mapError(error: unknown): never {
   if (error instanceof FileRefusal) error = new MessagesError(error.status, error.code, error.message, error.details);
   if (error instanceof MessagesError) {
-    const code = error.status === 404 ? "NOT_FOUND" : error.status === 429 ? "RATE_LIMITED" : error.status === 403 ? "READ_ONLY" : "INVALID";
-    throw new McpToolError(code, error.status === 404 ? "Not found" : error.message, error.status === 404 ? undefined : { reason: error.code, ...error.details });
+    const code = error.status === 404 ? "NOT_FOUND" : error.status === 429 ? "RATE_LIMITED" : error.code === "NOT_AUTHOR" ? "OWNER_ONLY" : error.status === 403 ? "READ_ONLY" : "INVALID";
+    const retry = typeof error.details?.retryAfter === "number" ? { retryAfterSeconds: error.details.retryAfter } : {};
+    throw new McpToolError(code, error.status === 404 ? "Not found" : error.message, error.status === 404 ? undefined : { reason: error.code, ...error.details, ...retry });
   }
   throw error;
 }
 const run = <T>(fn: () => T): T => { try { return fn(); } catch (error) { return mapError(error); } };
 const runAsync = async <T>(fn: () => Promise<T>): Promise<T> => { try { return await fn(); } catch (error) { return mapError(error); } };
-const url = (href: string) => `${config.appOrigin}${href}`;
-
-/** A live channel the key's owner is a member of, inside the key's grant (handlers re-check after runTool's anchors). */
-function memberChannel(ref: string, key: McpKeyContext): ChannelRow {
-  const channel = channelRow(ref);
-  if (!channel || !levelAtLeast(channelLevel(channel, key.userId), "post") || !reaches(key, channel)) throw new McpToolError("NOT_FOUND", "Channel not found");
-  return channel;
-}
 
 /**
- * Whether the key's grant (messages:read, which write implies) reaches this conversation: a grant for
- * every channel covers channels; a DM or group DM only when the grant names it (D1537, T772).
+ * Every Messages tool's arguments are strict (review MSG-D C): an unknown argument is refused with its
+ * name (and a hint where a mistake is likely, e.g. `threadId` on post_message), never silently ignored.
  */
-function reaches(key: McpKeyContext, channel: Pick<ChannelRow, "id" | "kind">) {
-  const reach = keyReach(key, "messages:read");
-  if (reach === null) return false;
-  return keyReachesKind(channel.kind, reach === "all" ? "all" : reach.kinds.get("channel") ?? new Set<string>(), channel.id);
-}
-
-/** SQL (alias `c`, binds `$ids` and `$userId`): member conversations within the grant; DMs only when named. */
-const KEY_REACH_SQL = `(${memberChannelSql("c")} AND ($ids IS NULL OR c.id IN (SELECT value FROM json_each($ids)))
-  AND (c.kind NOT IN ('dm','group_dm') OR ($ids IS NOT NULL AND c.id IN (SELECT value FROM json_each($ids)))))`;
-
-/** The ids of channels the grant names, or null for every channel. */
-function grantIds(key: McpKeyContext): string[] | null {
-  const reach = keyReach(key, "messages:read");
-  if (reach === "all") return null;
-  return [...(reach?.kinds.get("channel") ?? [])];
-}
+const strictArgs = <Shape extends z.ZodRawShape>(shape: Shape, hint = "") => z.strictObject(shape, {
+  error: (issue) => issue.code === "unrecognized_keys" ? `Unknown argument${issue.keys.length === 1 ? "" : "s"}: ${issue.keys.join(", ")}.${hint}` : undefined
+});
 
 function memberMessage(id: string, key: McpKeyContext) {
   try {
@@ -80,24 +60,7 @@ function memberMessage(id: string, key: McpKeyContext) {
 
 const withUrl = (message: MessageView) => ({ ...message, url: url(message.href) });
 
-/** The agent-facing shape of a message (plan §5.5). */
-const agentMessage = (message: MessageView) => ({
-  id: message.id, seq: message.seq, channelId: message.channelId, threadRootId: message.threadRootId, broadcast: message.broadcast, kind: message.kind,
-  author: message.author ? { id: message.author.id, name: message.author.name, kind: message.author.kind } : null, via: message.via,
-  text: message.text, markdown: message.markdown, blocks: message.blocks, system: message.system ? { type: message.system.type, actor: message.system.actor?.name ?? null, users: message.system.users.map((user) => user.name), from: message.system.from, to: message.system.to } : null,
-  createdAt: message.createdAt, editedAt: message.editedAt, deleted: message.deleted, replyCount: message.replyCount, lastReplyAt: message.lastReplyAt,
-  reactions: message.reactions.map((reaction) => ({ emoji: reaction.emoji, count: reaction.count, reacted: reaction.reacted })), url: url(message.href),
-  // MSG-C (D1553–D1555): files (read their text with read_attachment_text, hostKind "message"), the pin, a forward's snapshot.
-  files: message.files.map((file) => file.removed ? { id: file.id, removed: true } : { id: file.id, name: file.name, mime: file.mime, size: file.size, width: file.width, height: file.height, url: url(file.url!) }),
-  pinned: message.pinned ? { by: message.pinned.by?.name ?? null, at: message.pinned.at } : null,
-  forward: message.forward ? {
-    author: message.forward.author, createdAt: message.forward.createdAt, text: message.forward.text, markdown: message.forward.markdown, blocks: message.forward.blocks,
-    source: { kind: message.forward.source.kind, ...(message.forward.source.name ? { name: message.forward.source.name } : {}), ...(message.forward.source.href ? { url: url(message.forward.source.href) } : {}) },
-    files: message.forward.files
-  } : null
-});
-
-const AUTHOR_OUT = z.object({ id: z.string(), name: z.string(), kind: z.enum(["person", "integration"]) }).nullable();
+const AUTHOR_OUT = z.object({ id: z.string(), name: z.string(), kind: z.enum(["person", "integration", "webhook"]) }).nullable();
 const MESSAGE_OUT = z.object({
   id: z.string(), seq: z.number(), channelId: z.string(), threadRootId: z.string().nullable(), kind: z.enum(["user", "system"]), author: AUTHOR_OUT, via: z.string().nullable(),
   text: z.string(), markdown: z.string(), blocks: z.array(z.record(z.string(), z.unknown())).nullable(), createdAt: z.string(), editedAt: z.string().nullable(),
@@ -118,7 +81,7 @@ const channelId = z.string().min(6).max(120).describe("The channel's id, short i
 const messageId = z.string().uuid().describe("The message's id");
 const text = z.string().min(1).max(MESSAGE_LIMITS.body).describe("The message as Markdown; required even with blocks (it is what notifications, search, and other agents read)");
 const blocks = z.array(z.record(z.string(), z.unknown())).max(50).optional()
-  .describe(`nook.blocks/v1 display cards (at most 50 blocks, 64 KiB): ${BLOCK_TYPES.join(", ")}. Example: [{"type":"header","text":"Deploy"},{"type":"status","tone":"success","label":"Passed"},{"type":"section","fields":[{"label":"Env","value":"prod"}]}]`);
+  .describe(`nook.blocks/v1 display cards (at most 50 blocks, 64 KiB): ${BLOCK_TYPES.join(", ")}. Example: [{"type":"header","text":"Deploy"},{"type":"status","tone":"success","label":"Passed"},{"type":"section","fields":[{"label":"Env","value":"prod"}]}]. Buttons: {"type":"actions","elements":[{"type":"button","text":"Approve","actionId":"approve","value":"run-42","style":"primary"},{"type":"button","text":"Reject","actionId":"reject","style":"danger","confirm":{"title":"Reject?","text":"The run stops."}},{"type":"link","text":"Logs","url":"https://ci.example/run/42"}]} (at most 5 per block, 25 per message; actionId unique, [A-Za-z0-9_.:-], at most 64; value at most 2000, kept by Nook): a click comes back to your keys only as a block_action event in list_message_events, with the value you stored; answer it with update_message.`);
 const clientId = z.string().regex(/^[A-Za-z0-9_:.-]{1,64}$/).optional().describe("Your idempotency key: a retry with the same clientId returns the first message instead of posting twice");
 const fileIds = z.array(z.string().uuid()).max(MESSAGE_LIMITS.filesPerMessage).optional()
   .describe(`Files to attach (up to ${MESSAGE_LIMITS.filesPerMessage}): your own uploads made for attaching (create_text_file or begin_upload with purpose "attachment"). Needs this key to also hold Write files (files:write). Everyone who can read the conversation can open them.`);
@@ -142,7 +105,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "list", lists: ["channel"] },
     write: false,
-    inputSchema: z.object({ query: z.string().max(80).optional().describe("Part of the name or topic"), cursor: z.string().max(80).optional(), limit: z.number().int().min(1).max(100).optional() }),
+    inputSchema: strictArgs({ query: z.string().max(80).optional().describe("Part of the name or topic"), cursor: z.string().max(80).optional(), limit: z.number().int().min(1).max(100).optional() }),
     outputSchema: z.object({ channels: z.array(CHANNEL_OUT), nextCursor: z.string().nullable() }),
     handler: (args, key) => {
       const limit = args.limit ?? 50;
@@ -164,7 +127,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "items", items: [{ arg: "channelId", kind: "channel" }] },
     write: false,
-    inputSchema: z.object({ channelId }),
+    inputSchema: strictArgs({ channelId }),
     outputSchema: z.object({ channel: CHANNEL_OUT }),
     handler: ({ channelId: ref }, key) => ({ channel: channelOut(memberChannel(ref, key), key) })
   }),
@@ -175,7 +138,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "items", items: [{ arg: "channelId", kind: "channel" }] },
     write: false,
-    inputSchema: z.object({ channelId, before: seq.optional(), after: seq.optional(), around: seq.optional(), limit: z.number().int().min(1).max(100).optional() }),
+    inputSchema: strictArgs({ channelId, before: seq.optional(), after: seq.optional(), around: seq.optional(), limit: z.number().int().min(1).max(100).optional() }),
     outputSchema: z.object({ messages: z.array(MESSAGE_OUT), hasMoreBefore: z.boolean(), hasMoreAfter: z.boolean() }),
     handler: (args, key) => run(() => {
       const channel = memberChannel(args.channelId, key);
@@ -190,7 +153,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "items", items: [{ arg: "messageId", kind: "message" }] },
     write: false,
-    inputSchema: z.object({ messageId, after: seq.optional(), limit: z.number().int().min(1).max(100).optional() }),
+    inputSchema: strictArgs({ messageId, after: seq.optional(), limit: z.number().int().min(1).max(100).optional() }),
     outputSchema: z.object({ root: MESSAGE_OUT, replies: z.array(MESSAGE_OUT), hasMore: z.boolean() }),
     handler: (args, key) => run(() => {
       memberMessage(args.messageId, key);
@@ -205,7 +168,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "items", items: [{ arg: "messageId", kind: "message" }] },
     write: false,
-    inputSchema: z.object({ messageId }),
+    inputSchema: strictArgs({ messageId }),
     outputSchema: z.object({ message: MESSAGE_OUT }),
     handler: ({ messageId: id }, key) => run(() => ({ message: agentMessage(messageView(memberMessage(id, key).message, key.userId)) }))
   }),
@@ -216,7 +179,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "list", lists: ["channel"], items: [{ arg: "channelId", kind: "channel", ifAbsent: "allow" }] },
     write: false,
-    inputSchema: z.object({
+    inputSchema: strictArgs({
       query: z.string().min(1).max(200).describe("Words to find"), channelId: channelId.optional(),
       limit: z.number().int().min(1).max(MESSAGE_LIMITS.searchMax).optional().describe(`At most ${MESSAGE_LIMITS.searchMax} (default ${MESSAGE_LIMITS.searchPage})`)
     }),
@@ -257,7 +220,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     write: true,
     dailyBucket: "message_post",
     annotations: { idempotentHint: false },
-    inputSchema: z.object({ channelId, text, blocks, clientId, fileIds }),
+    inputSchema: strictArgs({ channelId, text, blocks, clientId, fileIds }, " To reply in a thread, use reply_in_thread with the message's id (messageId)."),
     outputSchema: z.object({ message: MESSAGE_OUT, duplicate: z.boolean() }),
     handler: (args, key) => runAsync(async () => {
       const channel = memberChannel(args.channelId, key);
@@ -277,7 +240,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     write: true,
     dailyBucket: "message_post",
     annotations: { idempotentHint: false },
-    inputSchema: z.object({ messageId, text, blocks, clientId, fileIds, broadcast: z.boolean().optional().describe("Also send to the channel") }),
+    inputSchema: strictArgs({ messageId, text, blocks, clientId, fileIds, broadcast: z.boolean().optional().describe("Also send to the channel") }),
     outputSchema: z.object({ message: MESSAGE_OUT, duplicate: z.boolean() }),
     handler: (args, key) => runAsync(async () => {
       const { message, channel } = memberMessage(args.messageId, key);
@@ -296,7 +259,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     scopes: ["messages:read"],
     access: { mode: "items", items: [{ arg: "channelId", kind: "channel" }] },
     write: false,
-    inputSchema: z.object({ channelId }),
+    inputSchema: strictArgs({ channelId }),
     outputSchema: z.object({ pins: z.array(z.object({ message: MESSAGE_OUT, pinnedBy: z.string().nullable(), pinnedAt: z.string() })) }),
     handler: ({ channelId: ref }, key) => run(() => {
       const channel = memberChannel(ref, key);
@@ -311,7 +274,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     access: { mode: "items", items: [{ arg: "messageId", kind: "message" }] },
     write: true,
     annotations: { idempotentHint: true },
-    inputSchema: z.object({ messageId }),
+    inputSchema: strictArgs({ messageId }),
     outputSchema: z.object({ message: MESSAGE_OUT }),
     handler: ({ messageId: id }, key) => run(() => viaKey(key, () => {
       memberMessage(id, key);
@@ -326,7 +289,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     access: { mode: "items", items: [{ arg: "messageId", kind: "message" }] },
     write: true,
     annotations: { idempotentHint: true },
-    inputSchema: z.object({ messageId }),
+    inputSchema: strictArgs({ messageId }),
     outputSchema: z.object({ message: MESSAGE_OUT }),
     handler: ({ messageId: id }, key) => run(() => viaKey(key, () => {
       memberMessage(id, key);
@@ -334,67 +297,56 @@ export const messagesMcpTools: McpToolSpec[] = [
     }))
   }),
   defineTool({
+    name: "update_message",
+    title: "Update a message",
+    description: `Replaces the text and/or the card (blocks) of a message that this key's owner posted with a key (any key of the same owner), for example to show that a button was handled ("Approved by Asha"). Messages typed in Nook, other people's or integrations' messages, and webhook messages cannot be updated, and nothing can be deleted. \`blocks: []\` removes the card; omit \`text\` or \`blocks\` to keep it. People see the new version at once with no "(edited)" mark; mentions in the new text notify nobody. Counts toward the daily post limit. ${VISIBLE}`,
+    scopes: ["messages:write"],
+    access: { mode: "items", items: [{ arg: "messageId", kind: "message" }] },
+    write: true,
+    dailyBucket: "message_post",
+    annotations: { idempotentHint: true },
+    inputSchema: strictArgs({
+      messageId,
+      text: text.optional().describe("The new text (Markdown); omit to keep the current text"),
+      blocks: z.array(z.record(z.string(), z.unknown())).max(50).optional().describe("The new card (nook.blocks/v1, buttons allowed); [] removes it; omit to keep it")
+    }).refine((value) => value.text !== undefined || value.blocks !== undefined, "Send text or blocks"),
+    outputSchema: z.object({ message: MESSAGE_OUT, changed: z.boolean() }),
+    handler: (args, key) => run(() => viaKey(key, () => {
+      memberMessage(args.messageId, key);
+      const updated = updateKeyMessage({ userId: key.userId, keyId: key.keyId }, args.messageId, { markdown: args.text, blocks: args.blocks });
+      return { message: agentMessage(updated.message), changed: updated.changed };
+    }))
+  }),
+  defineTool({
     name: "list_message_events",
     title: "List message events",
-    description: `What happened in your channels since \`cursor\` (from the previous call's nextCursor; omit it to start at the oldest kept event): message.created/updated/deleted, thread.updated, reaction.changed, channel.created/updated, member.changed. The log keeps 7 days; an older cursor gives CURSOR_EXPIRED (start again without one). Messages are read as they are now, so deleted ones have no content and channels you left are skipped. ${UNTRUSTED}`,
+    description: `What happened in your channels since \`cursor\` (from the previous call's nextCursor; omit it to start at the oldest kept event): message.created/updated/deleted, thread.updated, reaction.changed, channel.created/updated, member.changed, and block_action (someone clicked a button on a card this key's owner posted: {messageId, threadRootId, actionId, value (as stored in your card), user {id, name}, at}; only the card author's keys see it). \`wait\` (seconds, up to ${MESSAGE_LIMITS.feedWaitMaxSeconds}) holds the call until an event arrives or the time is up (then an empty page with the same cursor): at most ${MESSAGE_LIMITS.feedSlotsPerKey} waits or streams per key; GET /api/v1/messages/events is the same feed as a stream. The log keeps 7 days; an older cursor gives CURSOR_EXPIRED (start again without one). Messages are read as they are now, so deleted ones have no content and channels you left are skipped. ${UNTRUSTED}`,
     scopes: ["messages:read"],
     access: { mode: "list", lists: ["channel"], items: [{ arg: "channelId", kind: "channel", ifAbsent: "allow" }] },
     write: false,
-    inputSchema: z.object({
+    inputSchema: strictArgs({
       cursor: z.string().regex(/^\d{1,15}$/).optional(), channelId: channelId.optional(),
-      types: z.array(z.enum(MESSAGE_EVENT_TYPES)).min(1).max(MESSAGE_EVENT_TYPES.length).optional(), limit: z.number().int().min(1).max(MESSAGE_LIMITS.eventPageMax).optional()
+      types: z.array(z.enum(MESSAGE_EVENT_TYPES)).min(1).max(MESSAGE_EVENT_TYPES.length).optional(), limit: z.number().int().min(1).max(MESSAGE_LIMITS.eventPageMax).optional(),
+      wait: z.number().min(0).max(MESSAGE_LIMITS.feedWaitMaxSeconds).optional().describe(`Seconds to wait for an event when there is none yet (0–${MESSAGE_LIMITS.feedWaitMaxSeconds}; default 0)`)
     }),
     outputSchema: z.object({ events: z.array(z.object({ id: z.string(), type: z.string(), channelId: z.string(), at: z.string() }).passthrough()), nextCursor: z.string(), hasMore: z.boolean() }),
-    handler: (args, key) => {
-      const last = lastEventId();
+    handler: async (args, key) => {
       let after: number;
       if (args.cursor === undefined) after = firstEventId() - 1;
       else {
         after = Number(args.cursor);
-        if (after > last || (after < last && after < firstEventId() - 1)) throw new McpToolError("CURSOR_EXPIRED", "This cursor is older than the 7-day event log (or unknown); start again without one");
+        if (cursorExpired(after)) throw new McpToolError("CURSOR_EXPIRED", "This cursor is older than the 7-day event log (or unknown); start again without one");
       }
       const channel = args.channelId ? memberChannel(args.channelId, key) : null;
-      const limit = args.limit ?? 50;
-      const ids = grantIds(key);
-      const rows = db.query(`SELECT e.* FROM message_events e JOIN channels c ON c.id = e.channel_id
-        WHERE e.id > $after AND e.id <= $last AND ($channelId IS NULL OR e.channel_id = $channelId)
-          AND ($types IS NULL OR e.type IN (SELECT value FROM json_each($types)))
-          AND (${KEY_REACH_SQL} OR (e.type = 'member.changed' AND e.target_user_id = $userId
-            AND ($ids IS NULL OR e.channel_id IN (SELECT value FROM json_each($ids))) AND (c.kind NOT IN ('dm','group_dm') OR $ids IS NOT NULL)))
-          AND (e.type <> 'read.updated' OR e.target_user_id = $userId)
-        ORDER BY e.id LIMIT $limit`).all({
-          after, last, userId: key.userId, channelId: channel?.id ?? null, ids: ids === null ? null : JSON.stringify(ids),
-          types: args.types ? JSON.stringify(args.types) : null, limit: limit + 1
-        }) as EventRow[];
-      const page = rows.slice(0, limit);
-      const hasMore = rows.length > limit;
-      return {
-        events: page.map((row) => eventForKey(row, key)),
-        nextCursor: String(hasMore ? page.at(-1)!.id : Math.max(after, last)),
-        hasMore
-      };
+      return waitForFeed(key, { after, channelId: channel?.id ?? null, types: args.types ?? null, limit: args.limit ?? 50 }, args.wait ?? 0, key.surface ?? "mcp");
     }
   })
 ];
 
-/** One event as an agent reads it, resolved now under the key's reach (T766). */
-function eventForKey(row: EventRow, key: McpKeyContext) {
-  const base = { id: String(row.id), type: row.type, channelId: row.channel_id, at: row.created_at };
-  const member = db.query("SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?").get(row.channel_id, key.userId) !== null;
-  if (!member) return { ...base, removed: true };
-  if (row.message_id && row.type !== "reaction.changed") {
-    const message = messageRow(row.message_id);
-    return { ...base, messageId: row.message_id, message: message && message.channel_id === row.channel_id ? agentMessage(messageView(message, key.userId)) : null };
-  }
-  if (row.type === "reaction.changed") return { ...base, messageId: row.message_id };
-  if (row.type === "member.changed") return { ...base, userId: row.target_user_id, memberCount: memberCount(row.channel_id) };
-  return base;
-}
-
 export const MESSAGES_AGENT_TOOLS = {
   // Chat agents read the person's channels as the person does; posting as the person is not offered (MSG-E, D1506).
   allowed: ["list_channels", "get_channel", "read_messages", "read_thread", "get_message", "list_message_events", "search_messages", "list_pins"],
-  never: ["post_message", "reply_in_thread", "pin_message", "unpin_message"]
+  never: ["post_message", "reply_in_thread", "update_message", "pin_message", "unpin_message"]
 } as const;
 
 export { withUrl };

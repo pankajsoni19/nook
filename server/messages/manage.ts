@@ -7,6 +7,8 @@ import {
 } from "../../shared/messages";
 import { account, channelLevel, channelRow, levelAtLeast, memberRow, type ChannelRow } from "./access";
 import { mayAttach, ownedFilesOf, type PreparedFile } from "./files";
+import { webhookAuthors } from "./webhookState";
+import type { MessageBlock } from "../../shared/messageBlocks";
 import {
   checkName, FORWARD_SNAPSHOT_MAX_BYTES, invalid, isUniqueViolation, messageView, messageViews, MessagesError, nameTaken, notFound, parseForward, postMessage, readChannel, readOnly, refuseArchived,
   requireChannel, requireMessage, systemMessage, usersById, write, type Actor, type MessageRow, type StoredForward
@@ -125,7 +127,7 @@ function snapshotOf(message: MessageRow, channel: ChannelRow, forwarderId: strin
     const { text: _derived, ...rest } = earlier;
     return { stored: { ...rest, files: [...earlier.files, ...notShared] }, carried, names };
   }
-  const author = message.author_user_id ? usersById([message.author_user_id]).get(message.author_user_id) ?? null : null;
+  const author = message.author_user_id ? usersById([message.author_user_id]).get(message.author_user_id) ?? null : webhookAuthors([message]).get(message.id) ?? null;
   const kind = sourceKind(channel);
   // Review C A2 (D1548): the people the source's mention rows recorded, by their names now; any other token stays text.
   const recorded = (db.query("SELECT user_id FROM message_mentions WHERE message_id = ? AND kind = 'user'").all(message.id) as Array<{ user_id: string }>).map((row) => row.user_id);
@@ -135,9 +137,11 @@ function snapshotOf(message: MessageRow, channel: ChannelRow, forwarderId: strin
     names,
     stored: {
       v: 1, sourceMessageId: message.id, sourceChannelId: channel.id,
-      author: { name: author?.name ?? "Someone", kind: author?.kind ?? "person" }, createdAt: message.created_at,
+      // A webhook's message travels as a BOT (D1574).
+      author: { name: author?.name ?? "Someone", kind: author?.kind === "webhook" ? "integration" : author?.kind ?? "person" }, createdAt: message.created_at,
       // No `text`: it is derived from the Markdown and blocks when read (forwardText; review C finding 2).
-      markdown: message.body_md, blocks: message.blocks_json ? JSON.parse(message.blocks_json) : null,
+      // A card's buttons answer only on the card itself (D1570): a forward keeps its links, not its buttons.
+      markdown: message.body_md, blocks: message.blocks_json ? withoutButtons(JSON.parse(message.blocks_json) as MessageBlock[]) : null,
       // The name travels only for a public channel (D1554): never a private channel's or a DM's people.
       source: { kind, ...(kind === "public" && channel.name ? { name: channel.name } : {}) },
       files: notShared,
@@ -145,6 +149,16 @@ function snapshotOf(message: MessageRow, channel: ChannelRow, forwarderId: strin
     },
     carried
   };
+}
+
+/** A card without its `button` elements (links stay); an `actions` block left empty goes. */
+function withoutButtons(blocks: readonly MessageBlock[]): MessageBlock[] | null {
+  const kept = blocks.flatMap((block): MessageBlock[] => {
+    if (block.type !== "actions") return [block];
+    const elements = block.elements.filter((element) => element.type !== "button");
+    return elements.length ? [{ ...block, elements }] : [];
+  });
+  return kept.length ? kept : null;
 }
 
 // ---------------------------------------------------------------- archive, Bin, convert (D1556, D1559)

@@ -10,7 +10,7 @@ import { can } from "../team/roles";
 import { userRole } from "../team/userRole";
 import { logger } from "../log";
 import { MESSAGE_LIMITS, isDmKind, type MessageFile } from "../../shared/messages";
-import { account, channelLevel, isUuid, keyReachesKind, levelAtLeast, type ChannelRow } from "./access";
+import { account, channelLevel, isUuid, keyReachesKind, levelAtLeast, ownerKindOf, type ChannelRow } from "./access";
 import { IMAGE_HEADER_BYTES, imageSize, MEASURED_TYPES } from "./imageSize";
 
 /**
@@ -48,7 +48,7 @@ const messageChannel = (messageId: string) => {
 export function keyReachesChannel(key: McpKeyContext, channel: Pick<ChannelRow, "id" | "kind"> & ChannelRow) {
   const reach = keyReach(key, "messages:read");
   if (reach === null) return false;
-  if (!keyReachesKind(channel.kind, reach === "all" ? "all" : reach.kinds.get("channel") ?? new Set<string>(), channel.id)) return false;
+  if (!keyReachesKind(channel.kind, reach === "all" ? "all" : reach.kinds.get("channel") ?? new Set<string>(), channel.id, ownerKindOf(key.userId))) return false;
   return levelAtLeast(channelLevel(channel, key.userId), "post");
 }
 

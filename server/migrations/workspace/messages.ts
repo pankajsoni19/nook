@@ -3,6 +3,7 @@ import { messagesMigration } from "../172_messages";
 import { messagesReachMigration } from "../173_messages_reach";
 import { reactionsEmojiKeysMigration } from "../174_reactions_emoji_keys";
 import { messagesFilesPinsMigration } from "../175_messages_files_pins";
+import { messagesWebhooksMigration } from "../176_messages_webhooks";
 
 /** Lane-owned migration list (docs/plan/MESSAGES.md, migrations 172–189): the lane appends its migrations here, in id order. */
-export const messagesMigrations: Migration[] = [messagesMigration, messagesReachMigration, reactionsEmojiKeysMigration, messagesFilesPinsMigration];
+export const messagesMigrations: Migration[] = [messagesMigration, messagesReachMigration, reactionsEmojiKeysMigration, messagesFilesPinsMigration, messagesWebhooksMigration];

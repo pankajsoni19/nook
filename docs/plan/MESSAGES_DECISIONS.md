@@ -676,3 +676,126 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives / reasoning:** each is the Slack-like or the safer of two obvious options.
 - **Fit:** details under D1553–D1561.
 - **Status:** reversible, each one.
+
+---
+
+*Wave MSG-D (2026-12-06). MSG-C was released as v0.53.0; migration 175 is frozen.*
+
+## D1569: The MSG-D cut
+
+- **Date:** 2026-12-06. **Decided by:** feature director (the root director gave the list).
+- **Decision:** interactive cards (`actions` blocks, `block_action` events, `update_message` for a bot's own messages), the feed by long-poll and as a key stream, DMs with bots, incoming webhooks, outgoing webhooks, and the two admin switches. Not in this wave: synchronous replies in a webhook's HTTP response (research D331), select menus and modals on cards, fetching images named by a webhook, trigger on @mention of a webhook's name.
+- **Alternatives:** include synchronous replies: one more way for outside content to be posted, tied to a 5 s request; select menus: a second interactive element with its own state.
+- **Reasoning:** buttons cover approve/reject/retry, which is what agents ask of people; everything deferred can be added without changing what ships.
+- **Fit:** D1519's last wave; D1544 (operator approval); research D326–D331.
+- **Status:** reversible.
+
+## D1570: A card button click is recorded by the server from the stored card and delivered only to the identity that posted the card
+
+- **Date:** 2026-12-06. **Decided by:** feature director (the root director named the risk: an action must be attributable to the member who clicked and reach only the bot that posted the card).
+- **Context:** structured data out needs a way for a person's choice to come back to the agent as typed data.
+- **Alternatives:** the browser sends the button's value: forgeable; deliver the event to every key that can read the channel: any other bot or person's key could watch or act on another bot's approvals; deliver through the outgoing webhook: ties buttons to a feature that is off by default.
+- **Decision detail:** the click names only the message and the button's `actionId`; the server reads the value from the stored card, checks the clicker is a member who may post and the conversation is not archived, and writes an event addressed to the message's author. Only keys owned by that identity, that still reach the conversation, see it in the feed. Buttons exist only on messages posted with a key; a webhook's card may carry link buttons only (it has no feed to receive a click).
+- **Reasoning:** the two properties asked for are structural: the value cannot be supplied by the clicker, and the event has one addressee.
+- **Fit:** extends D1504 (`nook.blocks/v1`, additive) and D1505 (the feed); research D328's `block_action`; T787.
+- **Status:** final once released (schema).
+
+## D1571: A key may update only messages its own owner posted through a key; nothing is deleted
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Context:** MSG-A's tools could not edit (research D336); a bot must acknowledge a click by changing its card.
+- **Alternatives:** any message of the owner: a person's key could rewrite what they typed in the app, unattributed; delete as well: against the non-destructive rule for tools.
+- **Reasoning:** the smallest right that makes buttons useful; an updated card carries no "(edited)" mark because replacing a card is how bots show state, while text typed by people keeps the mark.
+- **Fit:** amends research D336 and D1511; the MCP non-destructive rule (D70); T788.
+- **Status:** reversible.
+
+## D1572: The event feed can be held open: `wait` on the tool, and a stream for keys, in their own slot pool
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Alternatives:** polling only: latency or wasted calls; outgoing webhooks as the only push: off by default and needs a reachable server; long-poll and a key stream over the same feed (chosen).
+- **Decision detail:** `wait` up to 25 s; `GET /api/v1/messages/events` as `text/event-stream`; 2 open per key and 100 per instance, separate from tool-call and browser-stream slots; the key and its reach are re-checked while open.
+- **Fit:** planned in D1505; the key-authenticated stream follows `/api/v1/agents/:id/runs`; T789.
+- **Status:** reversible.
+
+## D1573: People can DM an integration; the integration's own keys reach its DMs
+
+- **Date:** 2026-12-06. **Decided by:** feature director.
+- **Context:** D1537 kept integrations out of DMs, and D1549 made keys reach DMs only when named.
+- **Alternatives:** keep bots channel-only: no private "ask the bot" flow; require naming each DM in the bot key's grant: an admin would have to edit the key every time someone messages the bot.
+- **Decision detail:** admins and members (not guests) may open a 1:1 DM with an integration. A key owned by that integration reaches the integration's own DMs under a grant for all conversations; a person's key still needs the DM named.
+- **Reasoning:** a DM with a bot exists to be read by the bot; a person's key reading that person's private DMs is a different matter and stays opt-in.
+- **Fit:** amends D1537 and D1549; integrations still join channels only by name (D1503).
+- **Status:** reversible.
+
+## D1574: Incoming webhooks are per channel, Slack-compatible, write-only, and authored as a named BOT
+
+- **Date:** 2026-12-06. **Decided by:** operator (approval, D1544) + feature director (design).
+- **Context:** CI, monitoring and automation tools post to a "Slack webhook URL" and nothing else; the operator wants existing Slack integrations to work with a URL change.
+- **Alternatives:** require a Nook key and Nook's own JSON: those tools cannot be configured that way; accept Slack's shape only partly (text): cards from Grafana or GitHub would arrive as one line; accept Slack's JSON and form bodies and map a documented Block Kit subset and legacy attachments to `nook.blocks/v1` (chosen), dropping and counting what cannot be shown; fetch images the payload names: a server fetch of arbitrary URLs, which is the undecided unfurl boundary.
+- **Decision detail:** the token is the only credential: 32 random bytes, stored as a hash, shown once, revocable and rotatable; creation by channel managers and owners with recent re-authentication, audited. The webhook is the author (BOT badge, "added by"); a `username` override cannot take a team member's name. It notifies nobody unless "May use @channel" is switched on for it. It reads nothing. 64 KiB, 60 a minute. Unknown, revoked and switched-off all answer 404.
+- **Reasoning:** the easy flow (paste a URL) guarded by re-auth and audit, as the product rule asks; write-only limits what a leaked URL can do to posting into one channel under a BOT badge.
+- **Fit:** research D327 and D328's mapping; routes live under `/api/public/` as the framework requires (the research's `/hooks/…` path is not allowed there); T790, T791.
+- **Status:** final once released (URLs get configured elsewhere).
+
+## D1575: Outgoing webhooks are per channel, signed with Standard Webhooks, sent from a durable outbox through the egress guard, never for DMs
+
+- **Date:** 2026-12-06. **Decided by:** operator (approval, D1544) + feature director (design).
+- **Context:** the first feature that sends conversation content to a host chosen by a channel manager.
+- **Alternatives:** a new fetch path with its own checks: a second SSRF surface to keep right; allow redirects: each hop would need re-checking and tools rarely need it; send to DMs: a member of a DM could forward the other person's words without a channel's visibility; include file bytes or signed file URLs: widens what leaves; ignore failures: silent loss.
+- **Decision detail:** channels only. `message.created`, `message.updated`, `message.deleted`; files named, not included. Outbox written in the message's transaction; retries at 30 s, 2 min, 10 min, 1 h, 6 h; 410 disables; 20 failures in a row pause it and notify the creator. Signing secret shown once, encrypted at rest. A private channel shows a banner to every member naming the destination host. Delivery log without content, with Send again. Messages authored by incoming webhooks are never sent out.
+- **Reasoning:** reuse of the reviewed guard (pinned address, no redirects, private ranges refused) and of the mail outbox pattern; visibility (banner, audit) is the control against quiet exfiltration, since the person adding it is already a member who could copy the text.
+- **Fit:** research D329–D330 without the synchronous reply (D331); `server/agents/egress.ts`, `server/mail/outbox.ts` and `dispatcher.ts`; T792–T796.
+- **Status:** final once released (the signature format is a contract).
+
+## D1576: Two admin switches: incoming webhooks on by default, outgoing off by default
+
+- **Date:** 2026-12-06. **Decided by:** operator (each feature behind an admin switch; the defaults left to the lane) + feature director.
+- **Alternatives:** both off: safest, but an incoming webhook does nothing until a manager creates one behind re-auth, and "off" would make the easy path a two-person errand; both on: content could start leaving the instance without an admin ever deciding that it may.
+- **Reasoning:** incoming only lets the outside write into one channel under a BOT badge; outgoing moves content out, so an admin opts in once. Switching either off stops it at once and keeps the configuration.
+- **Fit:** the prefer-ease-of-use rule; workspace settings as `public_townhall` (D1382); T797.
+- **Status:** reversible (defaults apply to new installs and to upgrades alike, since neither feature existed before).
+
+## D1577: Outgoing delivery order is best-effort, with a short breaker and Retry now
+
+- **Date:** 2026-12-07. **Decided by:** feature director (MSG-D review fix round).
+- **Context:** deliveries of one webhook went strictly in order, so one delivery waiting for its retry (up to 6 h) held back every later message of that webhook.
+- **Alternatives:** keep strict order (a single 500 delays everything for hours); send everything at once regardless of failures (a receiver that is down is flooded with retries and new deliveries); per-message ordering keys (more state for little gain, since receivers can order by timestamp).
+- **Decision detail:** one send at a time per webhook, oldest due first; a delivery waiting for its retry time steps aside and later ones go meanwhile. After 3 failed attempts in a row across the webhook (`OUTGOING_BREAKER_FAILURES`), new deliveries wait behind the oldest failing one's next retry. `POST /webhooks/:id/retry` ("Retry now", managers, the Send again limit), a new URL and Resume make waiting deliveries due at once. 20 failures in a row still pause it. The delivery log says "Waiting to retry (attempt N, next in …)" and "Waiting for an earlier delivery".
+- **Reasoning:** most receivers (chat relays, ticket bots) care that messages arrive, not their exact order; the Standard Webhooks timestamp and the message's own times let a receiver order or drop stale edits; the breaker keeps the "don't hammer a dead endpoint" property.
+- **Fit:** D1575; T795; docs/USING.md (receivers), docs/OPERATIONS.md.
+- **Status:** reversible (no stored format depends on it).
+
+## D1578: The person who clicked a card button sees "You chose …" under the card
+
+- **Date:** 2026-12-07. **Decided by:** feature director (MSG-D review fix round; UX review).
+- **Context:** after a click the bot usually replaces the card; when two people click, or the bot's update does not say who acted, the clicker cannot tell whether their click counted.
+- **Alternatives:** a server-stored "chosen by" line on the card for everyone (a new write path and a privacy question: Slack does not show who clicked unless the app says so); a toast (gone before the bot answers).
+- **Decision detail:** client-side only: when the server accepts a click, the clicking person's tab keeps the button's text and the time, and every copy of that card in the tab shows "You chose Reject · 1:45" under it, even after the bot replaced it. Kept for the session, cleared when the signed-in user changes or signs out; never sent to the server or to others. What everyone sees is the bot's update of the card, so docs/USING.md advises bot authors to state who acted.
+- **Reasoning:** answers "did my click count?" without new server state or showing anyone else's choices.
+- **Fit:** D1570; `src/messages/cardClicksModel.ts`.
+- **Status:** reversible.
+
+## D1579: Smaller MSG-D rules settled while building and reviewing
+
+- **Date:** 2026-12-06/07. **Decided by:** workers (server and client implementers, reviewers) + director sign-off.
+- **Context:** details §9 left open, and what the three reviews changed.
+- **Decision detail:**
+  - A webhook's message has no user as author: it carries the webhook's id, name and emoji. No hidden account is created per webhook, so webhooks never appear among people, keys or pickers.
+  - `block_action` is its own event type; migration 176 rebuilt the event log to add it and kept the cursor sequence.
+  - A click by someone who cannot post there answers 404, like every other refusal. Forwarding a card keeps its links and drops its buttons.
+  - Any key of the same owner may update that owner's key-posted message. An update sets `updatedAt`, not the "(edited)" mark, and notifies nobody.
+  - A webhook keeps working when its creator leaves the channel and stops while the creator's account is blocked.
+  - Re-authentication is asked for: creating, rotating and revoking a webhook, changing an outgoing address, and turning "May use @channel" on. Not for renaming, pausing, resuming, turning @channel off, or changing what is sent. Attempts are limited and failures audited.
+  - A webhook's own name and a `username` override cannot be a team member's, an integration's, another webhook's or a reserved name; look-alike letters and invisible characters are folded first.
+  - With a switch off, nothing is queued; deliveries already queued are held and expire with the 7-day log. Paused webhooks, blocked creators and archived channels hold theirs the same way, and held rows never take the dispatcher's turns.
+  - When a message is deleted, its unsent deliveries are dropped and the stored copies of earlier ones are wiped; an edit replaces unsent copies. "Send again" is refused when the message was deleted or edited since, the address changed since, or the delivery is older than 7 days, and says which.
+  - The dispatcher is a fair pool: six sends at once, one per webhook, two per channel and per creator, and a short cool-down for slow receivers.
+  - A destination that resolves to this Nook is refused when sending as well as when saving.
+  - The key stream answers only GET, gives its slot back on abort or a stalled reader, and re-checks the key and its grant before every batch.
+  - Signing secrets are sealed under a key derived from the workspace key, so outgoing webhooks do not depend on the agents' secrets key.
+  - A legacy Slack attachment's title shows once, as the card's header; its colour becomes a status pill only when there is no title.
+  - In New message, bots are listed first when nothing is typed. Clicking a channel's name opens its details, which are a wide dialog on computers.
+  - The secret URL and the signing secret are held only by the screen that shows them; closing asks once if Copy was never pressed; Back and Forward never bring them back.
+- **Alternatives / reasoning:** each is the safer or the more familiar of two obvious options; the review findings behind them are in the wave report.
+- **Fit:** details under D1570–D1578; T787–T797.
+- **Status:** reversible, each one, except the stored shapes (event type, webhook columns) once 176 is released.

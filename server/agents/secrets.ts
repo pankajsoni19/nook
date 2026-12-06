@@ -17,7 +17,9 @@ import { db } from "../db";
 const FORMAT = "v1";
 const B64URL = /^[A-Za-z0-9_-]*$/;
 // `datasource` (analytics reports, Wave 45, D415): a report data source's ClickHouse password.
-export type SecretOwner = "provider" | "server" | "datasource";
+// `message_webhook` (Messages MSG-D, D1575): an outgoing webhook's signing secret, sealed under a key the
+// caller passes (derived from the workspace key, so outgoing webhooks work without AGENT_SECRETS_KEY).
+export type SecretOwner = "provider" | "server" | "datasource" | "message_webhook";
 
 export const aadFor = (owner: SecretOwner, rowId: string) => `nook:agent-secret:v1:${owner}:${rowId}`;
 

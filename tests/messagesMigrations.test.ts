@@ -38,7 +38,7 @@ function seed(db: Database) {
 
 describe("migrations 173 and 174", () => {
   test("are registered last, in order", () => {
-    expect(registeredMigrationIds.slice(-4)).toEqual([172, 173, 174, 175]);
+    expect(registeredMigrationIds.slice(-5)).toEqual([172, 173, 174, 175, 176]);
   });
 
   test("a 172-shaped database with rows upgrades; every row and schema object outside the change is kept", () => {

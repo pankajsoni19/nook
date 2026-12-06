@@ -77,5 +77,6 @@
   {"screen":"*","selector":"button.has-threads.icon-button.note-comments-button","rule":"narrow","reason":"lane NCOMMENTS: an icon button whose count badge is its only text (as the notification bell)"},
   {"screen":"*","selector":"button.has-threads.icon-button.note-comments-button","rule":"padding","reason":"lane NCOMMENTS: an icon button whose count badge is its only text (as the notification bell)"},
   {"screen":"*","selector":"button.has-threads.has-unread.icon-button.note-comments-button","rule":"narrow","reason":"lane NCOMMENTS: an icon button whose count badge is its only text (as the notification bell)"},
-  {"screen":"*","selector":"button.has-threads.has-unread.icon-button.note-comments-button","rule":"padding","reason":"lane NCOMMENTS: an icon button whose count badge is its only text (as the notification bell)"}
+  {"screen":"*","selector":"button.has-threads.has-unread.icon-button.note-comments-button","rule":"padding","reason":"lane NCOMMENTS: an icon button whose count badge is its only text (as the notification bell)"},
+  {"screen":"*","selector":"button.msg-title-button","rule":"padding","reason":"Messages: the channel name in the header opens its details (MSG-D B8); a heading-styled text link, not a padded button"}
 ]

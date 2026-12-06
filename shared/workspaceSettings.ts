@@ -6,6 +6,9 @@
  *   (forms and polls; booking pages; townhall audience links, D1382 — before, under publicForms). **On by default** (§G.1 Q2). Turning one off makes its public routes 404 at once
  *   and keeps the links (D810).
  * - `defaultCurrency`: the workspace currency (ISO 4217), per-project and per-deal overrides aside.
+ * - `messagesIncomingWebhooks` (on by default) and `messagesOutgoingWebhooks` (off by default): Messages'
+ *   webhooks (D1576). Off: nothing of that direction can be created or re-enabled, incoming URLs answer
+ *   404, nothing is queued or sent; existing webhooks are kept and resume when switched back on.
  */
 export type WorkspaceSettings = {
   publicForms: boolean;
@@ -13,9 +16,15 @@ export type WorkspaceSettings = {
   /** D1382: townhall audience links. Migration 160 seeds it from publicForms, so upgrades keep their behaviour. */
   publicTownhall: boolean;
   defaultCurrency: string;
+  /** D1576: Messages' incoming webhooks (channel URLs that post). */
+  messagesIncomingWebhooks: boolean;
+  /** D1576: Messages' outgoing webhooks (channel messages sent to other hosts). */
+  messagesOutgoingWebhooks: boolean;
 };
 
-export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = { publicForms: true, publicBookingPages: true, publicTownhall: true, defaultCurrency: "USD" };
+export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
+  publicForms: true, publicBookingPages: true, publicTownhall: true, defaultCurrency: "USD", messagesIncomingWebhooks: true, messagesOutgoingWebhooks: false
+};
 
 /** GET /api/workspace/settings. */
 export type WorkspaceSettingsState = { settings: WorkspaceSettings; defaults: WorkspaceSettings; revision: number };

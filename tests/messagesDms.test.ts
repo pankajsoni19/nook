@@ -79,13 +79,16 @@ describe("opening (D1537)", () => {
     expect((await api(asha, "POST", "/messages/dms", { userIds: many.slice(0, 8).map((p) => p.userId) })).body.channel.kind).toBe("group_dm");
   });
 
-  test("blocked people, integrations and unknown ids cannot be picked; the answer is the same for each", async () => {
+  test("blocked people, integrations (for viewers; MSG-D D1573 lets admins and members DM one) and unknown ids cannot be picked; the answer is the same for each", async () => {
     const bot = createIntegration({ id: ada.userId, role: "admin" }, { name: `Dm bot ${Math.random()}`, role: "member" });
-    for (const id of [blocked.userId, bot.id, crypto.randomUUID()]) {
+    for (const id of [blocked.userId, crypto.randomUUID()]) {
       const refused = await api(asha, "POST", "/messages/dms", { userIds: [id] });
       expect(refused.status).toBe(400);
       expect(refused.body.code).toBe("UNKNOWN_USER");
     }
+    const viewerToBot = await api(vic, "POST", "/messages/dms", { userIds: [bot.id] });
+    expect(viewerToBot.status).toBe(400);
+    expect(viewerToBot.body.code).toBe("UNKNOWN_USER");
   });
 
   test("viewers and guests may open DMs (declared read-only writes)", async () => {

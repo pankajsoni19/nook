@@ -95,13 +95,15 @@ async function resolveBounded(host: string): Promise<string[]> {
  * AGENT_ALLOWED_PRIVATE_HOSTS, and a private literal address only when listed. No DNS here (the
  * request-time check resolves and re-checks every call).
  */
-export function checkSavedEndpoint(value: string): URL {
+export function checkSavedEndpoint(value: string, options: { allowlist?: readonly string[]; allowlistName?: string } = {}): URL {
+  // `allowlist` (Messages' outgoing webhooks, D1575): a caller's own list instead of AGENT_ALLOWED_PRIVATE_HOSTS.
+  const name = options.allowlistName ?? "AGENT_ALLOWED_PRIVATE_HOSTS";
   const url = checkEgressUrl(value);
   const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "");
   const literal = isIP(host) ? [host] : [];
-  const listed = privateHostAllowed(host, literal);
-  if (url.protocol === "http:" && !listed) throw new EgressError("URL_REFUSED", "Plain http is allowed only for hosts in AGENT_ALLOWED_PRIVATE_HOSTS");
-  if (!listed && literal.some((address) => isPrivateAddress(address))) throw new EgressError("PRIVATE_ADDRESS", "The endpoint is a private or local address; list it in AGENT_ALLOWED_PRIVATE_HOSTS to allow it");
+  const listed = privateHostAllowed(host, literal, options.allowlist ?? config.agents.allowedPrivateHosts);
+  if (url.protocol === "http:" && !listed) throw new EgressError("URL_REFUSED", `Plain http is allowed only for hosts in ${name}`);
+  if (!listed && literal.some((address) => isPrivateAddress(address))) throw new EgressError("PRIVATE_ADDRESS", `The endpoint is a private or local address; list it in ${name} to allow it`);
   return url;
 }
 

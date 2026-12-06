@@ -4,7 +4,7 @@ import { avatarUrlFor } from "../avatars";
 import { canWriteContent } from "../team/userRole";
 import { readPolicies } from "../team/policies";
 import { reactionAggregates } from "../reactions/service";
-import { parseMessageBlocks, blocksToText, type MessageBlock } from "../../shared/messageBlocks";
+import { parseMessageBlocks, blocksToText, hasButtons, type MessageBlock } from "../../shared/messageBlocks";
 import {
   CHANNEL_NAME, MESSAGE_LIMITS, effectiveNotifyLevel, extractMentions, isDmKind, messagePath, messagesPath, threadPath,
   type AddableUser, type BootstrapResponse, type UnreadCounts, type BrowseChannel, type ChannelBrief, type ChannelKind, type ChannelLevel, type ChannelMemberView, type ChannelSummary, type ChannelView,
@@ -15,7 +15,8 @@ import {
   account, channelLevel, channelRow, isUuid, levelAtLeast, mayBrowse, memberRow, readableChannelSql,
   type ChannelRow, type MemberRow
 } from "./access";
-import { appendEvent, lastEventId, wakeStreams, type EventInput } from "./events";
+import { appendEvents, lastEventId, wakeStreams, type EventInput } from "./events";
+import { outgoingHosts, webhookAuthors } from "./webhookState";
 import { pickablePeople } from "./people";
 import { bellKey, clearBell, notifyMessage } from "./notifications";
 import { indexMessage, unindexMessage } from "./search";
@@ -28,7 +29,7 @@ import { setMessageFileWithdrawn } from "../attachments/hosts";
  */
 
 export class MessagesError extends Error {
-  constructor(readonly status: 400 | 403 | 404 | 409 | 429, readonly code: string, message: string, readonly details?: Record<string, unknown>) {
+  constructor(readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 429, readonly code: string, message: string, readonly details?: Record<string, unknown>) {
     super(message);
   }
 }
@@ -54,6 +55,8 @@ export type MessageRow = {
   via_key_id: string | null; client_id: string | null; body_md: string; blocks_json: string | null; text_fallback: string; system_json: string | null;
   reply_count: number; last_reply_at: string | null; reply_user_ids: string; created_at: string; edited_at: string | null; deleted_at: string | null;
   forward_json: string | null; has_link: number;
+  /** MSG-D (migration 176): an incoming webhook's message (D1574), its dropped parts, and a key's last replacement (D1571). */
+  webhook_id?: string | null; webhook_name?: string | null; webhook_emoji?: string | null; dropped_parts?: number; updated_at?: string | null;
 };
 
 type StoredSystem = { type: SystemEventType; actorId?: string | null; userIds?: string[]; from?: string; to?: string; messageId?: string };
@@ -201,7 +204,8 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
   // Mentioned people's current names (D1538: renames apply), read from the Markdown outside code; only
   // for people the message's mention rows record or who are in the conversation now (T776): any other
   // id someone typed stays unnamed, so a mention cannot look up an account's name.
-  const written = new Map(rows.map((row) => [row.id, row.deleted_at === null && row.author_kind === "user" ? extractMentions(row.body_md).userIds : []]));
+  // An incoming webhook's text never mentions anyone (D1574): its tokens are escaped when posted, and none is read here.
+  const written = new Map(rows.map((row) => [row.id, row.deleted_at === null && row.author_kind === "user" && !row.webhook_id ? extractMentions(row.body_md).userIds : []]));
   const mentioned = namedMentions(rows, written);
   for (const ids of mentioned.values()) for (const id of ids) userIds.add(id);
   const live = rows.filter((row) => row.deleted_at === null).map((row) => row.id);
@@ -217,8 +221,9 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
   const mine = new Set((db.query("SELECT message_id FROM message_mentions WHERE user_id = ? AND message_id IN (SELECT value FROM json_each(?))").all(viewerId, ids) as Array<{ message_id: string }>).map((item) => item.message_id));
   const channelWide = new Set((db.query("SELECT value AS id FROM json_each(?) WHERE EXISTS (SELECT 1 FROM message_mentions mm WHERE mm.message_id = value AND mm.kind = 'channel')").all(ids) as Array<{ id: string }>).map((item) => item.id));
   const follows = threadStates(viewerId, rows.filter((row) => row.thread_root_id === null && row.author_kind === "user").map((row) => row.id));
+  const hooks = webhookAuthors(rows);
   return rows.map((row) => {
-    const author = row.author_user_id ? users.get(row.author_user_id) ?? null : null;
+    const author = row.author_user_id ? users.get(row.author_user_id) ?? null : hooks.get(row.id) ?? null;
     const stored = systems.get(row.id);
     const system: SystemMessage | null = row.author_kind === "system" && stored ? {
       type: stored.type, actor: stored.actorId ? users.get(stored.actorId) ?? null : null,
@@ -243,7 +248,9 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
       threadUnread: row.thread_root_id === null && row.author_kind === "user" ? follows.get(row.id)?.unread ?? 0 : null,
       files: files.get(row.id) ?? [],
       pinned: pinOf(pins.get(row.id), users),
-      forward: row.deleted_at === null && row.forward_json ? (() => { const stored = parseForward(row.forward_json); return stored ? forwardView(stored, viewerId, forwardReadable) : null; })() : null
+      forward: row.deleted_at === null && row.forward_json ? (() => { const stored = parseForward(row.forward_json); return stored ? forwardView(stored, viewerId, forwardReadable) : null; })() : null,
+      updatedAt: row.updated_at ?? null,
+      droppedParts: row.deleted_at === null ? row.dropped_parts ?? 0 : 0
     } satisfies MessageView;
   });
 }
@@ -373,7 +380,9 @@ export function channelView(channel: ChannelRow, userId: string, level = channel
       canArchive: !dm && writer && levelAtLeast(level, "manage"),
       canDelete: !dm && writer && level === "owner",
       canConvertTo: !live || !writer ? [] : channel.kind === "group_dm" ? (member ? ["private"] : []) : dm ? [] : level === "owner" ? [channel.kind === "public" ? "private" : "public"] : []
-    }
+    },
+    // MSG-D (D1575): where this channel's messages are sent, for every reader (the banner).
+    outgoing: { hosts: dm ? [] : outgoingHosts(channel.id) }
   };
 }
 
@@ -434,8 +443,7 @@ export function write<T>(operation: (events: EventInput[]) => T): T {
   const events: EventInput[] = [];
   const result = db.transaction(() => {
     const value = operation(events);
-    const at = now();
-    for (const event of events) appendEvent(event, at);
+    appendEvents(events, now());
     return value;
   })();
   if (events.length) wakeStreams();
@@ -443,7 +451,7 @@ export function write<T>(operation: (events: EventInput[]) => T): T {
 }
 
 const nextSeqQuery = db.query("UPDATE message_seq SET value = value + 1 WHERE id = 1 RETURNING value");
-const nextSeq = () => (nextSeqQuery.get() as { value: number }).value;
+export const nextSeq = () => (nextSeqQuery.get() as { value: number }).value;
 
 /** A system message (joined, left, added, removed, renamed, pinned, archived, converted) on the timeline. */
 export function systemMessage(channelId: string, system: StoredSystem, events: EventInput[], actorId: string | null) {
@@ -802,10 +810,18 @@ export function markdownToText(markdown: string): string {
 }
 
 /** A body without its trailing white space. Not `/\s+$/`: that is quadratic on a long run of spaces followed by a letter. */
-const trimBody = (markdown: string) => markdown.trimEnd();
+export const trimBody = (markdown: string) => markdown.trimEnd();
 
-function fallbackText(markdown: string, blocks: readonly MessageBlock[] | null) {
-  const parts = [markdownToText(markdown), blocks ? blocksToText(blocks) : ""].filter(Boolean);
+/**
+ * The stored text projection (search, snippets, notifications): the text, then the card's words
+ * without its button labels, and without a header that only repeats the text's first line (review
+ * MSG-D C: snippets read "Deploy?… [Approve] [Reject]" and repeated the title).
+ */
+export function fallbackText(markdown: string, blocks: readonly MessageBlock[] | null) {
+  const text = markdownToText(markdown);
+  const same = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
+  const firstLine = same(text.split("\n")[0] ?? "");
+  const parts = [text, blocks ? blocksToText(blocks, { buttons: false, skipHeader: (header) => same(header) === firstLine || same(header) === same(text) }) : ""].filter(Boolean);
   return parts.join("\n\n").slice(0, 110_000);
 }
 
@@ -827,6 +843,8 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
     const parsed = parseMessageBlocks(input.blocks);
     if (!parsed.ok) throw invalid("Invalid blocks", "INVALID_BLOCKS", { details: parsed.issues });
     blocks = parsed.blocks.length ? parsed.blocks : null;
+    // Buttons come back to the card's author as events, so only a key (which has a feed) may post them (D1570).
+    if (!actor.keyId && hasButtons(blocks)) throw invalid("Only messages posted with a key can carry buttons", "INVALID_BLOCKS", { details: ["buttons need a key"] });
   }
   const clientId = input.clientId ?? null;
   if (clientId !== null && !CLIENT_ID.test(clientId)) throw invalid("clientId: 1 to 64 letters, numbers, and _ : . -", "INVALID");
@@ -1085,8 +1103,7 @@ export function fileWithdrawn(messageId: string, _documentId: string, userId: st
   const empty = message.author_kind === "user" && !message.body_md.trim() && message.blocks_json === null && !message.forward_json && fileCount(message.id) === 0;
   if (empty) removeMessage(message, channel, userId, events);
   else events.push({ channelId: message.channel_id, type: "message.updated", messageId: message.id, actorId: userId });
-  const at = now();
-  for (const event of events) appendEvent(event, at);
+  appendEvents(events, now());
   wakeStreams();
 }
 setMessageFileWithdrawn(fileWithdrawn);

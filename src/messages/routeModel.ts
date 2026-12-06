@@ -14,7 +14,7 @@ export type MessagesRoute =
   | { view: "threads" }
   | { view: "mentions" }
   | { view: "search"; query: SearchQuery }
-  | { view: "channel"; segment: string; shortId: string; threadId: string | null; messageId: string | null; panel?: "pins" | null };
+  | { view: "channel"; segment: string; shortId: string; threadId: string | null; messageId: string | null; panel?: "pins" | "integrations" | null; webhookId?: string | null };
 
 /** The search page's query (`/messages/search?q=&channel=&from=`): the words, a conversation's ref, a person's id. */
 export type SearchQuery = { q: string; channel: string; from: string };
@@ -37,6 +37,9 @@ export function parseMessagesSegments(segments: readonly string[]): string[] {
   if ((kind === "t" || kind === "m") && isMessageId(id) && segments.length === 3) return [first, kind, id];
   // MSG-C (D1555): the Pins panel is a route of its own (the thread pane's place; a full pane on phones, Back closes it).
   if (kind === "pins" && segments.length === 2) return [first, "pins"];
+  // MSG-D (review B4): a webhook's bell row opens the channel's details at Integrations, that webhook highlighted.
+  if (kind === "integrations" && segments.length === 2) return [first, "integrations"];
+  if (kind === "integrations" && isMessageId(id) && segments.length === 3) return [first, "integrations", id];
   return [first];
 }
 
@@ -47,6 +50,7 @@ export function messagesRoute(path: readonly string[], search = ""): MessagesRou
   if (segment === "search") return { view: "search", query: parseSearchQuery(search) };
   const shortId = shortIdOfSegment(segment);
   if (!segment || !shortId) return { view: "home" };
+  if (kind === "integrations") return { view: "channel", segment, shortId, threadId: null, messageId: null, panel: "integrations", webhookId: isMessageId(id) ? id : null };
   return { view: "channel", segment, shortId, threadId: kind === "t" && isMessageId(id) ? id : null, messageId: kind === "m" && isMessageId(id) ? id : null, ...(kind === "pins" ? { panel: "pins" as const } : {}) };
 }
 
@@ -57,6 +61,7 @@ export function routeSegments(route: MessagesRoute): string[] {
   if (route.threadId) return [route.segment, "t", route.threadId];
   if (route.messageId) return [route.segment, "m", route.messageId];
   if (route.panel === "pins") return [route.segment, "pins"];
+  if (route.panel === "integrations") return route.webhookId ? [route.segment, "integrations", route.webhookId] : [route.segment, "integrations"];
   return [route.segment];
 }
 

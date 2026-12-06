@@ -110,7 +110,8 @@ function dmLabel(channelId: string, userId: string) {
 
 /**
  * The person's own DMs and group DMs for their key picker (D1537): a key reaches a DM only when its
- * grant names it, so the picker offers them by name. Never for integrations' keys (no bots in DMs yet).
+ * grant names it, so the picker offers them by name. Never for integrations' keys: an integration's key
+ * reaches its own DMs through a grant for every conversation (D1573), never by name.
  */
 export function memberDmsForPicker(userId: string, limit = 200) {
   // A conversation someone else opened with you shows once it has a message (T772), as in your list.
@@ -124,9 +125,14 @@ export function memberDmsForPicker(userId: string, limit = 200) {
 /**
  * Whether a key's reach covers a channel (D1537): a grant for every channel covers channels, not DMs;
  * a DM or group DM is reached only when the grant names it. `named`: the grant's named channel ids.
+ * MSG-D (D1573): an integration's key with a grant for every conversation also reaches the
+ * integration's own 1:1 DMs (people DM a bot to be read by it); a person's key still needs the DM named.
  */
-export const keyReachesKind = (kind: ChannelKind, reach: "all" | ReadonlySet<string>, channelId: string) =>
-  reach === "all" ? kind !== "dm" && kind !== "group_dm" : reach.has(channelId);
+export const keyReachesKind = (kind: ChannelKind, reach: "all" | ReadonlySet<string>, channelId: string, ownerKind: "person" | "service" = "person") =>
+  reach === "all" ? (kind !== "dm" && kind !== "group_dm") || (kind === "dm" && ownerKind === "service") : reach.has(channelId);
+
+/** The owner kind of a key's holder (`service` for an integration), for `keyReachesKind`. */
+export const ownerKindOf = (userId: string): "person" | "service" => account(userId)?.kind === "service" ? "service" : "person";
 
 /** The channels a person (or integration) is a member of, by name, for the key pickers. */
 export function memberChannelsForPicker(userId: string, limit = 500) {

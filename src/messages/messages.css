@@ -109,6 +109,13 @@
 .msg-channel-title { min-width: 0; flex: 1 1 auto; display: flex; align-items: baseline; gap: 12px; }
 .msg-channel-title h1 { min-width: 0; flex: 0 1 auto; display: flex; align-items: center; gap: 6px; margin: 0; color: #f4f4f5; font-size: 1rem; font-weight: 750; line-height: 1.3; }
 .msg-channel-title h1 > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The name is a button that opens the details (review MSG-D B8); it looks like the heading it was. */
+.msg-title-button { min-width: 0; display: inline-flex; align-items: center; gap: 6px; margin: -3px -6px; padding: 3px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.msg-title-button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-title-button:hover { background: rgba(255, 255, 255, 0.06); }
+.msg-title-button:focus-visible { outline: 2px solid var(--focus-ring, #8ab4ff); outline-offset: 1px; }
+/* Phones: a 44 px tap target, its extra height taken back by negative margins (the header does not move). */
+@media (max-width: 760px) { .msg-title-button { margin: -12px -6px; padding: 12px 6px; } }
 .msg-channel-title h1 svg { width: 17px; height: 17px; flex: none; color: #8f8f96; }
 .msg-topic { min-width: 0; flex: 1 1 0; margin: 0; overflow: hidden; border-left: 1px solid #2c2c31; padding-left: 12px; color: #8d8d94; font-size: .84rem; text-overflow: ellipsis; white-space: nowrap; }
 .msg-title-skeleton { width: 140px; height: 12px; border-radius: 6px; background: #1c1c1f; }
@@ -253,6 +260,9 @@
 
 .msg-card.chat-md { width: fit-content; min-width: min(100%, 280px); max-width: min(100%, 680px); display: grid; gap: 10px; margin: 4px 0 2px; border: 1px solid #2c2c31; border-left: 3px solid #4b3f22; border-radius: 10px; padding: 12px 14px; background: #111113; line-height: 1.5; }
 .msg-card.chat-md > * { margin: 0; }
+/* A card with fields or buttons may use the spec's 680 px (review MSG-D C: ~330 px left the row empty); short text stays compact. */
+.msg-card.chat-md:has(.msg-card-fields, .msg-card-table) { width: min(100%, 680px); }
+.msg-card.chat-md:has(.msg-card-actions-block) { min-width: min(100%, 440px); }
 .msg-card-header { color: #fafafa; font-size: .98rem; font-weight: 750; overflow-wrap: anywhere; }
 .msg-card-section { min-width: 0; display: grid; gap: 8px; font-size: .9rem; }
 .msg-card-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 18px; margin: 0; }
@@ -326,6 +336,8 @@
  * it. Held at the top rather than centred, so the search box never moves while results come and go.
  */
 .file-dialog.msg-browse, .file-dialog.msg-details { width: min(560px, calc(100vw - 32px)); height: fit-content; max-height: min(640px, calc(100dvh - 48px)); margin: max(24px, min(12vh, 120px)) auto auto; }
+/* A channel's details hold the Integrations lists and forms: a comfortable size on computers (review MSG-D B8). */
+.file-dialog.msg-details:not(.msg-dm-people) { width: min(640px, 90vw); max-height: min(860px, calc(100dvh - 48px)); margin-top: max(24px, min(8vh, 72px)); }
 .msg-name-hint { min-height: 1.45em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-foot-error { flex: 1 1 100%; margin: 0; }
 /* Messages' own search boxes have their own clear (×): not the browser's as well. */
@@ -457,7 +469,7 @@
   .msg-member { min-height: 56px; }
   .msg-member > .ui-select-root { width: 120px; }
   /* Every Messages dialog is the phone's full-width bottom sheet (QA 390: the 480 px cap left a 32 px gap). */
-  .file-dialog.msg-dialog, .file-dialog.msg-browse, .file-dialog.msg-details { width: auto; height: auto; margin: 0; }
+  .file-dialog.msg-dialog, .file-dialog.msg-browse, .file-dialog.msg-details, .file-dialog.msg-details:not(.msg-dm-people) { width: auto; height: auto; margin: 0; }
   /* Browse and Details stay the phone's full-screen sheets (the computer's height cap is not for them). */
   .file-dialog.msg-browse, .file-dialog.msg-details { max-height: none; }
 }
@@ -516,6 +528,9 @@
 .msg-dm-title:focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
 .msg-dm-title h1 { min-width: 0; margin: 0; color: #f4f4f5; font-size: 1rem; font-weight: 750; line-height: 1.3; }
 .msg-dm-title h1 > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* MSG-D (D1573): a DM with a bot shows its BOT badge after the name, on the same line. */
+.msg-dm-title h1.msg-dm-bot-title { display: flex; align-items: center; gap: 8px; }
+.msg-dm-title h1.msg-dm-bot-title > span { min-width: 0; }
 .msg-dm-pane .msg-channel-header > .msg-dm-title { flex: 1 1 auto; max-width: max-content; }
 /* The header tools (pins, bell) take the free space (margin-left: auto), so a group DM's people button sits right after them. */
 .msg-dm-people .msg-dm-fixed { margin-top: 12px; font-size: .8rem; }
@@ -660,6 +675,10 @@
 .msg-dm-option.is-active { background: #2d2920; }
 .msg-dm-option.is-disabled { cursor: default; opacity: .5; }
 .msg-dm-option-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* MSG-D (D1573): the Bots group's heading in the New message list. */
+.msg-dm-group-label { margin: 8px 10px 2px; color: #7c7c83; font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.msg-dm-show-all { display: flex; padding: 0 10px 4px; }
+.msg-dm-show-all .msg-broadcast-link { display: inline-flex; align-items: center; min-height: 32px; font-size: .82rem; }
 .msg-dm-self { flex: none; min-height: 32px; border: 0; padding: 0 2px; background: transparent; color: #a1a1a8; font-size: .8rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .msg-dm-self:hover { color: #fff; }
 /* The dialog's top edge stays put on a computer: a second line of chips grows it downwards (MSG-B review). */
@@ -687,8 +706,10 @@
   .msg-search-filters .msg-search-filter { flex: 1 1 0; max-width: none; }
   .msg-dm-to { margin: 0 14px; }
   .msg-dm-to input { height: 44px; }
-  .msg-dm-chip { height: 36px; }
-  .msg-dm-chip button { width: 32px; height: 32px; }
+  .msg-dm-chip { height: 44px; }
+  /* 44 px targets (review MSG-D C). */
+  .msg-dm-chip button { width: 44px; height: 44px; margin-right: -2px; }
+  .msg-dm-show-all .msg-broadcast-link { min-height: 44px; }
   .msg-dm-hint-row { margin: 4px 14px 0; min-height: 44px; }
   .msg-dm-self { min-height: 44px; }
   .msg-sheet-body.msg-dm-results { height: auto; flex: 1 1 auto; }
@@ -1029,4 +1050,56 @@ span.msg-image { cursor: default; }
   .msg-help-popover dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .msg-setting { min-height: 56px; }
   .msg-drop-overlay { inset: 56px 0 0 0; }
+}
+
+/* ---------------------------------------------------------------- MSG-D (D1570, D1574, D1575) */
+/* Card buttons: the app's message buttons, sized for a card; they wrap on narrow widths (44 px at 390). */
+.msg-card-actions-block { display: grid; gap: 6px; }
+.msg-card-actions { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.msg-card-button { max-width: 100%; min-width: 72px; padding: 0 14px; text-decoration: none; }
+.msg-card-button-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.msg-card-link svg { width: 13px; height: 13px; color: #9a9aa1; }
+.msg-card-danger { border-color: #5b2a31; background: #2a171a; color: #fda4af; }
+.msg-card-danger:hover:not([aria-disabled="true"]) { border-color: #7a3540; background: #351c20; }
+.msg-card-button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+/* Held while a click is pending (review MSG-D C): the other buttons look plainly disabled, not just faint. */
+.msg-card-actions.is-holding .msg-card-button[aria-disabled="true"]:not(.is-pending) { opacity: 1; border-color: #2c2c31; background: #1a1a1d; color: #6c6c73; box-shadow: none; }
+/* D1578: the clicker's own "You chose …" line under the card. */
+.msg-card-choice { margin: 0; color: #a9a9b0; font-size: .8rem; }
+.msg-card.chat-md:focus { outline: none; }
+.msg-card.chat-md:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+.msg-card-button.is-pending { opacity: 1; }
+.msg-card-button.is-pending svg { width: 14px; height: 14px; }
+.msg-card-button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
+.msg-card-link-text { color: #a9a9b0; font-size: .82rem; overflow-wrap: anywhere; }
+/* Why the buttons are off: on hover or focus, over the card (never moves anything). */
+.msg-card-reason { position: absolute; z-index: 4; left: 0; bottom: calc(100% + 6px); max-width: min(380px, 100%); border: 1px solid #38383d; border-radius: 8px; padding: 6px 10px; background: #1b1b1e; color: #e1e1e3; font-size: .76rem; line-height: 1.35; box-shadow: 0 10px 24px rgb(0 0 0 / 45%); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s; }
+.msg-card-actions.is-blocked:hover > .msg-card-reason, .msg-card-actions.is-blocked:focus-within > .msg-card-reason { opacity: 1; visibility: visible; }
+.msg-card-action-note { display: flex; align-items: center; gap: 6px; min-height: 20px; margin: 0; color: #a9a9b0; font-size: .8rem; }
+.msg-card-action-note svg { width: 14px; height: 14px; flex: none; }
+.msg-card-note-wait svg { color: #c9a85c; }
+.msg-card-note-error { color: #fda4af; }
+/* A webhook's picture: its emoji, else the hook in the integration square. */
+.msg-webhook-avatar { border-radius: 9px; background: #1f2633; color: #9cc0ff; }
+.msg-webhook-avatar svg { width: 20px; height: 20px; }
+.msg-webhook-avatar.has-emoji { background: #18181b; font-size: 1.3rem; line-height: 1; }
+.msg-hook-by { font-style: normal; }
+/*
+ * Narrow (review MSG-D B5): "added by …" takes its own muted line under the name, so the webhook's name
+ * gets the room (it was cut to "Grafana al…" beside a 3-line column); the BOT badge never shrinks.
+ */
+@media (max-width: 600px) {
+  .msg-meta:has(> .msg-hook-by) { flex-wrap: wrap; }
+  .msg-meta > .msg-hook-by { order: 10; flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+  .msg-meta:has(> .msg-hook-by) > .msg-bot-badge { flex: none; }
+}
+.msg-dropped { margin: 4px 0 0; color: #85858c; font-size: .76rem; }
+/* A private channel whose messages an outgoing webhook sends out (D1575): a slim, permanent line. */
+.msg-outgoing-banner { flex: none; display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0; border-bottom: 1px solid #2a2418; padding: 6px 20px; background: #17140d; color: #e7cf94; font-size: .8rem; line-height: 1.35; }
+.msg-outgoing-banner svg { width: 14px; height: 14px; flex: none; color: #c9a85c; }
+.msg-outgoing-banner span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .msg-card-actions { gap: 8px; }
+  .msg-card-button { min-height: 44px; }
+  .msg-outgoing-banner { padding: 6px 16px; }
 }

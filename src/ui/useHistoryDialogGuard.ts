@@ -16,7 +16,7 @@ type Guard = (poppedState: unknown) => boolean;
  * While `blocked` returns true (a request in flight) Back and Forward are undone and the dialog stays
  * open, as Escape does then; the guard stays armed for the next press and no reopen is offered.
  */
-export function createDialogGuard(options: { isOpen: () => boolean; markClosed: () => void; close: () => void; openDepth: () => number; undo?: typeof undoDialogPop; blocked?: () => boolean; reopen?: () => (() => void) | null }): Guard {
+export function createDialogGuard(options: { isOpen: () => boolean; markClosed: () => void; close: () => void; openDepth: () => number; undo?: typeof undoDialogPop; blocked?: () => boolean; reopen?: () => (() => void) | null; onBlocked?: () => void }): Guard {
   return (poppedState) => {
     if (!options.isOpen()) return false;
     if (options.blocked?.()) {
@@ -24,6 +24,8 @@ export function createDialogGuard(options: { isOpen: () => boolean; markClosed: 
       if (direction) (options.undo ?? undoDialogPop)(direction);
       // Back off the sentinel: the layer stays open, so the sentinel goes back under it.
       holdDialogSentinel();
+      // The owner may ask instead ("Close without copying?"); the layer stays open either way.
+      options.onBlocked?.();
       return true;
     }
     options.markClosed();
@@ -55,7 +57,11 @@ export const HistoryDialogReopen = createContext<(() => void) | null>(null);
 
 export function useHistoryDialogGuard(open: boolean, close: () => void, options: { blocked?: boolean; /** null: never reopened, even inside a HistoryDialogReopen owner (a dropdown). */ reopen?: (() => void) | null;
   /** H3: names the layer ("kind" or "kind:id", ids only) so Forward can reopen it after its page remounted (registerLayerOpener). */
-  layerKey?: string } = {}) {
+  layerKey?: string;
+  /** Back or Forward pressed while `blocked`: the layer stays open; the owner may ask something (optional). */
+  onBlocked?: () => void } = {}) {
+  const onBlockedRef = useRef(options.onBlocked);
+  onBlockedRef.current = options.onBlocked;
   const ownerReopen = useContext(HistoryDialogReopen);
   const reopenRef = useRef<(() => void) | null>(null);
   reopenRef.current = options.reopen === undefined ? ownerReopen : options.reopen;
@@ -82,7 +88,8 @@ export function useHistoryDialogGuard(open: boolean, close: () => void, options:
       close: () => closeRef.current(),
       openDepth: () => depthRef.current,
       blocked: () => blockedRef.current,
-      reopen: () => reopenRef.current
+      reopen: () => reopenRef.current,
+      onBlocked: () => onBlockedRef.current?.()
     }));
   }, [open]);
   /**

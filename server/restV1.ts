@@ -15,6 +15,7 @@ import { handleAgentRest, matchAgentRoute } from "./agents/api";
 import { fromAgentRun, RECURSION_MESSAGE } from "./agents/depth";
 import { REQUEST_SLOTS } from "./agents/limits";
 import { keepRequestOpen } from "./longRequests";
+import { handleMessagesFeedStream } from "./messages/keyFeed";
 
 /**
  * The REST surface `/api/v1` (Wave 34, access plan D280, O-A12, T210): the MCP tools over plain
@@ -24,6 +25,9 @@ import { keepRequestOpen } from "./longRequests";
  *   limits, and expiry. Never the token, its hash, or the addresses of its allowlist.
  * - `/api/v1/agents/*` (Wave 42, agent chat plan §7.2): run the key owner's agents with an
  *   `agents:run` grant, plain or streamed, every run in the Audit log (server/agents/api.ts).
+ * - `GET /api/v1/messages/events` (Messages MSG-D, D1572): the Messages event feed as a stream for a key
+ *   with `messages:read` (server/messages/keyFeed.ts), in its own slot pool (2 per key, 100 per
+ *   instance), never a REST slot; `list_message_events` (which may `wait` up to 25 s) likewise.
  * - `GET /api/v1/tools`: the tools this key may call now, with their JSON input schemas.
  * - `POST /api/v1/tools/:name`: runs the SAME tool definition through the same `runTool` as MCP:
  *   the same validation, grants and chosen items, rate limits (per surface), audit (`via: "rest"`),
@@ -233,6 +237,18 @@ async function handle(c: Context<AppEnv>): Promise<Response> {
     // A streaming run answers at once and gives its slot back; a plain run holds it (at most half the slots, review L2).
     return withRestSlot(() => handleAgentRest(c.req.raw, matched.route, auth, clientIp(c)));
   }
+  // The Messages feed as a stream (D1572): its own slot pool, not a REST slot.
+  if (path === "/api/v1/messages/events") {
+    // Only GET opens the stream: a HEAD would hold a feed slot with nobody reading it (review MSG-D M2).
+    if (method !== "GET") return refuse(405, "Method not allowed", "METHOD_NOT_ALLOWED", {}, { Allow: "GET" });
+    const auth = authenticateKeyRequest(c.req.raw, { surface: "rest", clientIp: clientIp(c) });
+    if (auth instanceof Response) return auth;
+    if (auth.actor.kind === "vault") {
+      countKeyUsage(auth.id, "denied", "rest");
+      return refuse(403, "A vault key (nkv_) works only on /api/v1/vault/* and the vault MCP tools.", "KEY_POLICY");
+    }
+    return handleMessagesFeedStream(c.req.raw, url, auth);
+  }
   const toolMatch = /^\/api\/v1\/tools\/([a-z_]{1,64})$/.exec(path);
   const route = path === "/api/v1/me" ? "me" : path === "/api/v1/tools" ? "tools" : toolMatch ? "tool" : null;
   if (!route) return refuse(404, "Not found", "NOT_FOUND");
@@ -247,7 +263,7 @@ async function handle(c: Context<AppEnv>): Promise<Response> {
     return refuse(403, "A vault key (nkv_) works only on /api/v1/vault/* and the vault MCP tools.", "KEY_POLICY");
   }
 
-  return withRestSlot(async () => {
+  const call = async () => {
     const key = liveContext(auth);
     if (route === "me") {
       const retryAfter = chargeRead(key);
@@ -266,7 +282,7 @@ async function handle(c: Context<AppEnv>): Promise<Response> {
     }
     // run_agent waits for the agent's answer (up to 5 minutes): no idle timeout for it (QA D1, server/longRequests.ts).
     // search_knowledge may wait up to 30 s for its query's embedding (Wave 44 fixes): the same.
-    if (spec.name === "run_agent" || spec.name === "search_knowledge") keepRequestOpen(c.req.raw);
+    if (spec.name === "run_agent" || spec.name === "search_knowledge" || spec.name === "list_message_events") keepRequestOpen(c.req.raw);
     const body = await readJsonObject(c.req.raw);
     if (body instanceof Response) return body;
     const result = await runTool(spec, body, auth.id, "rest");
@@ -276,7 +292,9 @@ async function handle(c: Context<AppEnv>): Promise<Response> {
     const status = code === "AGENT_BUSY" && value.scope === "instance" ? 503 : REST_STATUS[code] ?? 400;
     const retry = typeof value.retryAfterSeconds === "number" ? { "Retry-After": String(value.retryAfterSeconds) } : undefined;
     return json(status, value, retry);
-  });
+  };
+  // list_message_events may hold up to 25 s (`wait`, D1572): it takes a slot of the Messages feed pool instead of a REST slot.
+  return route === "tool" && toolMatch![1] === "list_message_events" ? call() : withRestSlot(call);
 }
 
 export function registerRestV1(app: Hono<AppEnv>) {

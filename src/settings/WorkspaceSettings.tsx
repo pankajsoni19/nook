@@ -5,6 +5,8 @@ import { HUB_TITLE_ID } from "./hubModel";
 import { Select } from "../ui/Select";
 import { errorText, notify } from "../ui/notify";
 import { setUnitPreferences, setWorkspaceSettings } from "../ui/units";
+import { useConfirm } from "../ui/useConfirm";
+import { MessagesWebhooksOverview } from "./MessagesWebhooksAdmin";
 import { COMMON_CURRENCIES } from "../../shared/money";
 import { DEFAULT_UNIT_PREFERENCES, type UnitPreferences, type WorkspaceSettings as Settings, type WorkspaceSettingsState } from "../../shared/workspaceSettings";
 import "../modules.css";
@@ -35,6 +37,7 @@ export function WorkspaceSettings({ role }: { role: string | undefined }) {
   const [workspace, setWorkspace] = useState<WorkspaceSettingsState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
 
   useEffect(() => {
     api<UnitsState>("/preferences/units").then(setUnits, (reason) => setError(errorText(reason, "Could not load your units")));
@@ -96,7 +99,18 @@ export function WorkspaceSettings({ role }: { role: string | undefined }) {
         <PolicySwitch id={`${id}-forms`} title="Public forms and polls" help="Members can share forms and polls with people outside the workspace. Turning it off closes every public form link at once; the links come back if you turn it on again." checked={workspace.settings.publicForms} disabled={busy} onChange={(publicForms) => { void saveWorkspace({ publicForms }); }} />
         <PolicySwitch id={`${id}-booking`} title="Public booking pages" help="Members can publish booking pages people outside the workspace use to book time. Turning it off hides every booking page at once." checked={workspace.settings.publicBookingPages} disabled={busy} onChange={(publicBookingPages) => { void saveWorkspace({ publicBookingPages }); }} />
         <PolicySwitch id={`${id}-townhall`} title="Public townhall links" help="Hosts can turn on an audience link so people without an account ask, upvote, and vote in a townhall session. Turning it off closes every audience link at once; they come back if you turn it on again." checked={workspace.settings.publicTownhall} disabled={busy} onChange={(publicTownhall) => { void saveWorkspace({ publicTownhall }); }} />
+        {/* Messages (D1576): each webhook direction behind its own switch; outgoing asks first, since content then leaves the workspace. */}
+        <PolicySwitch id={`${id}-hooks-in`} title="Incoming webhooks" help="Channel managers can create a secret URL that lets other tools post into their channel. Nothing can be read through it." checked={workspace.settings.messagesIncomingWebhooks} disabled={busy} onChange={(messagesIncomingWebhooks) => { void saveWorkspace({ messagesIncomingWebhooks }); }} />
+        <PolicySwitch id={`${id}-hooks-out`} title="Outgoing webhooks" help="Channel managers can have a channel's messages sent to a web address they choose. Members see a notice in the channel." checked={workspace.settings.messagesOutgoingWebhooks} disabled={busy}
+          onChange={(messagesOutgoingWebhooks) => { void (async () => {
+            // No toast over the question (QA 390: an earlier "Saved" covered its text); "Saved" comes after it closes.
+            if (messagesOutgoingWebhooks) notify.dismiss();
+            if (messagesOutgoingWebhooks && !await confirm.ask({ title: "Switch on outgoing webhooks?", message: "Channel managers will be able to send their channel's messages (their text, who wrote them, the channel's name, and the names, types and sizes of their files) to a web address outside this workspace. Each one asks them to confirm it's you, is recorded in the audit log, and shows a notice to the channel's members. You can switch it off at any time: sending stops at once.", confirmLabel: "Switch on" })) return;
+            await saveWorkspace({ messagesOutgoingWebhooks });
+          })(); }} />
       </ul>
+      <MessagesWebhooksOverview version={workspace.revision} />
     </>}
+    {confirm.confirmElement}
   </section>;
 }

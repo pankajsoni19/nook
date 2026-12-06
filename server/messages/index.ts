@@ -14,6 +14,10 @@ import { parseSearch, resolveOperators } from "./operators";
 import { channelBinProvider } from "./bin";
 // The `message` attachment host's access rules (D1553): registered with the host registry on load.
 import "./files";
+// Outgoing webhooks' outbox (D1575): hooks every write's events on load.
+import "./outgoing";
+import { incomingHook } from "./webhooks";
+import { startWebhookDispatcher } from "./webhookDispatch";
 
 /**
  * Messages: the module entry (docs/plan/MESSAGES.md, D1500–D1522). Channels keep their own membership
@@ -26,6 +30,10 @@ import "./files";
  * MSG-B (docs/plan/MESSAGES.md §7, D1537–D1542): the `message` target takes any catalog emoji (at most
  * 20 per message), the `messages.unread` mail template, and the `messages` search scope (message text,
  * with the access predicate inside the FTS query, T775). Migrations 173–174, threats T772–T778.
+ *
+ * MSG-D (docs/plan/MESSAGES.md §9, D1569–D1576): card buttons and `update_message` (cards.ts), the feed
+ * held open (keyFeed.ts), bots in DMs, incoming webhooks (a public route, slackPayload.ts) and outgoing
+ * webhooks (outgoing.ts, webhookDispatch.ts) behind two admin switches. Migration 176, threats T787–T797.
  */
 
 const channelOf = (message: { channel_id: string }) => db.query("SELECT * FROM channels WHERE id = ?").get(message.channel_id) as ChannelRow | null;
@@ -58,6 +66,8 @@ registerReactionTarget({
 registerWorkspaceModule({
   id: "messages",
   routes: registerMessagesRoutes,
+  // MSG-D (D1574): the incoming webhook URL, a public route (no session; one uniform 404).
+  publicRoutes: (router) => { router.post("/api/public/messages/hooks/:token", incomingHook); },
   readOnlyWrites: MESSAGES_READ_ONLY_WRITES,
   itemKinds: [
     { kind: "channel", anchors: (id) => { const row = channelRow(id); return row ? [{ kind: "channel", id: row.id }] : null; } },
@@ -112,3 +122,4 @@ registerWorkspaceModule({
 });
 
 startEventSweeper();
+startWebhookDispatcher();

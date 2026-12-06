@@ -244,6 +244,19 @@ const agentAllowedPrivateHosts = parseAllowedPrivateHosts(process.env.AGENT_ALLO
 const agentImageProxyTestHosts = parseAllowedPrivateHosts(process.env.AGENT_IMAGE_PROXY_TEST_HOSTS);
 if (agentImageProxyTestHosts.length > 0 && process.env.NODE_ENV === "production") throw new Error("AGENT_IMAGE_PROXY_TEST_HOSTS is for tests only and cannot be used in production");
 if (agentAllowedPrivateHosts.length > 50) throw new Error("AGENT_ALLOWED_PRIVATE_HOSTS takes at most 50 entries");
+/**
+ * Messages' outgoing webhooks (D1575): hosts (names, addresses, or CIDR ranges) a channel's outgoing
+ * webhook may reach although they resolve to private, loopback, or link-local addresses, and the only
+ * hosts reached over plain http. Empty by default. Separate from AGENT_ALLOWED_PRIVATE_HOSTS.
+ */
+const messagesWebhookAllowedHosts = (() => {
+  try {
+    return parseAllowedPrivateHosts(process.env.MESSAGES_WEBHOOK_ALLOWED_HOSTS);
+  } catch {
+    throw new Error("MESSAGES_WEBHOOK_ALLOWED_HOSTS entries must be host names, IP addresses, or CIDR ranges, such as hooks.internal,10.0.0.0/8");
+  }
+})();
+if (messagesWebhookAllowedHosts.length > 50) throw new Error("MESSAGES_WEBHOOK_ALLOWED_HOSTS takes at most 50 entries");
 // At most 16 (Wave 42 review L2): with the held-run caps, runs never take more than their share of the request slots.
 const agentMaxConcurrentRuns = integerEnv("AGENT_MAX_CONCURRENT_RUNS", 4, 1, 16);
 const agentRunTimeoutS = integerEnv("AGENT_RUN_TIMEOUT_S", 600, 30, 3600);
@@ -463,6 +476,8 @@ export const config = {
    * call, and the run caps. Tests switch these in process.
    */
   agents: { key: agentSecretsKey.key, source: agentSecretsKey.source, allowedPrivateHosts: agentAllowedPrivateHosts, imageProxyTestHosts: agentImageProxyTestHosts, maxConcurrentRuns: agentMaxConcurrentRuns, runTimeoutS: agentRunTimeoutS, stdio: agentMcpStdioRaw === "on", stdioFile: agentMcpStdioFile, auditRetentionDays: agentAuditRetentionDays },
+  /** Messages (D1575): private hosts outgoing webhooks may reach. Tests switch it in process. */
+  messages: { webhookAllowedHosts: messagesWebhookAllowedHosts },
   /** The local embedding model (D544): allowed by `LOCAL_EMBEDDINGS`, its files in `dir`; `stub` (tests only) swaps the model for a hash embedding. Tests switch these in process. */
   localEmbeddings: { enabled: localEmbeddings.enabled, dir: localEmbeddings.dir, variant: localEmbeddings.variant as LocalVariant, stub: null as { delayMs: number } | null },
   signupRole,

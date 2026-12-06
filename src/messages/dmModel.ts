@@ -65,14 +65,24 @@ export function composerPlaceholder(conversation: { kind: ChannelKind; name: str
   if (isSelfDm(conversation, me)) return "Jot something down";
   // A 1:1 DM: the first name ("Message Priya"), so the placeholder fits a phone's box (review C).
   const others = (conversation.people ?? []).filter((person) => person.id !== me);
-  if (conversation.kind === "dm" && others.length === 1) return `Message ${others[0]!.name.trim().split(/\s+/)[0] || others[0]!.name}`;
+  // A bot keeps its whole name ("Message Deploy Bot", MSG-D): its first word is rarely a name.
+  if (conversation.kind === "dm" && others.length === 1) return others[0]!.kind === "integration" ? `Message ${others[0]!.name}` : `Message ${others[0]!.name.trim().split(/\s+/)[0] || others[0]!.name}`;
   return `Message ${conversation.people && conversation.people.length > 3 ? `${conversation.people.length} people` : conversationTitle(conversation, me)}`;
 }
 
 /** The DM intro's line at the start of its history (Slack's wording). */
+/** The bot a 1:1 DM is with (MSG-D, D1573), or null. */
+export function dmBot(conversation: { kind: ChannelKind; people?: readonly MessageAuthor[] }, me: string): MessageAuthor | null {
+  if (conversation.kind !== "dm") return null;
+  const others = (conversation.people ?? []).filter((person) => person.id !== me);
+  return others.length === 1 && others[0]!.kind === "integration" ? others[0]! : null;
+}
+
 export function dmIntroText(conversation: { kind: ChannelKind; name: string; title?: string; people?: readonly MessageAuthor[] }, me: string): { title: string; text: string } {
   if (isSelfDm(conversation, me)) return { title: "This is your space", text: "Draft messages, list your to-dos, or keep links and files handy. Only you can see what you write here." };
   const title = conversationTitle(conversation, me);
+  // A DM with a bot (D1573): say plainly that it reads what you write.
+  if (dmBot(conversation, me)) return { title, text: `This is your conversation with ${title}. It can read what you write here.` };
   return conversation.kind === "group_dm"
     ? { title, text: `This is the very beginning of your conversation with ${title}.` }
     : { title, text: `This is the very beginning of your direct message history with ${title}.` };
@@ -82,6 +92,9 @@ export function dmIntroText(conversation: { kind: ChannelKind; name: string; tit
 export const countLabel = (count: number) => count > 99 ? "99+" : String(count);
 
 // ---------------------------------------------------------------- the people picker
+
+/** The "New message" picker's history layer (DmPicker.tsx, loaded when opened). */
+export const DM_LAYER = "messages.dm";
 
 /** At most this many other people in one conversation (D1537). */
 export const PICKER_MAX = MESSAGE_LIMITS.dmOthersMax;
@@ -96,8 +109,56 @@ export function addChosen(chosen: readonly MessageAuthor[], person: MessageAutho
 
 export const removeChosen = (chosen: readonly MessageAuthor[], id: string) => chosen.filter((item) => item.id !== id);
 
+/**
+ * Adds a person or a bot (MSG-D, D1573): a conversation with a bot is one-to-one, so choosing a bot
+ * takes the people out, and choosing a person takes the bot out, saying so.
+ */
+export function chooseWithBots(chosen: readonly MessageAuthor[], pick: MessageAuthor): { chosen: MessageAuthor[]; note: string | null } {
+  if (chosen.some((item) => item.id === pick.id)) return { chosen: [...chosen], note: null };
+  const bot = chosen.find((item) => item.kind === "integration");
+  if (pick.kind === "integration") {
+    const people = chosen.filter((item) => item.id !== pick.id);
+    if (!people.length) return { chosen: [pick], note: null };
+    const names = people.map((item) => item.name);
+    const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+    return { chosen: [pick], note: `A conversation with a bot is one-to-one, so ${list} ${names.length === 1 ? "was" : "were"} taken out.` };
+  }
+  if (bot) return { chosen: [pick], note: `${bot.name} was taken out: a conversation with a bot is one-to-one.` };
+  return { chosen: addChosen(chosen, pick), note: null };
+}
+
 /** The search results without the people already chosen. */
 export const pickerResults = (people: readonly MessageAuthor[], chosen: readonly MessageAuthor[]) => people.filter((person) => !chosen.some((item) => item.id === person.id));
+
+/** With nothing typed, at most this many bots before "Show all". */
+export const PICKER_BOTS_SHOWN = 3;
+
+/** How well a name matches what was typed: 0 exact, 1 starts with it, 2 a word starts with it, 3 contains it, 4 matched by the server otherwise. */
+export function matchRank(name: string, query: string): number {
+  const text = name.toLowerCase();
+  const typed = query.trim().toLowerCase();
+  if (!typed) return 4;
+  if (text === typed) return 0;
+  if (text.startsWith(typed)) return 1;
+  if (text.split(/[\s._-]+/).some((word) => word.startsWith(typed))) return 2;
+  return text.includes(typed) ? 3 : 4;
+}
+
+/**
+ * The picker's list (review MSG-D B7): with nothing typed, the Bots group FIRST (at most 3 until "Show
+ * all") and people after; typing, one list merged by match quality (the server's order breaks ties),
+ * bots marked by their badge. `order` is the keyboard order.
+ */
+export function pickerList(people: readonly MessageAuthor[], bots: readonly MessageAuthor[], query: string, allBots: boolean): { groups: Array<{ label: string | null; items: MessageAuthor[] }>; order: MessageAuthor[]; hiddenBots: number } {
+  if (!query.trim()) {
+    const shownBots = allBots ? [...bots] : bots.slice(0, PICKER_BOTS_SHOWN);
+    const groups = [...(shownBots.length ? [{ label: "Bots", items: shownBots }] : []), ...(people.length ? [{ label: shownBots.length ? "People" : null, items: [...people] }] : [])];
+    return { groups, order: groups.flatMap((group) => group.items), hiddenBots: bots.length - shownBots.length };
+  }
+  const merged = [...people, ...bots].map((item, index) => ({ item, index, rank: matchRank(item.name, query) }))
+    .sort((left, right) => left.rank - right.rank || left.index - right.index).map((entry) => entry.item);
+  return { groups: merged.length ? [{ label: null, items: merged }] : [], order: merged, hiddenBots: 0 };
+}
 
 /**
  * What a key in the picker's search box does: move the highlight, add the highlighted person, open the
@@ -120,5 +181,6 @@ export function pickerKeyAction(key: string, state: { query: string; results: nu
 export function pickerHint(chosen: readonly MessageAuthor[]): string {
   if (chosen.length >= PICKER_MAX) return `That's the most: a conversation has at most ${PICKER_MAX} other people.`;
   if (!chosen.length) return "One person for a direct message, or several for a group.";
+  if (chosen[0]!.kind === "integration") return "A conversation with a bot. Enter with an empty search opens it.";
   return chosen.length === 1 ? "Enter with an empty search opens the conversation." : `A group of ${chosen.length + 1} with you. Enter with an empty search opens it.`;
 }

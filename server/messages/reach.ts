@@ -5,11 +5,12 @@ import {
   type SearchHit, type SearchPage, type ThreadsPage
 } from "../../shared/messages";
 import { account, channelRow, isUuid, levelAtLeast, mayBrowse, readableChannelSql, type ChannelRow } from "./access";
-import { pickablePeople } from "./people";
+import { integrationIds, pickableBots, pickablePeople } from "./people";
 import { clearBell } from "./notifications";
 import { searchRows, type SearchRow } from "./search";
 import { filesOf } from "./files";
 import { parseSearch, resolveOperators } from "./operators";
+import { webhookAuthors } from "./webhookState";
 import {
   authorOf, channelBriefs, channelView, invalid, keyNames, mayMentionChannel, MessagesError, messageRow, messageViews, notFound, requireChannel, requireMessage,
   threadStates, usersById, write, type MessageRow, type UserBits
@@ -54,7 +55,18 @@ export function openDm(userId: string, userIds: readonly string[]): { channel: C
   if (!me || me.disabled_at !== null || me.kind !== "person") throw notFound();
   const others = [...new Set(userIds.map((id) => id.toLowerCase()))].filter((id) => id !== me.id);
   if (others.length > MESSAGE_LIMITS.dmOthersMax) throw invalid(`A conversation has at most ${MESSAGE_LIMITS.dmOthersMax + 1} people`, "TOO_MANY_PEOPLE");
-  if (others.some((id) => !isUuid(id)) || pickablePeople(me.id, others).length !== others.length) throw invalid("One of the people was not found", "UNKNOWN_USER");
+  if (others.some((id) => !isUuid(id))) throw invalid("One of the people was not found", "UNKNOWN_USER");
+  // A bot (D1573): one integration, alone with an admin or member, in a 1:1 DM; never in a group.
+  const bots = integrationIds(others);
+  if (bots.size) {
+    // The right first (review MSG-D L9): a caller who may not DM these bots (a guest, a viewer, a retired
+    // bot) gets the uniform UNKNOWN_USER, so the answer never tells whether an id is an integration.
+    if (pickableBots(me.id, [...bots]).length !== bots.size) throw invalid("One of the people was not found", "UNKNOWN_USER");
+    if (others.length !== 1) throw invalid("A bot can be in a direct message with one person only", "BOT_DM_ONE_TO_ONE");
+    if (pickableBots(me.id, others).length !== 1) throw invalid("One of the people was not found", "UNKNOWN_USER");
+  } else if (pickablePeople(me.id, others).length !== others.length) {
+    throw invalid("One of the people was not found", "UNKNOWN_USER");
+  }
   const members = [me.id, ...others].sort();
   const key = members.join(",");
   const find = () => db.query("SELECT * FROM channels WHERE dm_key = ?").get(key) as ChannelRow | null;
@@ -82,7 +94,7 @@ export function openDm(userId: string, userIds: readonly string[]): { channel: C
     // The opener's own frame only (it carries their summary): nobody else hears of it before a message (T772).
     events.push({ channelId: id, type: "read.updated", actorId: me.id, targetUserId: me.id });
     // Ids only; who is in it stays in the conversation (D1526's "ids only" rule).
-    audit(me.id, null, "messages.dm_opened", { channelId: id, people: members.length });
+    audit(me.id, null, "messages.dm_opened", { channelId: id, people: members.length, ...(bots.size ? { bot: true } : {}) });
     created = true;
     return id;
   });
@@ -263,11 +275,12 @@ export function searchHits(rows: readonly SearchRow[], userId: string): SearchHi
   // The hits' files (review C B4): a file-only message has no words, so its hit shows what it carries.
   // Hits are readable rows only (searchRows' access predicate); a file in its owner's Bin is left out.
   const files = filesOf(messages.map((row) => row.id));
+  const hooks = webhookAuthors(messages);
   return rows.flatMap((hit) => {
     const row = byId.get(hit.id);
     const channel = row ? channels.get(row.channel_id) : undefined;
     if (!row || !channel) return [];
-    const author = row.author_user_id ? authors.get(row.author_user_id) ?? null : null;
+    const author = row.author_user_id ? authors.get(row.author_user_id) ?? null : hooks.get(row.id) ?? null;
     const brief: MessageBrief = {
       id: row.id, seq: row.seq, channelId: row.channel_id, threadRootId: row.thread_root_id, author,
       via: row.via_key_id && author?.kind === "person" ? keys.get(row.via_key_id) ?? "API key" : null,
