@@ -58,7 +58,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-D server (LOW): a `Content-Length` over 64 KiB on the incoming URL gets the public middleware's JSON 413 (`TOO_LARGE`), not the word `too_large` a chunked body gets.
 - [ ] MSG-D server (LOW): a username override is checked against the team's names when the message is posted; a member renamed later to that name is not caught retroactively.
 
-- [ ] Found in MSG-C QA, belongs to Files: `GET /api/search?scope=files` took about 12 s on the QA data (many 105 KB text files), before and after the wave, so ⌘K shows "Searching your apps…" that long. Not caused by Messages; needs a look by the Files owner.
 - [ ] The shell's `app-sidebar-foot` shifts by about 0.0005 on page load (outside Messages; not checked on older builds).
 - [ ] The image viewer has a fixed height and leaves empty space under a wide image (shared `AttachmentPreview`, same outside Messages); an archived channel's intro still shows the "#" box.
 - [ ] Chat's code-block Copy button is under 44 px at 390 px (shared renderer, also in Messages); intentional existing design or a fix for Chat's owner?
