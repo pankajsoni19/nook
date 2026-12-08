@@ -125,6 +125,13 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-B review: a reaction picked from the full picker before the emoji set has loaded is added once it loads (or says "Emoji couldn't load" under the message); there is no loading state while it waits (normally milliseconds).
 - [ ] MSG-B review: switching the browser's device emulation between a touch phone and a desktop remounts the whole shell, so the open channel is placed again like a new visit (at its New line); a live resize of a desktop window keeps the place across all layout steps.
 - [ ] MSG-B review: Forward after closing the phone's "More emoji" sheet with Back does not reopen it (the people sheet does reopen); "More emoji" replaces the action sheet, so Back ×3 (not ×4) returns to the list.
+- [ ] MSG-E server: an agent run in Messages is an `agent_runs` row with `via = 'chat'`, no chat and `label = 'messages'` (widening `via` would rebuild the Chat module's table family, as 051 did), so the Audit log (API/MCP/Reports runs) does not list it and nothing ever deletes those metadata rows (chat runs go with their chat); a retention rule or a `messages` via would settle both.
+- [ ] MSG-E server: the per-conversation cap is charged after the Chat module's slot and budget checks (a refused run costs no cap), so when both a full cap and a busy poster apply the poster hears `BUSY`, not `CONVERSATION_LIMIT`.
+- [ ] MSG-E server: a change of Chat's `chat_roles`, a provider added or removed, or an agent unshared sends no `channel.updated`, so an open channel's `canMentionAgents` and `@` list follow only on its next load (a mention is still refused at once).
+- [ ] MSG-E server: an agent's reply is not in its thread's `replyUsers` (they are user ids), and its "Thinking…" row counts as one unread reply for followers until they read the thread.
+- [ ] MSG-E server: `GET /mentions` builds each hit's view (and its link previews) one message at a time (30 small batches); grouping by conversation as Threads does would make it one batch per conversation.
+- [ ] MSG-E server: key tools (`read_messages`, `read_thread`…) build full views and so resolve link previews that `agentMessage` then drops; passing `previews: false` there would save the work.
+- [ ] Watch: `tests/agentsSecrets.test.ts` "the API is write-only…" fails with `SQLITE_LOCKED` on `PRAGMA wal_checkpoint` when it runs right after `tests/messagesOperators.test.ts` (also on main at f41d0ef3), and the provider it leaves behind then fails `tests/agentsChat.test.ts`; seen only when the file order puts them together.
 
 ## Leftovers (update notice, v0.49.0)
 

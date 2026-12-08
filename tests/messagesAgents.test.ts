@@ -87,6 +87,8 @@ afterAll(() => {
   agentCapClock.now = () => Date.now();
   // Directly (the file's accounts may already be retired): the switch off and the provider gone, as other files expect.
   db.query("DELETE FROM team_settings WHERE key = 'messages_agents'").run();
+  // Helper was shared with everyone: other files list the agents a person may use.
+  db.query("UPDATE agents SET visibility = 'private', deleted_at = ? WHERE owner_id IN (?, ?)").run(new Date().toISOString(), asha.userId, bo.userId);
   deleteProvider(admin.userId, providerId);
   model.stop();
 });
@@ -362,6 +364,17 @@ describe("T800/T801: who pays, caps, slots, cancel, delete, restart", () => {
     expect(stateOf(orphanId)).toMatchObject({ agent_state: "failed", agent_error: "INTERRUPTED" });
     expect((await api(bo, "GET", `/messages/messages/${orphanId}`)).body.message.agent).toEqual({ state: "failed", error: "INTERRUPTED", canCancel: false });
   }, 30_000);
+
+  test("a viewer who may chat asks and cancels (the cancel route is a declared read-only write)", async () => {
+    const viewer = await person("Agm Asking viewer", "viewer");
+    expect((await api(asha, "POST", `/messages/channels/${channel.id}/members`, { userIds: [viewer.userId] })).status).toBe(200);
+    const asked = await mentionAgent(viewer, channel.id, `${helperMention()} INJECT slow`);
+    expect(asked.body.agent.started).toBe(true);
+    const cancelled = await api(viewer, "POST", `/messages/messages/${asked.body.agent.messageId}/agent/cancel`, {});
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.message.agent.state).toBe("cancelled");
+    await waitDone(asked.body.agent.messageId);
+  });
 
   test("a provider failure fails the reply with a plain code; a long answer is cut at 8,000 characters", async () => {
     const failed = await mentionAgent(bo, channel.id, `${helperMention()} INJECT fail`);
