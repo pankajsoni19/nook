@@ -88,6 +88,9 @@ describe("asking an agent: the @ list (D1584, D1545)", () => {
     expect(research.querySelector(".msg-agent-avatar")?.textContent).toBe("🔎");
     expect(research.querySelector(".msg-ai-badge")?.textContent).toBe("AI");
     expect(research.querySelector("small")?.textContent).toBe("Research Agent answers questions");
+    // MSG-E closing: the option's accessible name says it is an AI agent (the badge itself is hidden from readers).
+    expect(research.getAttribute("aria-label")).toBe("Research Agent, AI agent, Research Agent answers questions");
+    expect(research.querySelector(".msg-ai-badge")?.getAttribute("aria-hidden")).toBe("true");
     // An agent without an emoji gets the robot (an svg), never a person's initials.
     expect(options()[2]!.querySelector(".msg-agent-avatar svg")).not.toBeNull();
     // Show all expands in place; the list stays open.

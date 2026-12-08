@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { installDom, mockApi, render } from "./support/dom";
-import { WorkspaceSettings } from "../src/settings/WorkspaceSettings";
+import { SWITCH_SETTLE_MS, WorkspaceSettings } from "../src/settings/WorkspaceSettings";
 import { AgentsSettings } from "../src/chat/AgentsSettings";
 import { resetUnitsForTests } from "../src/ui/units";
 import { DEFAULT_WORKSPACE_SETTINGS } from "../shared/workspaceSettings";
@@ -119,6 +119,12 @@ describe("Settings → Workspace: Agents in Messages (D1581)", () => {
     expect(api.calls.filter((call) => call.method === "PUT").map((call) => call.body)).toEqual([{ settings: { messagesAgents: true }, revision: 3 }]);
     // MSG-E fixes (C): focus is back on the switch (not the page heading).
     await view.waitFor(() => document.activeElement === agentsSwitch(view.container));
+    // MSG-E closing: a second press right after it settled (a repeated Enter on the refocused switch) does nothing.
+    await view.click(agentsSwitch(view.container));
+    await Bun.sleep(50);
+    expect(agentsSwitch(view.container).getAttribute("aria-checked")).toBe("true");
+    expect(api.calls.filter((call) => call.method === "PUT")).toHaveLength(1);
+    await Bun.sleep(SWITCH_SETTLE_MS);
     // Switching off saves at once.
     await view.click(agentsSwitch(view.container));
     await view.waitFor(() => agentsSwitch(view.container).getAttribute("aria-checked") === "false");
