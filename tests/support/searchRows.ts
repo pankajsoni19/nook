@@ -23,6 +23,8 @@ export type SearchKind = {
   query: (q: string) => string;
   seed: (ownerId: string, title: string, text: string, options?: SeedOptions) => Seeded;
   search: (userId: string, q: string, limit: number) => Found | Promise<Found>;
+  /** False for a search that reports no `truncated` (`search_crm`). */
+  truncates?: false;
   /** What the hit shows for a raw preview (the module's own wrapping: trim, a prefix, a fallback). */
   shown: (preview: string, title: string) => string;
 };

@@ -5,6 +5,7 @@ import { NO_FILTER, type SqlFilter } from "./keyResources";
 import { PDF_TEXT_LIMITS, PdfTextError } from "./pdfText";
 import { StorageUnavailableError } from "./objectStore";
 import { logger } from "./log";
+import { boundedRows } from "./searchBound";
 import { distinctFtsQuery, MARKED_SNIPPETS, pageTexts as sharedPageTexts, SEARCH_FTS_TOKENIZE, type FtsTextSource } from "./searchSnippets";
 
 export { distinctFtsQuery, SNIPPET_LIMITS, snippetIndexRowsForTests, snippetTestHooks, snippetWindowsForTests } from "./searchSnippets";
@@ -235,23 +236,41 @@ export type DocumentSearchHit = {
  * that matches and passes the access check, before ORDER BY and LIMIT, and FTS5's snippet() costs
  * time quadratic in the hits in a file's text (about 0.35 s for a 105 KB file with 6,000 hits). The
  * page's snippets are built afterwards by `pageSnippets`, for the rows this query returned only.
+ *
+ * `stage`: `ranked` is the search (MATCH, bm25, LIMIT); `probe` is the same query for the index rows
+ * in `$probe` instead of the MATCH, with the plain title, for a query over the position budget: each
+ * row's text is matched in a private table (server/searchBound.ts, D1722).
  */
-const searchSql = (readable: boolean, keyCondition = "1") => `
+const searchSql = (readable: boolean, keyCondition = "1", stage: "ranked" | "probe" = "ranked") => `
   SELECT d.id, d.name, d.folder_id, d.mime_type, d.size_bytes, d.preview_kind, d.owner_id, u.display_name AS owner_name,
          CASE WHEN d.owner_id = $userId THEN 1 ELSE 0 END AS is_owner, d.updated_at,
-         highlight(document_fts, 0, $hitStart, $hitEnd) AS title_marked,
+         ${stage === "probe" ? "document_fts.title" : "highlight(document_fts, 0, $hitStart, $hitEnd)"} AS title_marked,
          document_fts.rowid AS fts_rowid
   FROM document_fts
   JOIN document_search s ON s.id = document_fts.rowid
   JOIN documents d ON d.id = s.document_id AND d.purpose = 'file' AND d.purge_started_at IS NULL AND d.sha256 = s.source_sha256
   JOIN users u ON u.id = d.owner_id
-  WHERE document_fts MATCH $query AND ${readableDocumentPredicate} AND ${notWhiteboard}
+  WHERE ${stage === "probe" ? "document_fts.rowid IN (SELECT value FROM json_each($probe))" : "document_fts MATCH $query"} AND ${readableDocumentPredicate} AND ${notWhiteboard}
     ${readable ? `AND s.body_state <> 'unreadable' AND ((d.preview_kind = 'text' AND d.size_bytes <= $maxBytes)
       OR (d.preview_kind = 'pdf' AND d.size_bytes <= $maxPdfBytes AND s.body_state = 'text' AND document_fts.body <> ''))` : ""}
     AND ($folderId IS NULL OR d.folder_id = $folderId) AND ${keyCondition}
-  ORDER BY bm25(document_fts, 8.0, 1.0), d.updated_at DESC, d.id DESC
-  LIMIT $limit OFFSET $offset`;
+  ${stage === "ranked" ? `ORDER BY bm25(document_fts, 8.0, 1.0), d.updated_at DESC, d.id DESC
+  LIMIT $limit OFFSET $offset` : ""}`;
 const searchQueries = { all: db.query(searchSql(false)), readable: db.query(searchSql(true)) };
+
+/**
+ * The index rows of files the caller can list, newest first (the candidates a query over the
+ * position budget is checked against, D1722): the ranked query's joins and conditions without the
+ * MATCH. The probe query applies every condition again.
+ */
+const candidatesSql = (readable: boolean, keyCondition = "1") => `
+  SELECT s.id AS rowid FROM document_search s
+  JOIN documents d ON d.id = s.document_id AND d.purpose = 'file' AND d.purge_started_at IS NULL AND d.sha256 = s.source_sha256
+  WHERE ${readableDocumentPredicate} AND ${notWhiteboard}
+    ${readable ? `AND s.body_state <> 'unreadable' AND ((d.preview_kind = 'text' AND d.size_bytes <= $maxBytes)
+      OR (d.preview_kind = 'pdf' AND d.size_bytes <= $maxPdfBytes AND s.body_state = 'text'))` : ""}
+    AND ($folderId IS NULL OR d.folder_id = $folderId) AND ${keyCondition}
+  ORDER BY d.updated_at DESC, d.id DESC LIMIT $candidates`;
 
 /**
  * Files the caller can list in Files (the `read_document_text` access: ownership or Files sharing,
@@ -264,15 +283,22 @@ export function searchDocumentRows(userId: string, q: string, options: { limit: 
   const query = distinctFtsQuery(built);
   const scope = options.keyScope ?? NO_FILTER;
   const statement = scope.sql === "1" ? (options.readable ? searchQueries.readable : searchQueries.all) : db.query(searchSql(!!options.readable, scope.sql));
-  const found = statement.all({
+  const params = {
     ...scope.params,
     userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: options.limit + 1, offset: options.offset ?? 0, folderId: options.folderId ?? null,
     ...(options.readable ? { maxBytes: DOCUMENT_INDEX_LIMITS.textMaxBytes, maxPdfBytes: PDF_TEXT_LIMITS.maxBytes } : {})
-  }) as Array<Omit<DocumentSearchRow, "snippet_marked" | "text_matched"> & { fts_rowid: number }>;
+  };
+  type Found = Omit<DocumentSearchRow, "snippet_marked" | "text_matched"> & { fts_rowid: number };
+  const { rows: found, complete } = boundedRows<Found>({
+    source: DOCUMENT_TEXT, query, limit: options.limit + 1, offset: options.offset ?? 0,
+    ranked: () => statement.all(params) as Found[],
+    candidates: (count) => (db.query(candidatesSql(!!options.readable, scope.sql)).all({ ...params, candidates: count }) as Array<{ rowid: number }>).map((row) => row.rowid),
+    probe: (rowids) => db.query(searchSql(!!options.readable, scope.sql, "probe")).all({ ...params, probe: JSON.stringify(rowids) }) as Found[]
+  });
   const page = found.slice(0, options.limit);
   const texts = pageTexts(query, page.map((row) => row.fts_rowid));
   const rows = page.map(({ fts_rowid, ...row }, index): DocumentSearchRow => ({ ...row, snippet_marked: texts[index]!.marked, text_matched: texts[index]!.inText }));
-  return { rows, truncated: found.length > options.limit };
+  return { rows, truncated: found.length > options.limit || !complete };
 }
 
 /** Where Files search texts are (migration 060); the previews are built by server/searchSnippets.ts (D1701, D1708). */

@@ -27,6 +27,7 @@ import { dateLabel, roundSummaryLine, answerableRound } from "./rounds";
 import { dueRounds, roundView } from "./views";
 import { answerTool } from "./mcp";
 import { pageSnippets, PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
+import { boundedRows } from "../searchBound";
 
 /** Where standup answers are (migration 100): previews are built for the returned rows only (D1721). */
 export const CHECKIN_TEXT: FtsTextSource = Object.freeze({ table: "checkins_fts", body: "body", bodyIndex: 1 });
@@ -126,11 +127,23 @@ export const searchScope: SearchScopeDef = {
     const words = q.trim().split(/\s+/).filter(Boolean).slice(0, 8).map((word) => `"${word.replace(/"/g, "")}"*`).join(" ");
     if (!words) return { results: [], truncated: false };
     const fetch = Math.min(limit, 50) + 1;
-    const rows = db.query(`SELECT r.id, c.name, c.short_id, rd.round_date, f.rowid AS fts_rowid, u.display_name, r.updated_at
+    type Found = { id: string; name: string; short_id: string; round_date: string; fts_rowid: number; display_name: string | null; updated_at: string };
+    const answerReach = `c.anonymous = 0 AND ${readableCheckinSql("c")}
+        AND (c.private_answers = 0 OR r.respondent_user_id = $userId OR ${readableContainerSql("checkin", "c", { minLevel: "manage" })})`;
+    // Over the position budget: the newest answers the person can read, checked without rank (D1722; `c0` is `response_id`).
+    const { rows, complete } = boundedRows<Found>({
+      source: CHECKIN_TEXT, query: words, limit: fetch,
+      ranked: () => db.query(`SELECT r.id, c.name, c.short_id, rd.round_date, f.rowid AS fts_rowid, u.display_name, r.updated_at
       FROM checkins_fts f JOIN responses r ON r.id = f.response_id JOIN checkin_rounds rd ON rd.id = r.subject_id JOIN checkins c ON c.id = r.host_id LEFT JOIN users u ON u.id = r.respondent_user_id
       WHERE checkins_fts MATCH $q AND c.anonymous = 0 AND ${readableCheckinSql("c")}
         AND (c.private_answers = 0 OR r.respondent_user_id = $userId OR ${readableContainerSql("checkin", "c", { minLevel: "manage" })})
-      ORDER BY rank LIMIT $limit`).all({ q: words, userId, limit: fetch }) as Array<{ id: string; name: string; short_id: string; round_date: string; fts_rowid: number; display_name: string | null; updated_at: string }>;
+      ORDER BY rank LIMIT $limit`).all({ q: words, userId, limit: fetch }) as Found[],
+      candidates: (count) => (db.query(`SELECT fc.id AS rowid FROM checkins_fts_content fc JOIN responses r ON r.id = fc.c0 JOIN checkin_rounds rd ON rd.id = r.subject_id JOIN checkins c ON c.id = r.host_id
+        WHERE ${answerReach} ORDER BY r.updated_at DESC, r.id DESC LIMIT $count`).all({ userId, count }) as Array<{ rowid: number }>).map((row) => row.rowid),
+      probe: (rowids) => db.query(`SELECT r.id, c.name, c.short_id, rd.round_date, f.rowid AS fts_rowid, u.display_name, r.updated_at
+      FROM checkins_fts f JOIN responses r ON r.id = f.response_id JOIN checkin_rounds rd ON rd.id = r.subject_id JOIN checkins c ON c.id = r.host_id LEFT JOIN users u ON u.id = r.respondent_user_id
+      WHERE f.rowid IN (SELECT value FROM json_each($probe)) AND ${answerReach}`).all({ q: words, userId, probe: JSON.stringify(rowids) }) as Found[]
+    });
     const names = db.query(`SELECT c.* FROM checkins c WHERE ${readableCheckinSql("c")} AND instr(lower(c.name), lower($q)) > 0 ORDER BY c.name LIMIT 5`).all({ userId, q: q.trim() }) as CheckinRow[];
     // Previews for the rows shown only (after the standups whose name matched; D1721).
     const snippets = pageSnippets(CHECKIN_TEXT, words, rows.slice(0, Math.max(0, limit - names.length)).map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
@@ -138,7 +151,7 @@ export const searchScope: SearchScopeDef = {
       ...names.map((row) => ({ kind: "checkin" as const, id: row.id, title: row.name, snippet: "Standup", href: checkinHref(row), updatedAt: row.updated_at })),
       ...rows.map((row, index) => ({ kind: "checkin_round" as const, id: row.id, title: `${row.name} · ${dateLabel(row.round_date)}`, snippet: `${row.display_name ?? "Former member"}: ${snippets[index] ?? ""}`, href: `${checkinHref({ name: row.name, short_id: row.short_id })}/${row.round_date}`, updatedAt: row.updated_at }))
     ];
-    return { results: results.slice(0, limit), truncated: results.length > limit || rows.length === fetch };
+    return { results: results.slice(0, limit), truncated: results.length > limit || rows.length === fetch || !complete };
   }
 };
 

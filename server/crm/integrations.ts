@@ -15,6 +15,7 @@ import { crmCompanyPath, crmContactPath, crmDealPath } from "../../shared/crm";
 import { bookCurrency, levelOnBook, readableBooksSql } from "./core";
 import { readDealRow } from "./deals";
 import { pageSnippets, PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
+import { boundedRows } from "../searchBound";
 
 /**
  * What Contacts registers with the foundation (§D.5): the `deal` work kind and the `deal` /
@@ -218,7 +219,16 @@ export const crmSearchScope: SearchScopeDef = {
   search: ({ userId, q, limit }) => {
     const match = ftsQuery(q);
     if (!match) return { results: [], truncated: false };
-    const rows = db.query(`SELECT s.kind, s.item_id, s.title, crm_fts.rowid AS fts_rowid,
+    type Found = { kind: "contact" | "company" | "deal" | "interaction"; item_id: string; title: string; fts_rowid: number; short_id: string | null; updated_at: string | null; subject: string | null };
+    const items = `LEFT JOIN contacts c ON s.kind = 'contact' AND c.id = s.item_id AND c.deleted_at IS NULL
+      LEFT JOIN companies co ON s.kind = 'company' AND co.id = s.item_id AND co.deleted_at IS NULL
+      LEFT JOIN deals d ON s.kind = 'deal' AND d.id = s.item_id AND d.deleted_at IS NULL
+      LEFT JOIN interactions i ON s.kind = 'interaction' AND i.id = s.item_id`;
+    const reach = `${readableBooksSql("b")} AND (c.id IS NOT NULL OR co.id IS NOT NULL OR d.id IS NOT NULL OR i.id IS NOT NULL)`;
+    // Over the position budget: the newest-indexed items the person can read, checked without bm25 (D1722).
+    const { rows, complete, ranked } = boundedRows<Found>({
+      source: CRM_TEXT, query: match, limit: limit + 1,
+      ranked: () => db.query(`SELECT s.kind, s.item_id, s.title, crm_fts.rowid AS fts_rowid,
         COALESCE(c.short_id, co.short_id, d.short_id) AS short_id, COALESCE(c.updated_at, co.updated_at, d.updated_at, i.updated_at) AS updated_at,
         (SELECT json_object('kind', x.subject_kind, 'id', x.subject_id) FROM interaction_subjects x WHERE x.interaction_id = i.id LIMIT 1) AS subject
       FROM crm_fts JOIN crm_search s ON s.id = crm_fts.rowid JOIN contact_books b ON b.id = s.book_id
@@ -228,7 +238,18 @@ export const crmSearchScope: SearchScopeDef = {
       LEFT JOIN interactions i ON s.kind = 'interaction' AND i.id = s.item_id
       WHERE crm_fts MATCH $match AND ${readableBooksSql("b")} AND (c.id IS NOT NULL OR co.id IS NOT NULL OR d.id IS NOT NULL OR i.id IS NOT NULL)
       ORDER BY CASE s.kind WHEN 'contact' THEN 0 WHEN 'company' THEN 1 WHEN 'deal' THEN 2 ELSE 3 END, bm25(crm_fts) LIMIT $limit`)
-      .all({ match, userId, limit: limit + 1 }) as Array<{ kind: "contact" | "company" | "deal" | "interaction"; item_id: string; title: string; fts_rowid: number; short_id: string | null; updated_at: string | null; subject: string | null }>;
+      .all({ match, userId, limit: limit + 1 }) as Found[],
+      candidates: (count) => (db.query(`SELECT s.id AS rowid FROM crm_search s JOIN contact_books b ON b.id = s.book_id ${items}
+        WHERE ${reach} ORDER BY s.id DESC LIMIT $count`).all({ userId, count }) as Array<{ rowid: number }>).map((row) => row.rowid),
+      probe: (rowids) => db.query(`SELECT s.kind, s.item_id, s.title, crm_fts.rowid AS fts_rowid,
+        COALESCE(c.short_id, co.short_id, d.short_id) AS short_id, COALESCE(c.updated_at, co.updated_at, d.updated_at, i.updated_at) AS updated_at,
+        (SELECT json_object('kind', x.subject_kind, 'id', x.subject_id) FROM interaction_subjects x WHERE x.interaction_id = i.id LIMIT 1) AS subject
+      FROM crm_fts JOIN crm_search s ON s.id = crm_fts.rowid JOIN contact_books b ON b.id = s.book_id ${items}
+      WHERE crm_fts.rowid IN (SELECT value FROM json_each($probe)) AND ${reach}`).all({ match, userId, probe: JSON.stringify(rowids) }) as Found[]
+    });
+    // Contacts first, then companies, deals and notes, as ranked results are (newest first within each).
+    const kindRank = { contact: 0, company: 1, deal: 2, interaction: 3 } as const;
+    if (!ranked) rows.sort((a, b) => kindRank[a.kind] - kindRank[b.kind]);
     // Previews for the returned page only (D1721).
     const page = rows.slice(0, limit);
     const snippets = pageSnippets(CRM_TEXT, match, page.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
@@ -243,7 +264,7 @@ export const crmSearchScope: SearchScopeDef = {
       const href = row.kind === "contact" ? crmContactPath(row.title, row.short_id!) : row.kind === "company" ? crmCompanyPath(row.title, row.short_id!) : crmDealPath(row.title, row.short_id!);
       return [{ kind: row.kind, id: row.item_id, title: row.title, ...(row.snippet ? { snippet: row.snippet } : {}), href, ...(row.updated_at ? { updatedAt: row.updated_at } : {}) }];
     });
-    return { results, truncated: rows.length > limit };
+    return { results, truncated: rows.length > limit || !complete };
   }
 };
 
@@ -251,13 +272,27 @@ export const crmSearchScope: SearchScopeDef = {
 export function searchCrm(userId: string, q: string, entity: "contact" | "company" | "deal" | "interaction" | null, limit = 20, keyBooks: string[] | null = null) {
   const match = ftsQuery(q);
   if (!match) return [];
-  const rows = db.query(`SELECT s.kind, s.item_id AS id, s.book_id AS bookId, s.title, crm_fts.rowid AS fts_rowid FROM crm_fts JOIN crm_search s ON s.id = crm_fts.rowid JOIN contact_books b ON b.id = s.book_id
+  type Found = { kind: string; id: string; bookId: string; title: string; fts_rowid: number };
+  const params = { match, userId, limit: Math.min(limit, 50), ...(entity ? { entity } : {}), ...(keyBooks ? { books: JSON.stringify(keyBooks) } : {}) };
+  const reach = `${readableBooksSql("b")} ${entity ? "AND s.kind = $entity" : ""} ${keyBooks ? "AND s.book_id IN (SELECT value FROM json_each($books))" : ""}
+        AND NOT EXISTS (SELECT 1 FROM contacts x WHERE s.kind = 'contact' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM companies x WHERE s.kind = 'company' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM deals x WHERE s.kind = 'deal' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)`;
+  // Over the position budget: the newest-indexed items the person (and the key) can read, checked without bm25 (D1722).
+  const { rows } = boundedRows<Found>({
+    source: CRM_TEXT, query: match, limit: params.limit,
+    ranked: () => db.query(`SELECT s.kind, s.item_id AS id, s.book_id AS bookId, s.title, crm_fts.rowid AS fts_rowid FROM crm_fts JOIN crm_search s ON s.id = crm_fts.rowid JOIN contact_books b ON b.id = s.book_id
       WHERE crm_fts MATCH $match AND ${readableBooksSql("b")} ${entity ? "AND s.kind = $entity" : ""} ${keyBooks ? "AND s.book_id IN (SELECT value FROM json_each($books))" : ""}
         AND NOT EXISTS (SELECT 1 FROM contacts x WHERE s.kind = 'contact' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM companies x WHERE s.kind = 'company' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM deals x WHERE s.kind = 'deal' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)
       ORDER BY bm25(crm_fts) LIMIT $limit`)
-    .all({ match, userId, limit: Math.min(limit, 50), ...(entity ? { entity } : {}), ...(keyBooks ? { books: JSON.stringify(keyBooks) } : {}) }) as Array<{ kind: string; id: string; bookId: string; title: string; fts_rowid: number }>;
+    .all(params) as Found[],
+    candidates: (count) => (db.query(`SELECT s.id AS rowid FROM crm_search s JOIN contact_books b ON b.id = s.book_id WHERE ${reach} ORDER BY s.id DESC LIMIT $count`)
+      .all({ ...params, count }) as Array<{ rowid: number }>).map((row) => row.rowid),
+    probe: (rowids) => db.query(`SELECT s.kind, s.item_id AS id, s.book_id AS bookId, s.title, crm_fts.rowid AS fts_rowid FROM crm_fts JOIN crm_search s ON s.id = crm_fts.rowid JOIN contact_books b ON b.id = s.book_id
+      WHERE crm_fts.rowid IN (SELECT value FROM json_each($probe)) AND ${reach}`).all({ ...params, probe: JSON.stringify(rowids) }) as Found[]
+  });
   // Previews for the returned rows only (D1721).
   const snippets = pageSnippets(CRM_TEXT, match, rows.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
   return rows.map(({ fts_rowid, ...row }, index) => ({ ...row, snippet: snippets[index]! }));

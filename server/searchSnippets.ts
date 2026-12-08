@@ -21,7 +21,12 @@ import { HIT_END, HIT_START } from "./search";
  *
  * - **Repeated phrases are dropped first.** Phrases that FTS5 reads as the same tokens (`café Cafe
  *   cafe`) would each add every hit again; one of each is kept (`distinctPhrases`).
- * - **Short texts** (at most `windowChars`): FTS5's snippet() of the indexed row, as before D1701.
+ * - **Short texts** (at most `windowChars`): FTS5's snippet() of the row's title and text copied
+ *   into a private table with the same tokenizer and columns, byte for byte what snippet() of the
+ *   indexed row gives (snippet() reads only that row's hits), without asking the main index: there
+ *   a lookup of one row by its rowid first merges every word a prefix starts in the whole table
+ *   (about 0.3 s for a prefix of four letters that a million different words start with), once per
+ *   row (D1722).
  * - **Longer texts** are cut into windows of at most `windowChars` characters, after a separator
  *   where one is near (never inside a surrogate pair), each overlapping the one before by up to
  *   `overlapChars` so a short phrase across a cut is still whole in one. The windows go into a
@@ -77,21 +82,51 @@ function snippetIndex() {
       CREATE VIRTUAL TABLE snippet_phrases USING fts5(phrase, content='', tokenize='${SEARCH_FTS_TOKENIZE}');
       CREATE VIRTUAL TABLE snippet_phrase_tokens USING fts5vocab(snippet_phrases, 'instance');
       CREATE VIRTUAL TABLE token_probe USING fts5(body, content='', tokenize='${SEARCH_FTS_TOKENIZE}');
-      CREATE VIRTUAL TABLE token_probe_tokens USING fts5vocab(token_probe, 'instance');`);
+      CREATE VIRTUAL TABLE token_probe_tokens USING fts5vocab(token_probe, 'instance');
+      CREATE VIRTUAL TABLE probe_row USING fts5(title, body, content='', tokenize='${SEARCH_FTS_TOKENIZE}');
+      CREATE VIRTUAL TABLE probe_row_tokens USING fts5vocab(probe_row, 'instance');
+      CREATE VIRTUAL TABLE short_row USING fts5(title, body, tokenize='${SEARCH_FTS_TOKENIZE}');`);
   }
   return snippetDb;
 }
-function emptySnippetIndex(index: Database) {
-  index.run("INSERT INTO snippet_windows (snippet_windows) VALUES ('delete-all')");
-  index.run("INSERT INTO snippet_phrases (snippet_phrases) VALUES ('delete-all')");
-  index.run("DELETE FROM snippet_shown");
+const EMPTY_TABLE = {
+  windows: "INSERT INTO snippet_windows (snippet_windows) VALUES ('delete-all')",
+  phrases: "INSERT INTO snippet_phrases (snippet_phrases) VALUES ('delete-all')",
+  shown: "DELETE FROM snippet_shown",
+  probe: "INSERT INTO probe_row (probe_row) VALUES ('delete-all')",
+  short: "DELETE FROM short_row"
+} as const;
+/**
+ * Empties the private tables (in `finally`): all of them, or only `tables` for a helper that writes
+ * only those (each `delete-all` costs about 20 µs, paid per row of a page).
+ */
+function emptySnippetIndex(index: Database, tables: ReadonlyArray<keyof typeof EMPTY_TABLE> = Object.keys(EMPTY_TABLE) as Array<keyof typeof EMPTY_TABLE>) {
+  for (const table of tables) index.run(EMPTY_TABLE[table]);
 }
 
 /** Rows left in the private tables (tests: always 0 between searches). */
 export function snippetIndexRowsForTests() {
   const index = snippetIndex();
   const count = (sql: string) => (index.query(sql).get() as { n: number }).n;
-  return count("SELECT COUNT(*) AS n FROM snippet_windows") + count("SELECT COUNT(*) AS n FROM snippet_shown") + count("SELECT COUNT(*) AS n FROM snippet_phrase_tokens") + count("SELECT COUNT(*) AS n FROM token_probe_tokens");
+  return count("SELECT COUNT(*) AS n FROM snippet_windows") + count("SELECT COUNT(*) AS n FROM snippet_shown") + count("SELECT COUNT(*) AS n FROM snippet_phrase_tokens") + count("SELECT COUNT(*) AS n FROM token_probe_tokens") + count("SELECT COUNT(*) AS n FROM probe_row_tokens") + count("SELECT COUNT(*) AS n FROM short_row");
+}
+
+/**
+ * FTS5's snippet() of a short text (at most `windowChars`), as the main index gives it for the row
+ * with this title and text: the row is copied into a private table with the same tokenizer and the
+ * same indexed columns, so its hits, and the snippet, are the same (snippet() reads only that row).
+ * Empty when the query does not match (it always does for a row stage 1 returned).
+ */
+function shortSnippet(title: string, body: string, query: string, style: SnippetStyle) {
+  const index = snippetIndex();
+  try {
+    index.query("INSERT INTO short_row (rowid, title, body) VALUES (1, ?, ?)").run(title, body);
+    const row = index.query(`SELECT snippet(short_row, 1, ?, ?, '…', ${style.tokens}) AS marked FROM short_row WHERE short_row MATCH ?`)
+      .get(style.start, style.end, query) as { marked: string } | null;
+    return row?.marked ?? "";
+  } finally {
+    emptySnippetIndex(index, ["short"]);
+  }
 }
 
 /**
@@ -110,7 +145,7 @@ export function phraseTokens(phrases: string[]) {
     }
     return phrases.map((phrase, at) => ({ tokens: tokens.get(at + 1) ?? [], prefix: phrase.endsWith("*") }));
   } finally {
-    emptySnippetIndex(index);
+    emptySnippetIndex(index, ["phrases"]);
   }
 }
 const phraseKeys = (phrases: string[]) => phraseTokens(phrases).map(({ tokens, prefix }) => `${tokens.join(" ")}${prefix ? "*" : ""}`);
@@ -156,7 +191,43 @@ function phrasesIn(text: string, phrases: string[]) {
     const has = index.query("SELECT 1 AS found FROM snippet_shown WHERE snippet_shown MATCH ?");
     return new Set(phrases.filter((phrase) => has.get(`body : (${phrase})`)));
   } finally {
-    emptySnippetIndex(index);
+    emptySnippetIndex(index, ["shown"]);
+  }
+}
+
+/**
+ * `text` (a title) with every phrase of `query` marked, as FTS5's highlight() marks that column of
+ * a row the query matched: the instances of each phrase in it, found by the same tokenizer in the
+ * private table (D1722). Used where the main index is not asked for the title's highlight.
+ */
+export function highlightPhrases(text: string, query: string, start: string, end: string) {
+  const all = queryPhrases(query);
+  const keys = phraseKeys(all);
+  const phrases = all.filter((_, at) => keys[at] !== "" && keys[at] !== "*");
+  if (text === "" || phrases.length === 0) return text;
+  const index = snippetIndex();
+  try {
+    index.query("INSERT INTO snippet_shown (rowid, body, tag) VALUES (1, ?, '')").run(text);
+    const row = index.query("SELECT highlight(snippet_shown, 0, ?, ?) AS marked FROM snippet_shown WHERE snippet_shown MATCH ?")
+      .get(start, end, `body : (${phrases.join(" OR ")})`) as { marked: string } | null;
+    return row?.marked ?? text;
+  } finally {
+    emptySnippetIndex(index, ["shown"]);
+  }
+}
+
+/**
+ * Whether an index row with this title and text matches `query`, decided by FTS5 in a private
+ * table with the same tokenizer (the main index's MATCH reads every position of the query's words
+ * in the whole table first, D1722): the work is the row's own text, whatever the index holds.
+ */
+export function textMatches(query: string, title: string, body: string) {
+  const index = snippetIndex();
+  try {
+    index.query("INSERT INTO probe_row (rowid, title, body) VALUES (1, ?, ?)").run(title, body);
+    return Boolean(index.query("SELECT 1 AS found FROM probe_row WHERE probe_row MATCH ?").get(query));
+  } finally {
+    emptySnippetIndex(index, ["probe"]);
   }
 }
 
@@ -377,27 +448,25 @@ function windowSnippet(text: string, phrases: string[], words: string[], style: 
   }
 }
 
-const sourceStatements = new Map<string, { textOf: Statement; has: Statement; snippetOf: (tokens: number) => Statement }>();
-function statementsOf(source: FtsTextSource) {
-  let statements = sourceStatements.get(source.table);
-  if (!statements) {
-    const { table, body, bodyIndex, title } = source;
-    statements = {
-      textOf: db.query(`SELECT ${title ?? "''"} AS title, substr(${body}, 1, ${SNIPPET_LIMITS.scanChars + 1}) AS body FROM ${table} WHERE rowid = ?`),
-      has: db.query(`SELECT 1 AS found FROM ${table} WHERE ${table} MATCH ? AND rowid = ?`),
-      snippetOf: (tokens: number) => db.query(`SELECT snippet(${table}, ${bodyIndex}, $start, $end, '…', ${tokens}) AS marked
-        FROM ${table} WHERE ${table} MATCH $query AND ${table}.rowid = $rowid`)
-    };
-    sourceStatements.set(table, statements);
+const sourceStatements = new Map<string, Statement>();
+/** A row's title and its text's first `scanChars` + 1 characters, from the table's own content (no MATCH). */
+function textOfStatement(source: FtsTextSource) {
+  let statement = sourceStatements.get(source.table);
+  if (!statement) {
+    const { table, body, title } = source;
+    statement = db.query(`SELECT ${title ?? "''"} AS title, substr(${body}, 1, ${SNIPPET_LIMITS.scanChars + 1}) AS body FROM ${table} WHERE rowid = ?`);
+    sourceStatements.set(table, statement);
   }
-  return statements;
+  return statement;
 }
 
 /**
  * The previews of `rowids` (index rows stage 1 returned, in its order) for the FTS5 query `query`
  * (the one stage 1 ran), and whether each row matched through its text (`inText`: a phrase of the
- * query is in the text, by the index, whether or not the preview could mark it; D1716). The main
- * index is read for these rows only, and only for a phrase that is also in the title.
+ * query is in the text, whether or not the preview could mark it; D1716). Only these rows' own
+ * title and text are read, by rowid; every match is made in the private tables, never by the main
+ * index (D1722). A phrase also in the title is looked for in the text read (the first `scanChars`
+ * characters: a Files text is never longer).
  *
  * `shortQuery`: the query a short text's snippet() runs with: `"query"` (the default) is byte for
  * byte what stage 1's whole-row snippet() gave; `"distinct"` drops repeated phrases and phrases with
@@ -405,23 +474,23 @@ function statementsOf(source: FtsTextSource) {
  */
 export function pageTexts(source: FtsTextSource, query: string, rowids: number[], style: SnippetStyle = MARKED_SNIPPETS, options: { shortQuery?: "query" | "distinct" } = {}) {
   if (rowids.length === 0) return [];
-  const statements = statementsOf(source);
+  const textOf = textOfStatement(source);
   // A phrase with no token (only marks) matches nothing and is ignored next to others by FTS5: it is
   // in no title and no text, so it must not count as a phrase of the text.
   const distinctAll = distinctPhrases(query);
   const keys = phraseKeys(distinctAll);
   const phrases = distinctAll.filter((_, at) => keys[at] !== "" && keys[at] !== "*");
   const shortQuery = options.shortQuery === "distinct" ? phrases.join(" ") || query : query;
-  const snippetOf = statements.snippetOf(style.tokens);
   let words: string[] | null = null;
   return rowids.map((rowid) => {
-    const row = (statements.textOf.get(rowid) as { title: string | null; body: string | null } | null) ?? { title: "", body: "" };
+    const row = (textOf.get(rowid) as { title: string | null; body: string | null } | null) ?? { title: "", body: "" };
     const title = row.title ?? "";
     let body = row.body ?? "";
     // The phrases the text has: the row matched, so a phrase not in the title is in the text; one in
-    // the title is looked up in the index (only then: its lookup reads the row's hits).
+    // the title is looked for in the text too (only then: that reads the text once more).
     const inTitle = source.title ? phrasesIn(title, phrases) : new Set<string>();
-    const textPhrases = phrases.filter((phrase) => !inTitle.has(phrase) || statements.has.get(`${source.body} : (${phrase})`, rowid));
+    const alsoInText = inTitle.size > 0 ? phrasesIn(body, [...inTitle]) : new Set<string>();
+    const textPhrases = phrases.filter((phrase) => !inTitle.has(phrase) || alsoInText.has(phrase));
     const inText = textPhrases.length > 0;
     if (body.length > SNIPPET_LIMITS.windowChars) {
       // Read one character past `scanChars` code points: when it is there, the text goes on. The
@@ -438,8 +507,7 @@ export function pageTexts(source: FtsTextSource, query: string, rowids: number[]
       words ??= wordsOf(phrases);
       return { marked: windowSnippet(body, textPhrases, inText ? words : [], style, more), inText };
     }
-    const marked = snippetOf.get({ query: shortQuery, rowid, start: style.start, end: style.end }) as { marked: string } | null;
-    return { marked: marked?.marked ?? "", inText };
+    return { marked: shortSnippet(title, body, shortQuery, style), inText };
   });
 }
 
