@@ -271,12 +271,17 @@ export function BoardView({ userId, boardId, openCardId, openCardFull = false, o
   const overSettingsNow = dialog !== null && "overSettings" in dialog && dialog.overSettings === true;
   const lastSettingsLayerRef = useRef<BoardDialog | null>(null);
   if (overSettingsNow && dialog.kind !== "deleteBoard") lastSettingsLayerRef.current = dialog;
+  // D1713: Move to… (from the card's ⇄ or a card's menu) is reopened by Forward too, as the note
+  // comments sheet is, also after Back went past the open card and Forward came back to it.
+  const moveCardId = dialog?.kind === "moveCard" ? dialog.cardId : null;
   useHistoryDialogGuard(dialog !== null, closeDialog, {
-    reopen: dialog?.kind === "settings" || overSettingsNow ? () => setDialog({ kind: "settings" }) : null,
-    layerKey: dialog?.kind === "settings" ? "tasks.board-settings" : undefined
+    reopen: dialog?.kind === "settings" || overSettingsNow ? () => setDialog({ kind: "settings" }) : moveCardId ? () => setDialog({ kind: "moveCard", cardId: moveCardId }) : null,
+    layerKey: dialog?.kind === "settings" ? "tasks.board-settings" : moveCardId ? `tasks.move-card:${moveCardId}` : undefined
   });
   // H3: Forward after Back went past the board and came back reopens Board settings and the layer over it.
   useLayerOpener("tasks.board-settings", () => setDialog({ kind: "settings" }));
+  const cardIdsRef = useRef<ReadonlySet<string>>(new Set());
+  useLayerOpener("tasks.move-card", (cardId) => { if (cardIdsRef.current.has(cardId)) setDialog({ kind: "moveCard", cardId }); });
   useLayerOpener("tasks.settings-layer", (kind) => {
     if (kind === "rename" || kind === "share" || kind === "addColumn") setDialog({ kind, overSettings: true });
   });
@@ -342,6 +347,7 @@ export function BoardView({ userId, boardId, openCardId, openCardFull = false, o
   // Each column's status icon (D629): from its state and its place, left to right.
   const statuses = columnStatuses(columns);
   const cards = detail?.cards ?? [];
+  cardIdsRef.current = new Set(cards.map((card) => card.id));
   const shownColumn = Math.max(0, Math.min(activeColumn, columns.length - 1));
   const dialogColumn = dialog && "columnId" in dialog ? columns.find((column) => column.id === dialog.columnId) ?? null : null;
   const dialogCard = dialog?.kind === "moveCard" ? cards.find((card) => card.id === dialog.cardId) ?? null : null;

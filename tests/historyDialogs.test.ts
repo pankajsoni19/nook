@@ -1132,3 +1132,43 @@ test("the report page, the Changes panel, Tasks' Board settings, and Calendar re
   const calendar = await read("../src/calendar/CalendarApp.tsx");
   expect(calendar).toContain(`useLayerOpener("calendar.share", (id) => openCalendarLayer("share", id));`);
 });
+
+test("Tasks: a card → Move to…, Back ×2 to the board, Forward ×2: the card, then Move to… for that card again (D1713)", async () => {
+  const CARD = "57cfcb70-7d82-4877-89c6-582105009ff9";
+  const harness = twoWayHistory({ route: "board", "mynotes.depth": 1 });
+  harness.history.pushState({ route: "card", "mynotes.depth": 2 });
+  const log: string[] = [];
+  const opened: string[] = [];
+  const page = () => {
+    const sheet = keyedLayer(harness, "move", `tasks.move-card:${CARD}`, log);
+    let off: (() => void) | null = null;
+    return { sheet, mount() { off = registerLayerOpener("tasks.move-card", (cardId) => { opened.push(cardId); sheet.show(); }); }, unmount() { off?.(); sheet.close(); } };
+  };
+  let shown = page();
+  shown.mount();
+  shown.sheet.show();
+  harness.history.back();
+  expect(harness.deliver()).toBe(true);
+  await settleAll(harness);
+  expect(shown.sheet.isOpen()).toBe(false);
+  harness.history.back();
+  expect(harness.deliver()).toBe(false);
+  shown.unmount();
+  harness.history.forward();
+  expect(harness.deliver()).toBe(false);
+  shown = page();
+  shown.mount();
+  harness.history.forward();
+  expect(harness.deliver()).toBe(true);
+  await settleAll(harness);
+  expect(shown.sheet.isOpen()).toBe(true);
+  expect(opened).toEqual([CARD]);
+  expect(harness.entries).toHaveLength(3);
+  shown.unmount();
+  await settleAll(harness);
+  // BoardView names the layer with the card and opens it by that id (only for a card on the board).
+  const board = await Bun.file(new URL("../src/tasks/BoardView.tsx", import.meta.url)).text();
+  expect(board).toContain("layerKey: dialog?.kind === \"settings\" ? \"tasks.board-settings\" : moveCardId ? `tasks.move-card:${moveCardId}` : undefined");
+  expect(board).toContain("moveCardId ? () => setDialog({ kind: \"moveCard\", cardId: moveCardId }) : null");
+  expect(board).toContain(`useLayerOpener("tasks.move-card", (cardId) => { if (cardIdsRef.current.has(cardId)) setDialog({ kind: "moveCard", cardId }); });`);
+});
