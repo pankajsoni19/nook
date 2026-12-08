@@ -10,7 +10,7 @@
 .msg-agent-running .msg-inline-error { flex: 1 0 100%; margin: 0; font-size: .8rem; }
 .msg-agent-note { min-height: 22px; margin: 0; color: #9a9aa2; font-size: .86rem; font-style: italic; line-height: 22px; }
 .msg-agent-first { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 8px; border: 1px solid #34304a; border-radius: 10px; padding: 8px 10px 8px 12px; background: #15141c; color: #dcd8ee; font-size: .82rem; line-height: 1.45; }
-.msg-agent-first p > svg { width: 15px; height: 15px; margin: 0 6px -3px 0; color: #b5a8f0; }
+.msg-agent-first p > svg { display: inline-block; width: 15px; height: 15px; margin: 0 6px 0 0; vertical-align: -3px; color: #b5a8f0; }
 .msg-agent-first p { flex: 1 1 auto; min-width: 0; margin: 0; }
 /* MSG-E fixes (C): at 390 the note stays compact: the icon inline with the words, "Got it" beside them. */
 @media (max-width: 760px) {

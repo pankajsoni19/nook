@@ -140,14 +140,19 @@ export function withAgents(rows: readonly MentionRow[], agents: readonly Mention
   const insert = (list: readonly MentionRow[], at: number, items: readonly MentionRow[]) => at < 0 ? [...list, ...items] : [...list.slice(0, at), ...items, ...list.slice(at)];
   const outsider = (list: readonly MentionRow[]) => list.findIndex((row) => row.kind === "person" && !row.person.member);
   if (!typed) {
+    // `@channel` (placed after the best three people) moves after the agents, so they start at row five (QA 1280/390: in view without scrolling).
+    const channelAt = rows.findIndex((row) => row.kind === "channel");
+    const people = channelAt > 0 ? rows.filter((_, index) => index !== channelAt) : [...rows];
     let seen = 0;
     let at = -1;
-    for (let index = 0; index < rows.length; index += 1) {
-      const row = rows[index]!;
+    for (let index = 0; index < people.length; index += 1) {
+      const row = people[index]!;
       if (row.kind === "person" && !row.person.member) { at = index; break; }
       if (row.kind === "person") seen += 1;
       if (seen === PEOPLE_BEFORE_AGENTS) { at = index + 1; break; }
     }
+    if (channelAt > 0 && (at < 0 || channelAt <= at)) return insert(people, at, [...agents, rows[channelAt]!]);
+    // `@channel` already after the insertion point (or first): `people` and `rows` agree up to it.
     return insert(rows, at, agents);
   }
   const strong = agents.filter((row) => row.kind === "agent" && nameMatch(row.agent.name, typed) === 0);

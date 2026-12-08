@@ -545,6 +545,8 @@
 /* A message that mentions you: a warm tint and a bar at the edge (stays under hover). */
 .msg-row.msg-mentions-me, .msg-brief.msg-mentions-me { background: rgb(201 161 74 / 8%); box-shadow: inset 3px 0 0 rgb(232 190 92 / 75%); }
 .msg-row.msg-mentions-me:hover, .msg-row.msg-mentions-me:focus-within { background: rgb(201 161 74 / 11%); }
+/* MSG-E fixes (C): on a phone the list takes the composer's width (set from its box), not the shared popover's 24 px inset. */
+@media (max-width: 760px) { .msg-mention-popover { max-width: calc(100vw - 16px); } }
 .msg-mention-popover .mention-list { max-height: min(320px, 46vh); }
 .msg-mention-option.msg-not-member .mention-option-name { color: #b9b9bf; }
 .msg-mention-option.msg-not-member .mention-avatar { opacity: .7; }
@@ -1129,3 +1131,5 @@ span.msg-image { cursor: default; }
 .msg-part-floating { position: fixed; z-index: 80; inset: 0; display: grid; place-items: center; padding: 16px; pointer-events: none; }
 .msg-part-panel { width: min(360px, 100%); margin: 0; padding: 14px 14px 14px 16px; pointer-events: auto; box-shadow: 0 12px 32px rgb(0 0 0 / 45%); }
 .msg-part-panel > span { flex-basis: 100%; }
+/* MSG-E fixes (C): the DM hint sits right under "No one matches", in the same quiet words. */
+.msg-mention-popover .msg-mention-hint { padding-top: 0; }

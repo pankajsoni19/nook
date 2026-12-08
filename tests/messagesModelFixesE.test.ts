@@ -163,10 +163,11 @@ describe("A3: where agents stand in the @ list", () => {
   const label = (row: MentionRow) => row.kind === "person" ? row.person.name : row.kind === "agent" ? `A:${row.agent.name}` : row.kind;
   const agents = [agent("a1", "Research Agent"), agent("a2", "Writer"), agent("a3", "Translate"), agent("a4", "Code Researcher")];
 
-  test("nothing typed: the first 4 people, then up to 3 agents and Show all, then the other people", () => {
+  test("nothing typed: the first 4 people, then up to 3 agents and Show all, then @channel and the other people", () => {
     const rows = [...people(3), { kind: "channel" } as MentionRow, ...people(30).slice(3)];
     const listed = withAgents(rows, agentRows(agents, ""), "");
-    expect(listed.slice(0, 9).map(label)).toEqual(["Person 1", "Person 2", "Person 3", "channel", "Person 4", "A:Research Agent", "A:Writer", "A:Translate", "more"]);
+    // `@channel` (after the best three) moves after the agents, so they start at row five.
+    expect(listed.slice(0, 10).map(label)).toEqual(["Person 1", "Person 2", "Person 3", "Person 4", "A:Research Agent", "A:Writer", "A:Translate", "more", "channel", "Person 5"]);
     expect(listed).toHaveLength(rows.length + 4);
     expect(PEOPLE_BEFORE_AGENTS).toBe(4);
     // A small conversation: after everyone in it, before people outside it.

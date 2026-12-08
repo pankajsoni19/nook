@@ -34,11 +34,11 @@ describe("the @ list's Agents group (D1584)", () => {
     expect(agentRows([], "x")).toEqual([]);
   });
 
-  test("the group sits after the people in the conversation and before people who are not (QA 1280)", () => {
+  test("the group sits after the people in the conversation (at most four), before @channel and people who are not (QA 1280; MSG-E fixes A3)", () => {
     const member = { kind: "person" as const, person: { ...PRIYA, member: true } };
     const outsider = { kind: "person" as const, person: { ...ME, id: "x", name: "Bare Person", member: false } };
     const agents = agentRows([RESEARCH], "");
-    expect(withAgents([member, { kind: "channel" }, outsider], agents).map((row) => row.kind)).toEqual(["person", "channel", "agent", "person"]);
+    expect(withAgents([member, { kind: "channel" }, outsider], agents).map((row) => row.kind)).toEqual(["person", "agent", "channel", "person"]);
     expect(withAgents([member], agents).map((row) => row.kind)).toEqual(["person", "agent"]);
     expect(withAgents([outsider], agents).map((row) => row.kind)).toEqual(["agent", "person"]);
     expect(withAgents([member], [])).toEqual([member]);
