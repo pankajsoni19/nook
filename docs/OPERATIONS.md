@@ -354,6 +354,21 @@ Creating, rotating (a new URL or secret; the old one stops at once) and revoking
 
 **Agents' feed.** A key with **Read messages** can hold `list_message_events` open (`wait`, up to 25 s) or stream the feed with `GET /api/v1/messages/events` (Server-Sent Events, `X-Accel-Buffering: no`). Both have their own slots, 2 per key and 100 per instance, apart from the REST and MCP request slots and the web app's streams; the key is re-checked while they are open. A reverse proxy must not buffer `text/event-stream` responses (as for Nook's other streams).
 
+### Messages: agents in conversations
+
+**Settings → Workspace → Agents in Messages** (admins; off by default; audited as `workspace.settings_update`). On, people can @mention the Chat module's agents in channels and in their own notes-to-self, and the agent answers once in that thread.
+
+- **What it needs.** The Chat module on (`AGENT_SECRETS_KEY`, see Agent chat) with a model provider. Who may ask: a person whose role is in Chat's **chat roles** (Settings → AI; guests never), who may use that agent (its own sharing), in a public or private channel they can post in or their notes-to-self; never in DMs or group DMs with other people, never through API keys, bots or incoming webhooks.
+- **Who pays.** The person who typed the mention: the run uses their run slots (2, shared with their chats and keys), the instance's slots (`AGENT_MAX_CONCURRENT_RUNS`) and their and the instance's daily token budgets (Settings → AI). It is recorded like a chat run in `agent_runs` (their id, `label = 'messages'`) and counts in their usage.
+- **Caps.** One agent per message; 5 runs a minute and 20 an hour per conversation; answers of at most 8,000 characters. Editing a message never starts a run; deleting the mentioning message stops a run under way; the person who asked and the channel's managers can Cancel.
+- **What is sent to the model provider.** The agent's system prompt with Chat's preamble and a fixed conversation preamble, and the thread: for a mention in a thread, its first message and the replies up to the mention; for a mention in the channel, that message alone; at most 50 messages and 24,000 characters, as plain text with authors' display names, kinds and times, file names (never file contents), inside the untrusted-content markers. Nothing else of the channel (other threads, members, topic). The run has **no tools**: it cannot read people's notes or files or call tool servers. An agent's **knowledge bases** are used only when its owner switches on "May use its knowledge when answering in Messages" in the agent's settings (off by default); its passages can then appear in the answer, which everyone in the conversation reads.
+- **What a hostile message can do.** Make the answer wrong or wasteful, or make the agent repeat its own system prompt (and allowed knowledge) into the thread. It cannot make the agent read anything else, act, notify people, post elsewhere, or start another run (docs/plan/THREAT_MODEL.md T798). Keep secrets out of system prompts of agents shared widely.
+- **Turning it off.** Switch it off in Settings → Workspace: new mentions are refused at once and the `@` list stops offering agents (open pages update); answers under way finish. Answers already posted stay (delete them like any message). Removing a person from Chat's roles, or unsharing an agent, stops their mentions too.
+- **Restarts.** An answer under way when the server stops is marked "the server restarted during the answer" at the next start.
+- **Logs and audit.** No message text is logged or audited: `messages.agent_run_started`, `…_finished`, `…_failed` and `…_cancelled` carry ids only (conversation, message, agent, run, the person who ran it); the Chat module's `agents.run.start` / `agents.run.finish` carry `via: "messages"`.
+
+**Link previews** need no setting: a message's links to things inside Nook (up to 3) show a small card to readers who can open the target, resolved by the server for each reader; nothing is fetched from the network and links to other sites never get a preview.
+
 ### Messages: outgoing webhooks to internal addresses
 
 A channel manager who enters an address inside your network (a private, loopback or link-local IP, or a name that resolves to one, `localhost` included) is told "This address is inside your network. An admin must allow it first."; admins also get **How to allow it**, which links here. Managers never see configuration names. To allow one, list the host name (exact), the IP address, or a CIDR range covering every address it resolves to in `MESSAGES_WEBHOOK_ALLOWED_HOSTS` (comma-separated, at most 50 entries, for example `hooks.internal,10.0.0.0/8`) and restart Nook; plain `http:` then works for those hosts only. Keep the list narrow: an allowed host can receive any channel's messages that a manager points at it. Nook never sends to itself, whatever the list says. The other refusals (`not_https`, `this_instance`, `credentials`, `invalid`) are not configurable.
@@ -783,6 +798,10 @@ curl http://localhost:2026/api/health
 ```
 
 Every image carries immutable numbered migrations under `server/migrations`. They run transactionally and are recorded in SQLite's `schema_migrations` table before the HTTP server accepts requests. New schema changes are always added as a new migration; released migrations are never edited.
+
+### Upgrading past 0.54.0 (unreleased: migration 177)
+
+Back up first (`./scripts/backup.sh --force`). Migration 177 (`messages_agents`) runs once on the first boot and is quick: it adds eight nullable columns to `messages` (an agent's reply: the agent, its name, icon and colour then, who ran it, the run, its state and error code) with three partial indexes, a small `message_agent_mentions` table, one column to the Chat module's `agents` table (`messages_knowledge`, default off), and rebuilds the small `team_settings` table (every row kept) so it accepts the key `messages_agents` (no row is written: Agents in Messages starts off). Existing messages are not rewritten.
 
 ### Upgrading to 0.54.0
 

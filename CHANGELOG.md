@@ -2,6 +2,15 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+Messages: ask Nook's agents in a channel, and see previews of Nook links (server side; the screens follow).
+
+- **Agents in conversations.** With **Agents in Messages** switched on (Settings → Workspace, off by default), people whose role may use Chat can @mention an agent they may use in a channel or in their notes-to-self. The agent reads that thread only and answers once in it, marked AI and "run by" the person who asked, whose run slots and daily budget pay. It has no tools: it cannot read anyone's notes or files, act, notify people or start another agent; its knowledge bases are used only when the agent's owner allows it for Messages. A "Thinking…" reply shows at once and can be cancelled by the person who asked or the channel's managers; deleting the question stops it. Not in DMs with other people, never from keys, bots or webhooks; 5 runs a minute and 20 an hour per conversation.
+- **Previews of Nook links.** Up to three links in a message to notes, files, tasks, channels, messages and other items get a small card for readers who can open them, checked for each reader when the message is shown; nothing is stored, nothing is fetched from the internet, and links to other sites stay plain links.
+- **Outgoing webhooks** refuse an address that points back at this Nook on the very address they connect to (a host that changes its DNS answer between two checks is refused too).
+- Upgrade: migration 177 (see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades)).
+
 ## v0.54.0 — 2026-12-07
 
 Messages: interactive agent cards, an event stream for agents, bots in direct messages, and incoming and outgoing webhooks.
