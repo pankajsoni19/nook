@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { changedRows, db } from "../db";
 import { sourceAccessChangedHook } from "../knowledge/hooks";
 import { ATTACHMENTS_FOLDER_KIND, binIfOrphanedAttachment } from "./service";
 import { isReferencedNow, refreshReferenceIndex, registeredReferences } from "./references";
@@ -39,7 +39,7 @@ export function sweepStaleAttachmentLinks() {
     const stale = db.query(`SELECT l.host_id, l.document_id FROM attachment_links l WHERE l.host_kind = ? AND NOT ${exists} LIMIT ${SWEEP_LIMIT}`).all(kind) as Array<{ host_id: string; document_id: string }>;
     for (const link of stale) {
       removed += db.transaction(() => {
-        const changes = db.query("DELETE FROM attachment_links WHERE host_kind = ? AND host_id = ? AND document_id = ?").run(kind, link.host_id, link.document_id).changes;
+        const changes = changedRows(db.query("DELETE FROM attachment_links WHERE host_kind = ? AND host_id = ? AND document_id = ?"), kind, link.host_id, link.document_id);
         linkChanged(kind as HostKind, link.host_id, link.document_id);
         return changes;
       })();

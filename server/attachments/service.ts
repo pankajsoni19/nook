@@ -1,4 +1,4 @@
-import { audit, db, now, type DocumentRow } from "../db";
+import { audit, changedRows, db, now, type DocumentRow } from "../db";
 import { readableDocumentPredicate } from "../documentAccess";
 import { purgeAfterFrom } from "../bin";
 import { sourceAccessChangedHook } from "../knowledge/hooks";
@@ -67,9 +67,8 @@ export function ensureSystemFolder(userId: string, kind: string = ATTACHMENTS_FO
   return db.transaction(() => {
     const id = crypto.randomUUID();
     const timestamp = now();
-    const inserted = db.query("INSERT OR IGNORE INTO folders (id, owner_id, parent_id, name, created_at, updated_at, system_kind) VALUES (?, ?, NULL, ?, ?, ?, ?)")
-      .run(id, userId, systemFolderName(userId, kind), timestamp, timestamp, kind);
-    if (inserted.changes === 1) audit(userId, null, "folder.create", { folderId: id, systemKind: kind });
+    const inserted = changedRows(db.query("INSERT OR IGNORE INTO folders (id, owner_id, parent_id, name, created_at, updated_at, system_kind) VALUES (?, ?, NULL, ?, ?, ?, ?)"), id, userId, systemFolderName(userId, kind), timestamp, timestamp, kind);
+    if (inserted === 1) audit(userId, null, "folder.create", { folderId: id, systemKind: kind });
     return (db.query("SELECT id FROM folders WHERE owner_id = ? AND system_kind = ?").get(userId, kind) as { id: string }).id;
   })();
 }
@@ -236,7 +235,7 @@ export function unlinkAttachment(userId: string, kind: HostKind, hostId: string,
   if (ownerId !== null && ownerId === userId) {
     const outcome = db.transaction(() => {
       const before = hostLinks(kind, hostId).find((link) => link.document_id === documentId);
-      const removed = db.query(DELETE_LINK[spec.store]).run({ kind, hostId, documentId }).changes;
+      const removed = changedRows(db.query(DELETE_LINK[spec.store]), { kind, hostId, documentId });
       if (!removed) throw new AttachmentError(404, "NOT_FOUND", "Attachment not found");
       linkChanged(kind, hostId, documentId);
       audit(userId, null, "attachment.unlink", { hostKind: kind, hostId, documentId, asOwner: true });
@@ -435,9 +434,9 @@ export function relinkableDocument(documentId: string, userId: string, removed: 
  * restoreKeptFolder). Returns whether it restored; tell knowledge bases after the commit.
  */
 export function restoreForRelink(documentId: string, userId: string) {
-  const restored = db.query(`UPDATE documents SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ?
+  const restored = changedRows(db.query(`UPDATE documents SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ?
     WHERE id = ? AND owner_id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL
-      AND folder_id IN (SELECT id FROM folders WHERE owner_id = ? AND system_kind = '${ATTACHMENTS_FOLDER_KIND}')`).run(now(), documentId, userId, userId).changes === 1;
+      AND folder_id IN (SELECT id FROM folders WHERE owner_id = ? AND system_kind = '${ATTACHMENTS_FOLDER_KIND}')`), now(), documentId, userId, userId) === 1;
   if (restored) audit(userId, null, "document.restore", { documentId, reason: "attachment_undo" });
   return restored;
 }
@@ -486,8 +485,7 @@ export function binIfOrphanedAttachment(documentId: string, actorId: string | nu
     WHERE d.id = ? AND d.deleted_at IS NULL AND d.purge_started_at IS NULL AND NOT ${LINK_ANYWHERE}`).get(documentId) as { id: string; owner_id: string } | null;
   if (!row) return false;
   const deletedAt = new Date();
-  const changed = db.query("UPDATE documents SET deleted_at = ?, deleted_by = ?, purge_after = ? WHERE id = ? AND deleted_at IS NULL")
-    .run(deletedAt.toISOString(), row.owner_id, purgeAfterFrom(deletedAt), row.id).changes === 1;
+  const changed = changedRows(db.query("UPDATE documents SET deleted_at = ?, deleted_by = ?, purge_after = ? WHERE id = ? AND deleted_at IS NULL"), deletedAt.toISOString(), row.owner_id, purgeAfterFrom(deletedAt), row.id) === 1;
   if (changed) audit(actorId ?? row.owner_id, null, "document.delete", { documentId: row.id, reason: "attachment_unlinked" });
   if (changed && options.notify !== false) sourceAccessChangedHook({ kind: "document", ids: [row.id] });
   return changed;

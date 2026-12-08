@@ -1,4 +1,4 @@
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 import { openObjectForRead } from "../documentStorage";
 import { checksum, storage } from "../storage";
 
@@ -50,7 +50,7 @@ const objectSource = (objectId: string) => `object:${objectId}`;
 /** Records one source's references (idempotent). Runs inside the caller's transaction when there is one. */
 function record(source: string, text: string) {
   db.transaction(() => {
-    if (db.query("INSERT OR IGNORE INTO content_reference_sources (source, scanned_at) VALUES (?, ?)").run(source, now()).changes !== 1) return;
+    if (changedRows(db.query("INSERT OR IGNORE INTO content_reference_sources (source, scanned_at) VALUES (?, ?)"), source, now()) !== 1) return;
     const insert = db.query("INSERT OR IGNORE INTO content_references (source, document_id) VALUES (?, ?)");
     for (const id of uuidsIn(text)) insert.run(source, id);
   })();

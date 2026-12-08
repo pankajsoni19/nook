@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Hono } from "hono";
 import type { AppEnv } from "./auth";
-import { audit, db } from "./db";
+import { audit, changedRows, db } from "./db";
 
 /**
  * Undo for fine-grained deletes (docs/plan/WORKSPACE_MODULES.md §B.13, D813, T512), generalizing
@@ -72,8 +72,7 @@ export function restoreUndo(ticketId: string, actorId: string, nowMs = Date.now(
         const columns = Object.keys(row);
         if (restore === "update") {
           const keys = Object.keys(where);
-          const changed = db.query(`UPDATE ${table} SET ${columns.map((column) => `"${column}" = ?`).join(", ")} WHERE ${keys.map((key) => `${key} = ?`).join(" AND ")}`)
-            .run(...columns.map((column) => row[column] as string | number | null), ...keys.map((key) => where[key]!)).changes;
+          const changed = changedRows(db.query(`UPDATE ${table} SET ${columns.map((column) => `"${column}" = ?`).join(", ")} WHERE ${keys.map((key) => `${key} = ?`).join(" AND ")}`), ...columns.map((column) => row[column] as string | number | null), ...keys.map((key) => where[key]!));
           if (changed !== 1) throw new UndoError(409, "UNDO_CONFLICT", "This changed since it was deleted and cannot be put back");
           continue;
         }
