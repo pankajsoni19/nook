@@ -1208,3 +1208,11 @@ Plan §15 item 11 and the AC-E parts of items 3, 6, 10, 13, and 14 (`MYNOTES_TES
 - [x] History at 390 (`msgd/history-trace-390.txt`): channel → details → Add incoming → re-auth → URL → close → Back ×4 / Forward ×4 never show the URL; Back on the URL screen and Forward ×2 never restore it; details → Delivery log → Back ×2 → Forward ×2; a card's confirm → Back (no click sent); list → New message → Bots → open → Back ×2.
 - [x] Item 0 (D1567 follow-up): Chat's populated split layout (list, an open chat, the audit log, the empty state) at 1280 and 390, before and after D1567: no layout change (two pixel diffs explained: a badge count changed by an earlier fix, and an anti-aliased edge that moves between runs).
 - [x] Feel budgets (`pptr/perf-b2.ts` and the MSG-D layout-shift probe) and chunk sizes; `scripts/buttonMetrics.ts` diff (outside Messages) and lint on the MSG-D screens.
+
+### Backlog lane: Files search snippets (D1701, D1708, T860)
+
+`bun --no-env-file test tests/documentSearch.test.ts`
+
+| File | Covers |
+| --- | --- |
+| `tests/documentSearch.test.ts` ("snippets after ranking, from bounded windows") | T860: CPU budgets (CPU time, not wall time) for the MSG-C QA shape and the review's adversarial texts (combining marks, a phrase only after a thousand of its longest word, a phrase after a word, one giant word, repeated query words), the snippets alone and the whole search; the hit marked for one word, a prefix, a phrase, near and far-apart words, a hit in the last window, a phrase at every offset around the first window cut, Devanagari, Hangul, emoji and surrogate-only runs (`isWellFormed`); a short text equal to FTS5's whole-row `snippet()`; repeated phrases counted once; a long text whose name has one of the words, and a name-only match; the private tables empty after a search and after a thrown error; access: owner, other, shared, binned; `search_documents` with a chosen-file key and a chosen-folder key over many-hit files (out-of-scope files absent, `truncated` counting only granted files); two many-hit files' snippets each with only their own words; a file whose purge has started. |
