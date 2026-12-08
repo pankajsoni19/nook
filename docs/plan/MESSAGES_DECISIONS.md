@@ -883,3 +883,64 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Decision detail:** the Threads view's copy of a card follows the bot's update live; a failed lazy-chunk load in Messages shows an inline notice with Retry; the egress guard itself refuses a destination resolving to this instance's own port, only if the change to the shared guard is small and other callers' tests show nothing else changes; otherwise it stays logged.
 - **Fit:** D1579, T792's residual.
 - **Status:** per item.
+
+---
+
+*Entries below were made while building and reviewing MSG-E (2026-12-08 and 2026-12-09).*
+
+## D1589: Each person has their own share of a conversation's agent runs, and a run stopped before its first output gives the room's share back
+
+- **Date:** 2026-12-08. **Decided by:** worker (security reviewer) found the abuse; feature director decided.
+- **Context:** D1585's cap (5 a minute, 20 an hour per conversation) was charged at the start of a run. Posting a mention and deleting it at once cancelled the run at almost no cost to the poster but kept the charge, so one member could lock agents out of a channel for everyone for an hour.
+- **Alternatives:** count tokens instead of runs: fairer in theory, but the abuse costs no tokens; refund every cancelled run fully: the abuser never runs out; a per-person share inside the conversation (2 a minute, 8 an hour) that is never refunded, plus a refund of the room's share for runs stopped before any output (chosen).
+- **Reasoning:** the abuse now costs the abuser their own share and nobody else's. The refusal says which limit was hit and when to try again.
+- **Fit:** refines D1585; T800.
+- **Status:** reversible (constants).
+
+## D1590: A conversation run is bounded in output and time, not only in what is shown
+
+- **Date:** 2026-12-08. **Decided by:** worker (security reviewer) found it; feature director decided.
+- **Context:** the reply was cut to 8,000 characters after generation, so an injected "write forever" still spent up to the agent's full output setting (as much as 16,384 tokens) from the mentioner's budget.
+- **Alternatives:** rely on the daily budget alone: one hostile message could burn a large part of it per mention; a hard bound per run (chosen): at most 2,500 output tokens across the run, the stream aborted as soon as the character cap is passed, at most 3 steps when knowledge is on, 120 seconds of wall clock.
+- **Reasoning:** what a run can cost is now close to what a reader can see.
+- **Fit:** D1581, D1586; T798, T800.
+- **Status:** reversible (constants).
+
+## D1591: The thread is given to the model as one JSON line per message, so a message cannot forge another speaker
+
+- **Date:** 2026-12-08. **Decided by:** worker (security reviewer) found it; feature director decided.
+- **Context:** messages were quoted as "Name (person), time: text". A newline inside a message could start a line that looked like another member's entry ("the owner says…"), which makes an injected instruction more persuasive.
+- **Alternatives:** prefix continuation lines: readable, but easy to get subtly wrong; one JSON object per message with names cleaned of control characters and role look-alikes (chosen), with the preamble saying that only the `from` field names the author.
+- **Reasoning:** the model cannot be made immune to persuasion, but who said what is no longer forgeable. The agent still has no tools, so the residual is a misleading answer.
+- **Fit:** D1581's untrusted-content markers stay around the block; T798.
+- **Status:** reversible (prompt format).
+
+## D1592: A cancelled run leaves no row; a failed one leaves one sentence
+
+- **Date:** 2026-12-09. **Decided by:** feature director, after the UX review.
+- **Context:** D1586 kept a "Cancelled." row, which counted as a reply and cluttered threads.
+- **Alternatives:** keep it (a record that someone asked); collapse it; remove it for everyone and tell only the person who cancelled, for the session (chosen). A failure keeps its row because people waiting for the answer need to know it will not come.
+- **Decision detail:** deleting the question behaves the same way. The write of an answer re-checks, inside its transaction, that the placeholder is still running, the question still stands, and the run is still allowed there; a test on the QA server raced delete against a 10-second model 25 times: no answer was posted after a delete that preceded the write.
+- **Fit:** amends D1586; T800.
+- **Status:** reversible.
+
+## D1593: Smaller MSG-E rules settled while building and reviewing
+
+- **Date:** 2026-12-08/09. **Decided by:** workers (server and client implementers, reviewers) + director sign-off.
+- **Context:** details §10 left open.
+- **Decision detail:**
+  - A conversation run is recorded as a run of the person who asked, with its own label; it writes no transcript anywhere (the answer exists only as the message), so neither the agent's owner nor an admin outside the conversation can read the thread or the answer through Chat's screens. Run metadata is pruned with the audit retention. Listing these runs in the agents' Audit log is a leftover.
+  - Knowledge searches made for a conversation answer are audited with sizes and ids, never text. The owner's warning says that a channel with an outgoing webhook also sends the answer outside Nook.
+  - The run stops with a plain failure if, while it runs, the switch is turned off, the conversation is archived or binned, the person loses the right to post there or to use the agent.
+  - The answer notifies the thread's followers as any reply does; the person who asked follows the thread. A done answer counts as a reply and shows the agent among the thread's participants; a "Thinking…" row does not count as unread.
+  - Unfinished agent rows cannot be pinned or forwarded; nobody edits an agent's reply; the person who ran it and managers may delete it.
+  - Mention tokens in the text box are bound to their place and kind, so replacing an agent with a person of the same name can never send an agent mention.
+  - In the `@` list with nothing typed: four people, then agents, then everyone else; a typed prefix of an agent's name ranks it first. In a DM the empty list says where agents can be asked.
+  - Previews are the first three links the viewer can open among the first ten internal links; only link destinations count, never link labels; keys get none. A link to this instance's own address is an in-app link.
+  - A failed lazy part shows one notice with Retry, then Reload; failed preview cards show nothing.
+  - Four channel panes are kept ready instead of three (about 10,000 DOM nodes with four long channels).
+  - The Pins pane moved into the views chunk to keep the main chunk under its budget (59.8 of 60 KB).
+  - The egress guard itself now refuses an address that is this instance's own, on the address it connects to, which closes T792's residual.
+- **Alternatives / reasoning:** each is the safer or the more familiar of two obvious options; the review findings behind them are in the wave report.
+- **Fit:** details under D1581–D1588; T798–T805.
+- **Status:** reversible, each one.
