@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { config } from "../config";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { AGENT_BOUNDS, CHAT_IMAGE_BOUNDS, CHAT_RUN_TIMEOUT_S, CONFIRMATION_TTL_MS, PREAMBLE_VERSION, preambleFor, RUN_SLOTS, toolResultEnd, toolResultMarker, type DailyUsage, type PendingConfirmation, type RunErrorCode, type RunStatus, type TokenUsage, type ToolCallView, type ToolImageRef, type ChatAttachmentInput } from "../../shared/agents";
 import type { AgentRow } from "./agentsService";
 import { chatAgent, finishAssistantMessage, flushAssistantText, flushToolCalls, insertAssistantPlaceholder, insertUserMessage, ownedChat, parseToolCalls, pathTo, type ChatRow, type MessageRow } from "./chats";
@@ -729,7 +729,7 @@ export function cancelChatRuns(chatId: string) {
  */
 export function markInterruptedRuns(log: (line: string) => void = (line) => slog.info(line)) {
   const changed = db.transaction(() => {
-    const runs = db.query("UPDATE agent_runs SET status = 'interrupted', error_code = NULL, finished_at = ? WHERE status IN ('queued','running','awaiting_confirmation')").run(now()).changes;
+    const runs = changedRows(db.query("UPDATE agent_runs SET status = 'interrupted', error_code = NULL, finished_at = ? WHERE status IN ('queued','running','awaiting_confirmation')"), now());
     db.query("UPDATE chat_messages SET status = 'interrupted', finished_at = ? WHERE status IN ('streaming','awaiting_confirmation')").run(now());
     return runs;
   })();

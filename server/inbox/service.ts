@@ -1,4 +1,4 @@
-import { audit, db, now, withProposalAuditContext } from "../db";
+import { audit, changedRows, db, now, withProposalAuditContext } from "../db";
 import { emitNotifications } from "../calendar/reminders";
 import { anchorsOf, keyReach, reachCovers, type ItemKind } from "../keyResources";
 import type { ScopeReach } from "../keyGrants";
@@ -224,9 +224,8 @@ export function listKeyProposals(key: McpKeyContext, options: { status?: Proposa
 
 /** The key's own pending proposal becomes `withdrawn`. A note draft stays in the note (D156). */
 export function withdrawProposal(key: McpKeyContext, proposalId: string) {
-  const result = db.query("UPDATE proposals SET status = 'withdrawn', resolved_at = ? WHERE id = ? AND key_id = ? AND owner_id = ? AND status = 'pending'")
-    .run(now(), proposalId.toLowerCase(), key.keyId, key.userId);
-  if (result.changes !== 1) {
+  const result = changedRows(db.query("UPDATE proposals SET status = 'withdrawn', resolved_at = ? WHERE id = ? AND key_id = ? AND owner_id = ? AND status = 'pending'"), now(), proposalId.toLowerCase(), key.keyId, key.userId);
+  if (result !== 1) {
     const exists = db.query("SELECT status FROM proposals WHERE id = ? AND key_id = ? AND owner_id = ?").get(proposalId.toLowerCase(), key.keyId, key.userId) as { status: string } | null;
     if (!exists) throw new McpToolError("NOT_FOUND", "Proposal not found");
     throw new McpToolError("INVALID", `This proposal is already ${exists.status}`, { status: exists.status });
@@ -457,11 +456,10 @@ export async function approveProposal(approverId: string, proposalId: string, op
       throw new InboxError(409, "The key that suggested this change was revoked", "KEY_REVOKED", { status: "superseded" });
     }
     // Past expires_at a proposal is expired even before the hourly sweep reaches it (L1).
-    const claimed = db.query("UPDATE proposals SET status = 'applying', claimed_at = ? WHERE id = ? AND owner_id = ? AND status = 'pending' AND expires_at > ?").run(timestamp, id, approverId, timestamp);
-    if (claimed.changes !== 1) {
-      const expired = db.query("UPDATE proposals SET status = 'expired', resolved_at = ?, base_draft_markdown = NULL WHERE id = ? AND owner_id = ? AND status = 'pending' AND expires_at <= ?")
-        .run(timestamp, id, approverId, timestamp);
-      if (expired.changes === 1) {
+    const claimed = changedRows(db.query("UPDATE proposals SET status = 'applying', claimed_at = ? WHERE id = ? AND owner_id = ? AND status = 'pending' AND expires_at > ?"), timestamp, id, approverId, timestamp);
+    if (claimed !== 1) {
+      const expired = changedRows(db.query("UPDATE proposals SET status = 'expired', resolved_at = ?, base_draft_markdown = NULL WHERE id = ? AND owner_id = ? AND status = 'pending' AND expires_at <= ?"), timestamp, id, approverId, timestamp);
+      if (expired === 1) {
         audit(approverId, null, "proposal.expired", { count: 1 });
         throw new InboxError(409, "This proposal expired", "EXPIRED", { status: "expired" });
       }
@@ -505,9 +503,8 @@ export async function rejectProposal(userId: string, proposalId: string, reason?
   return withProposalLock(id, async () => {
     const row = ownedProposal(userId, id);
     if (row.status !== "pending") throw notPending(row);
-    const result = db.query("UPDATE proposals SET status = 'rejected', reject_reason = ?, reviewed_by = ?, resolved_at = ? WHERE id = ? AND owner_id = ? AND status = 'pending'")
-      .run(cleanReason, userId, now(), id, userId);
-    if (result.changes !== 1) throw notPending(ownedProposal(userId, id));
+    const result = changedRows(db.query("UPDATE proposals SET status = 'rejected', reject_reason = ?, reviewed_by = ?, resolved_at = ? WHERE id = ? AND owner_id = ? AND status = 'pending'"), cleanReason, userId, now(), id, userId);
+    if (result !== 1) throw notPending(ownedProposal(userId, id));
     audit(userId, null, "proposal.rejected", { proposalId: id, kind: row.kind, keyId: row.key_id });
     let draft: RejectDraftOutcome = "kept";
     if (row.kind === "note_draft" && canWriteContent(userId)) {
@@ -568,11 +565,10 @@ export function sweepProposals(nowMs = Date.now()) {
   const timestamp = new Date(nowMs).toISOString();
   return db.transaction(() => {
     const expiring = db.query("SELECT owner_id, COUNT(*) AS count FROM proposals WHERE status = 'pending' AND expires_at <= ? GROUP BY owner_id").all(timestamp) as Array<{ owner_id: string; count: number }>;
-    const expired = db.query("UPDATE proposals SET status = 'expired', resolved_at = ? WHERE status = 'pending' AND expires_at <= ?").run(timestamp, timestamp).changes;
+    const expired = changedRows(db.query("UPDATE proposals SET status = 'expired', resolved_at = ? WHERE status = 'pending' AND expires_at <= ?"), timestamp, timestamp);
     for (const { owner_id: ownerId, count } of expiring) audit(ownerId, null, "proposal.expired", { count });
-    const interrupted = db.query("UPDATE proposals SET status = 'failed', result_code = 'INTERRUPTED', resolved_at = ? WHERE status = 'applying' AND claimed_at <= ?")
-      .run(timestamp, new Date(nowMs - APPLYING_TIMEOUT_MS).toISOString()).changes;
-    const purged = db.query("DELETE FROM proposals WHERE status NOT IN ('pending', 'applying') AND resolved_at <= ?").run(new Date(nowMs - RESOLVED_RETENTION_MS).toISOString()).changes;
+    const interrupted = changedRows(db.query("UPDATE proposals SET status = 'failed', result_code = 'INTERRUPTED', resolved_at = ? WHERE status = 'applying' AND claimed_at <= ?"), timestamp, new Date(nowMs - APPLYING_TIMEOUT_MS).toISOString());
+    const purged = changedRows(db.query("DELETE FROM proposals WHERE status NOT IN ('pending', 'applying') AND resolved_at <= ?"), new Date(nowMs - RESOLVED_RETENTION_MS).toISOString());
     // A resolved note_draft no longer needs the draft text it could have restored (H1).
     db.query("UPDATE proposals SET base_draft_markdown = NULL WHERE status NOT IN ('pending', 'applying') AND base_draft_markdown IS NOT NULL").run();
     return { expired, interrupted, purged };

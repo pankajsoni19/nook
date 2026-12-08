@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { changedRows, db } from "../db";
 import { AgentError } from "./status";
 
 /**
@@ -64,7 +64,7 @@ export function keyRunsToday(keyId: string, nowMs = Date.now()) {
 
 /** Drops the windows older than a day (the hourly sweep). */
 export function sweepAgentRateLimits(nowMs = Date.now()) {
-  return db.query("DELETE FROM agent_rate_limits WHERE window_start < ?").run(nowMs - 2 * KEY_RUN_LIMITS.day.windowMs).changes;
+  return changedRows(db.query("DELETE FROM agent_rate_limits WHERE window_start < ?"), nowMs - 2 * KEY_RUN_LIMITS.day.windowMs);
 }
 
 /**

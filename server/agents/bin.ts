@@ -1,5 +1,5 @@
 import { registerBinProvider, SWEEP_BATCH_SIZE, SWEEP_RESUME_BATCH_SIZE, type BinItem, type BinSweepCounts, type PurgeOutcome, type PurgeReason, type RestoreOutcome } from "../bin";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { withResourceLock } from "../storage";
 import { AGENT_BOUNDS } from "../../shared/agents";
 import { readAgentSettings } from "./settings";
@@ -21,9 +21,8 @@ type Binned = { id: string; owner_id: string; title: string; deleted_at: string 
 function purgeNow(table: "chats" | "agents", id: string, options: { reason: PurgeReason; actorId: string | null; dueBy?: string }): PurgeOutcome {
   return db.transaction((): PurgeOutcome => {
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const marked = db.query(`UPDATE ${table} SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const marked = changedRows(db.query(`UPDATE ${table} SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return "not_found";
     if (table === "chats") db.query("DELETE FROM agent_runs WHERE chat_id = ?").run(id);
     db.query(`DELETE FROM ${table} WHERE id = ?`).run(id);
     audit(options.actorId, null, table === "chats" ? "agents.chat.purge" : "agents.agent.purge", { id, reason: options.reason });
@@ -72,8 +71,8 @@ function provider(table: "chats" | "agents", type: "chat" | "agent", folderName:
         const live = (db.query(`SELECT COUNT(*) AS count FROM ${table} WHERE owner_id = ? AND deleted_at IS NULL`).get(userId) as { count: number }).count;
         const limit = table === "chats" ? AGENT_BOUNDS.chatsPerUser : readAgentSettings().agentsPerUser;
         if (live >= limit) return { status: "limit_reached", message: `You can have up to ${limit} ${table}` };
-        const restored = db.query(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`).run(now(), id);
-        if (restored.changes !== 1) return { status: "purging" };
+        const restored = changedRows(db.query(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`), now(), id);
+        if (restored !== 1) return { status: "purging" };
         audit(userId, null, type === "chat" ? "agents.chat.restore" : "agents.agent.restore", { id });
         // Wave 43 (AC-D): sharing is kept while binned (recipients reach nothing then) and applies again now.
         return { status: "restored", folderId: id, folderName, visibility: row.visibility };
