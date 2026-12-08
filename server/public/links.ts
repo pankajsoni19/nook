@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { readWorkspaceSettings } from "../workspaceSettings";
 import { PUBLIC_TOKEN_PATTERN, type PublicLinkKind } from "../../shared/publicPages";
 
@@ -66,14 +66,14 @@ export function listPublicLinks(kind: PublicLinkKind, itemId: string, options: {
 
 /** Revokes a link (its routes 404 at once). Returns false when it was already revoked or does not exist. */
 export function revokePublicLink(id: string, actorId: string | null) {
-  const changed = db.query("UPDATE public_links SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(now(), id).changes === 1;
+  const changed = changedRows(db.query("UPDATE public_links SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL"), now(), id) === 1;
   if (changed) audit(actorId, null, "public.link_revoked", { linkId: id });
   return changed;
 }
 
 /** Revokes every link of an item (a form deleted, a booking type binned). */
 export function revokePublicLinksOf(kind: PublicLinkKind, itemId: string, actorId: string | null) {
-  const changed = db.query("UPDATE public_links SET revoked_at = ? WHERE kind = ? AND item_id = ? AND revoked_at IS NULL").run(now(), kind, itemId).changes;
+  const changed = changedRows(db.query("UPDATE public_links SET revoked_at = ? WHERE kind = ? AND item_id = ? AND revoked_at IS NULL"), now(), kind, itemId);
   if (changed) audit(actorId, null, "public.links_revoked", { kind, itemId, count: changed });
   return changed;
 }
@@ -103,7 +103,7 @@ export function consumePublicLink(link: PublicLink, nowMs = Date.now()): boolean
   const perHour = typeof link.settings.perHour === "number" && link.settings.perHour > 0 ? Math.min(link.settings.perHour, LINK_SUBMISSIONS_PER_HOUR) : LINK_SUBMISSIONS_PER_HOUR;
   const used = (db.query("SELECT submissions FROM public_link_usage WHERE link_id = ? AND hour = ?").get(link.id, hour) as { submissions: number } | null)?.submissions ?? 0;
   if (used >= perHour) return false;
-  const counted = db.query("UPDATE public_links SET use_count = use_count + 1, last_used_at = ? WHERE id = ? AND revoked_at IS NULL AND (max_uses IS NULL OR use_count < max_uses)").run(new Date(nowMs).toISOString(), link.id).changes;
+  const counted = changedRows(db.query("UPDATE public_links SET use_count = use_count + 1, last_used_at = ? WHERE id = ? AND revoked_at IS NULL AND (max_uses IS NULL OR use_count < max_uses)"), new Date(nowMs).toISOString(), link.id);
   if (counted !== 1) return false;
   db.query("INSERT INTO public_link_usage (link_id, hour, submissions) VALUES (?, ?, 1) ON CONFLICT (link_id, hour) DO UPDATE SET submissions = submissions + 1").run(link.id, hour);
   return true;

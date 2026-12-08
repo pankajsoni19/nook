@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { isValidTimeZone, utcToZoned, zonedToUtc } from "../calendar/recurrence";
 import { MAIL_CATEGORIES, type MailCategory } from "./templates/types";
 import { clampDigestTime, refreshDigestSchedule } from "./digest";
@@ -82,10 +82,10 @@ export function writeEmailPrefs(userId: string, input: EmailPrefsInput, nowMs = 
   return db.transaction((): EmailPrefsWrite => {
     const before = db.query("SELECT digest, digest_local_time, tz, next_digest_at FROM email_prefs WHERE user_id = ?").get(userId) as { digest: string; digest_local_time: string; tz: string; next_digest_at: string | null } | null;
     const changes = input.revision === 0
-      ? db.query(`INSERT OR IGNORE INTO email_prefs (user_id, enabled, categories, digest, digest_local_time, quiet_start, quiet_end, tz, updated_at, revision)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`).run(userId, ...values).changes
-      : db.query(`UPDATE email_prefs SET enabled = ?, categories = ?, digest = ?, digest_local_time = ?, quiet_start = ?, quiet_end = ?, tz = ?, updated_at = ?,
-          revision = revision + 1 WHERE user_id = ? AND revision = ?`).run(...values, userId, input.revision).changes;
+      ? changedRows(db.query(`INSERT OR IGNORE INTO email_prefs (user_id, enabled, categories, digest, digest_local_time, quiet_start, quiet_end, tz, updated_at, revision)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`), userId, ...values)
+      : changedRows(db.query(`UPDATE email_prefs SET enabled = ?, categories = ?, digest = ?, digest_local_time = ?, quiet_start = ?, quiet_end = ?, tz = ?, updated_at = ?,
+          revision = revision + 1 WHERE user_id = ? AND revision = ?`), ...values, userId, input.revision);
     if (changes === 0) return { ok: false, current: readEmailPrefs(userId) };
     // The schedule moves only when the digest itself changed, so saving another switch at 07:59 keeps 08:00.
     const scheduleChanged = !before || before.digest !== input.digest || before.digest_local_time !== input.digestLocalTime || before.tz !== input.tz || (input.digest !== "off" && before.next_digest_at === null);

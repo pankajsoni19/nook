@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { logger } from "../log";
 import { boardLevel, readableBoard } from "../tasks/access";
 import { createCard, listColumns } from "../tasks/service";
@@ -130,7 +130,7 @@ export function updateAction(userId: string, ref: string, actionId: string, inpu
 export function deleteAction(userId: string, ref: string, actionId: string) {
   return db.transaction(() => {
     const { row } = requireForm(ref, userId, "edit");
-    const removed = db.query("DELETE FROM form_actions WHERE id = ? AND form_id = ?").run(actionId, row.id).changes;
+    const removed = changedRows(db.query("DELETE FROM form_actions WHERE id = ? AND form_id = ?"), actionId, row.id);
     if (!removed) throw new FormError(404, "NOT_FOUND", "Action not found");
     audit(userId, null, "forms.action_delete", { formId: row.id, actionId });
   })();
@@ -325,7 +325,7 @@ export async function runActionsFor(formId: string, responseId: string) {
   db.transaction(() => {
     for (const action of actions) {
       const id = crypto.randomUUID();
-      const inserted = db.query("INSERT OR IGNORE INTO form_action_runs (id, action_id, response_id, status, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)").run(id, action.id, responseId, now(), now()).changes;
+      const inserted = changedRows(db.query("INSERT OR IGNORE INTO form_action_runs (id, action_id, response_id, status, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)"), id, action.id, responseId, now(), now());
       if (inserted) runIds.push(id);
     }
   })();

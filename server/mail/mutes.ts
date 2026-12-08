@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { readableBoard } from "../tasks/access";
 import { readableCalendar } from "../calendar/access";
 import { readableCollection } from "../collections/access";
@@ -56,7 +56,7 @@ export function muteTarget(userId: string, type: MuteType, targetId: string) {
   db.transaction(() => {
     const count = (db.query("SELECT COUNT(*) AS count FROM email_mutes WHERE user_id = ?").get(userId) as { count: number }).count;
     if (!isMuted(userId, type, targetId) && count >= MAX_MUTES) throw new MuteError(409, `You can mute at most ${MAX_MUTES} items`, "LIMIT_REACHED");
-    const inserted = db.query("INSERT OR IGNORE INTO email_mutes (user_id, target_type, target_id, created_at) VALUES (?, ?, ?, ?)").run(userId, type, targetId, now()).changes;
+    const inserted = changedRows(db.query("INSERT OR IGNORE INTO email_mutes (user_id, target_type, target_id, created_at) VALUES (?, ?, ?, ?)"), userId, type, targetId, now());
     if (inserted) audit(userId, null, "mail.mute", { targetType: type, targetId });
   })();
   return { muted: true as const };
@@ -64,7 +64,7 @@ export function muteTarget(userId: string, type: MuteType, targetId: string) {
 
 /** Unmutes. Idempotent, and works for an item the user can no longer read (clean-up). */
 export function unmuteTarget(userId: string, type: MuteType, targetId: string) {
-  const removed = db.query("DELETE FROM email_mutes WHERE user_id = ? AND target_type = ? AND target_id = ?").run(userId, type, targetId).changes;
+  const removed = changedRows(db.query("DELETE FROM email_mutes WHERE user_id = ? AND target_type = ? AND target_id = ?"), userId, type, targetId);
   if (removed) audit(userId, null, "mail.unmute", { targetType: type, targetId });
   return { muted: false as const };
 }

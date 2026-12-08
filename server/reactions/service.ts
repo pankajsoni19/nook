@@ -1,4 +1,4 @@
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 import { withResourceLock } from "../storage";
 import { isReactionKey, REACTION_NAMES_MAX, type ReactionAggregate } from "../../shared/reactions";
 import { fullSetKey, isFullSetKey } from "./emojiSet";
@@ -118,8 +118,8 @@ export async function setReaction(userId: string, kind: string, targetId: string
       }
     }
     const changes = on
-      ? db.query("INSERT OR IGNORE INTO reactions (target_kind, target_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?, ?)").run(kind, targetId, userId, emoji, now()).changes
-      : db.query("DELETE FROM reactions WHERE target_kind = ? AND target_id = ? AND user_id = ? AND emoji = ?").run(kind, targetId, userId, emoji).changes;
+      ? changedRows(db.query("INSERT OR IGNORE INTO reactions (target_kind, target_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?, ?)"), kind, targetId, userId, emoji, now())
+      : changedRows(db.query("DELETE FROM reactions WHERE target_kind = ? AND target_id = ? AND user_id = ? AND emoji = ?"), kind, targetId, userId, emoji);
     if (changes) target.changed?.(targetId, userId);
     return { reactions: reactionAggregates(kind, userId, [targetId]).get(targetId) ?? [] };
   };

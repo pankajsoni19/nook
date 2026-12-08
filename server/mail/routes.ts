@@ -3,7 +3,7 @@ import { clientAddress } from "../clientAddress";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { config, isOriginAllowed } from "../config";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { mailEnabled } from "../mail";
 import { can } from "../team/roles";
 import { parseJson, uuid } from "../validation";
@@ -67,8 +67,8 @@ export function consumeVerifyToken(token: string, nowMs = Date.now()): "verified
   if (Date.parse(row.expires_at) <= nowMs) return "expired";
   const at = new Date(nowMs).toISOString();
   const done = db.transaction(() => {
-    const claimed = db.query("UPDATE auth_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL").run(at, row.id);
-    if (claimed.changes !== 1) return false;
+    const claimed = changedRows(db.query("UPDATE auth_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL"), at, row.id);
+    if (claimed !== 1) return false;
     db.query("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?").run(at, row.user_id);
     audit(row.user_id, null, "mail.email_verified");
     return true;
@@ -288,9 +288,8 @@ export function registerMailLogRoutes(app: Hono<AppEnv>) {
     if (!id) return c.json({ error: "Not found", code: "NOT_FOUND" }, 404);
     await parseJson(c.req.raw, emptySchema);
     // One more attempt for a dead row that has a recipient account (invites are not queued).
-    const result = db.query("UPDATE mail_outbox SET status = 'queued', not_before = ?, attempts = ?, claimed_at = NULL WHERE id = ? AND status = 'dead' AND user_id IS NOT NULL")
-      .run(now(), MAX_ATTEMPTS - 1, id);
-    if (result.changes !== 1) return c.json({ error: "Only a dead email can be retried", code: "NOT_RETRYABLE" }, 409);
+    const result = changedRows(db.query("UPDATE mail_outbox SET status = 'queued', not_before = ?, attempts = ?, claimed_at = NULL WHERE id = ? AND status = 'dead' AND user_id IS NOT NULL"), now(), MAX_ATTEMPTS - 1, id);
+    if (result !== 1) return c.json({ error: "Only a dead email can be retried", code: "NOT_RETRYABLE" }, 409);
     audit(c.get("user").id, null, "mail.retry", { outboxId: id });
     kickMailDispatch();
     return c.json({ ok: true });

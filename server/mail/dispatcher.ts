@@ -1,5 +1,5 @@
 import { config } from "../config";
-import { db } from "../db";
+import { changedRows, db } from "../db";
 import { mailEnabled, sendMail } from "../mail";
 import { suppressionOf, sweepSoftBounces } from "./suppression";
 import { appLink, paths } from "./links";
@@ -301,8 +301,8 @@ export async function runMailDispatch(options: { nowMs?: number } = {}): Promise
     }
     const due = db.query("SELECT * FROM mail_outbox WHERE status = 'queued' AND not_before <= ? ORDER BY not_before, created_at LIMIT ?").all(iso(nowMs), MAIL_BATCH) as Row[];
     for (const row of due) {
-      const claimed = db.query("UPDATE mail_outbox SET status = 'sending', claimed_at = ? WHERE id = ? AND status = 'queued'").run(iso(nowMs), row.id);
-      if (claimed.changes !== 1) continue;
+      const claimed = changedRows(db.query("UPDATE mail_outbox SET status = 'sending', claimed_at = ? WHERE id = ? AND status = 'queued'"), iso(nowMs), row.id);
+      if (claimed !== 1) continue;
       try {
         counts[await handle(row, nowMs)] += 1;
       } catch (error) {
@@ -322,7 +322,7 @@ export async function runMailDispatch(options: { nowMs?: number } = {}): Promise
 
 /** Releases claims left by a crash mid-send (the idempotency key makes the resend safe). */
 export function releaseStaleClaims(nowMs = Date.now()) {
-  return db.query("UPDATE mail_outbox SET status = 'queued', claimed_at = NULL WHERE status = 'sending' AND (claimed_at IS NULL OR claimed_at < ?)").run(iso(nowMs - CLAIM_TIMEOUT_MS)).changes;
+  return changedRows(db.query("UPDATE mail_outbox SET status = 'queued', claimed_at = NULL WHERE status = 'sending' AND (claimed_at IS NULL OR claimed_at < ?)"), iso(nowMs - CLAIM_TIMEOUT_MS));
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -341,12 +341,11 @@ export function startMailDispatcher() {
 
 /** Sweeper step (§B.3): delivered history after 30 days, failures after 90; used or expired tokens after 7. */
 export function sweepMail(nowMs = Date.now()) {
-  const outbox = db.query("DELETE FROM mail_outbox WHERE (status IN ('sent','skipped','suppressed') AND created_at < ?) OR (status IN ('dead','failed') AND created_at < ?)")
-    .run(iso(nowMs - 30 * DAY), iso(nowMs - 90 * DAY)).changes;
-  const tokens = db.query("DELETE FROM auth_tokens WHERE (used_at IS NOT NULL AND used_at < ?) OR expires_at < ?").run(iso(nowMs - 7 * DAY), iso(nowMs - 7 * DAY)).changes;
-  const events = db.query("DELETE FROM mail_webhook_events WHERE received_at < ?").run(iso(nowMs - 7 * DAY)).changes;
+  const outbox = changedRows(db.query("DELETE FROM mail_outbox WHERE (status IN ('sent','skipped','suppressed') AND created_at < ?) OR (status IN ('dead','failed') AND created_at < ?)"), iso(nowMs - 30 * DAY), iso(nowMs - 90 * DAY));
+  const tokens = changedRows(db.query("DELETE FROM auth_tokens WHERE (used_at IS NOT NULL AND used_at < ?) OR expires_at < ?"), iso(nowMs - 7 * DAY), iso(nowMs - 7 * DAY));
+  const events = changedRows(db.query("DELETE FROM mail_webhook_events WHERE received_at < ?"), iso(nowMs - 7 * DAY));
   const softBounces = sweepSoftBounces(nowMs);
-  const shareLog = db.query("DELETE FROM mail_share_log WHERE created_at < ?").run(iso(nowMs - 30 * DAY)).changes;
+  const shareLog = changedRows(db.query("DELETE FROM mail_share_log WHERE created_at < ?"), iso(nowMs - 30 * DAY));
   return { outbox, tokens, events, softBounces, shareLog };
 }
 

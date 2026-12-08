@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { changedRows, db } from "../db";
 import { isValidTimeZone, utcToZoned, zonedToUtc } from "../calendar/recurrence";
 import { listUpcoming } from "../calendar/service";
 import { readableBoardPredicate } from "../tasks/access";
@@ -114,8 +114,7 @@ export function scheduleDigests(nowMs = Date.now()) {
     db.transaction(() => {
       const prefs = readEmailPrefs(row.user_id);
       const next = nextDigestAt(prefs, nowMs);
-      const moved = db.query("UPDATE email_prefs SET next_digest_at = ?, last_digest_at = ? WHERE user_id = ? AND next_digest_at = ?")
-        .run(next === null ? null : new Date(next).toISOString(), new Date(nowMs).toISOString(), row.user_id, row.next_digest_at).changes;
+      const moved = changedRows(db.query("UPDATE email_prefs SET next_digest_at = ?, last_digest_at = ? WHERE user_id = ? AND next_digest_at = ?"), next === null ? null : new Date(next).toISOString(), new Date(nowMs).toISOString(), row.user_id, row.next_digest_at);
       if (moved !== 1 || row.disabled_at !== null || row.email_verified_at === null) return;
       const periodMs = (prefs.digest === "weekly" ? 7 : 1) * DAY;
       // "Shared with you" covers the time since the last digest, at most two periods back.
