@@ -98,6 +98,18 @@ export const MESSAGE_LIMITS = {
   /** MSG-E (D1585): agent runs a conversation may start, per hour and per minute (on top of the Chat module's slots and budgets). */
   agentRunsPerHour: 20,
   agentRunsPerMinute: 5,
+  /**
+   * MSG-E review finding 1: each person's own share of a conversation's runs (checked before the
+   * conversation's cap; refusal `YOUR_LIMIT`). A run cancelled before its first output gives its charge
+   * back to the conversation, never to the person's share.
+   */
+  agentRunsPerPersonPerMinute: 2,
+  agentRunsPerPersonPerHour: 8,
+  /** MSG-E review finding 2: a conversation run's output tokens in all (each request asks for at most what is left, and never more than the agent's own setting). */
+  agentReplyMaxTokens: 2_500,
+  /** MSG-E review finding 2: model calls of a conversation run with the knowledge tool, and its wall clock in seconds (then `TIMEOUT`). */
+  agentRunSteps: 3,
+  agentRunTimeoutS: 120,
   /** MSG-E (D1582): what an agent reads of "that thread": the latest 50 messages, 24,000 characters at most. */
   agentContextMessages: 50,
   agentContextChars: 24_000,
@@ -248,7 +260,7 @@ export type MessageAuthor = {
 export const AGENT_REPLY_STATES = ["running", "done", "failed", "cancelled"] as const;
 export type AgentReplyStateName = typeof AGENT_REPLY_STATES[number];
 /** Why an agent's reply failed, each with one plain sentence (`agentErrorText`). */
-export const AGENT_FAILURE_CODES = ["BUDGET_USED_UP", "MODEL_UNAVAILABLE", "TIMEOUT", "REFUSED", "INTERRUPTED", "INTERNAL"] as const;
+export const AGENT_FAILURE_CODES = ["BUDGET_USED_UP", "MODEL_UNAVAILABLE", "TIMEOUT", "REFUSED", "NO_LONGER_ALLOWED", "INTERRUPTED", "INTERNAL"] as const;
 export type AgentFailureCode = typeof AGENT_FAILURE_CODES[number];
 /** The words after "Couldn't answer: " for a failed reply (`runBy`: the name of the person who ran it). */
 export function agentErrorText(code: string | null | undefined, runBy: string | null | undefined): string {
@@ -257,6 +269,7 @@ export function agentErrorText(code: string | null | undefined, runBy: string | 
     case "MODEL_UNAVAILABLE": return "the model did not respond.";
     case "TIMEOUT": return "the answer took too long.";
     case "REFUSED": return "the agent can no longer be used here.";
+    case "NO_LONGER_ALLOWED": return "this is no longer allowed here.";
     case "INTERRUPTED": return "the server restarted during the answer.";
     default: return "something went wrong.";
   }
@@ -268,7 +281,7 @@ export type AgentReplyState = { state: AgentReplyStateName; error?: AgentFailure
  * MSG-E (D1584, D1585): why a mention of an agent did not start a run, told to the person who posted
  * only (`PostResult.agent.refused`); the message itself is posted and the mention reads as text.
  */
-export const AGENT_REFUSAL_CODES = ["AGENTS_OFF", "NOT_SET_UP", "ROLE_REFUSED", "NOT_HERE", "AGENT_UNAVAILABLE", "CONVERSATION_LIMIT", "BUSY", "BUDGET_USED_UP"] as const;
+export const AGENT_REFUSAL_CODES = ["AGENTS_OFF", "NOT_SET_UP", "ROLE_REFUSED", "NOT_HERE", "AGENT_UNAVAILABLE", "YOUR_LIMIT", "CONVERSATION_LIMIT", "BUSY", "BUDGET_USED_UP"] as const;
 export type AgentRefusalCode = typeof AGENT_REFUSAL_CODES[number];
 /** The sentence the composer shows under the poster's message for each refusal. */
 export const AGENT_REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
@@ -277,6 +290,7 @@ export const AGENT_REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
   ROLE_REFUSED: "Your role can't use agents.",
   NOT_HERE: "Agents can't be asked in this conversation.",
   AGENT_UNAVAILABLE: "That agent isn't available to you.",
+  YOUR_LIMIT: "You've asked agents here a lot in the last hour. Try again later.",
   CONVERSATION_LIMIT: "Agents have answered a lot here recently; try again in a few minutes.",
   BUSY: "You already have agent answers running; try again when one finishes.",
   BUDGET_USED_UP: "Your AI budget for today is used up."

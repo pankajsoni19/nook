@@ -4,13 +4,13 @@ import { logger } from "../log";
 import { toolResultEnd, toolResultMarker } from "../../shared/agents";
 import { extractAgentMention, MESSAGE_LIMITS, type AgentFailureCode, type AgentRefusalCode, type ChannelLevel, type MentionableAgent } from "../../shared/messages";
 import { AgentError } from "../agents/status";
-import { chargeRateWindows } from "../agents/limits";
+import { chargeRateWindows, type RateWindow } from "../agents/limits";
 import {
   cancelConversationRun, chatUsable, conversationRunLive, insertConversationRun, launchConversationRun, prepareConversationRun, runnerMayChat, usableAgentsFor,
   type ConversationOutcome, type ConversationPlan
 } from "../agents/conversation";
 import { onWorkspaceSettingsChanged } from "../workspaceSettings";
-import { levelAtLeast, type ChannelRow } from "./access";
+import { channelLevel, levelAtLeast, type ChannelRow } from "./access";
 import { agentAvailability, agentsSwitchOn, conversationAllowsAgents, isAgentReply } from "./agentState";
 import type { EventInput } from "./events";
 import { filesOf } from "./files";
@@ -31,8 +31,11 @@ const log = logger("messages");
  *   app): the FIRST `@[Name](agent:<id>)` outside code; the checks in order, each refusal a code told to
  *   the poster only (the message still posts; the mention stays text): the switch, Chat usable, the
  *   role, the conversation, the agent usable by the poster (missing and not shared are the same
- *   `AGENT_UNAVAILABLE`), the Chat module's slots and budgets, then the conversation's own cap (5 a
- *   minute, 20 an hour, charged only for a run that starts). When accepted, in the same transaction:
+ *   `AGENT_UNAVAILABLE`), the Chat module's slots and budgets, then the person's own share of the
+ *   conversation (2 a minute, 8 an hour: `YOUR_LIMIT`), then the conversation's own cap (5 a minute,
+ *   20 an hour: `CONVERSATION_LIMIT`), each charged only for a run that starts; a run cancelled or
+ *   removed before its first output gives its charge back to the conversation, never to the person's
+ *   share (MSG-E review finding 1). When accepted, in the same transaction:
  *   the `agent_runs` row, the agent's "Thinking…" reply in the thread (thread root = the mentioning
  *   message when it is top-level), the recorded agent mention, the events. After the commit the run
  *   starts through the Chat module (server/agents/conversation.ts).
@@ -56,45 +59,123 @@ export function mentionableAgents(channel: ChannelRow, userId: string, level: Ch
 /** The clock of the cap (tests move it). */
 export const agentCapClock = { now: () => Date.now() };
 
-/** Charges one run to the conversation's minute and hour windows; the seconds to wait when either is full (nothing charged then). */
-function chargeConversation(channelId: string): number {
-  return chargeRateWindows([
-    { bucket: `msg_agents_min:${channelId}`, limit: MESSAGE_LIMITS.agentRunsPerMinute, windowMs: 60_000 },
-    { bucket: `msg_agents_hour:${channelId}`, limit: MESSAGE_LIMITS.agentRunsPerHour, windowMs: 3_600_000 }
-  ], agentCapClock.now());
+/** The conversation's minute and hour windows (D1585). */
+const conversationWindows = (channelId: string): RateWindow[] => [
+  { bucket: `msg_agents_min:${channelId}`, limit: MESSAGE_LIMITS.agentRunsPerMinute, windowMs: 60_000 },
+  { bucket: `msg_agents_hour:${channelId}`, limit: MESSAGE_LIMITS.agentRunsPerHour, windowMs: 3_600_000 }
+];
+
+/** One person's own share of the conversation's runs (MSG-E review finding 1): checked before the conversation's cap. */
+const personWindows = (channelId: string, userId: string): RateWindow[] => [
+  { bucket: `msg_agents_person_min:${channelId}:${userId}`, limit: MESSAGE_LIMITS.agentRunsPerPersonPerMinute, windowMs: 60_000 },
+  { bucket: `msg_agents_person_hour:${channelId}:${userId}`, limit: MESSAGE_LIMITS.agentRunsPerPersonPerHour, windowMs: 3_600_000 }
+];
+
+/**
+ * Gives back one run charged at `chargedAtMs` to these windows (the charge is in `count` while its
+ * window is current, in `previous_count` once the next window started; older charges no longer count).
+ */
+function refundWindows(windows: readonly RateWindow[], chargedAtMs: number) {
+  for (const { bucket, windowMs } of windows) {
+    const start = Math.floor(chargedAtMs / windowMs) * windowMs;
+    db.query("UPDATE agent_rate_limits SET count = max(0, count - 1) WHERE bucket = ? AND window_start = ?").run(bucket, start);
+    db.query("UPDATE agent_rate_limits SET previous_count = max(0, previous_count - 1) WHERE bucket = ? AND window_start = ?").run(bucket, start + windowMs);
+  }
+}
+
+/**
+ * Charges one run (D1585, MSG-E review finding 1): the person's own share first (`YOUR_LIMIT`), then the
+ * conversation's cap (`CONVERSATION_LIMIT`; the person's charge is given back then). Null when admitted.
+ */
+function chargeRun(channelId: string, userId: string, atMs: number): "YOUR_LIMIT" | "CONVERSATION_LIMIT" | null {
+  if (chargeRateWindows(personWindows(channelId, userId), atMs)) return "YOUR_LIMIT";
+  if (chargeRateWindows(conversationWindows(channelId), atMs)) {
+    refundWindows(personWindows(channelId, userId), atMs);
+    return "CONVERSATION_LIMIT";
+  }
+  return null;
+}
+
+/**
+ * A run cancelled or removed before its first output gives its charge back to the CONVERSATION only
+ * (MSG-E review finding 1): posting a mention and deleting it at once costs the person their own share,
+ * never the room's.
+ */
+function refundConversation(channelId: string, chargedAtMs: number) {
+  try {
+    refundWindows(conversationWindows(channelId), chargedAtMs);
+  } catch (error) {
+    log.error("An agent run's charge could not be given back", { err: error instanceof Error ? error.name : "unknown" });
+  }
+}
+
+/**
+ * Whether the run may still answer where it was asked (MSG-E review finding 6), re-checked with the
+ * runner's right to the agent before every step and while it streams: the switch still on, the
+ * conversation live and not archived and still one that allows agents, and the runner still a live
+ * member who may post there. Throws `NO_LONGER_ALLOWED` otherwise (the reply then fails with that code).
+ */
+function stillHere(channelId: string, userId: string) {
+  return () => {
+    const channel = db.query("SELECT * FROM channels WHERE id = ?").get(channelId) as ChannelRow | null;
+    const allowed = agentsSwitchOn() && channel !== null && channel.deleted_at === null && channel.archived_at === null
+      && conversationAllowsAgents(channel, userId) && levelAtLeast(channelLevel(channel, userId), "post");
+    if (!allowed) throw new AgentError(403, "NO_LONGER_ALLOWED", "The run may no longer answer in this conversation");
+  };
 }
 
 // ---------------------------------------------------------------- the thread the agent reads (D1582)
 
-/** How a message's author is named in the context: a person, an integration ("bot"), a webhook, or an agent. */
-function authorLines(rows: readonly MessageRow[]) {
+type AuthorKind = "person" | "bot" | "webhook" | "agent";
+/** `(person)`, `( Bot )`…: the author kinds of the old line format, never part of a name in the context. */
+const KIND_LOOKALIKE = /\(\s*(?:person|bot|webhook|agent)\s*\)/gi;
+/** Control, line-separator, zero-width and bidi characters: never part of a name in the context. */
+const isNameNoise = (code: number) => code <= 0x1f || (code >= 0x7f && code <= 0x9f) || (code >= 0x200b && code <= 0x200f) || (code >= 0x2028 && code <= 0x202e) || code === 0x2060 || (code >= 0x2066 && code <= 0x2069) || code === 0xfeff;
+
+/**
+ * A display, webhook or agent name as the context shows it (MSG-E review finding 3, T798): one line,
+ * no control or invisible characters, no `(person|bot|webhook|agent)` look-alike, at most 80 characters.
+ */
+export function contextName(value: string | null | undefined, fallback = "Someone"): string {
+  let name = [...(value ?? "")].map((char) => isNameNoise(char.codePointAt(0)!) ? " " : char).join("");
+  for (let previous = ""; previous !== name;) {
+    previous = name;
+    name = name.replace(KIND_LOOKALIKE, " ");
+  }
+  name = name.replace(/\s+/g, " ").trim().slice(0, 80).trim();
+  return name || fallback;
+}
+
+/** Who wrote a message, for the context: the name (cleaned) and its kind (a person, an integration "bot", a webhook, or an agent). */
+function authorsOf(rows: readonly MessageRow[]) {
   const ids = [...new Set(rows.flatMap((row) => row.author_user_id ? [row.author_user_id] : []))];
   const users = ids.length
     ? new Map((db.query("SELECT id, display_name, kind FROM users WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as Array<{ id: string; display_name: string; kind: string }>).map((row) => [row.id, row]))
     : new Map<string, { id: string; display_name: string; kind: string }>();
-  return (row: MessageRow) => {
+  return (row: MessageRow): { from: string; kind: AuthorKind } => {
     if (row.author_user_id) {
       const user = users.get(row.author_user_id);
-      return `${user?.display_name ?? "Someone"} (${user?.kind === "service" ? "bot" : "person"})`;
+      return { from: contextName(user?.display_name), kind: user?.kind === "service" ? "bot" : "person" };
     }
-    if (isAgentReply(row)) return `${row.agent_name} (agent)`;
-    if (row.webhook_name) return `${row.webhook_name} (webhook)`;
-    return "Someone (person)";
+    if (isAgentReply(row)) return { from: contextName(row.agent_name, "An agent"), kind: "agent" };
+    if (row.webhook_name) return { from: contextName(row.webhook_name, "A webhook"), kind: "webhook" };
+    return { from: "Someone", kind: "person" };
   };
 }
 
-const clip = (value: string, max: number) => value.length <= max ? value : `${value.slice(0, Math.max(0, max - 1))}…`;
-
 /**
- * The user turn of a conversation run (D1582, T798): the conversation's name, then the thread slice,
- * one message per entry as `Name (person|bot|webhook|agent), <time>: <text>` (the stored plain-text
- * fallback: cards as their text, mentions as `@Name`, links as their labels; files by name only), all
- * inside the Chat module's untrusted-content markers with a fresh nonce, then one line saying which
- * message mentioned the agent. For a mention in a reply: the root and the replies up to and including
- * the mentioning one; for a top-level mention: that message alone. At most the latest 50 messages and
- * 24,000 characters (oldest replies go first; the root's start and the mentioning message are kept).
- * Deleted messages, agents' replies that did not finish, and everything else in the conversation are
- * left out; nothing else (members, topic, other threads) is sent.
+ * The user turn of a conversation run (D1582, T798, MSG-E review finding 3): the conversation's name,
+ * then the thread slice, ONE LINE OF JSON PER MESSAGE: `{"n":<place in the thread>,"from":"<name>",
+ * "kind":"person|bot|webhook|agent","at":"<time>","text":"<text>"}` (the text: the stored plain-text
+ * fallback, cards as their text, mentions as `@Name`, links as their labels; files by name only).
+ * JSON's escaping keeps every message's text inside its own line, so no text can start a new entry or
+ * name another author; names are cleaned (`contextName`). All of it inside the Chat module's
+ * untrusted-content markers with a fresh nonce, then one line saying which message mentioned the
+ * agent. For a mention in a reply: the root and the replies up to and including the mentioning one;
+ * for a top-level mention: that message alone. At most the latest 50 messages and 24,000 characters
+ * (oldest replies go first; the root's start and the mentioning message are kept). Deleted messages,
+ * agents' replies that did not finish, and everything else in the conversation are left out; nothing
+ * else (members, topic, other threads) is sent.
  */
 export function threadContext(channel: Pick<ChannelRow, "kind" | "name">, mention: MessageRow, agentName: string): string {
   const rootId = mention.thread_root_id;
@@ -110,17 +191,26 @@ export function threadContext(channel: Pick<ChannelRow, "kind" | "name">, mentio
   } else {
     rows = [mention];
   }
-  const nameOf = authorLines(rows);
+  const authorOf = authorsOf(rows);
   const files = filesOf(rows.map((row) => row.id));
-  const render = (row: MessageRow) => {
-    const names = (files.get(row.id) ?? []).filter((file) => !file.removed && file.name).map((file) => file.name!);
-    const text = [row.text_fallback, names.length ? `[files: ${names.join(", ")}]` : ""].filter(Boolean).join("\n");
-    return `${nameOf(row)}, ${row.created_at}: ${text}`;
+  const place = new Map(rows.map((row, index) => [row.id, index + 1]));
+  /** One message as one JSON line, its text cut so the line stays within `max` characters (with a "…"). */
+  const render = (row: MessageRow, max = Number.POSITIVE_INFINITY) => {
+    const names = (files.get(row.id) ?? []).filter((file) => !file.removed && file.name).map((file) => contextName(file.name, "file"));
+    const full = [row.text_fallback, names.length ? `[files: ${names.join(", ")}]` : ""].filter(Boolean).join("\n");
+    const line = (text: string) => JSON.stringify({ n: place.get(row.id) ?? 0, ...authorOf(row), at: row.created_at, text });
+    let text = full;
+    let result = line(text);
+    while (result.length > max && text.length > 0) {
+      text = text.slice(0, Math.max(0, text.length - Math.max(1, result.length - max) - 1));
+      result = line(`${text}…`);
+    }
+    return result;
   };
   const budget = MESSAGE_LIMITS.agentContextChars;
-  const mentionLine = clip(render(mention), Math.floor(budget * 0.75));
+  const mentionLine = render(mention, Math.floor(budget * 0.75));
   const first = rows[0]!;
-  const rootLine = first.id === mention.id ? null : clip(render(first), Math.max(200, budget - mentionLine.length));
+  const rootLine = first.id === mention.id ? null : render(first, Math.max(200, budget - mentionLine.length));
   let used = mentionLine.length + (rootLine?.length ?? 0);
   const middle = rows.filter((row) => row.id !== mention.id && row.id !== first.id);
   const keptMiddle: string[] = [];
@@ -180,7 +270,9 @@ export function decideAgentRun(input: { channel: ChannelRow; level: ChannelLevel
     const code = refusalOf(error);
     return code === "INSIDE_RUN" ? null : { refused: code };
   }
-  if (chargeConversation(channel.id)) return { refused: "CONVERSATION_LIMIT" };
+  const chargedAt = agentCapClock.now();
+  const capped = chargeRun(channel.id, userId, chargedAt);
+  if (capped) return { refused: capped };
   const runId = insertConversationRun(plan);
   const rootId = input.message.thread_root_id ?? input.message.id;
   const replyId = Bun.randomUUIDv7();
@@ -205,7 +297,15 @@ export function decideAgentRun(input: { channel: ChannelRow; level: ChannelLevel
     started: true, messageId: replyId,
     launch: () => {
       try {
-        launchConversationRun(plan, runId, { userTurn, replyId, maxChars: MESSAGE_LIMITS.agentReplyChars, onDone: (outcome) => finishReply(replyId, outcome) });
+        launchConversationRun(plan, runId, {
+          userTurn, replyId, maxChars: MESSAGE_LIMITS.agentReplyChars,
+          bounds: { outputTokens: MESSAGE_LIMITS.agentReplyMaxTokens, steps: MESSAGE_LIMITS.agentRunSteps, timeoutS: MESSAGE_LIMITS.agentRunTimeoutS },
+          stillHere: stillHere(channel.id, userId),
+          onDone: (outcome) => {
+            if (outcome.status === "cancelled" && !outcome.firstOutput) refundConversation(channel.id, chargedAt);
+            finishReply(replyId, outcome);
+          }
+        });
       } catch (error) {
         log.error("An agent run could not start", { err: error instanceof Error ? error.name : "unknown" });
         finishReply(replyId, { status: "error", text: "", errorCode: "INTERNAL", truncated: false });
@@ -227,6 +327,7 @@ function failureOf(outcome: ConversationOutcome): { state: "failed" | "cancelled
   if (outcome.errorCode === "MODEL_TIMEOUT") return { state: "failed", code: "TIMEOUT" };
   if (outcome.errorCode === "PROVIDER_ERROR" || outcome.errorCode === "EGRESS_REFUSED" || outcome.errorCode === "TOO_LARGE") return { state: "failed", code: "MODEL_UNAVAILABLE" };
   if (outcome.errorCode === "ACCESS_REVOKED") return { state: "failed", code: "REFUSED" };
+  if (outcome.errorCode === "NO_LONGER_ALLOWED") return { state: "failed", code: "NO_LONGER_ALLOWED" };
   return { state: "failed", code: "INTERNAL" };
 }
 
