@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { config } from "./config";
@@ -118,6 +118,20 @@ export type DocumentRow = {
 };
 
 export const now = () => new Date().toISOString();
+
+const lastChanges = db.query<{ count: number }, []>("SELECT changes() AS count");
+
+/**
+ * Runs an INSERT, UPDATE or DELETE on `db` and returns the rows that statement itself wrote (D1723).
+ * bun:sqlite's `.run().changes` also counts the rows its triggers write and the rows an ON DELETE
+ * CASCADE or SET NULL reaches, so `changes === 1` failed for a row with children or a search
+ * trigger. SQLite's changes() counts the statement's own rows only. Every row count in server/
+ * goes through here (tests/changedRows.test.ts).
+ */
+export function changedRows<Params extends SQLQueryBindings[]>(statement: Statement<unknown, Params>, ...params: Params): number {
+  statement.run(...params);
+  return lastChanges.get()!.count;
+}
 
 export function ensureDefaultFolder(userId: string) {
   const current = db.query("SELECT id FROM folders WHERE owner_id = ? AND is_default = 1").get(userId) as { id: string } | null;
