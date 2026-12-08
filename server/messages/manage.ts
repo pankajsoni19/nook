@@ -29,7 +29,7 @@ import {
  * adds a system line (no notification); unpinning adds none. Other members' rows update through
  * `message.updated` (the released event CHECK has no pin event).
  */
-export function setPin(messageId: string, userId: string, on: boolean): { message: MessageView } {
+export function setPin(messageId: string, userId: string, on: boolean, options: { previews?: boolean } = {}): { message: MessageView } {
   const { message, channel, level } = requireMessage(messageId, userId);
   if (!levelAtLeast(level, "post")) throw new MessagesError(403, "NOT_A_MEMBER", "Join the channel first");
   refuseArchived(channel);
@@ -50,7 +50,7 @@ export function setPin(messageId: string, userId: string, on: boolean): { messag
     }
     events.push({ channelId: channel.id, type: "message.updated", messageId: message.id, actorId: userId });
   });
-  return { message: messageView(db.query("SELECT * FROM messages WHERE id = ?").get(message.id) as MessageRow, userId) };
+  return { message: messageView(db.query("SELECT * FROM messages WHERE id = ?").get(message.id) as MessageRow, userId, options) };
 }
 
 /** `GET /channels/:ref/pins`: the conversation's pinned messages, newest pin first (readers only). */

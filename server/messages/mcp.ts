@@ -278,7 +278,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     outputSchema: z.object({ message: MESSAGE_OUT }),
     handler: ({ messageId: id }, key) => run(() => viaKey(key, () => {
       memberMessage(id, key);
-      return { message: agentMessage(setPin(id, key.userId, true).message) };
+      return { message: agentMessage(setPin(id, key.userId, true, { previews: false }).message) };
     }))
   }),
   defineTool({
@@ -293,7 +293,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     outputSchema: z.object({ message: MESSAGE_OUT }),
     handler: ({ messageId: id }, key) => run(() => viaKey(key, () => {
       memberMessage(id, key);
-      return { message: agentMessage(setPin(id, key.userId, false).message) };
+      return { message: agentMessage(setPin(id, key.userId, false, { previews: false }).message) };
     }))
   }),
   defineTool({
