@@ -1274,16 +1274,17 @@ describe("MSG-B: keep-alive panes, the thread ladder, the badge, the ownership c
     expect(randomScroller.scrollTop).toBe(77);
   });
 
-  test("D1534: the three most recent panes are kept; the least recently used is evicted", async () => {
+  test("D1534 (MSG-E fixes: four kept): four channels in turn stay mounted, only one on screen; eviction is keepPane's (model test)", async () => {
     const { view } = await openChannel(fourChannels());
     await view.waitFor(() => rowWith("Latest from Priya"));
     await go(view, "random");
     await go(view, "design");
     expect(qa(".msg-layout > .msg-channel-pane")).toHaveLength(3);
     await go(view, "support");
-    expect(qa(".msg-layout > .msg-channel-pane")).toHaveLength(3);
-    expect(pane("engineering")).toBeNull();
+    expect(qa(".msg-layout > .msg-channel-pane")).toHaveLength(4);
+    expect(pane("engineering")?.getAttribute("data-active")).toBe("false");
     expect(pane("random")?.getAttribute("data-active")).toBe("false");
+    expect(qa(".msg-layout > .msg-channel-pane[data-active='true']")).toHaveLength(1);
   });
 
   test("D1534: a hidden pane is dropped when your access to its channel ends (A2)", async () => {
