@@ -272,125 +272,253 @@ export function searchDocumentRows(userId: string, q: string, options: { limit: 
 }
 
 /**
- * Snippets for one page of hits (D1701). Only rows the ranked, access-checked query above returned
- * are read, by their index rowid: nothing here can add a row or widen access.
+ * Snippets for one page of hits (D1701, D1708). Only rows the ranked, access-checked query above
+ * returned are read, by their index rowid: nothing here can add a row or widen access.
  *
- * - **Few hits (the usual case).** FTS5's own snippet() on the indexed row, the same call the query
- *   made before: the same text and markers.
- * - **Many hits.** When a quick count finds more than `SNIPPET_LIMITS.maxHits` places in the text
- *   where a query phrase may start, snippet() runs on an excerpt of the text instead, indexed in a
- *   private in-memory table with the same tokenizer. The excerpt is the text up to the `maxHits`-th
- *   place (plus `contextChars`); when a phrase first appears only later, it is the stretch around
- *   the place where the last phrase first appears (`maxHits / 2` places either side, plus
- *   `contextChars`), so a window with every word can still be chosen. snippet() picks the best
- *   16-word window among windows that start at a hit; here it chooses among the excerpt's hits only,
- *   so a file with hundreds of hits may show another window than before. "…" is added where the
- *   excerpt cut the text and the window reaches the cut.
- * - The count over-approximates FTS5 (substrings at word starts, diacritics folded, a phrase by its
- *   longest word): when the excerpt holds no hit after all, the whole text's snippet() is used
- *   (exact, only slower). Each phrase is counted up to `countCap` places.
+ * FTS5's snippet() costs time quadratic in the hits in the text it is given, so it never sees more
+ * than `SNIPPET_LIMITS.windowChars` characters, and the work for one snippet grows with the text's
+ * length only, never with its hits:
+ *
+ * - **Repeated phrases are dropped first.** Phrases that FTS5 reads as the same tokens (`café Cafe
+ *   cafe`) would each add every hit again; one of each is kept (`distinctPhrases`).
+ * - **Short texts** (at most `windowChars`): FTS5's snippet() of the indexed row, as before D1701.
+ * - **Longer texts** are cut into windows of at most `windowChars` characters, after a separator
+ *   where one is near (never inside a surrogate pair), each overlapping the one before by up to
+ *   `overlapChars` so a short phrase across a cut is still whole in one. The windows go into a
+ *   private in-memory FTS5 table with the same tokenizer, a few at a time, and FTS5 itself picks the
+ *   window: the first with every phrase of the text (those of the query that are not only in the
+ *   name) within a snippet's 16 words (`NEAR`), else the first with all of them, else the best by
+ *   bm25 for any of them. The snippet is FTS5's snippet() over a window of the same size centred on
+ *   that window's hits, with "…" added where the window cut the text. When the text has no hit (the
+ *   name matched), the start of the text. The tables are emptied in `finally`.
+ *
+ * A long text's snippet is chosen at the first place where the phrases come together, not from the
+ * whole text's best-scoring 16 words (which also counts extra hits): a file with hits all over may
+ * show another part than before. Ranking, results, titles and access are unchanged.
  */
-export const SNIPPET_LIMITS = { maxHits: 200, contextChars: 512, countCap: 50_000 };
+export const SNIPPET_LIMITS = Object.freeze({ windowChars: 384, overlapChars: 64, snapChars: 80, firstWindows: 8 });
+
+/** Test hook: runs after a long text's windows are indexed (a test throws here to check the cleanup). */
+export const snippetTestHooks = { afterWindows: () => {} };
 
 const snippetOfRow = db.query(`SELECT snippet(document_fts, 1, $hitStart, $hitEnd, '…', ${SNIPPET_TOKENS}) AS marked
   FROM document_fts WHERE document_fts MATCH $query AND document_fts.rowid = $rowid`);
 const textOfRow = db.query("SELECT title, body FROM document_fts WHERE rowid = ?");
+const bodyHas = db.query("SELECT 1 AS found FROM document_fts WHERE document_fts MATCH ? AND rowid = ?");
 
-/** The tokenizer of `document_fts` (migration 060); the excerpt table must use the same one. */
+/** The tokenizer of `document_fts` (migration 060); the private tables must use the same one. */
 export const DOCUMENT_FTS_TOKENIZE = "unicode61 remove_diacritics 2";
-let excerptDb: Database | null = null;
-function excerptIndex() {
-  if (!excerptDb) {
-    excerptDb = new Database(":memory:");
-    excerptDb.exec(`CREATE VIRTUAL TABLE excerpt_fts USING fts5(title, body, tokenize='${DOCUMENT_FTS_TOKENIZE}')`);
+let snippetDb: Database | null = null;
+function snippetIndex() {
+  if (!snippetDb) {
+    snippetDb = new Database(":memory:");
+    snippetDb.exec(`
+      CREATE VIRTUAL TABLE snippet_windows USING fts5(body, content='', tokenize='${DOCUMENT_FTS_TOKENIZE}');
+      CREATE VIRTUAL TABLE snippet_shown USING fts5(body, tag, tokenize='${DOCUMENT_FTS_TOKENIZE}');
+      CREATE VIRTUAL TABLE snippet_phrases USING fts5(phrase, content='', tokenize='${DOCUMENT_FTS_TOKENIZE}');
+      CREATE VIRTUAL TABLE snippet_phrase_tokens USING fts5vocab(snippet_phrases, 'instance');`);
   }
-  return excerptDb;
+  return snippetDb;
+}
+function emptySnippetIndex(index: Database) {
+  index.run("INSERT INTO snippet_windows (snippet_windows) VALUES ('delete-all')");
+  index.run("INSERT INTO snippet_phrases (snippet_phrases) VALUES ('delete-all')");
+  index.run("DELETE FROM snippet_shown");
 }
 
-const wordCharacter = /[\p{L}\p{N}\p{M}]/u;
-/** Lower case without diacritics, for counting only (FTS5 folds the same way or further). */
-const fold = (text: string) => (/[^\x00-\x7f]/.test(text) ? text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase() : text.toLowerCase());
-
-type Phrase = { words: string[]; prefix: boolean };
-/** The query's phrases as `buildFtsQuery` writes them: `"w1 w2"` with an optional `*` (prefix). */
-function phrasesOf(query: string): Phrase[] {
-  return [...query.matchAll(/"([^"]*)"(\*?)/g)].map((match) => ({ words: match[1]!.split(" ").filter(Boolean), prefix: match[2] === "*" }));
+/** Rows left in the private tables (tests: always 0 between searches). */
+export function snippetIndexRowsForTests() {
+  const index = snippetIndex();
+  const count = (sql: string) => (index.query(sql).get() as { n: number }).n;
+  return count("SELECT COUNT(*) AS n FROM snippet_windows") + count("SELECT COUNT(*) AS n FROM snippet_shown") + count("SELECT COUNT(*) AS n FROM snippet_phrase_tokens");
 }
 
-/**
- * The places in `folded` where each phrase may match, by position: where its longest word starts a
- * word (and, unless it is a prefix, ends one). Every FTS5 hit is among them, with some non-hits.
- */
-function placesOf(folded: string, phrases: Phrase[]) {
-  const places: Array<{ at: number; end: number; phrase: number }> = [];
-  phrases.forEach((phrase, index) => {
-    const words = phrase.words.map(fold);
-    if (words.length === 0) return;
-    const longest = words.reduce((best, word) => (word.length > best.length ? word : best));
-    const exactEnd = !(phrase.prefix && longest === words[words.length - 1]);
-    let found = 0;
-    for (let at = folded.indexOf(longest); at >= 0 && found < SNIPPET_LIMITS.countCap; at = folded.indexOf(longest, at + 1)) {
-      if (at > 0 && wordCharacter.test(folded[at - 1]!)) continue;
-      if (exactEnd && at + longest.length < folded.length && wordCharacter.test(folded[at + longest.length]!)) continue;
-      places.push({ at, end: at + longest.length, phrase: index });
-      found += 1;
-    }
-  });
-  return places.sort((a, b) => a.at - b.at);
-}
-
-/** The excerpt's bounds in `body`, or null when the text has few enough places for the whole-text snippet(). */
-function excerptBounds(body: string, phrases: Phrase[]) {
-  const folded = fold(body);
-  const places = placesOf(folded, phrases);
-  const max = SNIPPET_LIMITS.maxHits;
-  if (places.length <= max) return null;
-  // The place where the last phrase to appear first appears.
-  const firstOf = new Map<number, number>();
-  places.forEach((place, index) => { if (!firstOf.has(place.phrase)) firstOf.set(place.phrase, index); });
-  const latestFirst = Math.max(...firstOf.values());
-  const [from, to] = latestFirst < max ? [0, max - 1] : [latestFirst - max / 2, Math.min(places.length - 1, latestFirst + max / 2 - 1)];
-  // Folding may change lengths outside ASCII: map positions proportionally (they only pick the cuts).
-  const map = (at: number) => (folded.length === body.length ? at : Math.round((at / folded.length) * body.length));
-  let start = from === 0 ? 0 : Math.max(0, map(places[from]!.at) - SNIPPET_LIMITS.contextChars);
-  let end = Math.min(body.length, map(places[to]!.end) + SNIPPET_LIMITS.contextChars);
-  // Cut between words, so the first and last words are whole; a cut with only separators beyond it is no cut.
-  while (start > 0 && wordCharacter.test(body[start - 1]!)) start -= 1;
-  while (end < body.length && wordCharacter.test(body[end]!)) end += 1;
-  if (start > 0 && !wordCharacter.test(body.slice(0, start))) start = 0;
-  if (end < body.length && !wordCharacter.test(body.slice(end))) end = body.length;
-  return { start, end };
-}
-
-function excerptSnippet(title: string, body: string, phrases: Phrase[], query: string) {
-  const bounds = excerptBounds(body, phrases);
-  if (!bounds) return null;
-  const index = excerptIndex();
-  index.query("INSERT INTO excerpt_fts (rowid, title, body) VALUES (1, ?, ?)").run(title, body.slice(bounds.start, bounds.end));
+/** The query's phrases (as `buildFtsQuery` writes them: `"w1 w2"`, maybe `*`), one per distinct token list. */
+function distinctPhrases(query: string) {
+  const phrases = query.match(/"[^"]*"\*?/g) ?? [];
+  if (phrases.length < 2) return phrases;
+  const index = snippetIndex();
   try {
-    // OR keeps the phrases and their order (snippet() scores by phrase), and still matches when a
-    // word of the query is outside the excerpt.
-    const anyPhrase = query.match(/"[^"]*"\*?/g)!.join(" OR ");
-    const row = index.query(`SELECT snippet(excerpt_fts, 1, ?, ?, '…', ${SNIPPET_TOKENS}) AS marked FROM excerpt_fts WHERE excerpt_fts MATCH ?`)
-      .get(HIT_START, HIT_END, anyPhrase) as { marked: string } | null;
-    if (!row || !row.marked.includes(HIT_START)) return null;
-    let marked = row.marked;
-    if (bounds.start > 0 && !marked.startsWith("…")) marked = `…${marked}`;
-    if (bounds.end < body.length && !marked.endsWith("…")) marked = `${marked}…`;
-    return marked;
+    const insert = index.query("INSERT INTO snippet_phrases (rowid, phrase) VALUES (?, ?)");
+    phrases.forEach((phrase, at) => insert.run(at + 1, phrase.replace(/^"|"\*?$/g, "")));
+    const tokens = new Map<number, string[]>();
+    for (const { doc, term } of index.query("SELECT doc, term FROM snippet_phrase_tokens ORDER BY doc, offset").all() as Array<{ doc: number; term: string }>) {
+      tokens.set(doc, [...(tokens.get(doc) ?? []), term]);
+    }
+    const seen = new Set<string>();
+    return phrases.filter((phrase, at) => {
+      const key = `${(tokens.get(at + 1) ?? []).join(" ")}${phrase.endsWith("*") ? "*" : ""}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   } finally {
-    index.query("DELETE FROM excerpt_fts").run();
+    emptySnippetIndex(index);
   }
 }
 
-function pageSnippets(query: string, rowids: number[]) {
+/** The phrases a short text (a name) has, by FTS5 in the private table. */
+function phrasesIn(text: string, phrases: string[]) {
+  const index = snippetIndex();
+  try {
+    index.query("INSERT INTO snippet_shown (rowid, body, tag) VALUES (1, ?, '')").run(text);
+    const has = index.query("SELECT 1 AS found FROM snippet_shown WHERE snippet_shown MATCH ?");
+    return new Set(phrases.filter((phrase) => has.get(`body : (${phrase})`)));
+  } finally {
+    emptySnippetIndex(index);
+  }
+}
+
+const separator = /[\p{Z}\p{P}\p{S}\p{Cc}]/u;
+const markOrLowSurrogate = /[\p{M}\uDC00-\uDFFF]/u;
+/**
+ * Whether `text` may be cut at `at`: the ends, or just after a separator (a space, punctuation, a
+ * symbol or a control: never part of a unicode61 token), never between a surrogate pair's halves.
+ */
+function cutsAt(text: string, at: number) {
+  if (at <= 0 || at >= text.length) return true;
+  const code = text.charCodeAt(at - 1);
+  if (code < 0x80) return !((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122));
+  if (code >= 0xd800 && code < 0xdc00) return false;
+  return separator.test(code >= 0xdc00 && code < 0xe000 ? text.slice(at - 2, at) : text[at - 1]!);
+}
+function firstCut(text: string, from: number, to: number) {
+  for (let at = from; at <= to; at += 1) if (cutsAt(text, at)) return at;
+  return -1;
+}
+function lastCut(text: string, from: number, to: number) {
+  for (let at = to; at >= from; at -= 1) if (cutsAt(text, at)) return at;
+  return -1;
+}
+
+/** The windows of a long text: [start, end) pairs, in order. Linear in the text's length. */
+function* windowsOf(text: string): Generator<[number, number]> {
+  const { windowChars, overlapChars, snapChars } = SNIPPET_LIMITS;
+  let start = 0;
+  while (start < text.length) {
+    let end = text.length;
+    if (start + windowChars < text.length) {
+      end = lastCut(text, start + windowChars - snapChars, start + windowChars);
+      if (end < 0) {
+        // No separator near: cut inside the word (its piece here is longer than any query word),
+        // never between a surrogate pair or before a combining mark.
+        end = start + windowChars;
+        while (end > start + 1 && markOrLowSurrogate.test(text[end]!)) end -= 1;
+      }
+    }
+    yield [start, end];
+    if (end === text.length) return;
+    // The next window starts after a separator, up to `overlapChars` back; after a cut inside a word,
+    // at the next separator (the rest of that word starts no token).
+    const next = firstCut(text, Math.max(start + 1, end - overlapChars), end);
+    start = next >= 0 && cutsAt(text, end) ? next : firstCut(text, end, text.length);
+    if (start < 0) return;
+  }
+}
+
+/** A window of at most `windowChars` around [from, to) (a window's hits), cut after separators. */
+function centredWindow(text: string, from: number, to: number) {
+  const size = SNIPPET_LIMITS.windowChars;
+  const lo = Math.max(0, Math.min(Math.floor((from + to - size) / 2), text.length - size));
+  const hi = Math.min(text.length, lo + size);
+  const start = lo >= from ? from : firstCut(text, lo, from);
+  const end = hi <= to ? to : lastCut(text, to, hi);
+  return [start < 0 ? from : start, end < 0 ? to : end] as const;
+}
+
+const marked = (index: Database, fn: "highlight" | "snippet", query: string) => (index.query(fn === "highlight"
+  ? "SELECT highlight(snippet_shown, 0, ?, ?) AS marked FROM snippet_shown WHERE snippet_shown MATCH ?"
+  : `SELECT snippet(snippet_shown, 0, ?, ?, '…', ${SNIPPET_TOKENS}) AS marked FROM snippet_shown WHERE snippet_shown MATCH ?`)
+  .get(HIT_START, HIT_END, query) as { marked: string } | null)?.marked ?? null;
+
+/** FTS5's snippet() of a long text, from one window (see `SNIPPET_LIMITS`). */
+function windowSnippet(text: string, phrases: string[]) {
+  const index = snippetIndex();
+  const show = (start: number, end: number, tag = "") => {
+    index.run("DELETE FROM snippet_shown");
+    index.query("INSERT INTO snippet_shown (rowid, body, tag) VALUES (1, ?, ?)").run(text.slice(start, end), tag);
+  };
+  try {
+    const windows: Array<[number, number]> = [];
+    const source = windowsOf(text);
+    const insert = index.query("INSERT INTO snippet_windows (rowid, body) VALUES (?, ?)");
+    const indexMore = (count: number) => index.transaction(() => {
+      for (let added = 0; added < count; added += 1) {
+        const next = source.next();
+        if (next.done) return;
+        windows.push(next.value);
+        insert.run(windows.length, text.slice(next.value[0], next.value[1]));
+      }
+    })();
+    // The first window with every phrase within a snippet's length (as snippet() prefers), else with
+    // every phrase, else the best window by bm25 for any phrase. Windows are indexed a few at a time,
+    // doubling: a text with an early hit is not indexed to its end.
+    const firstWith = index.query("SELECT rowid FROM snippet_windows WHERE snippet_windows MATCH ? AND rowid > ? ORDER BY rowid LIMIT 1");
+    const all = phrases.join(" ");
+    const words = phrases.reduce((sum, phrase) => sum + phrase.split(" ").length, 0);
+    let query = phrases.length > 1 ? `NEAR(${all}, ${Math.max(0, SNIPPET_TOKENS - words)})` : all;
+    let chosen: { rowid: number } | null = null;
+    if (phrases.length === 0) indexMore(1);
+    for (let batch = SNIPPET_LIMITS.firstWindows; !chosen && phrases.length > 0; batch *= 2) {
+      const before = windows.length;
+      indexMore(batch);
+      if (windows.length === before) break;
+      chosen = firstWith.get(query, before) as { rowid: number } | null;
+    }
+    snippetTestHooks.afterWindows();
+    if (!chosen && phrases.length > 1) chosen = firstWith.get((query = all), 0) as { rowid: number } | null;
+    if (!chosen && phrases.length > 1) {
+      query = phrases.join(" OR ");
+      chosen = index.query("SELECT rowid FROM snippet_windows WHERE snippet_windows MATCH ? ORDER BY rank, rowid LIMIT 1").get(query) as { rowid: number } | null;
+    }
+    // The window is centred on the hits that chose it; the snippet marks every phrase in it.
+    const inBody = `body : (${query})`;
+    const marks = `body : (${query.startsWith("NEAR(") ? all : query})`;
+    let [start, end] = windows[0]!;
+    let result: string | null = null;
+    if (chosen) {
+      [start, end] = windows[chosen.rowid - 1]!;
+      show(start, end);
+      const hits = marked(index, "highlight", inBody) ?? "";
+      const first = hits.indexOf(HIT_START);
+      const last = hits.lastIndexOf(HIT_END);
+      if (first >= 0 && last > first) {
+        // Text offsets: the markers before a place are not part of the text.
+        const markers = (hits.slice(0, last).match(/[\u0002\u0003]/g) ?? []).length;
+        [start, end] = centredWindow(text, start + first, start + last - markers);
+        show(start, end);
+      }
+      // As on a whole row, snippet() may mark nothing where a long phrase overlaps itself (`"a a a a"` in "a a a a a …").
+      result = marked(index, "snippet", marks);
+    }
+    if (result === null) {
+      // No hit in any window (only the name matched): the start of the text, as snippet() shows it.
+      [start, end] = windows[0]!;
+      show(start, end, "start");
+      result = marked(index, "snippet", "tag : start") ?? "";
+    }
+    if (start > 0 && !result.startsWith("…")) result = `…${result}`;
+    if (end < text.length && !result.endsWith("…")) result = `${result}…`;
+    return result;
+  } finally {
+    emptySnippetIndex(index);
+  }
+}
+
+/** The snippets of `rowids` (index rows stage 1 returned) for the FTS5 query `query`; exported for tests. */
+export function pageSnippets(query: string, rowids: number[]) {
   if (rowids.length === 0) return [];
-  const phrases = phrasesOf(query);
+  const phrases = distinctPhrases(query);
+  const distinct = phrases.join(" ");
   return rowids.map((rowid) => {
-    const text = textOfRow.get(rowid) as { title: string; body: string } | null;
-    const cheap = text && text.body.length > 0 ? excerptSnippet(text.title, text.body, phrases, query) : null;
-    if (cheap !== null) return cheap;
-    const row = snippetOfRow.get({ query, rowid, hitStart: HIT_START, hitEnd: HIT_END }) as { marked: string } | null;
+    const { title, body } = (textOfRow.get(rowid) as { title: string; body: string } | null) ?? { title: "", body: "" };
+    if (body.length > SNIPPET_LIMITS.windowChars) {
+      // The phrases the text has: the row matched, so a phrase not in the name is in the text; one in
+      // the name is looked up in the index (only then: its lookup reads the row's hits).
+      const inTitle = phrasesIn(title, phrases);
+      return windowSnippet(body, phrases.filter((phrase) => !inTitle.has(phrase) || bodyHas.get(`body : (${phrase})`, rowid)));
+    }
+    const row = snippetOfRow.get({ query: distinct || query, rowid, hitStart: HIT_START, hitEnd: HIT_END }) as { marked: string } | null;
     return row?.marked ?? "";
   });
 }
