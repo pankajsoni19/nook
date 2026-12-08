@@ -47,8 +47,10 @@ async function seededReport() {
 function seedGenerateRun(reportId: string) {
   const runId = crypto.randomUUID();
   const agentRunId = crypto.randomUUID();
-  const at = new Date(Date.now() - 60_000).toISOString();
-  const end = new Date(Date.now() - 48_000).toISOString();
+  // One clock read: two reads a millisecond apart under load made the run 12,001 ms long.
+  const base = Date.now();
+  const at = new Date(base - 60_000).toISOString();
+  const end = new Date(base - 48_000).toISOString();
   const snapshotId = crypto.randomUUID();
   db.query("INSERT INTO report_doc_snapshots (id, report_id, sha256, title, markdown, fetched_at) VALUES (?, ?, ?, ?, ?, ?)").run(snapshotId, reportId, "a".repeat(64), "Revenue metrics", "# Revenue metrics\nNet of refunds.", at);
   db.query(`INSERT INTO agent_runs (id, via, agent_id, agent_revision, prompt_sha256, preamble_version, chat_id, user_id, key_id, provider_id, model, status, client_address, label, queued_at, purge_after, prompt_tokens, completion_tokens, tool_calls, finished_at)
