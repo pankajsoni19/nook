@@ -5,13 +5,15 @@ import { useCallback, useEffect, useRef } from "react";
  * A save still waiting is sent at once when the page is hidden or left (pagehide: Back or Forward to
  * another page load, a closed tab, a reload) and when the owner unmounts, through the same `save`, so
  * it is the debounced draft save made early: never a publish, with the same revision check, and only
- * when one was due (nothing changed, nothing waiting: nothing sent). In-app moves keep their own path
- * (leaving Notes saves and may publish), which cancels the wait first.
+ * when one was due (nothing changed, nothing waiting: nothing sent). The early save is called with
+ * `{ leaving: true }` (D1719: a keepalive request when the body is small enough, so a closed tab does
+ * not cancel it). In-app moves keep their own path (leaving Notes saves and may publish); the timer
+ * is not cancelled there: when it fires, the second save finds nothing changed and sends nothing.
  */
 export function useDraftAutosave({ dirty, save, delay = 900, onSchedule }: {
   dirty: boolean;
   /** Changes identity with the text it saves (the timer restarts then, as typing does). */
-  save: () => Promise<unknown>;
+  save: (options?: { leaving?: boolean }) => Promise<unknown>;
   delay?: number;
   onSchedule?: () => void;
 }) {
@@ -29,7 +31,7 @@ export function useDraftAutosave({ dirty, save, delay = 900, onSchedule }: {
   const flush = useCallback(() => {
     if (timerRef.current === null) return false;
     cancel();
-    void saveRef.current().catch(() => undefined);
+    void saveRef.current({ leaving: true }).catch(() => undefined);
     return true;
   }, [cancel]);
 
