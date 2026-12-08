@@ -19,7 +19,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 ## Leftovers (docs refresh)
 
 - [ ] docs/ARCHITECTURE.md predates most modules: its migration table stops at 022, the API surface list has no workspace modules, Vault, Chat, Reports or REST v1 routes, the Bin's `type=` list is partial, "UI → Apps" still describes the Today launcher before the sidebar, and there are no sections for Vault, Chat and agents, the workspace module framework, or the Inbox. Note comments, Emoji and Messages were added in the refresh.
-- [ ] README "Workspace modules" still says seven modules: Messages registers through the same framework but has no Insights or access container, so it got its own README section instead of joining the list. Decide whether the README should call it the eighth.
 - [ ] The refresh was checked against the code and the as-built plans; the running app was not opened for it.
 
 ## Leftovers (lane BACKLOG; decisions in docs/plan/BACKLOG_DECISIONS.md)

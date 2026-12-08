@@ -236,3 +236,21 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Decision:** when no window has every phrase, nor any whole phrase, the window is chosen (by bm25, then position) for the phrases' tokens OR-ed, in the same bounded private table; the tokens are the tokenizer's own (so a word unicode61 splits at a vowel sign becomes its pieces). `matched_in` gets `"text"` when a phrase of the query is in the text by the index (a phrase not in the name must be, as the row matched; one also in the name is looked up for this row only), whether or not the preview could mark it. A phrase with no token (a word of combining marks only) is no phrase of the text: FTS5 ignores it next to others.
 - **Fit:** D495 (`matched_in`), D1708. Test: `tests/documentSearch.test.ts` "a phrase whose words are far apart or longer than the overlap…". T860.
 - **Status:** final.
+
+## D1717: the README keeps seven workspace modules and says in one sentence that Messages uses the same registration
+
+- **Date:** 2026-12-08. **Decided by:** feature director.
+- **Context:** README "Workspace modules" says seven modules, while Messages also registers through `registerWorkspaceModule` (`WORKSPACE_MODULE_IDS` in `shared/workspaceModules.ts` holds eight; the sidebar shows the eight). The list promises Insights, an access container and the shared foundations; Messages has no `accessContainer` and no `datasets` (its access is `channel_members` and `server/messages/access.ts`).
+- **Alternatives:** call Messages the eighth (the list's promises would not hold for it); keep seven and say in one sentence that Messages uses the same registration but has its own section (chosen).
+- **Reasoning:** true to the code and keeps the list's meaning. The sentence sits in the Workspace modules section, outside the README's Messages section.
+- **Fit with repo history:** the docs refresh (a27a18a4) gave Messages its own README section.
+- **Status:** final.
+
+## D1718: new ARCHITECTURE sections name their plan of record and migrations, not decision or wave ids
+
+- **Date:** 2026-12-08. **Decided by:** worker (BACKLOG).
+- **Context:** docs/ARCHITECTURE.md's older sections cite decision numbers and waves; the sections the docs refresh added (Note comments, Emoji, Messages, in a27a18a4) cite only the plan of record, migration ids, files and symbols.
+- **Alternatives:** strip every internal id from the whole document (a large rewrite of sections that are still right, and the plans they point to are keyed by those ids); follow the refresh's convention for the sections added or rewritten now and leave the ids in older paragraphs that stay true (chosen).
+- **Reasoning:** one convention for new text, no churn in correct text; the ids that remain still lead a reader to the plan.
+- **Fit with repo history:** a27a18a4.
+- **Status:** final.
