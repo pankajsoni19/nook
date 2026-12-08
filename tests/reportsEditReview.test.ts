@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createUser, db, request, type Session } from "./support/harness";
 import { startFakeClickhouse, type FakeAnswer } from "./support/fakeClickhouse";
 import { sampleAnswer, sampleSpec } from "./support/reportSeed";
@@ -7,6 +7,7 @@ import { qaEditScript, startScriptedProvider } from "../scripts/fakeReportProvid
 import { DEFAULT_COMPAT } from "../shared/agents";
 
 const { editDeps, liveEdits } = await import("../server/reports/edit");
+const { holdInstructionSweepForTests } = await import("../server/reports/instructions");
 const refresh = await import("../server/reports/refresh");
 const { syncSchema } = await import("../server/reports/schemaCatalog");
 const { persistGenerated, validateSpec } = await import("../server/reports/specValidate");
@@ -178,6 +179,13 @@ describe("H1: only validated specs are saved", () => {
 });
 
 describe("H2: Apply and restore re-check the data source", () => {
+  // The 5 s sweep rejects a stale proposal on its own (M3). Between the data source change and the
+  // review read or Apply below it would answer "no proposal to review" instead, which a loaded machine
+  // made happen once (D1724); the kick and Apply's own check are what these tests are about.
+  let releaseSweep = () => {};
+  beforeAll(() => { releaseSweep = holdInstructionSweepForTests(); });
+  afterAll(() => releaseSweep());
+
   test("after the allowlist narrows, Apply is 409 STALE_PROPOSAL (rejected, no stored rows published) and restore is 409 STALE_VERSION", async () => {
     const ds = await newDatasource();
     const reportId = await seededReport("Narrowed", ds);

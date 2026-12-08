@@ -489,3 +489,11 @@ export function startInstructionSweep() {
   (timer as { unref?: () => void }).unref?.();
 }
 
+/** Tests only: no sweep runs until the returned function starts it again (a stale proposal stays proposed until read). */
+export function holdInstructionSweepForTests() {
+  const wasRunning = timer !== null;
+  if (timer) clearInterval(timer);
+  timer = null;
+  return () => { if (wasRunning) startInstructionSweep(); };
+}
+

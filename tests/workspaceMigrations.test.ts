@@ -97,6 +97,8 @@ const dependents = (db: Database, table: string) => sorted(rows(db, `SELECT type
 const REBUILT = ["api_key_grants", "proposals", "notifications", "team_settings"] as const;
 
 describe("migrations 085-089 on a production-shaped 083 database (T510)", () => {
+  // Each test runs every migration up to 089 on a fresh database: about 1 s idle, over 5 s once under
+  // load (the Docker verify stage), so both get the heavy-test timeout.
   test("keep every grant, proposal, notification, setting, and access row; widen the words; re-run safely", () => {
     const dir = mkdtempSync(join(tmpdir(), "nook-workspace-migrations-"));
     try {
@@ -163,7 +165,7 @@ describe("migrations 085-089 on a production-shaped 083 database (T510)", () => 
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   test("088 fills short ids by default, keeps one email per book, and purges a book's people, links, members, and grants", () => {
     const db = new Database(":memory:", { strict: true });
@@ -183,5 +185,5 @@ describe("migrations 085-089 on a production-shaped 083 database (T510)", () => 
     db.query("INSERT INTO item_members (item_kind, item_id, user_id, level, created_at) VALUES ('contact_book', ?, ?, 'view', ?)").run(book, owner, now);
     db.query("DELETE FROM contact_books WHERE id = ?").run(book);
     for (const table of ["contacts", "contact_channels", "work_links", "item_members"]) expect({ table, rows: rows(db, `SELECT 1 FROM ${table}`).length }).toEqual({ table, rows: 0 });
-  });
+  }, 30_000);
 });
