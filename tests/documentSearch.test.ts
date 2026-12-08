@@ -339,6 +339,25 @@ describe("Files search index: snippets after ranking, from bounded windows (D170
     expect(hits(snip(`x${mark.repeat(5000)} needle ${filler(10)}`, "needle"))).toEqual(["needle"]);
   });
 
+  test("a window is cut only where the tokenizer splits: no part of a longer word is marked (D1720)", () => {
+    // unicode61 splits at the spacing vowel sign U+093E, so the token is `needlesx`; a cut inside it
+    // after 380 such characters once left `need` as a token of its own at the window's end.
+    const text = `${"xा".repeat(190).slice(0, 380)}needles${"xा".repeat(200)} ${filler(200)} need end`;
+    const exact = snip(text, `"need"`);
+    expect(hits(exact)).toEqual(["need"]);
+    expect(plainText(exact)).toContain("need end");
+    // As a prefix, `need` matches the token `needlesx`: the whole token is marked, not a part of it.
+    expect(hits(snip(text, "need"))).toEqual(["needlesx"]);
+    // Cuts follow the tokenizer both ways: a combining mark it does not fold away splits (U+0305),
+    // and a symbol newer than its tables (U+20C0) is part of a word.
+    for (const unit of ["x̅", "x⃀", "xा"]) {
+      for (let shift = 0; shift < 4; shift += 1) {
+        const body = `${"q".repeat(shift)}${unit.repeat(400).slice(0, 380)}needles${unit.repeat(200)} ${filler(200)} need end`;
+        expect({ unit, shift, hits: hits(snip(body, `"need"`)) }).toEqual({ unit, shift, hits: ["need"] });
+      }
+    }
+  });
+
   test("a phrase whose words are far apart or longer than the overlap: one of its words is marked, and search_documents says text (review L1, D1716)", async () => {
     // FTS5 matches a phrase across any run of separators; no window holds it whole past about 64 characters.
     for (const gap of [70, 300, 500]) {

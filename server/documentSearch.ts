@@ -325,7 +325,9 @@ function snippetIndex() {
       CREATE VIRTUAL TABLE snippet_windows USING fts5(body, content='', tokenize='${DOCUMENT_FTS_TOKENIZE}');
       CREATE VIRTUAL TABLE snippet_shown USING fts5(body, tag, tokenize='${DOCUMENT_FTS_TOKENIZE}');
       CREATE VIRTUAL TABLE snippet_phrases USING fts5(phrase, content='', tokenize='${DOCUMENT_FTS_TOKENIZE}');
-      CREATE VIRTUAL TABLE snippet_phrase_tokens USING fts5vocab(snippet_phrases, 'instance');`);
+      CREATE VIRTUAL TABLE snippet_phrase_tokens USING fts5vocab(snippet_phrases, 'instance');
+      CREATE VIRTUAL TABLE token_probe USING fts5(body, content='', tokenize='${DOCUMENT_FTS_TOKENIZE}');
+      CREATE VIRTUAL TABLE token_probe_tokens USING fts5vocab(token_probe, 'instance');`);
   }
   return snippetDb;
 }
@@ -339,7 +341,7 @@ function emptySnippetIndex(index: Database) {
 export function snippetIndexRowsForTests() {
   const index = snippetIndex();
   const count = (sql: string) => (index.query(sql).get() as { n: number }).n;
-  return count("SELECT COUNT(*) AS n FROM snippet_windows") + count("SELECT COUNT(*) AS n FROM snippet_shown") + count("SELECT COUNT(*) AS n FROM snippet_phrase_tokens");
+  return count("SELECT COUNT(*) AS n FROM snippet_windows") + count("SELECT COUNT(*) AS n FROM snippet_shown") + count("SELECT COUNT(*) AS n FROM snippet_phrase_tokens") + count("SELECT COUNT(*) AS n FROM token_probe_tokens");
 }
 
 /**
@@ -404,26 +406,45 @@ function phrasesIn(text: string, phrases: string[]) {
   }
 }
 
-const separator = /[\p{Z}\p{P}\p{S}\p{Cc}]/u;
 const markOrLowSurrogate = /[\p{M}\uDC00-\uDFFF]/u;
 /**
  * Each code point's class, tested once (bit 1: known, 2: a separator, 4: a mark, or a lone low
  * surrogate): the window scans test every character they read. 1.1 MB, filled as characters are met.
+ *
+ * A separator is what the tokenizer itself splits a word at (D1720): each code point of a block of
+ * 256 is put between two letters (`q·q`) in a private table, and two tokens mean it splits. So the
+ * cuts agree with the index whatever Unicode version either side knows: a spacing vowel sign
+ * (U+093E) or a combining mark unicode61 does not fold away splits a word there, and a symbol newer
+ * than SQLite's tables is part of one. About half a millisecond per block, once per process.
  */
 const codeClass = new Uint8Array(0x110000);
-function classOf(code: number) {
-  let found = codeClass[code]!;
-  if (found === 0) {
-    const character = String.fromCodePoint(code);
-    found = 1 | (separator.test(character) ? 2 : 0) | (markOrLowSurrogate.test(character) ? 4 : 0);
-    codeClass[code] = found;
+function probeBlock(code: number) {
+  const base = code & ~0xff;
+  const index = snippetIndex();
+  const separators = new Set<number>();
+  if (base < 0xd800 || base >= 0xe000) {
+    try {
+      const insert = index.query("INSERT INTO token_probe (rowid, body) VALUES (?, ?)");
+      index.transaction(() => {
+        for (let point = base; point < base + 0x100; point += 1) insert.run(point + 1, `q${String.fromCodePoint(point)}q`);
+      })();
+      for (const { doc } of index.query("SELECT doc FROM token_probe_tokens GROUP BY doc HAVING COUNT(*) > 1").all() as Array<{ doc: number }>) separators.add(doc - 1);
+    } finally {
+      index.run("INSERT INTO token_probe (token_probe) VALUES ('delete-all')");
+    }
   }
-  return found;
+  for (let point = base; point < base + 0x100; point += 1) {
+    codeClass[point] = 1 | (separators.has(point) ? 2 : 0) | (markOrLowSurrogate.test(String.fromCodePoint(point)) ? 4 : 0);
+  }
+}
+function classOf(code: number) {
+  if (codeClass[code] === 0) probeBlock(code);
+  return codeClass[code]!;
 }
 const isMarkOrLowSurrogate = (text: string, at: number) => (classOf(text.charCodeAt(at)) & 4) !== 0;
 /**
- * Whether `text` may be cut at `at`: the ends, or just after a separator (a space, punctuation, a
- * symbol or a control: never part of a unicode61 token), never between a surrogate pair's halves.
+ * Whether `text` may be cut at `at`: the ends, or just after a separator (a character the tokenizer
+ * never puts in a token: `classOf`), never between a surrogate pair's halves.
  */
 function cutsAt(text: string, at: number) {
   if (at <= 0 || at >= text.length) return true;
@@ -484,8 +505,8 @@ function* windowsOf(text: string): Generator<Window> {
     if (limit < text.length) {
       end = lastCut(text, limit - snapChars, limit);
       if (end < 0) {
-        // No separator near: cut inside the word (its piece here is longer than any query word),
-        // before its combining marks where they are fewer than `snapChars`.
+        // No separator near: cut inside the token (its piece here is `snapChars` token characters,
+        // longer than any query word), before its combining marks where they are fewer than `snapChars`.
         end = limit;
         while (end > limit - snapChars && isMarkOrLowSurrogate(text, end)) end -= 1;
         if (end === limit - snapChars && isMarkOrLowSurrogate(text, end)) end = limit;
