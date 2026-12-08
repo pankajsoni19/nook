@@ -1,8 +1,9 @@
-import { useState } from "react";
 import { ReactRenderer } from "@tiptap/react";
 import type { SuggestionKeyDownProps, SuggestionProps } from "@tiptap/suggestion";
 import { EmojiSuggestList, type EmojiSuggestRow } from "../ui/EmojiSuggestList";
 import { mentionKeyAction } from "../ui/mentions/mentionModel";
+import { emojiOptionId } from "../ui/emojiTrigger";
+import { hideListAria, showListAria, suggestionListId } from "./suggestionAria";
 
 /**
  * The rich editor's `:shortcode` list (src/editor/emoji.tsx): the suggestion plugin's renderer. It
@@ -10,12 +11,11 @@ import { mentionKeyAction } from "../ui/mentions/mentionModel";
  * (D1412), so the main chunk carries only the plugin's shell.
  */
 
-type ListProps = { rows: EmojiSuggestRow[]; active: number; onPick: (row: EmojiSuggestRow) => void; onActive: (index: number) => void };
+type ListProps = { id: string; rows: EmojiSuggestRow[]; active: number; onPick: (row: EmojiSuggestRow) => void; onActive: (index: number) => void };
 
 /** The list as a component ReactRenderer can update. */
 function EmojiPopover(props: ListProps) {
-  const [id] = useState(() => `emoji-list-${Math.random().toString(36).slice(2, 9)}`);
-  return <div className="emoji-suggest-popover-editor"><EmojiSuggestList id={id} {...props} /></div>;
+  return <div className="emoji-suggest-popover-editor"><EmojiSuggestList {...props} /></div>;
 }
 
 export function emojiSuggestRenderer() {
@@ -23,16 +23,25 @@ export function emojiSuggestRenderer() {
   let unmount: (() => void) | null = null;
   let current: SuggestionProps<EmojiSuggestRow> | null = null;
   let active = 0;
+  // The editable element and the list's id, for the editor's aria-controls and aria-activedescendant.
+  let dom: HTMLElement | null = null;
+  const id = suggestionListId("emoji");
   const props = (): ListProps => ({
-    rows: current?.items ?? [], active,
+    id, rows: current?.items ?? [], active,
     onPick: (row) => current?.command(row),
-    onActive: (index) => { active = index; renderer?.updateProps(props()); }
+    onActive: (index) => { active = index; refresh(); }
   });
+  const refresh = () => {
+    renderer?.updateProps(props());
+    if (dom) showListAria(dom, id, current?.items.length ? emojiOptionId(id, active) : null);
+  };
   return {
     onStart(next: SuggestionProps<EmojiSuggestRow>) {
       current = next;
       active = 0;
+      dom = next.editor.view.dom;
       renderer = new ReactRenderer(EmojiPopover, { props: props(), editor: next.editor });
+      showListAria(dom, id, next.items.length ? emojiOptionId(id, 0) : null);
       const element = renderer.element as HTMLElement;
       // Above the card dialog and the app frame (the plugin positions it, absolutely, in <body>).
       element.classList.add("emoji-suggest-popover-host");
@@ -53,7 +62,7 @@ export function emojiSuggestRenderer() {
       if (next.query !== current?.query) active = 0;
       current = next;
       active = Math.min(active, Math.max(0, next.items.length - 1));
-      renderer?.updateProps(props());
+      refresh();
     },
     onKeyDown({ event }: SuggestionKeyDownProps) {
       const rows = current?.items ?? [];
@@ -62,7 +71,7 @@ export function emojiSuggestRenderer() {
       const action = mentionKeyAction(event.key, { shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey });
       if (action === "down" || action === "up") {
         active = (active + (action === "down" ? 1 : -1) + rows.length) % rows.length;
-        renderer?.updateProps(props());
+        refresh();
         return true;
       }
       if (action === "pick") {
@@ -72,6 +81,8 @@ export function emojiSuggestRenderer() {
       return false;
     },
     onExit() {
+      hideListAria(dom, id);
+      dom = null;
       unmount?.();
       renderer?.destroy();
       renderer = null;

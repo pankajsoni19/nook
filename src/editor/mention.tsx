@@ -3,7 +3,6 @@ import { PluginKey } from "@tiptap/pm/state";
 import { MarkdownManager } from "@tiptap/markdown";
 import Suggestion, { exitSuggestion, type SuggestionKeyDownProps, type SuggestionProps } from "@tiptap/suggestion";
 import { NodeViewWrapper, ReactNodeViewRenderer, ReactRenderer, type NodeViewProps } from "@tiptap/react";
-import { useState } from "react";
 import { Avatar } from "../ui/Avatar";
 import { MentionChip, MentionList } from "../ui/mentions/Mentions";
 import { closesOnSpace, firstSelectable, mentionKeyAction, moveSelection } from "../ui/mentions/mentionModel";
@@ -11,6 +10,8 @@ import { mentionablePeople, type MentionTarget } from "../ui/mentions/mentionsAp
 import { useMentionAvatar } from "../ui/mentions/mentionAvatars";
 import { mentionMarkdown, type MentionCandidate } from "../../shared/itemActivity";
 import { emojiRuntimeIfLoaded } from "../ui/emojiData";
+import { mentionOptionId } from "../ui/mentions/Mentions";
+import { autocompleteAttribute, hideListAria, showListAria, suggestionListId } from "./suggestionAria";
 
 /**
  * @mentions in the rich editor (docs/plan/MENTIONS.md §2, §3, D1320–D1322): the `mention` node, an
@@ -175,12 +176,11 @@ export const Mention = Node.create({
   }
 });
 
-type ListProps = { people: MentionCandidate[]; active: number; loading: boolean; noun: string; onPick: (person: MentionCandidate) => void; onActive: (index: number) => void };
+type ListProps = { id: string; people: MentionCandidate[]; active: number; loading: boolean; noun: string; onPick: (person: MentionCandidate) => void; onActive: (index: number) => void };
 
 /** The list as a component ReactRenderer can update. */
 function MentionPopover(props: ListProps) {
-  const [id] = useState(() => `mention-list-${Math.random().toString(36).slice(2, 9)}`);
-  return <div className="mention-popover-editor"><MentionList id={id} {...props} /></div>;
+  return <div className="mention-popover-editor"><MentionList {...props} /></div>;
 }
 
 /** The "@" picker for an editor whose text belongs to `target` (D1321, D1322). */
@@ -194,6 +194,7 @@ export const MentionSuggestion = Extension.create<{ target: MentionTarget | null
     if (!target) return [];
     const pluginKey = new PluginKey("mentionSuggestion");
     return [
+      autocompleteAttribute(this.editor),
       Suggestion<MentionCandidate>({
         editor: this.editor,
         pluginKey,
@@ -217,11 +218,18 @@ export const MentionSuggestion = Extension.create<{ target: MentionTarget | null
           let unmount: (() => void) | null = null;
           let current: SuggestionProps<MentionCandidate> | null = null;
           let active = -1;
+          // The editable element and the list's id, for the editor's aria-controls and aria-activedescendant.
+          let dom: HTMLElement | null = null;
+          const id = suggestionListId("mention");
           const props = (): ListProps => ({
-            people: current?.items ?? [], active, loading: current?.loading ?? false, noun,
+            id, people: current?.items ?? [], active, loading: current?.loading ?? false, noun,
             onPick: (person) => current?.command(person),
-            onActive: (index) => { active = index; renderer?.updateProps(props()); }
+            onActive: (index) => { active = index; refresh(); }
           });
+          const refresh = () => {
+            renderer?.updateProps(props());
+            if (dom) showListAria(dom, id, active >= 0 && current?.items[active] ? mentionOptionId(id, active) : null);
+          };
           const sync = (next: SuggestionProps<MentionCandidate>) => {
             current = next;
             if (!next.loading && closesOnSpace(next.query, next.items.length)) {
@@ -230,13 +238,15 @@ export const MentionSuggestion = Extension.create<{ target: MentionTarget | null
               return;
             }
             if (active < 0 || active >= next.items.length || !next.items[active]?.canRead) active = firstSelectable(next.items);
-            renderer?.updateProps(props());
+            refresh();
           };
           return {
             onStart(next: SuggestionProps<MentionCandidate>) {
               current = next;
               active = firstSelectable(next.items);
+              dom = next.editor.view.dom;
               renderer = new ReactRenderer(MentionPopover, { props: props(), editor: next.editor });
+              refresh();
               // Above the card dialog and the app frame (the plugin positions it, absolutely, in <body>).
               (renderer.element as HTMLElement).classList.add("mention-popover-host");
               const element = renderer.element as HTMLElement;
@@ -256,7 +266,7 @@ export const MentionSuggestion = Extension.create<{ target: MentionTarget | null
               if (action === "close") return true;
               if (action === "down" || action === "up") {
                 active = moveSelection(people, active, action === "down" ? 1 : -1);
-                renderer?.updateProps(props());
+                refresh();
                 return true;
               }
               if (action === "pick" && active >= 0 && people[active]) {
@@ -266,6 +276,8 @@ export const MentionSuggestion = Extension.create<{ target: MentionTarget | null
               return false;
             },
             onExit() {
+              hideListAria(dom, id);
+              dom = null;
               unmount?.();
               renderer?.destroy();
               renderer = null;

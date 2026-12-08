@@ -6,6 +6,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 - **Files search is fast again with large text files.** Searching Files (and ⌘K's Files section, the `search_documents` tool, and "Pick from Nook" in Reports) could take over 10 seconds when many matching files repeated the search word thousands of times. Such a search now takes well under a tenth of a second. Results, their order and who can see them are unchanged; for a file with hundreds of matches, the preview line is chosen from the first matches, or from around where every searched word first appears.
 - Two tests that could fail depending on timing (a report run's duration, and a booking test run between 23:40 and 00:10 UTC) now pass at any time and under load.
+- **Screen readers follow the emoji and @mention lists in notes and card descriptions.** While the `:` or @ list is open, the editor now says that a list is open and which row is highlighted, and the arrow keys move that highlight for the screen reader too, as comment boxes already did.
 
 ## v0.54.0 — 2026-12-07
 
