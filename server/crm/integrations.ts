@@ -14,6 +14,7 @@ import { WORK_KIND_ICONS } from "../../shared/workRefs";
 import { crmCompanyPath, crmContactPath, crmDealPath } from "../../shared/crm";
 import { bookCurrency, levelOnBook, readableBooksSql } from "./core";
 import { readDealRow } from "./deals";
+import { pageSnippets, PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
 
 /**
  * What Contacts registers with the foundation (§D.5): the `deal` work kind and the `deal` /
@@ -204,6 +205,9 @@ export const crmTodayProvider: TodayProvider = {
 
 // ----------------------------------------------------------------------------- search
 
+/** Where contacts search texts are (migration 103): previews are built for the returned page only (D1721). */
+export const CRM_TEXT: FtsTextSource = Object.freeze({ table: "crm_fts", title: "title", body: "body", bodyIndex: 1 });
+
 function ftsQuery(q: string) {
   const tokens = q.toLowerCase().replace(/["*^:()]/g, " ").split(/\s+/).filter(Boolean).slice(0, 8);
   return tokens.length ? tokens.map((token) => `"${token}"*`).join(" ") : null;
@@ -214,7 +218,7 @@ export const crmSearchScope: SearchScopeDef = {
   search: ({ userId, q, limit }) => {
     const match = ftsQuery(q);
     if (!match) return { results: [], truncated: false };
-    const rows = db.query(`SELECT s.kind, s.item_id, s.title, snippet(crm_fts, 1, '', '', '…', 12) AS snippet,
+    const rows = db.query(`SELECT s.kind, s.item_id, s.title, crm_fts.rowid AS fts_rowid,
         COALESCE(c.short_id, co.short_id, d.short_id) AS short_id, COALESCE(c.updated_at, co.updated_at, d.updated_at, i.updated_at) AS updated_at,
         (SELECT json_object('kind', x.subject_kind, 'id', x.subject_id) FROM interaction_subjects x WHERE x.interaction_id = i.id LIMIT 1) AS subject
       FROM crm_fts JOIN crm_search s ON s.id = crm_fts.rowid JOIN contact_books b ON b.id = s.book_id
@@ -224,8 +228,11 @@ export const crmSearchScope: SearchScopeDef = {
       LEFT JOIN interactions i ON s.kind = 'interaction' AND i.id = s.item_id
       WHERE crm_fts MATCH $match AND ${readableBooksSql("b")} AND (c.id IS NOT NULL OR co.id IS NOT NULL OR d.id IS NOT NULL OR i.id IS NOT NULL)
       ORDER BY CASE s.kind WHEN 'contact' THEN 0 WHEN 'company' THEN 1 WHEN 'deal' THEN 2 ELSE 3 END, bm25(crm_fts) LIMIT $limit`)
-      .all({ match, userId, limit: limit + 1 }) as Array<{ kind: "contact" | "company" | "deal" | "interaction"; item_id: string; title: string; snippet: string; short_id: string | null; updated_at: string | null; subject: string | null }>;
-    const results = rows.slice(0, limit).flatMap((row) => {
+      .all({ match, userId, limit: limit + 1 }) as Array<{ kind: "contact" | "company" | "deal" | "interaction"; item_id: string; title: string; fts_rowid: number; short_id: string | null; updated_at: string | null; subject: string | null }>;
+    // Previews for the returned page only (D1721).
+    const page = rows.slice(0, limit);
+    const snippets = pageSnippets(CRM_TEXT, match, page.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
+    const results = page.map((row, index) => ({ ...row, snippet: snippets[index]! })).flatMap((row) => {
       if (row.kind === "interaction") {
         const subject = row.subject ? JSON.parse(row.subject) as { kind: "contact" | "company" | "deal"; id: string } : null;
         const target = subject ? db.query(`SELECT short_id, ${subject.kind === "contact" ? "display_name" : subject.kind === "company" ? "name" : "title"} AS title FROM ${subject.kind === "contact" ? "contacts" : subject.kind === "company" ? "companies" : "deals"} WHERE id = ?`).get(subject.id) as { short_id: string; title: string } | null : null;
@@ -244,13 +251,16 @@ export const crmSearchScope: SearchScopeDef = {
 export function searchCrm(userId: string, q: string, entity: "contact" | "company" | "deal" | "interaction" | null, limit = 20, keyBooks: string[] | null = null) {
   const match = ftsQuery(q);
   if (!match) return [];
-  return (db.query(`SELECT s.kind, s.item_id AS id, s.book_id AS bookId, s.title, snippet(crm_fts, 1, '', '', '…', 12) AS snippet FROM crm_fts JOIN crm_search s ON s.id = crm_fts.rowid JOIN contact_books b ON b.id = s.book_id
+  const rows = db.query(`SELECT s.kind, s.item_id AS id, s.book_id AS bookId, s.title, crm_fts.rowid AS fts_rowid FROM crm_fts JOIN crm_search s ON s.id = crm_fts.rowid JOIN contact_books b ON b.id = s.book_id
       WHERE crm_fts MATCH $match AND ${readableBooksSql("b")} ${entity ? "AND s.kind = $entity" : ""} ${keyBooks ? "AND s.book_id IN (SELECT value FROM json_each($books))" : ""}
         AND NOT EXISTS (SELECT 1 FROM contacts x WHERE s.kind = 'contact' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM companies x WHERE s.kind = 'company' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM deals x WHERE s.kind = 'deal' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)
       ORDER BY bm25(crm_fts) LIMIT $limit`)
-    .all({ match, userId, limit: Math.min(limit, 50), ...(entity ? { entity } : {}), ...(keyBooks ? { books: JSON.stringify(keyBooks) } : {}) }) as Array<{ kind: string; id: string; bookId: string; title: string; snippet: string }>);
+    .all({ match, userId, limit: Math.min(limit, 50), ...(entity ? { entity } : {}), ...(keyBooks ? { books: JSON.stringify(keyBooks) } : {}) }) as Array<{ kind: string; id: string; bookId: string; title: string; fts_rowid: number }>;
+  // Previews for the returned rows only (D1721).
+  const snippets = pageSnippets(CRM_TEXT, match, rows.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
+  return rows.map(({ fts_rowid, ...row }, index) => ({ ...row, snippet: snippets[index]! }));
 }
 
 // ----------------------------------------------------------------------------- datasets (§B.10)
