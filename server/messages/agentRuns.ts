@@ -9,6 +9,7 @@ import {
   cancelConversationRun, chatUsable, conversationRunLive, insertConversationRun, launchConversationRun, prepareConversationRun, runnerMayChat, usableAgentsFor,
   type ConversationOutcome, type ConversationPlan
 } from "../agents/conversation";
+import { liveRunner } from "../agents/tools";
 import { onWorkspaceSettingsChanged } from "../workspaceSettings";
 import { channelLevel, levelAtLeast, type ChannelRow } from "./access";
 import { agentAvailability, agentsSwitchOn, conversationAllowsAgents, isAgentReply } from "./agentState";
@@ -394,6 +395,9 @@ export function finishReply(replyId: string, outcome: ConversationOutcome): Fini
           failure = { state: "failed", code: "NO_LONGER_ALLOWED" };
         }
       }
+      // The runner's own right to the agent, re-read in the same write (MSG-E closing): the agent not
+      // deleted, still shared with them, their account and role still allowed to chat.
+      if (!failure && (!row.agent_id || !row.run_by_user_id || !liveRunner(row.agent_id, row.run_by_user_id))) failure = { state: "failed", code: "REFUSED" };
       if (!failure && !outcome.text.trim()) failure = { state: "failed", code: "EMPTY_ANSWER" };
       if (failure) {
         db.query("UPDATE messages SET agent_state = ?, agent_error = ? WHERE id = ? AND agent_state = 'running'").run(failure.state, failure.code, replyId);

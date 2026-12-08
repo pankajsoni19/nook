@@ -161,6 +161,48 @@ describe("A1 (T800): deleting the question stops the answer, whenever it happens
       db.query("INSERT INTO channel_members (channel_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)").run(room.id, bo.userId, new Date().toISOString());
     }
   });
+
+  test("the switch turned off at write time: failed NO_LONGER_ALLOWED, no text, nobody notified (closing check)", async () => {
+    const asked = await mentionAgent(bo, room.id, `${helperMention()} INJECT hold ${uniqueName("q")}`);
+    const replyId = asked.body.agent.messageId as string;
+    const bellsBefore = [bells(bo.userId), bells(cy.userId)];
+    const setSwitch = async (on: boolean) => {
+      const current = await api(admin, "GET", "/workspace/settings");
+      expect((await api(admin, "PUT", "/workspace/settings", { settings: { messagesAgents: on }, revision: current.body.revision })).status).toBe(200);
+    };
+    // The stored switch flips between the model's last chunk and the write (no settings hook runs).
+    db.query("UPDATE team_settings SET value_json = 'false' WHERE key = 'messages_agents'").run();
+    try {
+      expect(finishReply(replyId, { status: "ok", text: "SECRET ANSWER", errorCode: null, truncated: false })).toBe("failed");
+      expect(stateOf(replyId)).toEqual({ agent_state: "failed", agent_error: "NO_LONGER_ALLOWED", body_md: "" });
+      expect([bells(bo.userId), bells(cy.userId)]).toEqual(bellsBefore);
+    } finally {
+      await setSwitch(true);
+    }
+  });
+
+  test("the agent's share withdrawn at write time: failed REFUSED, no text, nobody notified (closing check)", async () => {
+    const asked = await mentionAgent(bo, room.id, `${helperMention()} INJECT hold ${uniqueName("q")}`);
+    const replyId = asked.body.agent.messageId as string;
+    const bellsBefore = [bells(bo.userId), bells(cy.userId)];
+    db.query("UPDATE agents SET visibility = 'private' WHERE id = ?").run(helperId);
+    try {
+      expect(finishReply(replyId, { status: "ok", text: "SECRET ANSWER", errorCode: null, truncated: false })).toBe("failed");
+      expect(stateOf(replyId)).toEqual({ agent_state: "failed", agent_error: "REFUSED", body_md: "" });
+      expect([bells(bo.userId), bells(cy.userId)]).toEqual(bellsBefore);
+    } finally {
+      db.query("UPDATE agents SET visibility = 'all_users', all_users_level = 'view' WHERE id = ?").run(helperId);
+    }
+  });
+
+  test("deleting the question also removes reactions and pins on its Thinking row (closing check)", async () => {
+    const asked = await mentionAgent(bo, room.id, `${helperMention()} INJECT hold ${uniqueName("q")}`);
+    const replyId = asked.body.agent.messageId as string;
+    db.query("INSERT OR IGNORE INTO reactions (target_kind, target_id, user_id, emoji, created_at) VALUES ('message', ?, ?, '👍', ?)").run(replyId, cy.userId, new Date().toISOString());
+    expect((await api(bo, "DELETE", `/messages/messages/${asked.body.message.id}`)).status).toBe(200);
+    expect(messageRow(replyId)).toBeNull();
+    expect((db.query("SELECT COUNT(*) AS n FROM reactions WHERE target_kind = 'message' AND target_id = ?").get(replyId) as { n: number }).n).toBe(0);
+  });
 });
 
 describe("B5: a cancelled run leaves no row", () => {

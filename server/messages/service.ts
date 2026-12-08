@@ -1166,6 +1166,9 @@ function cancelAgentForDeleted(message: MessageRow, actorId: string, events: Eve
     WHERE mam.message_id = ? AND m.agent_state = 'running'`).get(message.id) as MessageRow | null;
   if (!pending) return [];
   if (pending.agent_run_id) cancelConversationRun(pending.agent_run_id);
+  // Reactions and pins on the "Thinking…" row go with it (MSG-E closing: no orphaned rows).
+  db.query("DELETE FROM reactions WHERE target_kind = 'message' AND target_id = ?").run(pending.id);
+  db.query("DELETE FROM message_pins WHERE message_id = ?").run(pending.id);
   db.query("DELETE FROM messages WHERE id = ?").run(pending.id);
   events.push({ channelId: pending.channel_id, type: "message.deleted", messageId: pending.id, actorId });
   audit(actorId, null, "messages.agent_run_cancelled", ids(pending));
