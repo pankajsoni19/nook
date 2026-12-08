@@ -8,6 +8,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - Two tests that could fail depending on timing (a report run's duration, and a booking test run between 23:40 and 00:10 UTC) now pass at any time and under load.
 - **Screen readers follow the emoji and @mention lists in notes and card descriptions.** While the `:` or @ list is open, the editor now says that a list is open and which row is highlighted, and the arrow keys move that highlight for the screen reader too, as comment boxes already did.
 - In a card's comments, people's avatars no longer show through the comment box at the bottom when a comment scrolls under it.
+- The comment box on notes, goals, contacts and other items names the keys that send on your computer (⌘ Enter on a Mac, Ctrl+Enter on Windows and Linux) and shows no key hint on a phone or tablet.
 
 ## v0.54.0 — 2026-12-07
 

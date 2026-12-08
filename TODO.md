@@ -41,7 +41,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 ## Leftovers (lane NCOMMENTS)
 
 - [ ] Undo of a deleted note comment after its note was purged re-inserts generic `item_comments` rows (review L1; pre-existing generic behaviour).
-- [ ] The shared comment composer's placeholder says "⌘ Enter" on phones (review L5).
 - [ ] The comments panel's Open count counts the loaded threads (at most 500), while the toolbar badge counts all of them.
 - [ ] The fail-closed draft check can hide a published quote that spans numbered-list items, tables, or HTML entities.
 - [ ] At 390 px the @mention chip and Reply targets are under 44 px, and the phone ⋯ menu's entries are 42 px (shared menu).

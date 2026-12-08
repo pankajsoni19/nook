@@ -74,9 +74,22 @@ function ActivityLine({ entry, renderers }: { entry: ItemActivityEntry; renderer
 
 type PendingFile = { key: string; name: string; documentId: string | null };
 
+/**
+ * The composer's placeholder: the send keys as this platform writes them (⌘ Enter on Apple systems,
+ * Ctrl+Enter elsewhere; both send), and no key hint on a touch screen, which sends with the button.
+ */
+export function commentPlaceholder({ coarse, mac }: { coarse: boolean; mac: boolean }) {
+  return coarse ? "Write a comment… @ to mention" : `Write a comment… @ to mention, ${mac ? "⌘ Enter" : "Ctrl+Enter"} to send`;
+}
+const placeholderHere = () => commentPlaceholder({
+  coarse: typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches,
+  mac: typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "")
+});
+
 /** The comment composer (exported for the note comments panel, docs/plan/NOTE_COMMENTS.md D1445). */
 export function CommentBox({ initial = "", label, submitLabel, onSubmit, onCancel, autoFocus = false, target, files: allowFiles = false }: { initial?: string; label: string; submitLabel: string; onSubmit: (body: string, attachmentIds: string[]) => Promise<void>; onCancel?: () => void; autoFocus?: boolean; target: MentionTarget; files?: boolean }) {
   const [body, setBody] = useState(initial);
+  const [placeholder] = useState(placeholderHere);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<PendingFile[]>([]);
@@ -107,7 +120,7 @@ export function CommentBox({ initial = "", label, submitLabel, onSubmit, onCance
     }
   };
   return <div className="ui-comment-box">
-    <MentionTextarea ref={textarea} target={target} noun={WORK_KIND_LABELS[target.kind].toLowerCase()} aria-label={label} value={body} maxLength={ITEM_COMMENT_MAX} rows={2} autoFocus={autoFocus} placeholder="Write a comment… @ to mention, ⌘ Enter to send" disabled={busy}
+    <MentionTextarea ref={textarea} target={target} noun={WORK_KIND_LABELS[target.kind].toLowerCase()} aria-label={label} value={body} maxLength={ITEM_COMMENT_MAX} rows={2} autoFocus={autoFocus} placeholder={placeholder} disabled={busy}
       onValueChange={setBody}
       onKeyDown={(event) => {
         if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }

@@ -84,3 +84,12 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Reasoning:** the brief's test is whether the button looks cramped or differs from its siblings; none did, and each matches its siblings' geometry. `buttonMetrics.ts diff` before/after on the fresh instance: 0 of 139 buttons changed. Lint after: 0 findings, exit 0, on the fresh instance (819 buttons) and the seeded one (906 buttons); before: 111 (fresh) and 115 (seeded: also the Boards row's wrap and padding at both widths), exit 1.
 - **Fit:** the Watch rule (screens built earlier stay as they are); earlier entries for two-line list rows (`reports-row-open`, `report-run-head`). New entries carry their reasons instead of "accepted as built". Test: `tests/buttonLint.test.ts` checks the file's shape (sorted classes, known rules, a reason, no duplicates) and that these buttons are allowed for padding only.
 - **Status:** final.
+
+## D1707: the shared comment box names the platform's send keys, and none on a touch screen
+
+- **Date:** 2026-12-08. **Decided by:** worker (UI).
+- **Context:** TODO (NCOMMENTS leftovers, review L5): the shared comment box (`CommentBox` in `ItemTimeline.tsx`: note comments, goals, contacts and other workspace items) always said "Write a comment… @ to mention, ⌘ Enter to send", on phones too and on Windows and Linux, where the keys are Ctrl+Enter (the handler accepts either).
+- **Alternatives:** leave it (wrong on two of three kinds of device); drop the key hint everywhere (loses a useful hint on computers); *name the keys by platform and none on a coarse pointer* (chosen): "⌘ Enter" on Apple systems, "Ctrl+Enter" elsewhere, nothing on a touch screen (`(pointer: coarse)`, as the attach sheet and chat composer decide touch), which sends with the Comment button.
+- **Reasoning:** small, local, and the same detection the sidebar uses for its ⌘/Ctrl labels. Read once per box. In the browser: Linux desktop at 1585 and 1280 shows "Ctrl+Enter to send" (the placeholder takes its second row at 1280 in the docked panel; the box has two rows), 390 with touch shows "Write a comment… @ to mention".
+- **Fit:** `paletteShortcutLabel` / `toggleShortcutLabel` (⌘ on Apple systems, Ctrl elsewhere). Test: `tests/itemTimelineHistory.test.tsx` (the four combinations, and a coarse pointer's rendered placeholder).
+- **Status:** final.
