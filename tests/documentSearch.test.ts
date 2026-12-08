@@ -243,11 +243,18 @@ describe("Files search index: snippets after ranking, from bounded windows (D170
     const apart = snip(`${filler(100)} first ${filler(2800, 100)} second ${filler(100, 3)}`, "first second");
     expect(hits(apart).length).toBe(1);
     expect(["first", "second"]).toContain(hits(apart)[0]!);
-    // Only at the very end: the last window.
-    const last = snip(`${filler(40_000)} needle`, "needle");
+    // Only at the very end: the last window (a text as long as Files indexes, 256 KiB).
+    const end = `${filler(40_000)} needle`.slice(-DOCUMENT_INDEX_LIMITS.bodyBytes);
+    expect(end.length).toBeLessThanOrEqual(SNIPPET_LIMITS.scanChars);
+    const last = snip(end, "needle");
     expect(hits(last)).toEqual(["needle"]);
     expect(last[0]!.text.startsWith("…")).toBe(true);
     expect(last.at(-1)!.text.endsWith("…")).toBe(false);
+    // Past the first `scanChars` characters a hit is not looked for: the start, with "…" (D1721).
+    const past = snip(`${filler(SNIPPET_LIMITS.scanChars / 6)} needle`, "needle");
+    expect(hits(past)).toEqual([]);
+    expect(plainText(past).startsWith("lorem0 lorem1")).toBe(true);
+    expect(past.at(-1)!.text.endsWith("…")).toBe(true);
     // Only the name matched: the start of the text, as snippet() shows it.
     const none = snip(filler(3000), "lorem88 nothing");
     expect(hits(none)).toEqual(["lorem88"]);
