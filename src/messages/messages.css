@@ -242,7 +242,8 @@
 /* The jump pill and the reconnecting bar overlay the timeline (no reflow). */
 .msg-jump { position: absolute; z-index: 5; left: 50%; bottom: 12px; transform: translateX(-50%); min-height: 32px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #4b3f22; border-radius: 999px; padding: 0 14px; background: #1f1d16; color: #f3ce79; font-size: .8rem; font-weight: 700; white-space: nowrap; box-shadow: 0 10px 30px rgb(0 0 0 / 50%); cursor: pointer; transition: opacity .12s ease-out, visibility 0s; }
 /* Always mounted (its coming and going must not reflow the page): hidden by its attribute. */
-.msg-jump[data-shown="false"] { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity .12s ease-out, visibility 0s .12s; }
+/* MSG-E fixes (C): the pill leaves at once (a fade over the last row, its "… is thinking…" summary, read as a ghost); it still fades in. */
+.msg-jump[data-shown="false"] { visibility: hidden; opacity: 0; pointer-events: none; transition: none; }
 .msg-jump:hover { background: #2b271d; }
 .msg-jump svg { width: 15px; height: 15px; }
 @keyframes msg-pill { from { opacity: 0; transform: translate(-50%, 6px); } }
@@ -1124,4 +1125,7 @@ span.msg-image { cursor: default; }
 /* MSG-E (D1588): a part of Messages whose code failed to load. */
 .msg-part-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 8px 0; border: 1px solid #4a2a30; border-radius: 10px; padding: 8px 10px 8px 12px; background: #1a1214; color: #f1d4d8; font-size: .82rem; }
 .msg-part-failed > span { flex: 1 1 auto; }
-.msg-part-floating { position: fixed; z-index: 80; left: 50%; bottom: 24px; width: min(420px, calc(100vw - 32px)); margin: 0; transform: translateX(-50%); box-shadow: 0 12px 32px rgb(0 0 0 / 45%); }
+/* MSG-E fixes (A4): a dialog's or sheet's notice is a small panel centred where the sheet would be, never over the composer. */
+.msg-part-floating { position: fixed; z-index: 80; inset: 0; display: grid; place-items: center; padding: 16px; pointer-events: none; }
+.msg-part-panel { width: min(360px, 100%); margin: 0; padding: 14px 14px 14px 16px; pointer-events: auto; box-shadow: 0 12px 32px rgb(0 0 0 / 45%); }
+.msg-part-panel > span { flex-basis: 100%; }

@@ -1,5 +1,5 @@
 import { createContext, memo, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
-import { Bell, BellOff, CircleAlert, CircleDot, Copy, CornerUpRight, Forward, Link, LoaderCircle, MessageSquareText, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, SmilePlus, Trash2, UserPlus, Webhook, X } from "lucide-react";
+import { Bell, BellOff, CircleAlert, CircleDot, CircleSlash, Copy, CornerUpRight, Forward, Link, LoaderCircle, MessageSquareText, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, SmilePlus, Trash2, UserPlus, Webhook, X } from "lucide-react";
 import { REACTIONS } from "../../shared/reactions";
 import type { MessageAuthor, MessageFile, MessagePreview, MessageView } from "../../shared/messages";
 import { Avatar } from "../ui/Avatar";
@@ -19,7 +19,7 @@ import { MessageReactions } from "./MessageReactions";
 import { authorActivity, displayMentions, NO_MENTIONS, notInChannelText } from "./messageMentionsModel";
 import { needsCatalog, reactionCapReached, reactionGlyphOf, reactionKeyForGlyph } from "./reactionModel";
 import { useMessagesState, type MessagesStore } from "./store";
-import type { PostNotice } from "./storeModel";
+import { summaryTiles, thinkingName, type PostNotice } from "./storeModel";
 import { droppedText, fullTimeLabel, hasKnownBlock, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
 import { MessageFiles, NotSharedFiles } from "./MessageFiles";
 import { forwardSourceLabel } from "./forwardModel";
@@ -35,11 +35,11 @@ const loadAgentParts = () => import("./AgentParts");
 const AgentState = lazyPart("agentparts", () => loadAgentParts().then((module) => module.AgentState));
 const AgentRefusal = lazyPart("agentparts", () => loadAgentParts().then((module) => module.AgentRefusal));
 const loadPreviews = () => import("./PreviewCards");
-const PreviewCards = lazyPart("previewcards", () => loadPreviews().then((module) => module.PreviewCards));
+const PreviewCards = lazyPart("previewcards", () => loadPreviews().then((module) => module.PreviewCards), { quiet: true });
 if (typeof window !== "undefined") window.setTimeout(() => { preloadPart("previewcards", loadPreviews); preloadPart("agentparts", loadAgentParts); }, 0);
 
 /** A preview card is 52 px with 6 px between (previewCards.css): what the row reserves while their code loads. */
-const previewsHeight = (count: number) => count * 52 + (count - 1) * 6;
+export const previewsHeight = (count: number) => count * 52 + (count - 1) * 6;
 /** MSG-E (D1587): the previews drawn: only those whose href is a relative app path (anything else draws nothing). */
 export const safePreviews = (previews: readonly MessagePreview[] | undefined) => (previews ?? []).filter((preview) => /^\/(?![/\\])\S*$/.test(preview.href)).slice(0, 3);
 /** The person who ran an agent's reply (they, and managers, may delete it). */
@@ -265,17 +265,39 @@ function ThreadSummary({ message }: { message: MessageView }) {
   // MSG-E (D1586): the agent answering in this thread (from frames and the thread's pages): its avatar first, and "… is thinking…" while it runs.
   const agent = useMessagesState(actions.store, (state) => state.agentThreads?.[message.id] ?? null);
   if (message.replyCount <= 0 || actions.inThread) return null;
+  // MSG-E fixes (B4): agents among the repliers (server, kept after a reload) and while ANY run is under way, "… is thinking…".
+  const tiles = summaryTiles(message.replyUsers, agent);
+  const thinking = thinkingName(agent, message);
   const unread = message.threadUnread ?? 0;
   return <button type="button" className={`msg-thread-summary${unread > 0 ? " msg-thread-unread" : ""}`} onClick={() => actions.onOpenThread(message)}
     aria-label={`${repliesLabel(message.replyCount)}${unread > 0 ? `, ${unread} new` : ""}. Open thread`}>
     <span className="msg-thread-avatars" aria-hidden="true">
-      {agent && <AgentAvatar icon={agent.author.icon} color={agent.author.color} className="msg-avatar msg-avatar-xs" />}
-      {message.replyUsers.slice(0, agent ? 2 : 3).map((user) => <Avatar key={user.id} name={user.name} url={user.avatarUrl} integration={user.kind === "integration"} className="msg-avatar msg-avatar-xs" />)}
+      {tiles.map((user) => user.kind === "agent"
+        ? <AgentAvatar key={`agent:${user.id}:${user.name}`} icon={user.icon ?? null} color={user.color ?? null} className="msg-avatar msg-avatar-xs" />
+        : <Avatar key={user.id} name={user.name} url={user.avatarUrl} integration={user.kind === "integration"} className="msg-avatar msg-avatar-xs" />)}
     </span>
     <span className="msg-thread-count">{repliesLabel(message.replyCount)}</span>
     {unread > 0 && <span className="msg-thread-new" aria-hidden="true">{unread > 99 ? "99+" : unread} new</span>}
-    {agent?.running ? <span className="msg-thread-last msg-thread-thinking">{agent.author.name} is thinking…</span> : <span className="msg-thread-last">{lastReplyLabel(message.lastReplyAt)}</span>}
+    {thinking ? <span className="msg-thread-last msg-thread-thinking">{thinking} is thinking…</span> : <span className="msg-thread-last">{lastReplyLabel(message.lastReplyAt)}</span>}
   </button>;
+}
+
+/** MSG-E fixes (B1): an agent's reply still "Thinking…", or one that failed (nothing to pin, forward or link to). */
+export const unfinishedAgent = (message: Pick<MessageView, "agent">) => Boolean(message.agent && message.agent.state !== "done");
+
+/**
+ * MSG-E fixes (B5): after Cancel the "Thinking…" row is gone (its button with it): focus goes to the
+ * composer of the place you were in (the thread's, else the conversation's), never to the page.
+ */
+export function focusComposerAfterCancel(inThread: boolean) {
+  if (typeof document === "undefined") return;
+  // After the row has gone (the next task): focus left on nothing, or on the removed button, moves to the composer.
+  window.setTimeout(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    const box = document.querySelector<HTMLTextAreaElement>(inThread ? ".msg-thread-pane .msg-composer-input" : '.msg-channel-pane[data-active="true"] .msg-composer-input');
+    box?.focus({ preventScroll: true });
+  }, 0);
 }
 
 /** Whether the message's thread can be followed from its menu (a top-level person's message, D1540). */
@@ -287,11 +309,12 @@ function Toolbar({ message, own, onReactOpen, reactRef, onPin }: { message: Mess
     ...(followable(message) && !actions.inThread ? [message.following
       ? { id: "unfollow", label: "Unfollow thread", icon: BellOff, onSelect: () => actions.onFollow(message, false) }
       : { id: "follow", label: "Follow thread", icon: Bell, onSelect: () => actions.onFollow(message, true) }] : []),
-    ...(actions.onForward && (!message.agent || message.agent.state === "done") ? [{ id: "forward", label: "Forward message…", icon: Forward, onSelect: () => actions.onForward!(message) }] : []),
-    ...(actions.canPin && actions.onPin ? [message.pinned
+    ...(actions.onForward && !unfinishedAgent(message) ? [{ id: "forward", label: "Forward message…", icon: Forward, onSelect: () => actions.onForward!(message) }] : []),
+    // MSG-E fixes (B1): an agent's row is pinned, forwarded or linked only once its answer is there (unpinning always works).
+    ...(actions.canPin && actions.onPin && (message.pinned || !unfinishedAgent(message)) ? [message.pinned
       ? { id: "unpin", label: "Unpin from conversation", icon: PinOff, onSelect: () => onPin(false) }
       : { id: "pin", label: "Pin to conversation", icon: Pin, onSelect: () => onPin(true) }] : []),
-    { id: "link", label: "Copy link", icon: Link, onSelect: () => actions.onCopyLink(message) },
+    ...(!unfinishedAgent(message) ? [{ id: "link", label: "Copy link", icon: Link, onSelect: () => actions.onCopyLink(message) }] : []),
     { id: "text", label: "Copy text", icon: Copy, onSelect: () => actions.onCopyText(message) },
     ...((actions.canMarkUnread ?? actions.canPost) && !actions.inThread ? [{ id: "unread", label: "Mark unread", icon: CircleDot, onSelect: () => actions.onMarkUnread(message) }] : []),
     ...(((own || runnerOf(message) === actions.me) && actions.canPost) || actions.canManage ? [{ id: "delete", label: "Delete message…", icon: Trash2, danger: true, onSelect: () => actions.onDelete(message) }] : [])
@@ -339,6 +362,8 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
     return () => window.clearTimeout(timer);
   }, [reactError]);
   const notice = useMessagesState(actions.store, (state) => own ? state.notices?.[message.id] ?? null : null);
+  // MSG-E fixes (B5): you cancelled the answer this message asked for (this session only).
+  const cancelNote = useMessagesState(actions.store, (state) => state.cancelNotes?.[message.id] ?? null);
   const react = (key: string) => {
     setReactError(null);
     if (reactionCapReached(message.reactions, key)) { setReactError("A message can have at most 20 different emoji."); return; }
@@ -372,7 +397,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
             // A files-only message (or a forward without a comment) has no text to draw.
             // MSG-E (D1586): an agent's reply until its answer: "Thinking…" (64 px reserved), or why it ended.
-            : message.agent && message.agent.state !== "done" ? <Suspense fallback={<div style={{ minHeight: message.agent.state === "running" ? 64 : 22 }} />}><AgentState message={message} onCancel={() => actions.store.cancelAgent(message.id)} /></Suspense>
+            : message.agent && message.agent.state !== "done" ? <Suspense fallback={<div style={{ minHeight: message.agent.state === "running" ? 64 : 22 }} />}><AgentState message={message} onCancel={() => actions.store.cancelAgent(message.id).then(() => focusComposerAfterCancel(actions.inThread))} /></Suspense>
             : message.markdown || (!files.length && !message.forward) ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={actions.me} context={actions.context} /></div> : null}
         {message.forward ? <ForwardCard message={message} /> : <MessageFiles files={files} caption={`${message.author?.name ?? "Someone"} · ${fullTimeLabel(message.createdAt)}`} />}
         {message.editedAt && <span className="msg-edited" title={`Edited ${fullTimeLabel(message.editedAt)}`}>(edited)</span>}
@@ -435,6 +460,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
       {reactWaiting && <p className="msg-row-note" role="status"><LoaderCircle className="msg-spin" aria-hidden="true" /><span>Adding the reaction…</span></p>}
       {note && <p className="msg-row-note" role="status"><CornerUpRight aria-hidden="true" /><span>{note.text}</span>{note.href && <button type="button" className="msg-broadcast-link" onClick={() => actions.onOpenHref?.(note.href!)}>View</button>}</p>}
       {notice && !message.deleted && <PostNoticeBar message={message} notice={notice} />}
+      {cancelNote && !message.deleted && <p className="msg-row-note msg-cancel-note" role="status"><CircleSlash aria-hidden="true" /><span>{cancelNote}</span></p>}
       <ThreadSummary message={message} />
     </div>
     {/* B6: no hover toolbar on touch (a long press or ⋯ opens the action sheet with the same actions). */}
@@ -492,7 +518,7 @@ function PostNoticeBar({ message, notice }: { message: MessageView; notice: Post
     <div className="msg-post-notice-text">
       {names.length > 0 && <p>{notInChannelText(names, actions.where)} {actions.canAddPeople ? "They were not notified." : "They were not notified, and only people in it can read it."}</p>}
       {notice.warnings.map((warning) => <p key={warning.code}>{warning.message}</p>)}
-      {notice.agent && <Suspense fallback={null}><AgentRefusal code={notice.agent} /></Suspense>}
+      {notice.agent && <Suspense fallback={null}><AgentRefusal code={notice.agent} window={notice.agentWindow ?? null} /></Suspense>}
       {error && <p className="msg-inline-error" role="alert">{error}</p>}
     </div>
     <div className="msg-post-notice-actions">

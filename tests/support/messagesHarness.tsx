@@ -11,6 +11,7 @@ import { resetSidebarBadgeForTests } from "../../src/messages/sidebarBadge";
 import { formatMessagesPath, parseMessagesRoute } from "../../src/messages/routeModel";
 import { resetMessagesStoreForTests } from "../../src/messages/store";
 import { resetMentionableCache } from "../../src/messages/useComposerMentions";
+import { resetLazyParts } from "../../src/messages/lazyPart";
 import type { BrowseChannel, MentionableAgent, PostResult, ChannelMemberView, ChannelSummary, ChannelView, FollowedThread, MentionHit, MessageAuthor, MessageView, PinsPage, SearchHit, SearchSuggestion } from "../../shared/messages";
 import type { Role } from "../../src/team/teamRoles";
 import { render, type Rendered } from "./dom";
@@ -148,10 +149,12 @@ export function fakeServer(data: FakeData) {
       const match = (name: string) => !data.e?.filter || name.toLowerCase().includes(typed);
       return { people: (data.b?.mentionable ?? []).filter((person) => match(person.name)), canMentionChannel: data.b?.canMentionChannel ?? false, agents: (data.e?.agents ?? []).filter((item) => match(item.name)) };
     }],
-    // MSG-E: Cancel on an agent's "Thinking…" row (tests override for the refusals).
+    // MSG-E: Cancel on an agent's "Thinking…" row (tests override for the refusals). MSG-E fixes (B5): the row goes.
     ["POST", /^\/messages\/messages\/([^/]+)\/agent\/cancel$/, (m) => {
       const found = [...Object.values(data.messages).flat(), ...Object.values(data.threads).flat()].find((item) => item.id === m[1]);
-      return found ? { message: { ...found, agent: { state: "cancelled", canCancel: false } } } : answer(404, { error: "Not found", code: "NOT_FOUND" });
+      if (!found) return answer(404, { error: "Not found", code: "NOT_FOUND" });
+      for (const [rootId, replies] of Object.entries(data.threads)) data.threads[rootId] = replies.filter((item) => item.id !== found.id);
+      return { cancelled: true, messageId: found.id, threadRootId: found.threadRootId };
     }],
     ["PUT", /^\/messages\/messages\/([^/]+)\/follow$/, (m) => ({ threadRootId: m[1], following: true, threadUnread: 0, lastReadSeq: 0 })],
     ["DELETE", /^\/messages\/messages\/([^/]+)\/follow$/, (m) => ({ threadRootId: m[1], following: false, threadUnread: 0, lastReadSeq: 0 })],
@@ -270,6 +273,9 @@ export function cleanupMessagesHarness() {
   // MSG-D: card click states and the Integrations dialogs Forward would reopen.
   resetCardClicksForTests();
   resetIntegrationsForTests();
+  // MSG-E fixes: the lazy parts' module-level state (failures, the notice's holder) starts clean; the
+  // agents' first-use note ("Got it", per person in localStorage) goes with the storage below.
+  resetLazyParts();
   try { localStorage.clear(); } catch { /* none */ }
 }
 /**
