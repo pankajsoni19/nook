@@ -274,14 +274,17 @@ export function BoardView({ userId, boardId, openCardId, openCardFull = false, o
   // D1713: Move to… (from the card's ⇄ or a card's menu) is reopened by Forward too, as the note
   // comments sheet is, also after Back went past the open card and Forward came back to it.
   const moveCardId = dialog?.kind === "moveCard" ? dialog.cardId : null;
+  // Only for a card still on the board: a card deleted or moved away meanwhile opens nothing, and the
+  // shared history code then steps back off the entry, so the next Back is not swallowed.
+  const cardIdsRef = useRef<ReadonlySet<string>>(new Set());
+  const reopenMoveCard = useCallback((cardId: string) => { if (cardIdsRef.current.has(cardId)) setDialog({ kind: "moveCard", cardId }); }, []);
   useHistoryDialogGuard(dialog !== null, closeDialog, {
-    reopen: dialog?.kind === "settings" || overSettingsNow ? () => setDialog({ kind: "settings" }) : moveCardId ? () => setDialog({ kind: "moveCard", cardId: moveCardId }) : null,
+    reopen: dialog?.kind === "settings" || overSettingsNow ? () => setDialog({ kind: "settings" }) : moveCardId ? () => reopenMoveCard(moveCardId) : null,
     layerKey: dialog?.kind === "settings" ? "tasks.board-settings" : moveCardId ? `tasks.move-card:${moveCardId}` : undefined
   });
   // H3: Forward after Back went past the board and came back reopens Board settings and the layer over it.
   useLayerOpener("tasks.board-settings", () => setDialog({ kind: "settings" }));
-  const cardIdsRef = useRef<ReadonlySet<string>>(new Set());
-  useLayerOpener("tasks.move-card", (cardId) => { if (cardIdsRef.current.has(cardId)) setDialog({ kind: "moveCard", cardId }); });
+  useLayerOpener("tasks.move-card", reopenMoveCard);
   useLayerOpener("tasks.settings-layer", (kind) => {
     if (kind === "rename" || kind === "share" || kind === "addColumn") setDialog({ kind, overSettings: true });
   });

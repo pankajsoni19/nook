@@ -1169,6 +1169,44 @@ test("Tasks: a card → Move to…, Back ×2 to the board, Forward ×2: the card
   // BoardView names the layer with the card and opens it by that id (only for a card on the board).
   const board = await Bun.file(new URL("../src/tasks/BoardView.tsx", import.meta.url)).text();
   expect(board).toContain("layerKey: dialog?.kind === \"settings\" ? \"tasks.board-settings\" : moveCardId ? `tasks.move-card:${moveCardId}` : undefined");
-  expect(board).toContain("moveCardId ? () => setDialog({ kind: \"moveCard\", cardId: moveCardId }) : null");
-  expect(board).toContain(`useLayerOpener("tasks.move-card", (cardId) => { if (cardIdsRef.current.has(cardId)) setDialog({ kind: "moveCard", cardId }); });`);
+  expect(board).toContain("moveCardId ? () => reopenMoveCard(moveCardId) : null");
+  expect(board).toContain(`const reopenMoveCard = useCallback((cardId: string) => { if (cardIdsRef.current.has(cardId)) setDialog({ kind: "moveCard", cardId }); }, []);`);
+  expect(board).toContain(`useLayerOpener("tasks.move-card", reopenMoveCard);`);
+});
+
+test("Tasks: Move to… closed by Back, its card gone before Forward: nothing opens and the entry passes, so Back is not swallowed", async () => {
+  const harness = twoWayHistory({ route: "board", "mynotes.depth": 1 });
+  const cards = new Set(["card-1"]);
+  let dialog: string | null = null;
+  let rendered: string | null = null;
+  let release: (() => void) | null = null;
+  // As BoardView's reopen: Move to… only for a card still on the board.
+  const reopenMoveCard = (cardId: string) => { if (cards.has(cardId)) show(cardId); };
+  function show(cardId: string) { dialog = cardId; rendered = cardId; release = acquireDialogSentinel(harness.env, `tasks.move-card:${cardId}`); }
+  const unregister = registerHistoryDialogGuard(createDialogGuard({
+    isOpen: () => dialog !== null,
+    markClosed: () => undefined,
+    close: () => { dialog = null; release?.(); },
+    openDepth: () => 1,
+    // The hook's options come from the last render, which still had the sheet open.
+    reopen: () => { const cardId = rendered; return cardId ? () => reopenMoveCard(cardId) : null; }
+  }));
+  show("card-1");
+  expect(harness.index()).toBe(1);
+  harness.history.back();
+  expect(harness.deliver()).toBe(true);
+  await settleAll(harness);
+  expect(dialog).toBeNull();
+  expect(harness.index()).toBe(0);
+  // Someone else deletes or moves the card meanwhile.
+  cards.delete("card-1");
+  harness.history.forward();
+  expect(harness.deliver()).toBe(true);
+  expect(dialog).toBeNull();
+  // The reopen showed nothing: the entry is stepped back off, and the board's entry is current again.
+  await Bun.sleep(350);
+  await settleAll(harness);
+  expect(harness.index()).toBe(0);
+  expect(harness.pending()).toBe(0);
+  unregister();
 });
