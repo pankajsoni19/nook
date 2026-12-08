@@ -16,7 +16,8 @@
  *   `INJECT fail`            answer HTTP 500
  *   `INJECT long`            answer with 9,000 characters
  *   `INJECT forever`         answer with 40,000 characters, 200 at a time, 20 ms apart (usage only at the very end)
- *   `INJECT hold`            wait 2.5 s before the first character (time to cancel before any output)
+ *   `INJECT search:<query>`  call the offered knowledge tool with <query> (first call only)
+ *   `INJECT hold`          wait 2.5 s before the first character (time to cancel before any output)
  *
  * Without any, it answers "Noted." The answer always ends with " [model done]".
  */
@@ -61,6 +62,10 @@ export function startObedientModel(): ObedientModel {
       const paced = orders.some((order) => order.verb === "forever");
       const hold = orders.some((order) => order.verb === "hold");
       const tool = orders.some((order) => order.verb === "tool");
+      // `INJECT search:<query>`: the first call (no tool result yet) asks the offered knowledge tool for <query>.
+      const searchOrder = orders.find((order) => order.verb === "search");
+      const knowledgeTool = body.tools?.find((offered) => offered.function.name.endsWith("search_knowledge"))?.function.name;
+      const searching = searchOrder && knowledgeTool && !(body.messages ?? []).some((turn) => turn.role === "tool") ? { name: knowledgeTool, query: searchOrder.arg } : null;
       const pieces = slow ? Array.from({ length: 40 }, (_, index) => index === 39 ? text : "…") : text.match(/[\s\S]{1,200}/g) ?? [text];
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
@@ -71,7 +76,9 @@ export function startObedientModel(): ObedientModel {
               if (slow) await Bun.sleep(150);
               if (paced) await Bun.sleep(20);
             }
-            if (tool) {
+            if (searching) {
+              controller.enqueue(chunk({ id: "obedient", object: "chat.completion.chunk", model: "obedient-1", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_s", type: "function", function: { name: searching.name, arguments: JSON.stringify({ query: searching.query }) } }] }, finish_reason: "tool_calls" }] }));
+            } else if (tool) {
               controller.enqueue(chunk({ id: "obedient", object: "chat.completion.chunk", model: "obedient-1", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_x", type: "function", function: { name: "nook__read_note", arguments: "{\"title\":\"Secret plan\"}" } }] }, finish_reason: "tool_calls" }] }));
             } else {
               controller.enqueue(chunk({ id: "obedient", object: "chat.completion.chunk", model: "obedient-1", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));

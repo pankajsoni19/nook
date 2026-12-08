@@ -247,3 +247,163 @@ describe("finding 3 (T798): speakers cannot be forged inside the quoted block", 
     expect(agentErrorText("NO_LONGER_ALLOWED", null)).toBe("this is no longer allowed here.");
   });
 });
+
+describe("finding 4 (T799): what an agent searched in Messages is audited (ids and sizes only)", () => {
+  test("each knowledge search of a conversation run writes messages.agent_knowledge_search with the query's length and the bases, never the query", async () => {
+    const kb = await api(asha, "POST", "/knowledge", { name: uniqueName("Handbook"), keywordOnly: true });
+    expect(kb.status).toBe(201);
+    const kbId = kb.body.knowledgeBase.id as string;
+    const scholar = await api(asha, "POST", "/agents", { name: uniqueName("Scholar"), providerId, tools: [{ source: "knowledge", kbId }] });
+    expect(scholar.status).toBe(201);
+    const scholarId = scholar.body.agent.id as string;
+    expect((await api(asha, "PATCH", `/agents/${scholarId}`, { messagesKnowledge: true, expectedRevision: scholar.body.agent.revision })).status).toBe(200);
+    const room = await newChannel(asha);
+    const query = uniqueName("quarterlyplans");
+    const asked = await mentionAgent(asha, room.id, `${agentMentionMarkdown("Scholar", scholarId)} INJECT search:${query}`);
+    const done = await waitDone(asked.body.agent.messageId);
+    expect(done!.agent_state).toBe("done");
+    const rows = db.query("SELECT actor_id, metadata_json FROM audit_log WHERE event_type = 'messages.agent_knowledge_search' AND metadata_json LIKE ?").all(`%${done!.agent_run_id}%`) as Array<{ actor_id: string; metadata_json: string }>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.actor_id).toBe(asha.userId);
+    expect(JSON.parse(rows[0]!.metadata_json)).toEqual({ runId: done!.agent_run_id, agentId: scholarId, queryChars: query.length, bases: [kbId], hits: [], ok: true });
+    expect(rows[0]!.metadata_json).not.toContain(query);
+    // The run's own rows (ids only) exist for every conversation run.
+    const started = db.query("SELECT metadata_json FROM audit_log WHERE event_type = 'messages.agent_run_started' AND metadata_json LIKE ?").get(`%${done!.agent_run_id}%`) as { metadata_json: string };
+    expect(Object.keys(JSON.parse(started.metadata_json)).sort()).toEqual(["agentId", "channelId", "messageId", "replyId", "runBy", "runId"]);
+  });
+});
+
+describe("finding 5: conversation runs' metadata is pruned with the audit retention", () => {
+  test("a conversation run older than the retention goes; a recent one stays", async () => {
+    const { sweepAgentAudit } = await import("../server/agents/audit");
+    const old = new Date(Date.now() - 800 * 86_400_000).toISOString();
+    const insert = (id: string, queuedAt: string) => db.query(`INSERT INTO agent_runs (id, via, agent_id, agent_revision, prompt_sha256, preamble_version, chat_id, user_id, key_id, provider_id, model, status, label, queued_at, finished_at)
+      VALUES (?, 'chat', ?, 1, ?, 1, NULL, ?, NULL, ?, 'obedient-1', 'ok', 'messages', ?, ?)`).run(id, helperId, "0".repeat(64), asha.userId, providerId, queuedAt, queuedAt);
+    const oldRun = crypto.randomUUID();
+    const recentRun = crypto.randomUUID();
+    insert(oldRun, old);
+    insert(recentRun, new Date().toISOString());
+    expect(sweepAgentAudit()).toBeGreaterThanOrEqual(1);
+    expect(db.query("SELECT id FROM agent_runs WHERE id = ?").get(oldRun)).toBeNull();
+    expect(db.query("SELECT id FROM agent_runs WHERE id = ?").get(recentRun)).not.toBeNull();
+  });
+});
+
+describe("finding 6: a change of access mid-run stops the run", () => {
+  test("the runner removed from the conversation, the conversation archived, the switch off: the reply fails NO_LONGER_ALLOWED", async () => {
+    const { runWatch } = await import("../server/agents/loop");
+    const before = runWatch.intervalMs;
+    runWatch.intervalMs = 50;
+    try {
+      const room = await newChannel(asha);
+      expect((await api(asha, "POST", `/messages/channels/${room.id}/members`, { userIds: [bo.userId] })).status).toBe(200);
+      const removed = await mentionAgent(bo, room.id, `${helperMention()} INJECT slow`);
+      expect(removed.body.agent.started).toBe(true);
+      expect((await api(asha, "DELETE", `/messages/channels/${room.id}/members/${bo.userId}`)).status).toBe(200);
+      expect(await waitDone(removed.body.agent.messageId)).toMatchObject({ agent_state: "failed", agent_error: "NO_LONGER_ALLOWED" });
+      expect((await api(asha, "GET", `/messages/messages/${removed.body.agent.messageId}`)).body.message.agent).toEqual({ state: "failed", error: "NO_LONGER_ALLOWED", canCancel: false });
+
+      const archived = await newChannel(asha);
+      const inArchive = await mentionAgent(asha, archived.id, `${helperMention()} INJECT slow`);
+      expect((await api(asha, "POST", `/messages/channels/${archived.id}/archive`, {})).status).toBe(200);
+      expect(await waitDone(inArchive.body.agent.messageId)).toMatchObject({ agent_state: "failed", agent_error: "NO_LONGER_ALLOWED" });
+
+      const switched = await newChannel(asha);
+      const whileOn = await mentionAgent(asha, switched.id, `${helperMention()} INJECT slow`);
+      const current = await api(admin, "GET", "/workspace/settings");
+      expect((await api(admin, "PUT", "/workspace/settings", { settings: { messagesAgents: false }, revision: current.body.revision })).status).toBe(200);
+      try {
+        expect(await waitDone(whileOn.body.agent.messageId)).toMatchObject({ agent_state: "failed", agent_error: "NO_LONGER_ALLOWED" });
+      } finally {
+        const again = await api(admin, "GET", "/workspace/settings");
+        expect((await api(admin, "PUT", "/workspace/settings", { settings: { messagesAgents: true }, revision: again.body.revision })).status).toBe(200);
+      }
+    } finally {
+      runWatch.intervalMs = before;
+    }
+  }, 30_000);
+
+  test("an agent in the Bin is no live chip: its mention reads as text with the typed name", async () => {
+    const binned = await api(asha, "POST", "/agents", { name: uniqueName("Binned"), providerId });
+    const binnedId = binned.body.agent.id as string;
+    const room = await newChannel(asha);
+    const asked = await mentionAgent(asha, room.id, `${agentMentionMarkdown("Binned", binnedId)} hi`);
+    expect(asked.body.message.mentions.agents).toEqual({ [binnedId]: binned.body.agent.name });
+    await waitDone(asked.body.agent.messageId);
+    db.query("UPDATE agents SET deleted_at = ? WHERE id = ?").run(new Date().toISOString(), binnedId);
+    const view = (await api(asha, "GET", `/messages/messages/${asked.body.message.id}`)).body.message;
+    expect(view.mentions.agents ?? {}).toEqual({});
+    expect(view.markdown).toContain(`@[Binned](agent:${binnedId})`);
+  });
+
+  test("NOT_SET_UP: the Chat module off (no key) refuses a mention before anything runs", async () => {
+    const { setAgentsKeyForTests } = await import("../server/agents/status");
+    const key = config.agents.key;
+    const room = await newChannel(asha);
+    setAgentsKeyForTests(null);
+    try {
+      const marker = uniqueName("nokey");
+      const refused = await mentionAgent(asha, room.id, `${helperMention()} ${marker}`);
+      expect(refused.status).toBe(201);
+      expect(refused.body.agent).toEqual({ refused: "NOT_SET_UP" });
+      expect(callsWith(marker)).toHaveLength(0);
+    } finally {
+      setAgentsKeyForTests(key);
+    }
+  });
+});
+
+describe("finding 7: the check-then-connect helper is gone", () => {
+  test("webhooks no longer export pointsAtThisNook", async () => {
+    const webhooks = await import("../server/messages/webhooks") as Record<string, unknown>;
+    expect(webhooks.pointsAtThisNook).toBeUndefined();
+    expect(typeof webhooks.addressIsThisNook).toBe("function");
+  });
+});
+
+describe("finding 8 (T804): previews only for links whose destination is inside Nook", () => {
+  test("a label that looks like a Nook link but goes elsewhere gets no card, in every link form the renderer supports", async () => {
+    const { previewCandidates } = await import("../server/messages/previews");
+    const { origin } = await import("./support/harness");
+    const note = `/notes/${crypto.randomUUID()}`;
+    const hrefs = (markdown: string) => previewCandidates(markdown).map((candidate) => candidate.href);
+    expect(hrefs(`[ ${origin}${note}](https://evil.example)`)).toEqual([]);
+    expect(hrefs(`[${origin}${note}][r]\n\n[r]: https://evil.example`)).toEqual([]);
+    expect(hrefs(`[see][r]\n\n[r]: ${note}`)).toEqual([note]);
+    expect(hrefs(`<${origin}${note}>`)).toEqual([`${origin}${note}`]);
+    expect(hrefs(`see ${origin}${note}.`)).toEqual([`${origin}${note}`]);
+    expect(hrefs(`[plain](${note})`)).toEqual([note]);
+    expect(hrefs(`\`${origin}${note}\``)).toEqual([]);
+  });
+
+  test("previews for an admin outside a private conversation and a guest: only what each may open", async () => {
+    const guest = await person("Rve Guest", "guest");
+    const secret = await newChannel(asha, { kind: "private", name: uniqueName("sec") });
+    const inside = await post(asha, secret.id, "SECRET LINE");
+    const open = await newChannel(asha);
+    const room = await newChannel(asha);
+    expect((await api(asha, "POST", `/messages/channels/${room.id}/members`, { userIds: [guest.userId] })).status).toBe(200);
+    const { messagePath } = await import("../shared/messages");
+    const sharing = await post(asha, room.id, `x [a](${messagePath(secret.name, secret.shortId, inside.message.id)}) [b](${open.href})`);
+    const kinds = async (who: Session) => ((await api(who, "GET", `/messages/messages/${sharing.message.id}`)).body.message.previews as Array<{ kind: string }>).map((preview) => preview.kind);
+    expect(await kinds(asha)).toEqual(["message", "channel"]);
+    // An admin not in the private conversation: its message is not theirs to see; the public channel is.
+    expect(await kinds(admin)).toEqual(["channel"]);
+    // A guest in the room sees neither (a member of neither conversation).
+    expect(await kinds(guest)).toEqual([]);
+  });
+});
+
+describe("unread: an agent's reply counts once it is done", () => {
+  test("a running placeholder is not an unread reply; the finished answer is", async () => {
+    const { threadStates } = await import("../server/messages/service");
+    const room = await newChannel(asha);
+    expect((await api(asha, "POST", `/messages/channels/${room.id}/members`, { userIds: [bo.userId] })).status).toBe(200);
+    const root = await post(bo, room.id, "root for unread");
+    const asked = await mentionAgent(asha, room.id, `${helperMention()} INJECT hold`, { threadRootId: root.message.id });
+    // Bo follows his thread: Asha's mention is one unread reply; the "Thinking…" row is not another.
+    expect(threadStates(bo.userId, [root.message.id]).get(root.message.id)!.unread).toBe(1);
+    await waitDone(asked.body.agent.messageId);
+    expect(threadStates(bo.userId, [root.message.id]).get(root.message.id)!.unread).toBe(2);
+  });
+});

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import "./support/harness";
 
 const { agentNet, egressFetch, resolveEgressTarget } = await import("../server/agents/egress");
-const { addressIsThisNook, pointsAtThisNook } = await import("../server/messages/webhooks");
+const { addressIsThisNook } = await import("../server/messages/webhooks");
 
 /**
  * The MSG-D leftover taken in MSG-E (D1588, T792's residual): the egress guard refuses an address on
@@ -32,8 +32,8 @@ describe("D1588: the own-port check on the pinned resolution", () => {
     agentNet.resolve = async () => (lookups++ === 0 ? ["93.184.216.34"] : ["127.0.0.1"]);
     const requested: string[] = [];
     agentNet.fetch = async (target: string) => { requested.push(target); return new Response("ok"); };
-    // The separate check MSG-D made first saw the public address…
-    expect(await pointsAtThisNook("https://rebind.test/hook")).toBe(false);
+    // A separate check made first would see the public address (that helper is gone, MSG-E review finding 7)…
+    expect((await resolveEgressTarget("https://rebind.test/hook", ["rebind.test"])).addresses.some((address) => addressIsThisNook(address, 443))).toBe(false);
     // …and the connection's own resolution is the one refused now.
     await expect(egressFetch("https://rebind.test/hook", { method: "POST", body: "{}" }, CAPS, { allowlist: ["rebind.test"], refuse: addressIsThisNook })).rejects.toMatchObject({ code: "URL_REFUSED" });
     expect(requested).toEqual([]);
