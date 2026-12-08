@@ -799,3 +799,87 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives / reasoning:** each is the safer or the more familiar of two obvious options; the review findings behind them are in the wave report.
 - **Fit:** details under D1570–D1578; T787–T797.
 - **Status:** reversible, each one, except the stored shapes (event type, webhook columns) once 176 is released.
+
+---
+
+*Wave MSG-E (2026-12-08). MSG-D was released as v0.54.0; migration 176 is frozen.*
+
+## D1580: Amendment to D1506 and D1544: chat agents as @mentionable participants and previews of Nook's own links are approved
+
+- **Date:** 2026-12-08. **Decided by:** operator ("Yes, both", answering the brief in the MSG-D report as recommended), relayed by the root director.
+- **Context:** the two boundaries D1506 and D1544 left undecided.
+- **Decision detail:** (1) Nook chat agents can be @mentioned in channels and threads, behind an admin switch that is off by default; the mentioner must be allowed to use the agent and their budget pays; the agent sees only that thread; the reply is posted in the thread marked as run by that person; agents never react to bots, webhooks or each other; a per-conversation cap. (2) Previews for Nook's own links only, checked per viewer, with no outbound fetch. Previews of outside links are **not** approved and no fetcher is built.
+- **Alternatives:** external unfurl as well (declined by the brief's recommendation and not approved); neither.
+- **Reasoning:** the operator's call.
+- **Fit:** closes D1506's pending items; research D332's `nook` unfurler is the approved half, its `opengraph` half (D333) stays rejected.
+- **Status:** final for what was approved.
+
+## D1581: A mention starts a run as the person who mentioned, through the Chat module's run machinery, with no tools
+
+- **Date:** 2026-12-08. **Decided by:** feature director (the root director set: reuse the run machinery, the external-run profile, depth guard, slots and budgets; do not fork).
+- **Context:** an agent run is normally a person talking to an agent in their own chat, where the agent may use that person's read tools. In a conversation, the input is partly other people's text and the output is read by everyone there.
+- **Alternatives:** the full chat profile (the person's Nook read tools): an injected message could make the agent read the mentioner's private notes and post them to the channel; the external-run profile as it stands (read tools without confirms or writes): the same leak, read-only; the external-run profile with every tool removed for conversation runs (chosen).
+- **Reasoning:** with no tools there is nothing an injected instruction can reach beyond the thread, so the worst case is a wrong or wasteful answer. The run still goes through the same entry point, slots, budgets, audit and depth guard as any other run.
+- **Fit:** `server/agents/external.ts` and `runs.ts`; T35 and T75 (injection accepted as data) become enforceable here because the run has no capabilities; T798, T799.
+- **Status:** reversible; adding read tools later would be a new decision.
+
+## D1582: "That thread" is the root and the replies up to the mention; a channel mention's thread is the message itself
+
+- **Date:** 2026-12-08. **Decided by:** feature director (the root director asked for the definition).
+- **Alternatives:** the recent channel history: more useful answers to "summarise this channel", but it sends everything recent to a model whenever anyone mentions an agent; the whole thread including replies after the mention: nondeterministic while people keep typing.
+- **Decision detail:** at most the latest 50 messages and 24,000 characters; text and card text; no files. The reply goes into that thread; a channel mention's message becomes the root.
+- **Reasoning:** the smallest context that makes "what do you think of this?" work, and the audience of the answer has already read all of it.
+- **Fit:** D1510 (one-level threads).
+- **Status:** reversible (limits are constants).
+
+## D1583: An agent's knowledge bases are off in conversations unless the agent's owner turns them on for that agent
+
+- **Date:** 2026-12-08. **Decided by:** feature director (the root director asked for the safe default and an explicit wider choice).
+- **Context:** an agent's answer in a conversation is read by people who may not be allowed to use the agent or read its knowledge.
+- **Alternatives:** always on: quotes from a restricted knowledge base reach the whole channel; on only when every member could use the agent: correct, but membership changes after the answer is posted, and the check is opaque to the person asking; an admin-wide switch: the admin does not know what is in each knowledge base; a per-agent switch held by the agent's owner, off by default, with a warning (chosen).
+- **Reasoning:** the owner is the one who knows what the knowledge contains and who it was meant for; the default cannot leak.
+- **Fit:** agent sharing (`agent_access`, 039/041); the brief in the MSG-D report named this risk; T799.
+- **Status:** reversible.
+
+## D1584: Agents can be mentioned in channels and in one's notes-to-self DM, not in DMs or group DMs with other people; guests never; keys, bots and webhooks never
+
+- **Date:** 2026-12-08. **Decided by:** feature director (the root director asked for DMs, group DMs, guests and viewers to be decided).
+- **Alternatives:** everywhere: in a DM, one person's decision would send the other person's private words to a model provider; nowhere but public channels: private project channels are where the feature is most wanted.
+- **Decision detail:** a person may mention an agent where they can post, in public and private channels and in their own notes-to-self; they need a role that may use Chat and access to that agent. Viewers follow the Chat module's existing role rule. Everyone in the conversation, guests included, reads the answer.
+- **Reasoning:** a channel is a shared space where the switch (admin-chosen) makes this an understood part of the room; a DM is not.
+- **Fit:** `roleMayChat` and agent sharing; D1537 (DMs); T803.
+- **Status:** reversible.
+
+## D1585: Only a message a person types and posts starts a run; one agent per message; 20 runs an hour and 5 a minute per conversation
+
+- **Date:** 2026-12-08. **Decided by:** feature director.
+- **Alternatives:** edits may add a mention and start a run: a way to start runs repeatedly from one message, and unclear which text the agent saw; several agents per message: multiplies cost from one keystroke.
+- **Decision detail:** messages from keys, bots, webhooks, agents and forwards never start a run, and neither do edits. Deleting the mentioning message cancels a run under way. The existing per-person and per-instance run slots and daily token budgets apply; the per-conversation cap is on top.
+- **Reasoning:** the person paying is always the person who pressed Send, once.
+- **Fit:** `server/agents/depth.ts`, `limits.ts`, budgets in `runs.ts`; T800, T801.
+- **Status:** reversible (caps are constants).
+
+## D1586: The answer is one Markdown message from the agent, marked AI and "run by", shown as "Thinking…" with Cancel until it arrives; no streaming
+
+- **Date:** 2026-12-08. **Decided by:** feature director.
+- **Alternatives:** stream tokens into the thread as Chat does: lively, but every token would be an event to every member's stream and a layout change in a shared timeline; post only when done with no placeholder: people would not know a run is under way or be able to stop it.
+- **Decision detail:** the placeholder row has a reserved height and is replaced in place. Failures are one plain sentence in that row; refusals before a run starts are shown only to the mentioner. The reply has no buttons, and mentions in it are plain text and notify nobody. The author is stored as the agent with the person who ran it, the way a webhook's message stores its webhook (no hidden user account).
+- **Reasoning:** the feel budgets (no jumps) and the stream's cost; a single attributable message is also what search, forwards and webhooks already understand.
+- **Fit:** D1579 (webhook authorship model), D1518; T802.
+- **Status:** reversible.
+
+## D1587: Previews of Nook links are resolved per viewer when a message is read, arrive with the message, and are never stored
+
+- **Date:** 2026-12-08. **Decided by:** feature director (the root director set the constraints: per-viewer access at render time, nothing learned without access, no layout shift, never stored, no outbound fetch).
+- **Alternatives:** store a snapshot of title and kind when the message is posted: leaks the title to readers without access and goes stale; a separate request per message after render: either a layout shift or reserved space that reveals a link was "previewable"; resolve inside the per-viewer message view (chosen), so the card is there on first paint or not there at all.
+- **Decision detail:** up to 3 links per message, through the resolvers the app's link chips already use; a reader without access gets exactly what a link to nothing gives. Not in forward snapshots, search hits, notifications, tools' outputs for keys beyond the key's own reach, or webhook payloads.
+- **Reasoning:** the only design in which "no access" and "does not exist" are the same response and nothing moves on screen.
+- **Fit:** research D332's `nook` unfurler ("resolved per viewer at render time, never cached across users"); `server/links` and the work-kind resolvers; T804, T805.
+- **Status:** reversible (nothing stored).
+
+## D1588: MSG-D leftovers taken into MSG-E
+
+- **Date:** 2026-12-08. **Decided by:** root director (the list) + feature director.
+- **Decision detail:** the Threads view's copy of a card follows the bot's update live; a failed lazy-chunk load in Messages shows an inline notice with Retry; the egress guard itself refuses a destination resolving to this instance's own port, only if the change to the shared guard is small and other callers' tests show nothing else changes; otherwise it stays logged.
+- **Fit:** D1579, T792's residual.
+- **Status:** per item.
