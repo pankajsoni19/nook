@@ -19,6 +19,8 @@ const { resetSearchRateLimit } = await import("../server/searchRoutes");
 const { StorageUnavailableError } = await import("../server/objectStore");
 const { PDF_TEXT_LIMITS } = await import("../server/pdfText");
 const { makePdf } = await import("./support/pdf");
+const { toSegments } = await import("../server/search");
+const { cpuMsAsync, HEAVY_TEST_TIMEOUT_MS } = await import("./support/cpuTime");
 
 
 type Json = Record<string, any>;
@@ -157,6 +159,81 @@ describe("Files search index: ranking", () => {
     const id = await upload(owner, "Long.md", `${"padding ".repeat(20)} ${term}`);
     expect(ids(await find(owner, term))).toEqual([]);
     expect(row(id)).toMatchObject({ body_state: "text" });
+  });
+});
+
+describe("Files search index: snippets of files with many hits (D1701)", () => {
+  const { DOCUMENT_FTS_TOKENIZE, SNIPPET_LIMITS } = search;
+  /** FTS5's snippet() over a document's whole indexed text: what the search returned before D1701. */
+  const wholeTextSnippet = (id: string, ftsQuery: string) => toSegments((db.query(`SELECT snippet(document_fts, 1, char(2), char(3), '…', 16) AS marked FROM document_fts
+    WHERE document_fts MATCH ? AND rowid = (SELECT id FROM document_search WHERE document_id = ?)`).get(ftsQuery, id) as { marked: string }).marked);
+  const hitOf = (found: { results: Json[] }, id: string) => found.results.find((hit) => hit.id === id)!;
+
+  test("a search over files with thousands of hits each stays cheap, and still sees only what the caller may list", async () => {
+    // The MSG-C QA shape: ~105 KB text files of one short line repeated 6,000 times. snippet() is
+    // quadratic in a file's hits (~0.35 s each here); it used to run for every matching file before
+    // LIMIT, so this search cost seconds of CPU. Now: the page's rows only, each from an excerpt.
+    const term = word("qa");
+    const text = (index: number) => `${term} C upload ${index}\n`.repeat(6000);
+    const mine: string[] = [];
+    for (let index = 0; index < 16; index += 1) mine.push(await upload(owner, `notes-${index}.txt`, text(index), "text/plain"));
+    const theirs = await upload(other, "theirs.txt", text(100), "text/plain");
+    const shared = await upload(other, "shared.txt", text(101), "text/plain");
+    expect((await api(other, "PUT", `/files/${shared}/sharing`, { visibility: "all_users", userIds: [] })).status).toBe(200);
+    const binned = await upload(owner, "binned.txt", text(102), "text/plain");
+    expect((await api(owner, "DELETE", `/files/${binned}`)).status).toBe(200);
+    await find(owner, term, 50); // indexed, warm
+
+    let found: { results: Json[]; truncated: boolean } = { results: [], truncated: false };
+    const cpu = await cpuMsAsync(async () => { found = await find(owner, term, 50); });
+    // Before D1701 this was 17 x ~0.35 s of CPU; now about 2 ms a file. CPU time, so a loaded box does not stretch it.
+    expect(cpu).toBeLessThan(1000);
+    expect(ids(found).sort()).toEqual([...mine, shared].sort());
+    expect(ids(found)).not.toContain(theirs);
+    expect(ids(found)).not.toContain(binned);
+    for (const hit of found.results) expect(hit.snippet.some((segment: Json) => segment.hit && segment.text.toLowerCase() === term)).toBe(true);
+    // The other person sees their own two and nothing of the owner's (no binned file either).
+    expect(ids(await find(other, term, 50)).sort()).toEqual([theirs, shared].sort());
+  }, HEAVY_TEST_TIMEOUT_MS);
+
+  test("a file with few hits gets FTS5's snippet() of its whole text, exactly as before", async () => {
+    const term = word("few");
+    const id = await upload(owner, "Few.md", `${"lead words here. ".repeat(500)}The ${term} sits in the middle. ${"tail words there. ".repeat(500)}${term} again.`);
+    expect(hitOf(await find(owner, term), id).snippet).toEqual(wholeTextSnippet(id, `"${term}"`));
+    expect(hitOf(await find(owner, `${term.slice(0, 5)}`), id).snippet).toEqual(wholeTextSnippet(id, `"${term.slice(0, 5)}"*`));
+  });
+
+  test("a file with more hits than the limit: the excerpt's snippet; for uniform text it equals the whole text's", async () => {
+    const term = word("many");
+    const id = await upload(owner, "Many.txt", `Intro line.\n${`${term} C upload\n`.repeat(SNIPPET_LIMITS.maxHits * 5)}`, "text/plain");
+    const found = await find(owner, term);
+    expect(hitOf(found, id).snippet.some((segment: Json) => segment.hit)).toBe(true);
+    expect(hitOf(found, id).snippet).toEqual(wholeTextSnippet(id, `"${term}"`));
+    // Two words, the second only after a thousand hits of the first: the excerpt is the stretch where
+    // it first appears, so the window with both words is still the one shown.
+    const late = word("late");
+    const id2 = await upload(owner, "Late.txt", `${`${term} C upload\n`.repeat(SNIPPET_LIMITS.maxHits * 5)}${term} and ${late} meet here.\n${`${term} C upload\n`.repeat(SNIPPET_LIMITS.maxHits * 5)}`, "text/plain");
+    const both = await find(owner, `${term} ${late}`);
+    expect(ids(both)).toEqual([id2]);
+    const shown = hitOf(both, id2).snippet;
+    expect(shown.some((segment: Json) => segment.hit && segment.text.toLowerCase() === late)).toBe(true);
+    expect(shown).toEqual(wholeTextSnippet(id2, `"${term}" "${late}"`));
+    expect(shown[0]!.text.startsWith("…")).toBe(true);
+    expect(shown.at(-1)!.text.endsWith("…")).toBe(true);
+  });
+
+  test("when the quick count finds more places than FTS5 has hits, the whole text's snippet() is used", async () => {
+    const term = word("ph");
+    // The phrase is counted by its longest word (the term, 300 times), but the phrase itself is only at the end.
+    const id = await upload(owner, "Phrase.txt", `${`${term} alpha\n`.repeat(SNIPPET_LIMITS.maxHits + 100)}${"filler ".repeat(600)}${term} beta.`, "text/plain");
+    const found = await find(owner, `"${term} beta"`);
+    expect(ids(found)).toEqual([id]);
+    expect(hitOf(found, id).snippet).toEqual(wholeTextSnippet(id, `"${term} beta"`));
+  });
+
+  test("the excerpt index uses the tokenizer of document_fts", () => {
+    const sql = (db.query("SELECT sql FROM sqlite_master WHERE name = 'document_fts'").get() as { sql: string }).sql;
+    expect(sql).toContain(`tokenize='${DOCUMENT_FTS_TOKENIZE}'`);
   });
 });
 
