@@ -799,7 +799,7 @@ curl http://localhost:2026/api/health
 
 Every image carries immutable numbered migrations under `server/migrations`. They run transactionally and are recorded in SQLite's `schema_migrations` table before the HTTP server accepts requests. New schema changes are always added as a new migration; released migrations are never edited.
 
-### Upgrading past 0.54.0 (unreleased: migration 177)
+### Upgrading past 0.54.1 (unreleased: migration 177)
 
 Back up first (`./scripts/backup.sh --force`). Migration 177 (`messages_agents`) runs once on the first boot and is quick: it adds eight nullable columns to `messages` (an agent's reply: the agent, its name, icon and colour then, who ran it, the run, its state and error code) with three partial indexes, a small `message_agent_mentions` table, one column to the Chat module's `agents` table (`messages_knowledge`, default off), and rebuilds the small `team_settings` table (every row kept) so it accepts the key `messages_agents` (no row is written: Agents in Messages starts off). Existing messages are not rewritten.
 
