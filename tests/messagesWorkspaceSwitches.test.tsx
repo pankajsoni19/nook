@@ -168,7 +168,10 @@ describe("the agent editor: May use its knowledge when answering in Messages (D1
     const view = await mount();
     const input = await view.waitFor(() => box(view.container));
     expect(input.checked).toBe(false);
-    expect(view.container.textContent).toContain("Answers in Messages are read by everyone in that conversation, including people who can't use this agent.");
+    // MSG-E fixes (B2, T799): right under the checkbox, and it names the outgoing webhook.
+    const hint = input.closest("label")!.nextElementSibling as HTMLElement;
+    expect(hint.textContent).toContain("Answers in Messages are read by everyone in that conversation, including people who can't use this agent or open its knowledge. If a channel has an outgoing webhook, the answer, including any knowledge passages in it, is also sent outside Nook.");
+    expect(input.getAttribute("aria-describedby")).toBe(hint.id);
     await view.waitFor(() => !view.container.textContent?.includes("Agents in Messages is switched off for this workspace."));
     await view.click(input);
     await view.click(view.button("Save")!);
@@ -189,6 +192,8 @@ describe("the agent editor: May use its knowledge when answering in Messages (D1
     const view = await mount();
     await view.waitFor(() => view.button("Save"));
     expect(box(view.container)).toBeNull();
+    // MSG-E fixes (B2): the summary already tells a manager, so a read-only line says it.
+    await view.waitFor(() => view.container.textContent?.includes("Its owner lets it use its knowledge when answering in Messages."));
     await view.click(view.button("Save")!);
     await view.waitFor(() => api.calls.some((call) => call.method === "PATCH"));
     expect(api.calls.find((call) => call.method === "PATCH")!.body).not.toHaveProperty("messagesKnowledge");

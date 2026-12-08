@@ -96,8 +96,8 @@ describe("agent chips only where the server recorded the mention (D1548, T802)",
     expect(plan.markdown).toBe(two);
   });
 
-  test("an unsent row (mentions null) shows the chip as written; a person named like an agent stays a person", () => {
-    expect(chipPlan(token, null, CHANNEL_ID, nonce).chips[0]!.kind).toBe("agent");
+  test("an unsent row (mentions null) shows an agent token as text (MSG-E fixes C); a person named like an agent stays a person", () => {
+    expect(chipPlan(token, null, CHANNEL_ID, nonce).chips).toEqual([]);
     expect(chipPlan(`@[Research Agent](user:${PRIYA.id})`, { users: { [PRIYA.id]: "Research Agent" }, channel: false, me: false }, CHANNEL_ID, nonce).chips[0]!.kind).toBe("user");
   });
 });
@@ -125,7 +125,8 @@ describe("the store: refusals, the thread's agent, live copies", () => {
     expect(state.agentThreads?.[messageId(1)]?.running).toBe(false);
     expect(state.live?.[messageId(5)]?.markdown).toBe("The answer");
     state = applyEvent(state, { type: "message.deleted", channelId: CHANNEL_ID, messageId: messageId(5) } as never);
-    expect(state.agentThreads?.[messageId(1)]).toBeUndefined();
+    // MSG-E fixes (B4): the entry stays as "seen, gone" (an older root's agentRunning cannot bring it back), not thinking, no avatar.
+    expect(state.agentThreads?.[messageId(1)]).toMatchObject({ running: false, gone: true });
   });
 
   test("a person's reply or a top-level agent row is not tracked; an older reply's update never hides a newer run", () => {
@@ -159,7 +160,7 @@ describe("the lazy chunks' helpers", () => {
 
   test("kind labels and icons: known kinds, a module's kind as a word, unknown icon names draw a link", async () => {
     const { kindLabel, iconOf } = await import("../src/messages/PreviewCards");
-    expect(["note", "card", "document", "channel", "message", "goal", "time_entry", ""].map(kindLabel)).toEqual(["Note", "Task", "File", "Channel", "Message", "Goal", "Time entry", "Link"]);
+    expect(["note", "card", "document", "channel", "message", "goal", "time_entry", ""].map(kindLabel)).toEqual(["Note", "Card", "File", "Channel", "Message", "Goal", "Time entry", "Link"]);
     const { Hash, Link2, FileText } = await import("lucide-react");
     expect(iconOf({ kind: "channel", icon: "hash" })).toBe(Hash);
     expect(iconOf({ kind: "note" })).toBe(FileText);

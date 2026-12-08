@@ -5,6 +5,9 @@ import {
   type MentionRow, type MentionToken
 } from "../src/messages/messageMentionsModel";
 import { applyFormat } from "../src/messages/formatModel";
+import { applyEvent, dropChannel, initialState, noteCancelled, removeAgentReply, replaceMessage, summaryTiles, thinkingName, trackAgentReply, applyThreadPage, type MessagesState } from "../src/messages/storeModel";
+import { cardReplies, fresherCopy, threadLiveKey } from "../src/messages/viewsModel";
+import { CHANNEL_ID, message, messageId, ME } from "./support/messagesFixtures";
 
 /**
  * MSG-E fixes, the composer's mention model: tokens bound to their place (A2: a person's mention is
@@ -184,5 +187,71 @@ describe("A3: where agents stand in the @ list", () => {
     expect(nameMatch("Theresa", "res")).toBe(2);
     // An agent that only contains the query: after the people who match better, before people outside.
     expect(withAgents(rows.slice(2), agentRows([agent("a9", "Fresh Docs")], "res"), "res").map(label)).toEqual(["Theresa Lin", "A:Fresh Docs", "Andres Out"]);
+  });
+});
+
+describe("B3/B4/B5: the store's agent threads, live copies and cancel notes", () => {
+  const ROOT = messageId(1);
+  const author = { id: AGENT, name: "Research Agent", avatarUrl: null, kind: "agent" as const, icon: "🔎", color: "#5b5bd6", runBy: { id: ME.id, name: ME.name } };
+  const reply = (seq: number, state: "running" | "done" | "failed", extra: Record<string, unknown> = {}) => message(seq, { threadRootId: ROOT, author, markdown: state === "done" ? "The answer" : "", agent: { state, canCancel: state === "running" }, ...extra });
+  const base = (): MessagesState => initialState(ME.id);
+
+  test("dropChannel purges the conversation's live copies and its threads' agents (B3, the reviewer's liveDrop probe)", () => {
+    let state = applyEvent(base(), { type: "message.created", channelId: CHANNEL_ID, message: reply(5, "running") } as never);
+    state = applyEvent(state, { type: "message.updated", channelId: CHANNEL_ID, message: reply(5, "done") } as never);
+    const other = "c1c1c1c1-0000-4000-8000-000000000009";
+    state = applyEvent(state, { type: "message.updated", channelId: other, message: message(7, { channelId: other, markdown: "elsewhere" }) } as never);
+    expect(Object.keys(state.live ?? {})).toHaveLength(2);
+    expect(state.agentThreads?.[ROOT]).toBeDefined();
+    const dropped = dropChannel(state, CHANNEL_ID);
+    expect(Object.keys(dropped.live ?? {})).toEqual([message(7).id]);
+    expect(dropped.agentThreads?.[ROOT]).toBeUndefined();
+  });
+
+  test("a view prefers the newer copy: by updatedAt ?? editedAt ?? createdAt, a settled answer over a same-stamp placeholder", () => {
+    const loaded = reply(5, "done");
+    const staleFrame = reply(5, "running");
+    expect(fresherCopy(staleFrame, loaded)).toBe(loaded);
+    expect(fresherCopy(reply(5, "done", { markdown: "edited", editedAt: "2099-01-01T00:00:00.000Z" }), loaded).markdown).toBe("edited");
+    expect(fresherCopy(loaded, reply(5, "done", { updatedAt: "2099-01-01T00:00:00.000Z", markdown: "refetched" })).markdown).toBe("refetched");
+    expect(fresherCopy(null, loaded)).toBe(loaded);
+  });
+
+  test("two runs in one thread: thinking while ANY runs; replaceMessage and thread pages track too; reset forgets", () => {
+    let state = trackAgentReply(base(), reply(5, "running"));
+    state = trackAgentReply(state, reply(6, "running"));
+    state = replaceMessage(state, reply(6, "done"));
+    expect(thinkingName(state.agentThreads?.[ROOT], { agentRunning: null })).toBe("Research Agent");
+    state = applyThreadPage(state, ROOT, { root: message(1), replies: [reply(5, "done"), reply(6, "done")], hasMore: false });
+    expect(thinkingName(state.agentThreads?.[ROOT], { agentRunning: { name: "Research Agent" } })).toBeNull();
+    // A reload: nothing tracked, the root's own flag speaks.
+    expect(thinkingName(undefined, { agentRunning: { name: "Writer" } })).toBe("Writer");
+    expect(base().agentThreads).toBeUndefined();
+  });
+
+  test("the summary's tiles: the server's agent entry (slot kept from Thinking on), a frame's agent first when the root lacks it, at most 3", () => {
+    const person = { id: "p1", name: "Priya", avatarUrl: null, kind: "person" as const };
+    expect(summaryTiles([author, person], undefined).map((tile) => tile.kind)).toEqual(["agent", "person"]);
+    const state = trackAgentReply(base(), reply(5, "running"));
+    expect(summaryTiles([person], state.agentThreads?.[ROOT]).map((tile) => tile.kind)).toEqual(["agent", "person"]);
+    expect(summaryTiles([author, person], state.agentThreads?.[ROOT])).toHaveLength(2);
+    expect(summaryTiles([person, person, person, person], state.agentThreads?.[ROOT])).toHaveLength(3);
+  });
+
+  test("a cancel removes the reply everywhere and notes it under the message that asked (B5)", () => {
+    const asked = message(1, { author: ME, markdown: "@[Research Agent](agent:x) go", mentions: { users: {}, channel: false, me: false, agents: { [AGENT]: "Research Agent" } } });
+    let state = applyThreadPage(base(), ROOT, { root: asked, replies: [reply(5, "running")], hasMore: false });
+    state = removeAgentReply(noteCancelled(state, reply(5, "running")), { id: messageId(5), channelId: CHANNEL_ID });
+    expect(state.threads[ROOT]!.replies).toEqual([]);
+    expect(state.cancelNotes?.[ROOT]).toBe("Cancelled. Research Agent did not answer.");
+    expect(thinkingName(state.agentThreads?.[ROOT], { agentRunning: { name: "Research Agent" } })).toBeNull();
+  });
+
+  test("a Threads card takes replies that arrived since it loaded, newest last, as many as it shows", () => {
+    const first = message(2, { threadRootId: ROOT, markdown: "first" });
+    const later = reply(9, "running");
+    expect(cardReplies([first], [later], 1).map((item) => item.id)).toEqual([later.id]);
+    expect(cardReplies([first], [first], 1)).toEqual([first]);
+    expect(threadLiveKey({ [later.id]: later, [first.id]: first }, ROOT)).toBe(`${first.id} ${later.id}`);
   });
 });

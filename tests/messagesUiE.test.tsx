@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, Suspense } from "react";
+import { act, Component, Suspense, type ReactNode } from "react";
 import { installDom, render } from "./support/dom";
 import { answer, browser, emulate, openedPaths, fakeServer, FakeEventSource, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
 import { CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
@@ -163,13 +163,30 @@ describe("asking an agent: the @ list (D1584, D1545)", () => {
     await key(box, { key: "Enter" });
     const note = await view.waitFor(() => q(".msg-agent-first"));
     expect(note.textContent).toContain("Asking an agent sends this thread to its AI model. The answer is posted here for everyone, marked as run by you, and uses your AI budget.");
+    // MSG-E fixes (C): a labelled region, shown only while the agent stands in the box.
+    expect(note.getAttribute("role")).toBe("region");
+    expect(note.getAttribute("aria-label")).toBe("About asking an agent");
     await typeAtEnd(box, "hi");
     await key(box, { key: "Enter" });
     await view.waitFor(() => server.callsTo("POST", /\/channels\/[^/]+\/messages$/).length === 1);
+    // Sent: the box is empty, the note goes (it never stands beside a refusal under the message).
+    await view.waitFor(() => !q(".msg-agent-first"));
+    await typeAtEnd(box, "@res");
+    await view.waitFor(() => optionNames()[0] === "Research AgentAI");
+    await key(box, { key: "Enter" });
+    await view.waitFor(() => q(".msg-agent-first"));
+    // The token removed by hand: the note goes with it.
+    await typeInto(box, "");
+    await view.waitFor(() => !q(".msg-agent-first"));
+    await typeAtEnd(box, "@res");
+    await view.waitFor(() => optionNames()[0] === "Research AgentAI");
+    await key(box, { key: "Enter" });
+    await view.waitFor(() => q(".msg-agent-first"));
     await view.click(view.button("Got it")!);
     await view.waitFor(() => !q(".msg-agent-first"));
     expect(localStorage.getItem(`nook:messages:agent-note:${ME.id}`)).toBe("1");
-    await typeAtEnd(box, " @wri");
+    await typeInto(box, "");
+    await typeAtEnd(box, "@wri");
     await view.waitFor(() => optionNames()[0] === "WriterAI");
     await key(box, { key: "Enter" });
     await wait(50);
@@ -177,7 +194,7 @@ describe("asking an agent: the @ list (D1584, D1545)", () => {
     expect(q(".msg-agent-first")).toBeNull();
     // Another person on this device sees it again.
     expect(localStorage.getItem("nook:messages:agent-note:someone-else")).toBeNull();
-  });
+  }, 20_000);
 });
 
 // ---------------------------------------------------------------- refusals
@@ -280,10 +297,16 @@ describe("the agent's row (D1586)", () => {
     await view.click(view.button("Cancel", row)!);
     await view.waitFor(() => row.querySelector(".msg-inline-error")?.textContent === "Only the person who asked and the conversation's managers can cancel it.");
     server.clearOverrides();
+    expect(view.button("Cancel", row)!.getAttribute("aria-label")).toBe("Cancel Research Agent's answer");
+    view.button("Cancel", row)!.focus();
     await view.click(view.button("Cancel", row)!);
-    row = await view.waitFor(() => agentRow()?.querySelector(".msg-agent-note")?.textContent === "Cancelled." ? agentRow() : null);
+    // MSG-E fixes (B5): the row goes for everyone; you see a quiet note under the message that asked; focus goes to the thread's composer.
+    await view.waitFor(() => agentRow() === null);
     expect(server.callsTo("POST", /\/agent\/cancel$/).map((call) => call.path)).toEqual(Array(3).fill(`/messages/messages/${messageId(2)}/agent/cancel`));
-    expect(view.button("Cancel", row)).toBeNull();
+    const note = await view.waitFor(() => q(".msg-thread-pane .msg-cancel-note"));
+    expect(note.textContent).toBe("Cancelled. Research Agent did not answer.");
+    await view.waitFor(() => document.activeElement === q(".msg-thread-pane .msg-composer-input"));
+    expect(row.isConnected).toBe(false);
   });
 
   test("done replaces Thinking… in place (the same row element), as Markdown; mentions in it are text", async () => {
@@ -405,7 +428,7 @@ const preview = (kind: string, title: string, extra: Partial<MessagePreview> = {
 const PREVIEWS: MessagePreview[] = [
   preview("note", "Launch plan", { subtitle: "Updated by Priya", icon: "file-text" }),
   preview("card", "MYT-12 Fix the build", { href: "/tasks/MYT-12", subtitle: "In progress", icon: "square-check" }),
-  { href: `/messages/${SEGMENT}/m/${messageId(9)}`, kind: "message", title: "Message in #engineering", subtitle: "Priya Patel: we ship Friday", icon: "message-square" }
+  { href: `/messages/${SEGMENT}/m/${messageId(9)}`, kind: "message", title: "Priya Patel: we ship Friday", subtitle: "in #engineering", icon: "message-square" }
 ];
 
 describe("previews of Nook links (D1587)", () => {
@@ -414,9 +437,9 @@ describe("previews of Nook links (D1587)", () => {
     const row = await view.waitFor(() => rowWith("Read these")?.querySelector(".msg-preview") ? rowWith("Read these") : null);
     const cards = [...row.querySelectorAll<HTMLAnchorElement>(".msg-preview")];
     expect(cards.map((card) => card.getAttribute("href"))).toEqual(PREVIEWS.map((item) => item.href));
-    expect(cards.map((card) => card.querySelector(".msg-preview-kind")?.textContent)).toEqual(["Note", "Task", "Message"]);
-    expect(cards.map((card) => card.querySelector(".msg-preview-title")?.textContent)).toEqual(["Launch plan", "MYT-12 Fix the build", "Message in #engineering"]);
-    expect(cards[2]!.querySelector(".msg-preview-sub")?.textContent).toBe("Priya Patel: we ship Friday");
+    expect(cards.map((card) => card.querySelector(".msg-preview-kind")?.textContent)).toEqual(["Note", "Card", "Message"]);
+    expect(cards.map((card) => card.querySelector(".msg-preview-title")?.textContent)).toEqual(["Launch plan", "MYT-12 Fix the build", "Priya Patel: we ship Friday"]);
+    expect(cards[2]!.querySelector(".msg-preview-sub")?.textContent).toBe("in #engineering");
     expect(cards.every((card) => card.tagName === "A" && card.querySelector("a, button") === null && card.querySelector(".msg-preview-icon svg") !== null)).toBe(true);
     // After the files line and before the reactions.
     expect(row.querySelector(".msg-previews")!.compareDocumentPosition(row.querySelector(".msg-body")!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
@@ -505,18 +528,70 @@ describe("a part that fails to load (D1588)", () => {
     expect(q(".msg-part-failed")).toBeNull();
   });
 
-  test("Retry in one place tries every place the part failed (QA: a timeline full of previews)", async () => {
+  test("one notice per failed part on screen (MSG-E fixes A4); Retry in it tries every place the part failed", async () => {
     let attempts = 0;
     const Part = lazyPart("testmany", async () => {
       attempts += 1;
       if (attempts === 1) throw new TypeError("Failed to fetch dynamically imported module: /assets/TestMany-x.js");
       return function Loaded({ word }: { word: string }) { return <p className="loaded">{word}</p>; };
     });
-    const view = await render(<main><Suspense fallback={null}><Part word="one" /></Suspense><Suspense fallback={null}><Part word="two" /></Suspense></main>);
-    await view.waitFor(() => qa(".msg-part-failed").length === 2);
-    await view.click(view.button("Retry", qa(".msg-part-failed")[0]!)!);
-    await view.waitFor(() => qa(".loaded").map((item) => item.textContent).join() === "one,two");
+    const view = await render(<main><Suspense fallback={null}><Part word="one" /></Suspense><Suspense fallback={null}><Part word="two" /></Suspense><Suspense fallback={null}><Part word="three" /></Suspense></main>);
+    await view.waitFor(() => qa(".msg-part-failed").length === 1);
+    await wait(20);
+    expect(qa(".msg-part-failed")).toHaveLength(1);
+    expect(qa("[role='alert']")).toHaveLength(1);
+    await view.click(view.button("Retry", q(".msg-part-failed")!)!);
+    await view.waitFor(() => qa(".loaded").map((item) => item.textContent).join() === "one,two,three");
     expect(qa(".msg-part-failed")).toHaveLength(0);
+  });
+
+  test("a second failure offers Reload, not Retry (a browser may keep the failed module)", async () => {
+    const Part = lazyPart("testtwice", async () => { throw new TypeError("Failed to fetch dynamically imported module: /assets/TestTwice-x.js"); });
+    const view = await render(<main><Suspense fallback={null}><Part /></Suspense></main>);
+    const first = await view.waitFor(() => q(".msg-part-failed"));
+    await view.click(view.button("Retry", first)!);
+    const second = await view.waitFor(() => q(".msg-part-failed")?.textContent?.includes("still") ? q(".msg-part-failed") : null);
+    expect(view.button("Retry", second)).toBeNull();
+    expect(view.button("Reload", second)).not.toBeNull();
+  });
+
+  test("a quiet part (previews) shows nothing when its code fails, and the next mount tries again", async () => {
+    let attempts = 0;
+    const Part = lazyPart("testquiet", async () => {
+      attempts += 1;
+      if (attempts === 1) throw new TypeError("Failed to fetch dynamically imported module: /assets/TestQuiet-x.js");
+      return function Loaded() { return <p className="loaded">card</p>; };
+    }, { quiet: true });
+    const view = await render(<main><Suspense fallback={null}><Part /></Suspense><Suspense fallback={null}><Part /></Suspense></main>);
+    await wait(30);
+    expect(qa(".msg-part-failed")).toHaveLength(0);
+    expect(qa("[role='alert']")).toHaveLength(0);
+    expect(qa(".loaded")).toHaveLength(0);
+    await view.unmount();
+    const again = await render(<main><Suspense fallback={null}><Part /></Suspense></main>);
+    await again.waitFor(() => qa(".loaded").length === 1);
+    expect(attempts).toBe(2);
+  });
+
+  test("a real render error in a loaded part is not swallowed: it reaches the boundary above", async () => {
+    const Part = lazyPart("testbug", async () => function Broken(): ReactNode { throw new Error("render bug"); });
+    const caught: unknown[] = [];
+    class Outer extends Component<{ children: ReactNode }, { failed: boolean }> {
+      state = { failed: false };
+      static getDerivedStateFromError() { return { failed: true }; }
+      componentDidCatch(error: unknown) { caught.push(error); }
+      render() { return this.state.failed ? <p className="outer-caught">caught</p> : this.props.children; }
+    }
+    const quietError = console.error;
+    console.error = () => undefined;
+    try {
+      const view = await render(<Outer><Suspense fallback={null}><Part /></Suspense></Outer>);
+      await view.waitFor(() => q(".outer-caught"));
+    } finally {
+      console.error = quietError;
+    }
+    expect((caught[0] as Error).message).toBe("render bug");
+    expect(q(".msg-part-failed")).toBeNull();
   });
 
   test("a soft preload that fails never throws or reloads", async () => {
@@ -531,7 +606,9 @@ describe("a part that fails to load (D1588)", () => {
     let closed = 0;
     const Dialog = lazyPart("testdialog", async () => { throw new TypeError("Importing a module script failed."); }, true);
     const view = await render(<Suspense fallback={null}><Dialog onClose={() => { closed += 1; }} /></Suspense>);
-    const notice = await view.waitFor(() => q(".msg-part-failed.msg-part-floating"));
+    // MSG-E fixes (A4): a small panel centred where the sheet would be, never over the composer.
+    const notice = await view.waitFor(() => q(".msg-part-floating > .msg-part-failed.msg-part-panel"));
+    expect(view.button("Retry", notice)).not.toBeNull();
     await view.click(view.button("Close", notice)!);
     expect(closed).toBe(1);
   });
@@ -547,6 +624,8 @@ describe("the chunk boundary", () => {
         if (file.startsWith(`${target}.`)) continue;
         // `import type` is erased; anything else naming the module statically would pull it into the chunk.
         expect({ file, target, imports: new RegExp(`^import (?!type )[^;]*from "\\./${target}"`, "m").test(source) }).toEqual({ file, target, imports: false });
+        // MSG-E fixes (C): a re-export (`export … from`) pulls the module in just the same.
+        expect({ file, target, reexports: new RegExp(`^export (?!type )[^;]*from "\\./${target}"`, "m").test(source) }).toEqual({ file, target, reexports: false });
       }
     }
     // The lazy chunks import nothing of the Messages chunk's state (the bundler would split it).
