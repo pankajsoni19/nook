@@ -109,6 +109,16 @@ export const AGENTS_IDLE = 3;
 export const ONE_AGENT = "One agent per message";
 
 /**
+ * MSG-E (QA 1280): the Agents group goes after the people IN the conversation and before people who
+ * are not (up to 20 of them could otherwise push a matching agent out of sight).
+ */
+export function withAgents(rows: readonly MentionRow[], agents: readonly MentionRow[]): MentionRow[] {
+  if (!agents.length) return [...rows];
+  const at = rows.findIndex((row) => row.kind === "person" && !row.person.member);
+  return at < 0 ? [...rows, ...agents] : [...rows.slice(0, at), ...agents, ...rows.slice(at)];
+}
+
+/**
  * MSG-E (D1584): the "Agents" group after people. Typed: matching agents ranked by how well the name
  * matches (starts with the query, a word starts with it, contains it), then by name; nothing typed: the
  * first AGENTS_IDLE and a "Show all" row unless `all`. `taken`: the box already holds an agent, so every

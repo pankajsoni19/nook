@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { agentMentionMarkdown, type MentionableAgent, type MessageView } from "../shared/messages";
-import { AGENTS_IDLE, agentRows, chipPlan, displayMentions, holdsAgent, insertMentionRow, NO_MENTIONS, ONE_AGENT, plainMentions, storedMentions, type MentionToken } from "../src/messages/messageMentionsModel";
+import { AGENTS_IDLE, agentRows, withAgents, chipPlan, displayMentions, holdsAgent, insertMentionRow, NO_MENTIONS, ONE_AGENT, plainMentions, storedMentions, type MentionToken } from "../src/messages/messageMentionsModel";
 import { applyEvent, forgetAgentReply, initialState, setNotice, trackAgentReply, type MessagesState } from "../src/messages/storeModel";
 import { CHANNEL_ID, message, messageId, ME, PRIYA } from "./support/messagesFixtures";
 
@@ -32,6 +32,16 @@ describe("the @ list's Agents group (D1584)", () => {
     expect(agentRows([RESEARCH, WRITER, SEARCHER, TRANSLATE], "", { all: true }).filter((row) => row.kind === "agent")).toHaveLength(4);
     expect(agentRows([RESEARCH], "")).toEqual([{ kind: "agent", agent: RESEARCH }]);
     expect(agentRows([], "x")).toEqual([]);
+  });
+
+  test("the group sits after the people in the conversation and before people who are not (QA 1280)", () => {
+    const member = { kind: "person" as const, person: { ...PRIYA, member: true } };
+    const outsider = { kind: "person" as const, person: { ...ME, id: "x", name: "Bare Person", member: false } };
+    const agents = agentRows([RESEARCH], "");
+    expect(withAgents([member, { kind: "channel" }, outsider], agents).map((row) => row.kind)).toEqual(["person", "channel", "agent", "person"]);
+    expect(withAgents([member], agents).map((row) => row.kind)).toEqual(["person", "agent"]);
+    expect(withAgents([outsider], agents).map((row) => row.kind)).toEqual(["agent", "person"]);
+    expect(withAgents([member], [])).toEqual([member]);
   });
 
   test("one agent per message: with one in the box every agent row is disabled with the reason", () => {

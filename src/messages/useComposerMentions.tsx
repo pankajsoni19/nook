@@ -9,7 +9,7 @@ import { findMentionTrigger, mentionKeyAction, type MentionTrigger } from "../ui
 import { resetMentionAvatars, seedMentionAvatars } from "../ui/mentions/mentionAvatars";
 import "../ui/mentions/mentions.css";
 import { errorCode, mentionable } from "./api";
-import { agentRows, holdsAgent, insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, storedMentions, type ChannelMentionRule, type MentionRow, type MentionToken } from "./messageMentionsModel";
+import { agentRows, holdsAgent, withAgents, insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, storedMentions, type ChannelMentionRule, type MentionRow, type MentionToken } from "./messageMentionsModel";
 import { useUncontrolledEmoji } from "./useComposerEmoji";
 
 /**
@@ -143,8 +143,8 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
       const rule = ruleRef.current;
       const allowed = response.canMentionChannel && (rule ? rule.allowed : true);
       offered.current = agentsRef.current ? response.agents ?? [] : [];
-      const next = [...orderMentionRows(mentionRows(response.people, allowed, query, allowed ? null : rule?.blocked ?? null), userId, activityRef.current?.() ?? new Map()),
-        ...agentRows(offered.current, query, { taken: holdsAgent(ref.current?.value ?? "", tokens.current) })];
+      const next = withAgents(orderMentionRows(mentionRows(response.people, allowed, query, allowed ? null : rule?.blocked ?? null), userId, activityRef.current?.() ?? new Map()),
+        agentRows(offered.current, query, { taken: holdsAgent(ref.current?.value ?? "", tokens.current) }));
       if (mentionListCloses(trigger.query, next.length)) { dismissed.current = trigger.start; setTrigger(null); return; }
       setRows(next);
       setRowsFor(trigger.query);
@@ -186,7 +186,7 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     if ((row.kind === "channel" || row.kind === "agent") && row.disabled) return;
     if (row.kind === "more") {
       // "Show all" agents: the list stays open, the agents expand in place.
-      setRows((current) => [...current.filter((item) => item.kind !== "agent" && item.kind !== "more"), ...agentRows(offered.current, trigger.query, { all: true, taken: holdsAgent(element.value, tokens.current) })]);
+      setRows((current) => withAgents(current.filter((item) => item.kind !== "agent" && item.kind !== "more"), agentRows(offered.current, trigger.query, { all: true, taken: holdsAgent(element.value, tokens.current) })));
       return;
     }
     if (row.kind === "agent") onAgentPicked?.();

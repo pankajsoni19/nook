@@ -505,6 +505,28 @@ describe("a part that fails to load (D1588)", () => {
     expect(q(".msg-part-failed")).toBeNull();
   });
 
+  test("Retry in one place tries every place the part failed (QA: a timeline full of previews)", async () => {
+    let attempts = 0;
+    const Part = lazyPart("testmany", async () => {
+      attempts += 1;
+      if (attempts === 1) throw new TypeError("Failed to fetch dynamically imported module: /assets/TestMany-x.js");
+      return function Loaded({ word }: { word: string }) { return <p className="loaded">{word}</p>; };
+    });
+    const view = await render(<main><Suspense fallback={null}><Part word="one" /></Suspense><Suspense fallback={null}><Part word="two" /></Suspense></main>);
+    await view.waitFor(() => qa(".msg-part-failed").length === 2);
+    await view.click(view.button("Retry", qa(".msg-part-failed")[0]!)!);
+    await view.waitFor(() => qa(".loaded").map((item) => item.textContent).join() === "one,two");
+    expect(qa(".msg-part-failed")).toHaveLength(0);
+  });
+
+  test("a soft preload that fails never throws or reloads", async () => {
+    const { preloadPart } = await import("../src/messages/lazyPart");
+    let called = 0;
+    preloadPart("testpreload", async () => { called += 1; throw new TypeError("offline"); });
+    await wait(10);
+    expect(called).toBe(1);
+  });
+
   test("a dialog's notice floats with Close", async () => {
     let closed = 0;
     const Dialog = lazyPart("testdialog", async () => { throw new TypeError("Importing a module script failed."); }, true);

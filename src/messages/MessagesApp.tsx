@@ -46,7 +46,7 @@ import { unreadCountsOf } from "./badgeModel";
 import { forgetLiveUnread, publishLiveUnread } from "./sidebarBadge";
 import { claimMentionCaches } from "./useComposerMentions";
 import { claimLocalPreviews, dropRefusal } from "./attachModel";
-import { lazyPart } from "./lazyPart";
+import { lazyPart, preloadPart } from "./lazyPart";
 import "../files/files.css";
 import "./messages.css";
 
@@ -69,7 +69,7 @@ const loadSheets = () => import("./Sheets");
 const BrowseSheet = lazyPart("sheets", () => loadSheets().then((module) => module.BrowseSheet), true);
 const CreateChannelDialog = lazyPart("sheets", () => loadSheets().then((module) => module.CreateChannelDialog), true);
 const ActionSheet = lazyPart("sheets", () => loadSheets().then((module) => module.ActionSheet), true);
-if (typeof window !== "undefined") window.setTimeout(() => { void loadSheets().catch(() => undefined); }, 0);
+if (typeof window !== "undefined") window.setTimeout(() => preloadPart("sheets", loadSheets), 0);
 
 /**
  * Messages (docs/plan/MESSAGES.md §5.6, §7.1, D1514–D1518, D1534, D1535): channels | timeline | thread.
@@ -268,7 +268,7 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   // The views' code arrives while the list is idle, so opening one never waits for it.
   useEffect(() => {
     if (!ready) return undefined;
-    const timer = window.setTimeout(() => { void loadViews().catch(() => undefined); }, 1500);
+    const timer = window.setTimeout(() => preloadPart("views", loadViews), 1500);
     return () => window.clearTimeout(timer);
   }, [ready]);
   // The Threads row's count: the first page of your followed threads, then live (D1540).

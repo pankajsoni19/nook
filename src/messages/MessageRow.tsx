@@ -24,7 +24,7 @@ import { droppedText, fullTimeLabel, hasKnownBlock, lastReplyLabel, repliesLabel
 import { MessageFiles, NotSharedFiles } from "./MessageFiles";
 import { forwardSourceLabel } from "./forwardModel";
 import { AgentAvatar } from "./agentAvatar";
-import { lazyPart } from "./lazyPart";
+import { lazyPart, preloadPart } from "./lazyPart";
 
 /**
  * MSG-E: an agent's "Thinking…" block and the refusal sentence (AgentParts), and previews of Nook links
@@ -36,7 +36,7 @@ const AgentState = lazyPart("agentparts", () => loadAgentParts().then((module) =
 const AgentRefusal = lazyPart("agentparts", () => loadAgentParts().then((module) => module.AgentRefusal));
 const loadPreviews = () => import("./PreviewCards");
 const PreviewCards = lazyPart("previewcards", () => loadPreviews().then((module) => module.PreviewCards));
-if (typeof window !== "undefined") window.setTimeout(() => { void loadPreviews().catch(() => undefined); void loadAgentParts().catch(() => undefined); }, 0);
+if (typeof window !== "undefined") window.setTimeout(() => { preloadPart("previewcards", loadPreviews); preloadPart("agentparts", loadAgentParts); }, 0);
 
 /** A preview card is 52 px with 6 px between (previewCards.css): what the row reserves while their code loads. */
 const previewsHeight = (count: number) => count * 52 + (count - 1) * 6;
@@ -177,7 +177,7 @@ function Author({ message }: { message: MessageView }) {
   if (author?.kind === "agent") return <>
     <span className="msg-author">{author.name}</span>
     <span className="msg-ai-badge" title="An AI agent's answer">AI</span>
-    {author.runBy && <span className="msg-via msg-hook-by">{`run by ${author.runBy.name}`}</span>}
+    {author.runBy && <span className="msg-via msg-hook-by msg-agent-by">{`run by ${author.runBy.name}`}</span>}
   </>;
   return <>
     <span className="msg-author" title={hook ?? undefined}>{author?.name ?? "Unknown"}</span>

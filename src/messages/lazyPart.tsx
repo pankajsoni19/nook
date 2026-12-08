@@ -1,4 +1,4 @@
-import { Component, lazy, useState, type ComponentType, type ReactNode } from "react";
+import { Component, lazy, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { softImport } from "../chunkReload";
 
 /**
@@ -13,14 +13,24 @@ import { softImport } from "../chunkReload";
 export function lazyPart<P extends object>(hint: string, load: () => Promise<ComponentType<P>>, floating = false): ComponentType<P> {
   const make = () => lazy(() => softImport(hint, load).then((component) => ({ default: component })));
   let current = make();
+  // Retry in one place tries again everywhere this part failed (every row's previews, say).
+  const places = new Set<() => void>();
   function Part(props: P) {
     const [attempt, setAttempt] = useState(0);
+    useEffect(() => {
+      const again = () => setAttempt((value) => value + 1);
+      places.add(again);
+      return () => { places.delete(again); };
+    }, []);
     const Loaded = current;
     return <PartBoundary key={attempt} floating={floating} onClose={(props as { onClose?: () => void }).onClose}
-      onRetry={() => { current = make(); setAttempt((value) => value + 1); }}><Loaded {...props} /></PartBoundary>;
+      onRetry={() => { current = make(); for (const again of [...places]) again(); }}><Loaded {...props} /></PartBoundary>;
   }
   return Part;
 }
+
+/** Fetches a part ahead of use, softly: a failure (offline, a release) never reloads the page; its first use says so with Retry. */
+export const preloadPart = (hint: string, load: () => Promise<unknown>) => { void softImport(hint, load).catch(() => undefined); };
 
 type BoundaryProps = { children: ReactNode; floating: boolean; onRetry: () => void; onClose?: () => void };
 

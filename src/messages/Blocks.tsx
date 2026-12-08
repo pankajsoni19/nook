@@ -4,7 +4,7 @@ import type { ActionElement, MessageBlock } from "../../shared/messageBlocks";
 import { Markdown, type RenderContext } from "../chat/markdown/render";
 import type { ConfirmRequest } from "../ui/useConfirm";
 import { cardVersion, linkTarget, shownElements } from "./cardActionsModel";
-import { lazyPart } from "./lazyPart";
+import { lazyPart, preloadPart } from "./lazyPart";
 
 /**
  * `nook.blocks/v1` cards (docs/plan/MESSAGES.md §5.5, D1504, T764): each block type is a fixed React
@@ -38,7 +38,7 @@ const CardChoiceLine = lazyPart("cardactions", () => loadCardActions().then((mod
 /** The signed-in person: click states and "You chose" lines are theirs alone (another person in the tab starts empty, D1578). */
 export const setCardUser = (userId: string | null) => { void loadCardActions().then((module) => module.cardClicks.forUser(userId)).catch(() => undefined); };
 // Fetched with Messages (a few KB): the first card with buttons usually finds it there.
-if (typeof window !== "undefined") window.setTimeout(() => { void loadCardActions().catch(() => undefined); }, 0);
+if (typeof window !== "undefined") window.setTimeout(() => preloadPart("cardactions", loadCardActions), 0);
 
 /** The buttons as CardActions draws them, inert, while its code loads (same classes: same size). */
 function ActionsPlaceholder({ elements, live }: { elements: readonly ActionElement[]; live: boolean }) {

@@ -1109,8 +1109,10 @@ span.msg-image { cursor: default; }
 .msg-agent-avatar svg { width: 58%; height: 58%; }
 .msg-avatar-xs.msg-agent-avatar { border-radius: 6px; font-size: .7rem; }
 .mention-avatar.msg-agent-avatar { border-radius: 7px; font-size: .9rem; }
-.msg-ai-badge { flex: none; align-self: center; display: inline-flex; align-items: center; margin-left: 6px; border-radius: 999px; padding: 0 7px; background: #1f1d16; color: #f3ce79; font-size: .62rem; font-weight: 800; letter-spacing: .06em; line-height: 1.6; }
-.msg-meta > .msg-ai-badge { margin-left: 0; }
+.msg-ai-badge { flex: none; align-self: center; display: inline-flex; align-items: center; margin-left: 0; border-radius: 999px; padding: 0 7px; background: #1f1d16; color: #f3ce79; font-size: .62rem; font-weight: 800; letter-spacing: .06em; line-height: 1.6; }
+.msg-agent-name > .msg-ai-badge { margin-left: 6px; }
+/* "run by" after the time: in a narrow pane it is the part that wraps, never the time. */
+.msg-meta > .msg-agent-by { order: 5; }
 .msg-agent-name { display: flex; align-items: center; min-width: 0; }
 .msg-agent-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .msg-mention-group { margin: 6px 9px 2px; color: #85858c; font-size: .68rem; font-weight: 750; letter-spacing: .05em; text-transform: uppercase; }
