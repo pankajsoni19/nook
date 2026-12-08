@@ -301,6 +301,89 @@ describe("Files search index: snippets after ranking, from bounded windows (D170
     expect(snip(short, "café Café cafe")).toEqual(snip(short, "café"));
   });
 
+  test("windows: at most one per 240 characters, none longer than a window, no gaps, whatever the text (review H1, D1715)", () => {
+    const { windowChars, snapChars, overlapChars } = SNIPPET_LIMITS;
+    const minAdvance = windowChars - snapChars - overlapChars;
+    const size = 131_072;
+    const repeat = (unit: string, chars = size) => unit.repeat(Math.ceil(chars / unit.length)).slice(0, chars);
+    const mark = "́";
+    const hostile: Record<string, string> = {
+      "only marks": mark.repeat(size),
+      "only spaces": " ".repeat(size),
+      "only astral letters": "𝒜".repeat(size / 2),
+      "astral letters after one letter": `x${"𝒜".repeat(size / 2)}`,
+      "one token": "a".repeat(size),
+      "a letter then marks": `x${mark.repeat(size)} needle`,
+      "tokens of exactly a window": repeat(`${"b".repeat(windowChars)} `),
+      "tokens one longer than a window": repeat(`${"b".repeat(windowChars + 1)} `),
+      "Devanagari vowel signs after spaces": repeat(`${" ".repeat(64)}${"ा".repeat(380)}`)
+    };
+    for (const separator of [" ", ".", "\n"]) for (const run of [1, 64, 128, 300]) for (const marks of [79, 80, 81, 330, 383]) {
+      hostile[`${JSON.stringify(separator)} x ${run}, ${marks} marks`] = `${repeat(`${separator.repeat(run)}${mark.repeat(marks)}`)} needle`;
+    }
+    for (const [name, text] of Object.entries(hostile)) {
+      const windows = search.snippetWindowsForTests(text);
+      const facts = { name, count: windows.length <= Math.ceil(text.length / minAdvance) + 1, from0: windows[0]![0] === 0, toEnd: windows.at(-1)![1] === text.length, ok: true };
+      windows.forEach(([start, end, lead], at) => {
+        const previous = windows[at - 1];
+        const fine = end - start <= windowChars && end > start && lead >= 0 && lead <= end - start
+          // no gap, always forward: each window starts within the one before and at least `minAdvance` after its start
+          && (!previous || (start <= previous[1] && start - previous[0] >= minAdvance))
+          && text.slice(start, end).isWellFormed() && text.slice(start + lead, end).isWellFormed();
+        if (!fine && facts.ok) facts.ok = false;
+      });
+      expect(facts).toEqual({ name, count: true, from0: true, toEnd: true, ok: true });
+    }
+    // A long run of marks is cut before a mark (never inside a pair); a cut word's rest is no token of its own.
+    expect(hits(snip(`${"x".repeat(1000)}${mark.repeat(400)}end ${filler(10)}`, "end"))).toEqual([]);
+    expect(hits(snip(`x${mark.repeat(5000)} needle ${filler(10)}`, "needle"))).toEqual(["needle"]);
+  });
+
+  test("a phrase whose words are far apart or longer than the overlap: one of its words is marked, and search_documents says text (review L1, D1716)", async () => {
+    // FTS5 matches a phrase across any run of separators; no window holds it whole past about 64 characters.
+    for (const gap of [70, 300, 500]) {
+      for (const at of [0, 17, 113, 250]) {
+        const segments = snip(`${filler(40 + at)} alpha${" ".repeat(gap)}omega ${filler(400)}`, `"alpha omega"`);
+        expect({ gap, at, marked: hits(segments).length > 0, all: hits(segments).every((hit) => /^(alpha\s*omega|alpha|omega)$/.test(hit)) }).toEqual({ gap, at, marked: true, all: true });
+      }
+    }
+    const long = ["k", "m", "p"].map((letter) => letter.repeat(40));
+    for (let at = 0; at < 50; at += 1) {
+      const segments = snip(`${"q ".repeat(140 + at)}${long.join(" ")} ${"q ".repeat(400)}`, `"${long.join(" ")}"`);
+      expect({ at, marked: hits(segments).length > 0 }).toEqual({ at, marked: true });
+    }
+    // The words are the tokenizer's: unicode61 splits `xाab` at its vowel sign into `x` and `ab`.
+    expect(hits(snip(`${filler(60)} xाab${" ".repeat(300)}omega ${filler(400)}`, `"xाab omega"`)).length).toBeGreaterThan(0);
+    const person = await createUser("FTS far words");
+    const term = word("far");
+    const id = await upload(person, "Far apart.txt", `${filler(300)} ${term}${".".repeat(300)}omega ${filler(300)}`, "text/plain");
+    const named = await upload(person, `${term} omega.txt`, filler(600), "text/plain");
+    await whenDocumentIndexIdle();
+    const { invokeMcpToolForTests } = await import("../server/mcpTools");
+    const { resetMcpLimits } = await import("../server/mcpRateLimit");
+    const { createApiKey } = await import("../server/apiKeys");
+    const key = createApiKey(person.userId, { name: "Far", surfaces: "both", grants: [{ module: "files", permission: "read", resourceKind: null, resourceId: null }], expiresInDays: 30 }).id;
+    resetMcpLimits();
+    const answer = JSON.parse((await invokeMcpToolForTests("search_documents", { query: `"${term} omega"` }, key)).content[0]!.text) as Json;
+    const byId = Object.fromEntries(answer.results.map((hit: Json) => [hit.id, hit.matched_in]));
+    expect(byId).toEqual({ [id]: ["text"], [named]: ["name"] });
+    // A word of combining marks only is no token: FTS5 ignores it, and it is not a match in the text.
+    resetMcpLimits();
+    const marksOnly = JSON.parse((await invokeMcpToolForTests("search_documents", { query: `́́ ${term} omega` }, key)).content[0]!.text) as Json;
+    expect(Object.fromEntries(marksOnly.results.map((hit: Json) => [hit.id, hit.matched_in]))).toEqual({ [id]: ["text"], [named]: ["name"] });
+  });
+
+  test("phrases FTS5 reads alike are sent to the ranked query once: the same files match (D1714)", async () => {
+    expect(search.distinctFtsQuery(buildFtsQuery(`"ab" ab áb AB`)!)).toBe(`"ab" "ab"*`);
+    expect(search.distinctFtsQuery(buildFtsQuery(`"a" "a a" "a a a" "a a"`)!)).toBe(`"a" "a a" "a a a"`);
+    expect(search.distinctFtsQuery(buildFtsQuery("café Cafe menu")!)).toBe(`"café" "menu"*`);
+    const term = word("dd");
+    const files = [await upload(owner, "D1.txt", `${term} ${term} one`, "text/plain"), await upload(owner, "D2.txt", `${term} two`, "text/plain"), await upload(owner, `${term}.txt`, "three", "text/plain")];
+    const once = ids(await find(owner, `${term} `)).sort();
+    expect(once).toEqual([...files].sort());
+    expect(ids(await find(owner, `"${term}" ${term} ${term.toUpperCase()} `)).sort()).toEqual(once);
+  });
+
   test("the private tables are empty after a search and after an error", () => {
     expect(snip(`${filler(3000)} needle`, "needle").length).toBeGreaterThan(0);
     expect(snippetIndexRowsForTests()).toBe(0);
@@ -322,7 +405,11 @@ describe("Files search index: snippets after ranking, from bounded windows (D170
       ["phrase after a word", `${"report x\n".repeat(300)}${"report done\n".repeat(6000)}`, `"report done"`],
       // M3: one giant word, repeated query words.
       ["giant word", `${a64} ${"a".repeat(262_079)}`, `${a64} ${a64} ${a64}`],
-      ["repeated words", fill("ab "), `"ab" "ab" "ab" "ab" ab ab ab ab ab ab ab ab`]
+      ["repeated words", fill("ab "), `"ab" "ab" "ab" "ab" ab ab ab ab ab ab ab ab`],
+      // H1 (D1715): separators then more combining marks than a cut looks back over; the hit at the end.
+      // Each start in the separators was its own window after a 300-step back-off: about 0.5 s a file.
+      ["separators then marks", `${fill(`${" ".repeat(64)}${"́".repeat(380)}`).slice(0, 120_000)} needle`, "needle"],
+      ["a letter then marks", `x${"́".repeat(131_000)} needle`, "needle"]
     ];
     for (const [name, text] of cases) for (let copy = 0; copy < 3; copy += 1) await upload(person, `${name} ${copy}.txt`, text, "text/plain");
     const rowsOf = (names: string[]) => names.map((name) => (db.query(`SELECT s.id FROM document_search s JOIN documents d ON d.id = s.document_id
