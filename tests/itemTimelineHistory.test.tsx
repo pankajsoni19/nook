@@ -39,10 +39,10 @@ describe("ItemTimeline without history (D988)", () => {
 
 describe("the comment composer's key hint (note comments review L5)", () => {
   test("the platform's send keys with a keyboard, none on a touch screen", () => {
-    expect(commentPlaceholder({ coarse: false, mac: true })).toBe("Write a comment… @ to mention, ⌘ Enter to send");
-    expect(commentPlaceholder({ coarse: false, mac: false })).toBe("Write a comment… @ to mention, Ctrl+Enter to send");
-    expect(commentPlaceholder({ coarse: true, mac: true })).toBe("Write a comment… @ to mention");
-    expect(commentPlaceholder({ coarse: true, mac: false })).toBe("Write a comment… @ to mention");
+    expect(commentPlaceholder({ coarse: false, mac: true })).toBe("Comment… @ to mention · ⌘+Enter sends");
+    expect(commentPlaceholder({ coarse: false, mac: false })).toBe("Comment… @ to mention · Ctrl+Enter sends");
+    expect(commentPlaceholder({ coarse: true, mac: true })).toBe("Comment… @ to mention");
+    expect(commentPlaceholder({ coarse: true, mac: false })).toBe("Comment… @ to mention");
   });
 
   test("a phone (coarse pointer) shows no ⌘ in the composer", async () => {
@@ -53,7 +53,7 @@ describe("the comment composer's key hint (note comments review L5)", () => {
       mockApi({ "GET /items/goal/g2/comments": () => ({ comments: [], nextCursor: null }), "GET /items/goal/g2/activity?order=desc": () => ({ entries: [], nextCursor: null }) });
       const view = await render(<ItemTimeline kind="goal" id="g2" canComment />);
       const box = await view.waitFor(() => view.container.querySelector<HTMLTextAreaElement>("textarea"));
-      expect(box.placeholder).toBe("Write a comment… @ to mention");
+      expect(box.placeholder).toBe("Comment… @ to mention");
     } finally {
       window.matchMedia = original;
     }

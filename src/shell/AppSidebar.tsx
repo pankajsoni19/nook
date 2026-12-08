@@ -4,6 +4,7 @@ import { TopBarItems } from "../AppShell";
 import { appName } from "../appName";
 import { Avatar } from "../ui/Avatar";
 import { useSelfAvatar } from "../ui/selfAvatar";
+import { isMacPlatform } from "../ui/platform";
 import { navItems, type NavItem, type NavTree } from "./navModel";
 import { workspaceModule } from "../workspaceModules/registry";
 import { isWorkspaceModuleId, type SidebarBadge, type SidebarBadgeHook } from "../workspaceModules/types";
@@ -40,8 +41,9 @@ export type AppSidebarProps = {
   onShortcuts?: () => void;
 };
 
-const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
-export const isMacPlatform = isMac;
+// The one Apple check lives in ui/platform (D1711); re-exported for the shell's callers.
+const isMac = isMacPlatform;
+export { isMacPlatform };
 export const toggleShortcutLabel = () => isMac() ? "⌘\\" : "Ctrl+\\";
 /** The palette's shortcut, as the platform writes it (D1293). */
 export const paletteShortcutLabel = () => isMac() ? "⌘K" : "Ctrl+K";

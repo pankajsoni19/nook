@@ -35,6 +35,7 @@ import { RelationAdder, RelationList } from "./RelationsSection";
 import { attachCapReason, canEnterColumn, fitToCap, validateCardTitle } from "./taskActions";
 import { createCard, taskErrorCode, taskErrorMessage, uploadAttachment, type UploadedAttachment, type BoardColumn, type BoardTag, type CardDetail, type CardSearchResult, type RelationType, type SprintSummary } from "./tasksApi";
 import { useHistoryDialogGuard } from "./useHistoryDialogGuard";
+import { enterKeysLabel, isCoarsePointer } from "../ui/platform";
 
 export type ComposerMode = "close" | "open" | "another";
 
@@ -80,6 +81,8 @@ export function CardComposer({ boardId, boardName, userId, columns, cards, initi
   const [titleError, setTitleError] = useState<string | null>(null);
   const [error, setError] = useState<ComposerError | null>(null);
   const [creating, setCreating] = useState(false);
+  // D1711: the platform's keys from the shared check, and no hint on a touch screen (the buttons create).
+  const [keysHint] = useState(() => isCoarsePointer() ? null : `${enterKeysLabel()} creates`);
   const [uploading, setUploading] = useState(0);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [addingRelation, setAddingRelation] = useState(false);
@@ -386,7 +389,7 @@ export function CardComposer({ boardId, boardName, userId, columns, cards, initi
 
       <footer className="task-composer-footer">
         {fieldError("form")}
-        <span className="task-composer-hint">{/Mac|iPhone|iPad/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "⌘" : "Ctrl"}+Enter creates</span>
+        {keysHint && <span className="task-composer-hint">{keysHint}</span>}
         <span className="task-composer-buttons">
           <button type="button" className="secondary-button" onClick={() => { void submit("another"); }} disabled={busy}>Create another</button>
           <button type="button" className="secondary-button" onClick={() => { void submit("open"); }} disabled={busy}>Create and open</button>
