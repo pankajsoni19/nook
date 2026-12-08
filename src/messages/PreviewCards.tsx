@@ -20,7 +20,7 @@ const KIND_LABELS: Record<string, string> = {
   sprint: "Sprint", event: "Event", channel: "Channel", message: "Message"
 };
 /** "Note", "Task", "Channel"…; a workspace module's kind as its own word ("goal" → "Goal"). */
-export const kindLabel = (kind: string) => KIND_LABELS[kind] ?? (kind ? `${kind.charAt(0).toUpperCase()}${kind.slice(1).replace(/[_-]+/g, " ")}` : "Link");
+export const kindLabel = (kind: string) => KIND_LABELS[kind] ?? (kind ? kind.replace(/[_-]+/g, " ").replace(/^./, (first) => first.toUpperCase()) : "Link");
 
 const ICONS: Record<string, LucideIcon> = {
   hash: Hash, lock: Lock, "message-square": MessageSquare, "messages-square": MessagesSquare, "square-check": SquareCheck, "kanban-square": SquareKanban, timer: Timer,
