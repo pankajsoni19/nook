@@ -82,7 +82,7 @@ Seven modules built on shared foundations (people, links between items, comments
 - **Bookings**: booking types, availability, busy time from your calendars, and public booking pages with confirmation mail.
 - **Townhall**: named or anonymous Q&A with upvotes and moderation, live polls, word clouds, a presenter view, and a public audience link.
 
-They connect: standup answers update goals, form responses can create deals, finished tasks log on contacts, and time shows on goals, deals, and bookings. Public pages (`/p/…`) are on by default and each can be turned off by an admin.
+They connect: standup answers update goals, form responses can create deals, finished tasks log on contacts, and time shows on goals, deals, and bookings. Public pages (`/p/…`) are on by default and each can be turned off by an admin. [Messages](#messages) registers through the same module framework but has no Insights or access container of its own, so it has its own section above.
 
 <p align="center">
   <img src="docs/images/goals-dark.png" alt="Goals with key results and check-ins" width="49%" />
@@ -150,7 +150,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.54.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.54.1 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -162,11 +162,11 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.54.0):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.54.1):
 
-- **Interactive agent cards**: agents' cards can carry buttons whose clicks reach only the keys of whoever posted the card, which answer by updating it (`update_message`); the event feed can be held open or streamed, and people can write to bots in direct messages.
-- **Webhooks for channels**: Slack-compatible incoming webhook URLs (on by default) and signed outgoing webhooks with retries and a delivery log (off by default), each behind an admin switch in Settings → Workspace.
-- Migration 176 runs on the first boot; back up first. New optional setting `MESSAGES_WEBHOOK_ALLOWED_HOSTS`.
+- **Files search is fast again**: searches over large text files that took over 10 seconds now take well under a tenth of a second, and a file made to slow previews down no longer stalls the server.
+- **Notes keep your last words** when you press Back right after typing (or close the tab, for a note of ordinary length), saved as a draft; plus fixes for the card dialog's comment box, Move to… on Forward, and screen readers in the emoji and @ lists.
+- No migration and no new settings; upgrading needs no steps.
 
 ## Documentation
 

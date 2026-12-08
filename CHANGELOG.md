@@ -17,6 +17,41 @@ Messages: ask Nook's agents in a channel, and see previews of Nook links.
 - **Previews, after review.** The three cards are the first three links you can open (of the first ten), message cards say who wrote what, a deleted message's card goes at once, and a pasted Nook address stays an in-app link. When the cards' code cannot load the links simply show; other parts say so once per screen, sheets in a small centred panel.
 - Upgrade: migration 177 (see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades)).
 
+## v0.54.1 — 2026-12-08
+
+Fixes on top of v0.54.0: Files search is fast again, notes keep your last words when you leave, and smaller fixes in Tasks and the editors.
+
+**Search**
+
+- **Files search is fast again with large text files.** Searching Files (and ⌘K's Files section, the `search_documents` tool, and "Pick from Nook" in Reports) could take over 10 seconds when many matching files repeated the search word thousands of times. Such a search now takes well under a tenth of a second. A file made to slow previews down (repeated words, unusual accents, long runs of accent marks, a word repeated in the search) no longer stalls the server either: the work for a preview line grows with the file's length only, never with how often the words appear in it, and stays within a few hundredths of a second for the largest indexed file, even for the longest search allowed. A preview no longer highlights the start of a longer word in some scripts (such as Hindi, where vowel signs end a searchable word). A word typed more than once in one search (also with other accents or capitals) now counts once, which makes such searches faster and can change the order of their results; which files are found and who can see them are unchanged. In a long file, the preview line shows the first place where the searched words come together, which can differ from before; when a quoted phrase is spread over more than about 64 characters in the file (long words, or a long run of spaces or punctuation between them), the preview shows and highlights one of its words, and the `search_documents` tool still reports that the file matched in its text.
+
+**Notes**
+
+- **Notes no longer lose your last words when you press Back right after typing.** A note saves its draft a moment after you stop typing; pressing the browser's Back (or closing the tab) within that moment could leave the last word or two unsaved. The waiting save is now sent as you leave, without waiting for the note list to refresh after an earlier save and, for a note of ordinary length, in a way the browser finishes even after the tab is closed, as a draft (nothing is published), and never over a newer version saved elsewhere.
+
+**Tasks**
+
+- **The card dialog's comment box stays on top.** In a card's comments, people's avatars no longer show through the comment box at the bottom when a comment scrolls under it.
+- **Move to… on Forward.** Forward after Back now reopens a card's "Move to…" sheet at every screen width, as it already did for a note's comments; if the card was deleted or moved off the board meanwhile, Forward steps past it and Back still works.
+
+**Writing**
+
+- **Screen readers follow the emoji and @mention lists in notes and card descriptions.** While the `:` or @ list is open, the editor now says that a list is open and which row is highlighted, and the arrow keys move that highlight for the screen reader too, as comment boxes already did. The list closes when you move focus elsewhere, when the note becomes read-only, and when you leave the page, so it no longer reappears on its own after Back and Forward. While you keep typing after @, the people already shown stay in place until the new matches arrive, instead of flashing "Looking…".
+- **One comment hint.** The comment boxes on notes, cards, goals, contacts and other items share one short hint, "Comment… @ to mention · Ctrl+Enter sends" (⌘+Enter on a Mac), which fits on one line in the note comments panel; phones and tablets show no key hint. The new card form's "Ctrl+Enter creates" follows the same rule.
+
+**Docs**
+
+- The architecture notes now cover the whole product (the Vault, chat and agents, reports, the Inbox, the workspace module framework, backups, search everywhere, keys and the REST API, and every migration); the operations guide's older sections say what changed in plain words; and the user guide lists the Settings sections as the app shows them, with Report data sources, Report owners and Backups for admins.
+
+**Under the hood**
+
+- **Steadier tests.** Two tests that could fail depending on timing (a report run's duration, and a booking test run between 23:40 and 00:10 UTC) now pass at any time and under load.
+- **Button check.** The development check for buttons (labels that overflow or wrap, padding, touch target size) passes on the default screens of a fresh and a seeded instance; a few rows and compact buttons are allowed with their reasons, and no button's padding changed.
+
+**Upgrading**
+
+- No migration and no new settings; upgrading needs no steps beyond the usual. If you are on 0.53.0 or earlier, read *Upgrading to 0.54.0* first. Pull, rebuild with `APP_VERSION=0.54.1`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0541).
+
 ## v0.54.0 — 2026-12-07
 
 Messages: interactive agent cards, an event stream for agents, bots in direct messages, and incoming and outgoing webhooks.

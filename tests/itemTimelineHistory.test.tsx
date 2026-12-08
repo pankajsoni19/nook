@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { installDom, mockApi, render } from "./support/dom";
-import { ItemTimeline } from "../src/ui/activity/ItemTimeline";
+import { commentPlaceholder, ItemTimeline } from "../src/ui/activity/ItemTimeline";
 
 /**
  * Contacts' record pages show their history once (D988): the comments panel under the record timeline
@@ -34,5 +34,28 @@ describe("ItemTimeline without history (D988)", () => {
     await view.waitFor(() => view.container.textContent?.includes("Call them Monday"));
     expect(view.container.querySelector('[role="switch"]')).not.toBeNull();
     expect(api.calls.some((call) => call.path.startsWith("/items/goal/g1/activity"))).toBe(true);
+  });
+});
+
+describe("the comment composer's key hint (note comments review L5)", () => {
+  test("the platform's send keys with a keyboard, none on a touch screen", () => {
+    expect(commentPlaceholder({ coarse: false, mac: true })).toBe("Comment… @ to mention · ⌘+Enter sends");
+    expect(commentPlaceholder({ coarse: false, mac: false })).toBe("Comment… @ to mention · Ctrl+Enter sends");
+    expect(commentPlaceholder({ coarse: true, mac: true })).toBe("Comment… @ to mention");
+    expect(commentPlaceholder({ coarse: true, mac: false })).toBe("Comment… @ to mention");
+  });
+
+  test("a phone (coarse pointer) shows no ⌘ in the composer", async () => {
+    const original = window.matchMedia;
+    const noop = () => undefined;
+    window.matchMedia = ((query: string) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener: noop, removeEventListener: noop, addListener: noop, removeListener: noop, onchange: null, dispatchEvent: () => false })) as typeof window.matchMedia;
+    try {
+      mockApi({ "GET /items/goal/g2/comments": () => ({ comments: [], nextCursor: null }), "GET /items/goal/g2/activity?order=desc": () => ({ entries: [], nextCursor: null }) });
+      const view = await render(<ItemTimeline kind="goal" id="g2" canComment />);
+      const box = await view.waitFor(() => view.container.querySelector<HTMLTextAreaElement>("textarea"));
+      expect(box.placeholder).toBe("Comment… @ to mention");
+    } finally {
+      window.matchMedia = original;
+    }
   });
 });

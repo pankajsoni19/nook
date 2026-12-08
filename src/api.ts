@@ -51,13 +51,34 @@ export function apiRequestInit(options: RequestInit = {}): RequestInit {
   if (mutation && (body === undefined || body === null || body === "")) body = "{}";
   if (body) headers.set("Content-Type", "application/json");
   if (csrfToken && mutation) headers.set("X-CSRF-Token", csrfToken);
-  return { ...options, ...(body ? { body } : {}), headers, credentials: "same-origin" };
+  const init: RequestInit = { ...options, ...(body ? { body } : {}), headers, credentials: "same-origin" };
+  // D1719: browsers refuse a keepalive request whose body (with the others in flight) passes 64 KiB.
+  if (init.keepalive && !keepaliveFits(init.body)) delete init.keepalive;
+  return init;
 }
 
+/** The largest body sent with `keepalive` (D1719): under the browsers' 64 KiB total, leaving room for others. */
+export const KEEPALIVE_BODY_LIMIT = 60 * 1024;
+function keepaliveFits(body: RequestInit["body"]) {
+  if (body === undefined || body === null) return true;
+  return typeof body === "string" && new TextEncoder().encode(body).length <= KEEPALIVE_BODY_LIMIT;
+}
+
+/**
+ * `keepalive: true` (D1719, the draft save sent as the page is left) lets the request outlive the
+ * page when its body fits (KEEPALIVE_BODY_LIMIT); a larger body, or one the browser refuses with a
+ * TypeError (the 64 KiB is shared with other keepalive requests), is sent as an ordinary request.
+ */
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   let response: Response;
+  const init = apiRequestInit(options);
   try {
-    response = await fetch(`/api${path}`, apiRequestInit(options));
+    try {
+      response = await fetch(`/api${path}`, init);
+    } catch (error) {
+      if (!init.keepalive || !(error instanceof TypeError)) throw error;
+      response = await fetch(`/api${path}`, { ...init, keepalive: false });
+    }
   } catch (error) {
     noteRequestOutcome(false);
     throw error;

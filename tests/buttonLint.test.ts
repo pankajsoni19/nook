@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { lintButtons, lintReport, type LintButton } from "../scripts/buttonMetrics";
+import { readFileSync } from "node:fs";
+import { lintButtons, lintReport, type LintAllow, type LintButton } from "../scripts/buttonMetrics";
 
 /**
  * C3: the button lint's rules on a synthetic page, as LINT_MEASURE would measure it: one button per
@@ -64,5 +65,64 @@ describe("button lint (C3)", () => {
     expect(report).toContain("  button.overflowing: overflow ×1");
     expect(report).toMatch(/findings: .*overflow \d+/);
     expect(lintReport([])).toContain("0 findings: none");
+  });
+});
+
+describe("scripts/buttonLint.allow.json", () => {
+  const allow = JSON.parse(readFileSync(new URL("../scripts/buttonLint.allow.json", import.meta.url), "utf8")) as LintAllow[];
+
+  test("every entry names a screen, an exact tag.class selector, a known rule, and a reason; none repeats another", () => {
+    const rules = new Set(["overflow", "wrap", "padding", "target", "narrow", "*"]);
+    for (const entry of allow) {
+      expect(entry.screen === "*" || /^[a-z][a-z0-9-]*$/.test(entry.screen), JSON.stringify(entry)).toBe(true);
+      expect(entry.selector, JSON.stringify(entry)).toMatch(/^[a-z]+(\.[A-Za-z0-9_-]+)*$/);
+      // Classes sorted, as LINT_MEASURE writes them, or the entry never matches.
+      const classes = entry.selector.split(".").slice(1);
+      expect(classes, entry.selector).toEqual([...classes].sort());
+      expect(rules.has(entry.rule), JSON.stringify(entry)).toBe(true);
+      expect(entry.reason.trim().length, JSON.stringify(entry)).toBeGreaterThan(20);
+    }
+    const keys = allow.map((entry) => `${entry.screen}|${entry.selector}|${entry.label ?? ""}|${entry.rule}`);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  test("no entry for every screen ('*') names only shared button classes: it would silence the rule for each use (D1710)", () => {
+    const shared = new Set(["primary-button", "secondary-button", "danger-button", "action-button", "icon-button", "ui-small-button", "ghost-button", "active"]);
+    const sharedOnly = (entry: LintAllow) => entry.screen === "*" && entry.selector.split(".").slice(1).every((name) => shared.has(name));
+    expect(allow.filter(sharedOnly)).toEqual([]);
+    // The check itself refuses the entry the review found, and a bare `button`.
+    expect(sharedOnly({ screen: "*", selector: "button.secondary-button.ui-small-button", rule: "padding", reason: "x" })).toBe(true);
+    expect(sharedOnly({ screen: "*", selector: "button", rule: "padding", reason: "x" })).toBe(true);
+    expect(sharedOnly({ screen: "*", selector: "button.icon-button.note-comments-button", rule: "narrow", reason: "x" })).toBe(false);
+    expect(sharedOnly({ screen: "today", selector: "button.secondary-button.ui-small-button", rule: "padding", reason: "x" })).toBe(false);
+  });
+
+  test("a fresh instance's side-padding findings (left sidebar rows, the timer chip, the compact button, Reports' New rows) are allowed for padding only, with a specific reason (D1706)", () => {
+    const fresh: Array<[string, string, string]> = [
+      ["notes", "button.app-sidebar-link.app-sidebar-search", "SearchCtrl+K"],
+      ["settings", "button.app-sidebar-back.app-sidebar-link", "Back to apps"],
+      ["about", "button.app-sidebar-account-button", "Account: Asha Admin"],
+      ["tasks", "button.ui-timer", "Start timer"],
+      ["today", "button.secondary-button.ui-small-button", "Start timer"],
+      ["reports", "button.reports-nav-new", "New list"]
+    ];
+    for (const [screen, selector, label] of fresh) {
+      expect(lintButtons(screen, 1280, [button({ selector, label, paddingLeft: 8, paddingRight: 10 })], allow), selector).toEqual([]);
+      const entry = allow.find((item) => item.selector === selector && item.rule === "padding")!;
+      expect(entry.reason).not.toContain("accepted as built");
+      // Only the padding rule: the same button still fails when its label wraps.
+      expect(lintButtons(screen, 1280, [button({ selector, label, lines: 2, height: 60 })], allow).map((finding) => finding.rule), selector).toEqual(["wrap"]);
+    }
+    // A seeded instance adds the Boards list's rows: two-line list items, allowed for wrap and padding only.
+    const boardRow = button({ selector: "button.task-board-open", label: "Launch planLAP2 cards", paddingLeft: 10, paddingRight: 10, lines: 2, height: 56 });
+    expect(lintButtons("tasks", 390, [boardRow], allow)).toEqual([]);
+    expect(lintButtons("tasks", 390, [{ ...boardRow, scrollWidth: 400, clientWidth: 300 }], allow).map((finding) => finding.rule)).toEqual(["overflow"]);
+    // D1710: the shared compact button is allowed as Today's Start timer on Home and Today only.
+    const compact = (label: string) => button({ selector: "button.secondary-button.ui-small-button", label, paddingLeft: 10, paddingRight: 10 });
+    expect(lintButtons("home", 390, [compact("Start timer")], allow).map((finding) => finding.rule)).toEqual(["target"]);
+    expect(lintButtons("today", 1280, [compact("Add goal")], allow).map((finding) => finding.rule)).toEqual(["padding"]);
+    expect(lintButtons("goals", 1280, [compact("Start timer")], allow).map((finding) => finding.rule)).toEqual(["padding"]);
+    // Reports' New rows are allowed on Reports only.
+    expect(lintButtons("notes", 1280, [button({ selector: "button.reports-nav-new", label: "New list", paddingRight: 8 })], allow).map((finding) => finding.rule)).toEqual(["padding"]);
   });
 });

@@ -5,9 +5,9 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - Plans of record: `DEVELOPMENT_PLAN.md`, `docs/plan/research/`, [reports plan](docs/plan/WAVES_45-48_REPORTS.md), [report theme](docs/plan/REPORT_THEME.md), [workspace modules](docs/plan/WORKSPACE_MODULES.md).
 - Contracts: [API](docs/plan/API_CONTRACTS.md) · [Threat model](docs/plan/THREAT_MODEL.md) · [Test plan](docs/plan/TEST_PLAN.md).
 
-**Current state (2026-12-07).**
-- **v0.54.0** (2026-12-07): Messages wave MSG-D (interactive agent cards, the feed held open and streamed, bots in DMs, incoming and outgoing webhooks behind admin switches) and the README and docs refresh. Before it, **v0.53.0** (2026-12-06): Messages wave MSG-C (files and images, pins, forward, archive, delete and convert, notification levels, mute and star, search operators, formatting toolbar); **v0.52.0** (2026-12-06): Messages wave MSG-B (DMs and group DMs, @mentions, notifications, thread follows, Threads and Mentions views, message search, any-emoji reactions); **v0.51.0** (2026-12-05): Messages wave MSG-A (channels, threads, realtime, unread, reactions, agent cards, MCP/REST tools and the event feed); **v0.50.0** (2026-12-05): emoji while you write and threaded comments on notes; **v0.49.0** (2026-11-18): the new-version notice; **v0.48.1** (fixes) on **v0.48.0**: PRs #3–#12 (workspace modules, left sidebar, ⌘K search everywhere, @mentions, Tasks keys/timeline/priority, friendly URLs). Every merged PR from now on gets a GitHub release.
-- Migrations: **001–123, 155, 160, 165, 172–176** are released and immutable (176 in v0.54.0, 175 in v0.53.0, 173–174 in v0.52.0, 172 in v0.51.0, 165 in v0.50.0; the rest by v0.48.0); earlier: **001–078** (045, 054, 067, 070, 071, 072, 075 unused; 054 reserved for Messages). **166–171** are unused or reserved (170 for an emoji skin-tone preference), and **177–189** stay reserved for Messages. Parallel lanes take id blocks, so check `server/migrations/` and `server/migrations/workspace/index.ts` before picking one.
+**Current state (2026-12-08).**
+- **v0.54.1** (2026-12-08): backlog fixes (fast Files search over large text files, notes keep the last words on Back or closing the tab, card dialog comment box and Move to… on Forward, editor list ARIA, one comment hint, button lint clean, flaky tests, docs); no migration. Before it, **v0.54.0** (2026-12-07): Messages wave MSG-D (interactive agent cards, the feed held open and streamed, bots in DMs, incoming and outgoing webhooks behind admin switches) and the README and docs refresh. Before it, **v0.53.0** (2026-12-06): Messages wave MSG-C (files and images, pins, forward, archive, delete and convert, notification levels, mute and star, search operators, formatting toolbar); **v0.52.0** (2026-12-06): Messages wave MSG-B (DMs and group DMs, @mentions, notifications, thread follows, Threads and Mentions views, message search, any-emoji reactions); **v0.51.0** (2026-12-05): Messages wave MSG-A (channels, threads, realtime, unread, reactions, agent cards, MCP/REST tools and the event feed); **v0.50.0** (2026-12-05): emoji while you write and threaded comments on notes; **v0.49.0** (2026-11-18): the new-version notice; **v0.48.1** (fixes) on **v0.48.0**: PRs #3–#12 (workspace modules, left sidebar, ⌘K search everywhere, @mentions, Tasks keys/timeline/priority, friendly URLs). Every merged PR from now on gets a GitHub release.
+- Migrations: **001–123, 155, 160, 165, 172–176** are released and immutable (176 in v0.54.0, 175 in v0.53.0, 173–174 in v0.52.0, 172 in v0.51.0, 165 in v0.50.0; the rest by v0.48.0); the ids missing inside 001–123 are unused (023, 024, 045, 054, 067, 070–072, 075, 084, 092, 095, 098, 101, 105, 108–110, 114, 117–119, 121; 054 is no longer needed by Messages), and so are **124–154, 156–159, 161–164**. **166–171** are unused or reserved (170 for an emoji skin-tone preference), and **177–189** stay reserved for Messages. Parallel lanes take id blocks, so check `server/migrations/` and `server/migrations/workspace/index.ts` before picking one.
 - Development lands on `main` through pull requests, each after its gates pass.
 
 ## In flight (requested 2026-12-05)
@@ -17,26 +17,48 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (docs refresh)
 
-- [ ] docs/OPERATIONS.md still carries internal ids in older sections (decision numbers, "Wave 24/27/34/40–44", "lane BACKUP/AGENTSQL/…"), mostly in the Agent chat, Vault, Backups and pre-0.48 upgrade notes. Reword them in plain language.
-- [ ] docs/ARCHITECTURE.md predates most modules: its migration table stops at 022, the API surface list has no workspace modules, Vault, Chat, Reports or REST v1 routes, the Bin's `type=` list is partial, "UI → Apps" still describes the Today launcher before the sidebar, and there are no sections for Vault, Chat and agents, the workspace module framework, or the Inbox. Note comments, Emoji and Messages were added in the refresh.
-- [ ] docs/USING.md → Settings lists the Account sections without Backups, Report data sources and Report owners (admins).
-- [ ] README "Workspace modules" still says seven modules: Messages registers through the same framework but has no Insights or access container, so it got its own README section instead of joining the list. Decide whether the README should call it the eighth.
-- [ ] The refresh was checked against the code and the as-built plans; the running app was not opened for it.
+- [ ] The Settings lists in docs/USING.md were checked in the app for an admin and a member; for viewers and guests only in the code (`src/settings/hubModel.ts`): the QA instance has no viewer or guest account.
+
+## Leftovers (lane BACKLOG; decisions in docs/plan/BACKLOG_DECISIONS.md)
+
+- [ ] Files page search hides files that match only in their text when the top 20 text hits are all name matches. Reproduce: as one person, upload 40 text files named `review-upload-01.txt` … `review-upload-40.txt`, each about 105 KB of the line `review C upload N` repeated, plus `meeting-notes.md` ("We agreed to review the launch checklist…") and `budget.csv` (a row `review tools,45`); search "review" on the Files page. It lists the 40 by name and draws no "In file text" list, so neither text-only file is shown; `GET /api/search?scope=files&q=review&limit=50` returns both. The page asks for 20 text hits and then drops those the name filter already shows. (Seed script: `scratchpad/backlog/docs/p/seedSearch.ts`; found in the docs refresh's browser check.)
+- [ ] ⌘K's Files rows show the preview line as plain text, without the highlighted word the Files page shows. Reproduce: with any text file holding "review", type "review" in ⌘K: the Files row's second line has no highlight, while the Files page marks the word in the same line (`src/shell/paletteSearch.ts` turns the hit's segments into a plain string hint).
+
+- [ ] Other searches select FTS5's `snippet()` in the ranked query, so it runs for every readable match before LIMIT and costs time quadratic in a row's hits, as Files did before D1701: notes (`server/searchRoutes.ts`), whiteboards, collection rows, and module searches (forms, goals, check-ins, CRM). Not measured; text with thousands of repeats of a word would show it. The same two-stage shape (rank and check access, then snippets for the page) would fix each. Messages search (`server/messages/search.ts`) has the same pattern and belongs to lane MESSAGES.
+- [ ] **Product question:** in an all-day (00:00–24:00) schedule, a booking cannot cross midnight, because a slot must fit inside one day's range: a 60-minute call at 23:30 is never offered (found from the flaky test, D1703). Joining a day's 24:00 end to the next day's 00:00 start would allow it.
+- [ ] Files search's stage 1 (the ranked query) still costs time linear in the matching files and their hits, unbounded per search: different phrases that overlap (`"a" "a a" "a a a" "a a a a"` over files of `a`) take about 28 ms a matching 256 KiB file, 1.4 s of CPU for 51 such files, before the access check drops other people's; four different `ab` phrases and `ab` 2.0 s. D1714 removed the repeated-phrase cases (four copies of one phrase 3.4 s → 0.8 s). The real bound is a deadline for a search (SQLite progress handler), a worker connection so one search cannot stall the server, or a cap on matching rows (changes results); needs a decision.
+- [ ] D1714 dedupes repeated phrases for Files search only; notes, whiteboards, collections and module searches still send repeats to FTS5 (not measured slow; would change their ranking as it did Files').
+- [ ] D1716: for a phrase in no window whole, the window is the best by bm25 for any of its words, so the preview can mark one word somewhere other than where the phrase is; `matched_in` is right either way. Not seen on real files.
+- [ ] D1708 previews of long texts: a phrase longer than about 64 characters is only found across a window cut as single words; FTS5's snippet() marks nothing where a long phrase overlaps itself (`"a a a a"` in `a a a a …`, as the whole-row snippet() did). Measured on synthetic texts and the seeded copy, not on the MSG-C QA server's data, and not looked at in a browser.
+- [ ] D1701 was measured on a seeded copy shaped like the MSG-C QA uploads, not on that QA server's own data. (⌘K and the Files page were opened in a browser on the BACKLOG QA server with 40 such files: about 0.3 s from the last keystroke to results, the 250–300 ms debounce included; the API answered in 17–61 ms.)
+- [ ] The editor lists' ARIA (D1704) was read in Chrome through the DevTools protocol, not heard with a screen reader (NVDA, VoiceOver); `aria-expanded` on a text box is outside ARIA 1.2's list for that role (the textarea composers make the same choice), so a validator may flag both.
+- [ ] The emoji picker's lift of the card's comment box (`:has(.emoji-insert .ui-popup) { z-index: 4 }` in `src/ui/emojiSuggest.css`) was added to cover the avatars D1705 lowered; it is harmless and was left in place, but may no longer be needed.
+- [ ] The board card's avatar stack was screenshotted only after D1705 (the before data had no assignees); the overlap order was checked by hit-testing at 1585, 1280 and 390.
+- [x] With "Ctrl+Enter to send" (D1707) the note comments panel's placeholder takes the box's second row at 1280: fixed by D1711 ("Comment… @ to mention · Ctrl+Enter sends", one row).
+- [ ] UX review: the phone drawer's timer chip is 44×32 and icon-only; Reports drawer rows are 40 px tall.
+- [ ] UX review: at 390 the card dialog header truncates mid-word ("IN TO D…LAP-1").
+- [ ] UX review: at 390 the table view's assignee stack is cut at the right edge (the table scrolls sideways).
+- [ ] UX review: board avatars have no name tooltip on hover.
+- [ ] UX review: picking a person from the card comment box's @ list shows raw markup "@[Name](user:…)" in the textarea.
+- [ ] UX review: the Tasks Boards subtitle is cut with "…" at 1585 although there is room.
+- [ ] A real screen reader pass over the editor lists, the comment boxes and the card dialog is still to do.
+- [ ] D1709 sends a note's waiting draft save on pagehide with `keepalive` when its body is at most 60 KiB (D1719; an ordinary request above that or when the browser refuses keepalive, so a larger note's last words can still be lost when the tab closes); it reached the server in every headless Chrome run, but Firefox and Safari were not tried, and a save already in flight at pagehide makes the flush wait for that one PUT, not its list reload (the second request then starts as the page goes). Forms' editor (own 700 ms timer) sends on unmount and warns on beforeunload, but has no pagehide send: checked, not changed.
+- [ ] D1712's press-on-the-list rule was checked on the list's edge and with the wheel; headless Chrome draws no classic scrollbar, so dragging a real scrollbar thumb, and a touch drag of the list at 390, were not exercised.
+- [ ] Messages keeps its own two copies of the Apple-platform check (`src/messages/formatKeys.ts`, `webhookModel.ts`); `src/ui/platform.ts` (D1711) is the one to converge on (lane MESSAGES).
+- [ ] Files search previews: a run of 80 or more combining marks that the tokenizer folds away still cuts a word before the marks, which can leave a short prefix as its own token at a window's end (the documented long-run-of-marks corner).
+- [ ] Files search: the largest allowed query (4 phrases of 8 words plus 8 terms) over a page of 50 hostile 256 KiB files costs about 1 s of CPU for previews (about 19 ms a row); bounded and linear, but above the 500 ms aimed for.
+- [ ] docs/ARCHITECTURE.md: the viewer and guest Settings views and the per-route gates under /api/team were checked against code only.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 
 - [ ] **Operator decision:** mail splits joined emoji (👨‍👩‍👧 arrives as 👨 👩 👧) because the mail filter removes U+200D with the other zero-width characters (D1424). Keeping a joiner between two pictographs would fix it; it is a change to a security filter.
 - [ ] The `:` list and the picker in the chat composer, titles, and other plain textareas (D1410); the hook binds to any textarea.
-- [ ] The rich editor's `:` list sets no `aria-activedescendant` / `aria-expanded` on the editor (the textarea does); the @mention list has the same gap.
 - [ ] On a fresh page the `:` list can appear one key late while the emoji chunk loads; a textarea has no native undo after a `:name:` conversion; Android keyboards that compose words may never show the list (not tested on a device).
 - [ ] Raise the Unicode cap above Emoji 15.0 when systems draw the newer ones (D1402); Slack-style aliases if Messages wants them (D1403).
-- [ ] Not from this lane: in the card dialog, comment avatars (`z-index: 3`) paint over the sticky comment composer when a comment scrolls under it.
-- [ ] The button lint (`scripts/buttonMetrics.ts lint`) reports 111 padding findings on a fresh instance, the same on v0.49.0 and v0.50.0 (sidebar account, Search and Back buttons, the timer, Today's Start timer): allowlist them or fix the side padding. The v0.50.0 release diff against v0.49.0 changed no button.
 
 ## Leftovers (lane NCOMMENTS)
 
 - [ ] Undo of a deleted note comment after its note was purged re-inserts generic `item_comments` rows (review L1; pre-existing generic behaviour).
-- [ ] The shared comment composer's placeholder says "⌘ Enter" on phones (review L5).
 - [ ] The comments panel's Open count counts the loaded threads (at most 500), while the toolbar badge counts all of them.
 - [ ] The fail-closed draft check can hide a published quote that spans numbered-list items, tables, or HTML entities.
 - [ ] At 390 px the @mention chip and Reply targets are under 44 px, and the phone ⋯ menu's entries are 42 px (shared menu).
@@ -57,7 +79,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-D server (LOW): a `Content-Length` over 64 KiB on the incoming URL gets the public middleware's JSON 413 (`TOO_LARGE`), not the word `too_large` a chunked body gets.
 - [ ] MSG-D server (LOW): a username override is checked against the team's names when the message is posted; a member renamed later to that name is not caught retroactively.
 
-- [ ] Found in MSG-C QA, belongs to Files: `GET /api/search?scope=files` took about 12 s on the QA data (many 105 KB text files), before and after the wave, so ⌘K shows "Searching your apps…" that long. Not caused by Messages; needs a look by the Files owner.
 - [ ] The shell's `app-sidebar-foot` shifts by about 0.0005 on page load (outside Messages; not checked on older builds).
 - [ ] The image viewer has a fixed height and leaves empty space under a wide image (shared `AttachmentPreview`, same outside Messages); an archived channel's intro still shows the "#" box.
 - [ ] Chat's code-block Copy button is under 44 px at 390 px (shared renderer, also in Messages); intentional existing design or a fix for Chat's owner?
@@ -196,7 +217,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] `BACKUP_S3_OBJECTS=copy` (D687) is proven against the fake S3 only (objects of a few MiB); on the VM, with a copy of the real bucket's size, time one run and the drill, and check the disk estimate against the archive's size.
 
 ## Watch (no work unless it shows up)
-- Reports "Runs panel" client test failed once under full-suite load after lane CAP's rebase (passed alone, 40/40). If it recurs, give it a clock or CPU-time budget.
+- Reports "Runs panel" client test failed once under full-suite load after lane CAP's rebase (passed alone, 40/40: `tests/reportsIntegrationClient.test.tsx` and `tests/reportsViewClient.test.tsx`). Not the server test D1702 fixed; untouched and not reproduced. If it recurs, give it a clock or CPU-time budget.
 
 - Chat and agent-editor buttons the lint flags (a reply's Edit / Copy / Regenerate, the chat row, the Agents / Audit log / Settings links, the "Used N tools" toggle, the agent chip, Back and More at 390; the agent editor's emoji trigger, Save width, and Agents back link): **intentional existing design** (operator, 2026-10-22: screens built earlier stay exactly as they are). Not to be changed; add them to scripts/buttonLint.allow.json if the lint's screens ever open a chat.
 
