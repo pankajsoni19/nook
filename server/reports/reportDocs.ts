@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { logger } from "../log";
 import { readableNote } from "../access";
 import { listableDocument } from "../documentAccess";
@@ -421,8 +421,8 @@ type InstructionDocRow = { id: string; instruction_id: string; position: number;
 export function releaseInstructionDocs(instructionId?: string): number {
   const ended = "instruction_id IN (SELECT id FROM report_instructions WHERE status IN ('applied','rejected','failed','cancelled'))";
   return instructionId
-    ? db.query(`UPDATE report_instruction_docs SET markdown = '' WHERE instruction_id = ? AND markdown <> '' AND ${ended}`).run(instructionId).changes
-    : db.query(`UPDATE report_instruction_docs SET markdown = '' WHERE markdown <> '' AND ${ended}`).run().changes;
+    ? changedRows(db.query(`UPDATE report_instruction_docs SET markdown = '' WHERE instruction_id = ? AND markdown <> '' AND ${ended}`), instructionId)
+    : changedRows(db.query(`UPDATE report_instruction_docs SET markdown = '' WHERE markdown <> '' AND ${ended}`));
 }
 
 export const instructionDocRows = (instructionId: string) =>

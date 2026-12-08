@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { REPORT_LIMITS, type ReportQuery, type ReportResult, type ReportRun, type ReportSpec, type ResultColumn, type RunTrigger } from "../../shared/reports";
 import type { QueryResultView, ReportResultsView } from "../../shared/reportsView";
 import { bindValues, defaultValues, reachOf, todayUtc, type BoundParam } from "../../shared/reportParams";
@@ -175,7 +175,7 @@ export function abandonExpiredReportRuns(nowMs = Date.now(), reportId?: string, 
   let count = 0;
   for (const run of expired) {
     const reason = options.all ? "The server restarted before the run finished" : "The run stopped before it finished; its lease ran out";
-    const changed = db.query("UPDATE report_runs SET status = 'abandoned', finished_at = ?, error = ? WHERE id = ? AND status = 'running'").run(at, reason, run.id).changes;
+    const changed = changedRows(db.query("UPDATE report_runs SET status = 'abandoned', finished_at = ?, error = ? WHERE id = ? AND status = 'running'"), at, reason, run.id);
     if (!changed) continue;
     count += 1;
     // The process holding it (if any) stops at its next heartbeat; this one aborts its own copy now.
@@ -330,7 +330,7 @@ export function pruneRuns(reportId: string, spec: ReportSpec) {
 
 async function execute(run: RunRow, report: ReportRow, spec: ReportSpec, queries: ReportQuery[], userId: string, state: ActiveRun, preview: number | null = null): Promise<ReportRun> {
   const heartbeat = setInterval(() => {
-    const renewed = db.query("UPDATE report_runs SET lease_until = ? WHERE id = ? AND status = 'running'").run(new Date(Date.now() + LEASE_MS).toISOString(), run.id).changes;
+    const renewed = changedRows(db.query("UPDATE report_runs SET lease_until = ? WHERE id = ? AND status = 'running'"), new Date(Date.now() + LEASE_MS).toISOString(), run.id);
     if (!renewed && !state.controller.signal.aborted) state.controller.abort();
   }, HEARTBEAT_MS);
   (heartbeat as { unref?: () => void }).unref?.();
@@ -353,7 +353,7 @@ async function execute(run: RunRow, report: ReportRow, spec: ReportSpec, queries
   const status = failed === 0 ? "succeeded" : succeeded === 0 ? "failed" : "partial";
   const error = failed === 0 ? null : `${failed} of ${queries.length} ${queries.length === 1 ? "query" : "queries"} failed`;
   const finishedAt = now();
-  const changed = db.query("UPDATE report_runs SET status = ?, finished_at = ?, error = ?, lease_until = NULL WHERE id = ? AND status = 'running'").run(status, finishedAt, error, run.id).changes;
+  const changed = changedRows(db.query("UPDATE report_runs SET status = ?, finished_at = ?, error = ?, lease_until = NULL WHERE id = ? AND status = 'running'"), status, finishedAt, error, run.id);
   if (changed && preview === null) {
     settleReportStatus(report.id, spec, finishedAt, error);
     audit(userId, null, "reports.refresh.finish", { reportId: report.id, runId: run.id, trigger: run.trigger, status, queries: queries.length, failed });
