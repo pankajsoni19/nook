@@ -11,7 +11,7 @@ const { messageRow } = await import("../server/messages/service");
 const { resetMessagePostLimit } = await import("../server/messages/routes");
 const { deleteProvider } = await import("../server/agents/providers");
 const { resetAgentRateLimitsForTests } = await import("../server/agents/limits");
-const { AGENT_REFUSAL_TEXT, MESSAGE_LIMITS, agentErrorText, agentMentionMarkdown } = await import("../shared/messages");
+const { AGENT_REFUSAL_TEXT, MESSAGE_LIMITS, agentErrorText, agentRefusalText, agentMentionMarkdown } = await import("../shared/messages");
 
 /**
  * The MSG-E security review's server findings (docs/plan/THREAT_MODEL.md T798–T800, T804): each test
@@ -98,7 +98,7 @@ describe("finding 1 (T800): one member cannot shut agents out of a conversation"
       } else refusals.push(asked.body.agent);
     }
     expect(runs).toHaveLength(MESSAGE_LIMITS.agentRunsPerPersonPerMinute);
-    expect(refusals).toEqual([{ refused: "YOUR_LIMIT" }, { refused: "YOUR_LIMIT" }, { refused: "YOUR_LIMIT" }]);
+    expect(refusals).toEqual([{ refused: "YOUR_LIMIT", window: "minute" }, { refused: "YOUR_LIMIT", window: "minute" }, { refused: "YOUR_LIMIT", window: "minute" }]);
     for (const runId of runs) expect((await waitRunEnded(runId)).status).toBe("cancelled");
     // Cancelled before any output: the room's charge was given back; Bo's own share was not.
     expect(bucket(`msg_agents_min:${room.id}`)).toBe(0);
@@ -108,7 +108,10 @@ describe("finding 1 (T800): one member cannot shut agents out of a conversation"
     const owner = await mentionAgent(asha, room.id, `${helperMention()} my turn`);
     expect(owner.body.agent).toEqual({ started: true, messageId: expect.any(String) });
     await waitDone(owner.body.agent.messageId);
-    expect(AGENT_REFUSAL_TEXT.YOUR_LIMIT).toBe("You've asked agents here a lot in the last hour. Try again later.");
+    // MSG-E fixes (B7): worded for the window that refused.
+    expect(agentRefusalText("YOUR_LIMIT", "minute")).toBe("You've just asked agents here twice. Try again in a minute.");
+    expect(agentRefusalText("YOUR_LIMIT", "hour")).toBe("You've asked agents here 8 times in the last hour. Try again later.");
+    expect(AGENT_REFUSAL_TEXT.YOUR_LIMIT).toBe("You've asked agents here 8 times in the last hour. Try again later.");
   });
 
   test("a person's hour: 8 runs in one conversation, then YOUR_LIMIT; other people and other conversations are not affected", async () => {
@@ -128,7 +131,7 @@ describe("finding 1 (T800): one member cannot shut agents out of a conversation"
     }
     expect(started).toBe(MESSAGE_LIMITS.agentRunsPerPersonPerHour);
     clock += 121_000;
-    expect((await mentionAgent(bo, room.id, `${helperMention()} again`)).body.agent).toEqual({ refused: "YOUR_LIMIT" });
+    expect((await mentionAgent(bo, room.id, `${helperMention()} again`)).body.agent).toEqual({ refused: "YOUR_LIMIT", window: "hour" });
     const other = await mentionAgent(cy, room.id, `${helperMention()} cy`);
     expect(other.body.agent.started).toBe(true);
     await waitDone(other.body.agent.messageId);

@@ -2,6 +2,7 @@ import { db } from "../db";
 import { readWorkspaceSettings } from "../workspaceSettings";
 import type { AgentFailureCode, AgentReplyState, AgentReplyStateName, AgentsUnavailableReason, ChannelLevel, MessageAuthor } from "../../shared/messages";
 import { chatUsable, runnerMayChat } from "../agents/conversation";
+import { shareLevel } from "../agents/sharing";
 import { levelAtLeast, type ChannelRow } from "./access";
 
 /**
@@ -45,11 +46,45 @@ export function agentAuthors(rows: readonly AgentRowBits[]): Map<string, Message
 export function agentReplyState(row: AgentRowBits, viewerId: string, manager: boolean): AgentReplyState | null {
   if (!isAgentReply(row) || !row.agent_state) return null;
   const state = row.agent_state as AgentReplyStateName;
+  const error = state === "failed" ? (row.agent_error ?? "INTERNAL") as AgentFailureCode : null;
   return {
     state,
-    ...(state === "failed" ? { error: (row.agent_error ?? "INTERNAL") as AgentFailureCode } : {}),
+    ...(error ? { error } : {}),
+    // MSG-E fixes (B7): "tell the agent's owner (Name)" names them only for a reader who may open the agent (its settings show the owner).
+    ...(error === "MODEL_ERROR" ? { owner: agentOwnerFor(row.agent_id ?? null, viewerId) } : {}),
     canCancel: state === "running" && (row.run_by_user_id === viewerId || manager)
   };
+}
+
+/** The agent's owner's name when `viewerId` may open the agent (they already see it there), else null. */
+function agentOwnerFor(agentId: string | null, viewerId: string): string | null {
+  if (!agentId) return null;
+  const agent = db.query("SELECT * FROM agents WHERE id = ? AND deleted_at IS NULL").get(agentId) as Parameters<typeof shareLevel>[1] & { owner_id: string } | null;
+  if (!agent || shareLevel("agent", agent, viewerId) === "none") return null;
+  return (db.query("SELECT display_name FROM users WHERE id = ?").get(agent.owner_id) as { display_name: string } | null)?.display_name ?? null;
+}
+
+/**
+ * MSG-E fixes (B4): per thread root, the agents among its replies (newest first, one entry per agent,
+ * running and finished alike so a tile never shifts when the answer lands) and the name of an agent
+ * still thinking there (null when none). One query for the page's roots.
+ */
+export function threadAgents(rootIds: readonly string[]): Map<string, { agents: MessageAuthor[]; running: { name: string } | null }> {
+  const result = new Map<string, { agents: MessageAuthor[]; running: { name: string } | null }>();
+  if (!rootIds.length) return result;
+  const rows = db.query(`SELECT thread_root_id, agent_id, agent_name, agent_icon, agent_color, agent_state FROM messages
+    WHERE thread_root_id IN (SELECT value FROM json_each(?)) AND author_user_id IS NULL AND agent_name IS NOT NULL AND deleted_at IS NULL ORDER BY seq DESC`)
+    .all(JSON.stringify(rootIds)) as Array<{ thread_root_id: string; agent_id: string | null; agent_name: string; agent_icon: string | null; agent_color: string | null; agent_state: string | null }>;
+  for (const row of rows) {
+    const entry = result.get(row.thread_root_id) ?? { agents: [], running: null };
+    const id = row.agent_id ?? "";
+    if (!entry.agents.some((agent) => agent.id === id && agent.name === row.agent_name)) {
+      entry.agents.push({ id, name: row.agent_name, kind: "agent", avatarUrl: null, icon: row.agent_icon, color: row.agent_color });
+    }
+    if (row.agent_state === "running" && !entry.running) entry.running = { name: row.agent_name };
+    result.set(row.thread_root_id, entry);
+  }
+  return result;
 }
 
 /**

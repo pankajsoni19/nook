@@ -12,7 +12,9 @@ import { channelLevel, channelRow, isUuid, type ChannelRow } from "./access";
  * per-reader message view, resolved when the view is built for that reader, never stored, never kept
  * across readers (one memo per call), and never fetched from anywhere: no request leaves the server.
  *
- * - **Which links.** Up to 3 per message, the first internal link DESTINATIONS of the Markdown as the
+ * - **Which links.** The first 10 internal link DESTINATIONS are considered and, of those, the first 3
+ *   the READER can open get a card (MSG-E fixes B6: a link they cannot open never takes a place); the
+ *   destinations are those of the Markdown as the
  *   view's renderer parses it (marked, GFM: `[label](target)`, reference links, `<autolinks>`, bare
  *   `http(s)://` URLs in running text; never a URL inside a link's label or in code; review E
  *   finding 8): a relative app path, or an
@@ -27,7 +29,7 @@ import { channelLevel, channelRow, isUuid, type ChannelRow } from "./access";
  * - **What a reader without access gets.** Nothing: no entry, no placeholder, no count. A missing item,
  *   an unreadable one and a malformed link take the same path (look up, check, drop) and produce the
  *   same view, byte for byte.
- * - **Cost.** Resolved for a whole page at once, each distinct reference once (≤ 100 messages × 3 links).
+ * - **Cost.** Resolved for a whole page at once, each distinct reference once (≤ 100 messages × 10 links).
  */
 
 type Candidate = { href: string; ref: ParsedWorkRef | { kind: "channel" | "message"; channelRef: string; messageId?: string } };
@@ -92,8 +94,9 @@ function linkDestinations(tokens: readonly Token[], out: string[]) {
  */
 export function previewCandidates(markdown: string): Candidate[] {
   if (!markdown || (!markdown.includes("/") && !markdown.includes("http"))) return [];
-  // Which links a text holds depends on the text only: kept per text (never anything a reader sees).
-  const key = `${markdown.length}:${Bun.hash(markdown).toString(36)}`;
+  // Which links a text holds depends on the text only: kept per text (never anything a reader sees),
+  // keyed by the text's SHA-256 (MSG-E fixes B6: no collision can hand one text another's links).
+  const key = new Bun.CryptoHasher("sha256").update(markdown).digest("base64");
   let found = destinationsMemo.get(key);
   if (!found) {
     found = [];
@@ -108,7 +111,7 @@ export function previewCandidates(markdown: string): Candidate[] {
   const result: Candidate[] = [];
   const seen = new Set<string>();
   for (const href of found) {
-    if (result.length >= MESSAGE_LIMITS.previewsPerMessage) break;
+    if (result.length >= MESSAGE_LIMITS.previewCandidates) break;
     const path = internalPath(href);
     if (!path || seen.has(path)) continue;
     const ref = messagesRef(path) ?? eventRef(path) ?? parseWorkRef(path, []);
@@ -161,8 +164,9 @@ export function messagePreviews(rows: readonly Row[], viewerId: string): Map<str
     }
   }
   for (const candidate of messagesRefs) memo.set(keyOf(candidate), messagesPreview(candidate.ref as { kind: "channel" | "message"; channelRef: string; messageId?: string }, viewerId));
+  // MSG-E fixes (B6): the first 3 of the considered links THIS reader can open (an unreadable one never takes a place).
   for (const { id, candidates } of perRow) {
-    const previews = candidates.flatMap((candidate) => memo.get(keyOf(candidate)) ?? []);
+    const previews = candidates.flatMap((candidate) => memo.get(keyOf(candidate)) ?? []).slice(0, MESSAGE_LIMITS.previewsPerMessage);
     if (previews.length) result.set(id, previews);
   }
   return result;
@@ -205,6 +209,7 @@ function messagesPreview(ref: { kind: "channel" | "message"; channelRef: string;
   const line = firstLine(message.text_fallback);
   return {
     href: message.thread_root_id ? threadPath(channel.name, channel.short_id, message.thread_root_id) : messagePath(channel.name, channel.short_id, message.id),
-    kind: "message", title: isDmKind(channel.kind) ? `Message with ${title}` : `Message in ${title}`, subtitle: line ? `${author}: ${line}` : author, icon: MESSAGE_ICON
+    // MSG-E fixes (C): the card says who wrote what; where it is goes underneath.
+    kind: "message", title: line ? `${author}: ${line}` : author, subtitle: isDmKind(channel.kind) ? `with ${title}` : `in ${title}`, icon: MESSAGE_ICON
   };
 }

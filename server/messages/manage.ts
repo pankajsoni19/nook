@@ -34,6 +34,8 @@ export function setPin(messageId: string, userId: string, on: boolean): { messag
   if (!levelAtLeast(level, "post")) throw new MessagesError(403, "NOT_A_MEMBER", "Join the channel first");
   refuseArchived(channel);
   if (message.author_kind === "system" || message.deleted_at !== null) throw invalid("System lines and deleted messages cannot be pinned", "PIN_NOT_ALLOWED");
+  // MSG-E fixes (B1): an agent's answer is pinned once it is there (never "Thinking…" or a failure); unpinning always works.
+  if (on && isAgentReply(message) && message.agent_state !== "done") throw invalid("This answer is not finished", "PIN_NOT_ALLOWED");
   write((events) => {
     if (on) {
       if (db.query("SELECT 1 FROM message_pins WHERE channel_id = ? AND message_id = ?").get(channel.id, message.id)) return;

@@ -101,8 +101,9 @@ export function insertConversationRun(plan: ConversationPlan): string {
  * How a conversation run ended, for the caller to write into its reply. `firstOutput`: the model had
  * produced output (a streamed character, or output tokens of a finished step) before the run ended;
  * the caller gives a cancelled run's charge back only when it had not (MSG-E review finding 1).
+ * `modelAnswered` (on `PROVIDER_ERROR`): the model answered with an HTTP error (rather than not at all).
  */
-export type ConversationOutcome = { status: RunStatus; text: string; errorCode: string | null; truncated: boolean; firstOutput?: boolean };
+export type ConversationOutcome = { status: RunStatus; text: string; errorCode: string | null; truncated: boolean; firstOutput?: boolean; modelAnswered?: boolean };
 
 /**
  * The bounds of one conversation run, set by the caller (MSG-E review finding 2): the output tokens it
@@ -178,6 +179,7 @@ async function execute(plan: ConversationPlan, run: ActiveRun, input: Conversati
   let toolCalls = 0;
   let status: RunStatus = "running";
   let errorCode: string | null = null;
+  let modelAnswered = false;
   const stillAllowed = () => {
     if (!liveRunner(agent.id, userId)) throw new AgentError(403, "ACCESS_REVOKED", "The person who mentioned the agent can no longer use it");
     input.stillHere?.();
@@ -260,7 +262,7 @@ async function execute(plan: ConversationPlan, run: ActiveRun, input: Conversati
     if (reason === "chars" || reason === "tokens") status = "ok";
     else if (reason === "timeout") status = "timeout";
     else if (reason) status = "cancelled";
-    else if (error instanceof ProviderError) { status = "error"; errorCode = error.code; }
+    else if (error instanceof ProviderError) { status = "error"; errorCode = error.code; modelAnswered = error.status !== null; }
     else if (error instanceof AgentError && error.code === "BUDGET_EXCEEDED") { status = "budget"; errorCode = "BUDGET_EXCEEDED"; }
     else if (error instanceof AgentError && (error.code === "ACCESS_REVOKED" || error.code === "NO_LONGER_ALLOWED")) { status = "error"; errorCode = error.code; }
     else {
@@ -281,7 +283,7 @@ async function execute(plan: ConversationPlan, run: ActiveRun, input: Conversati
     slog.error("Conversation run could not be recorded", error);
   }
   audit(userId, null, "agents.run.finish", { runId: run.runId, via: "messages", agentId: agent.id, status, errorCode, steps, toolCalls, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens });
-  return { status, text: truncated ? text.slice(0, input.maxChars) : text, errorCode, truncated, firstOutput };
+  return { status, text: truncated ? text.slice(0, input.maxChars) : text, errorCode, truncated, firstOutput, ...(modelAnswered ? { modelAnswered } : {}) };
 }
 
 /**

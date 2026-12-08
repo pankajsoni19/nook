@@ -78,7 +78,7 @@ describe("T804: per reader, nothing learned without access", () => {
     const asAsha = (await api(asha, "GET", `/messages/messages/${sharing.message.id}`)).body.message;
     expect(asAsha.previews).toEqual([
       { href: secret.href, kind: "channel", title: `#${secret.name}`, icon: "lock" },
-      { href, kind: "message", title: `Message in #${secret.name}`, subtitle: expect.stringMatching(/^Prv Asha [0-9a-f]{4}: quarterly numbers are in$/), icon: "message-square" }
+      { href, kind: "message", title: expect.stringMatching(/^Prv Asha [0-9a-f]{4}: quarterly numbers are in$/), subtitle: `in #${secret.name}`, icon: "message-square" }
     ]);
     expect((await api(cy, "GET", `/messages/messages/${sharing.message.id}`)).body.message.previews).toEqual([]);
   });
@@ -122,22 +122,24 @@ describe("T804: per reader, nothing learned without access", () => {
 });
 
 describe("T805: bounded, batched, nothing fetched", () => {
-  test("at most 3 per message; code ignored; plain text and outside links are not candidates", () => {
-    const links = Array.from({ length: 5 }, () => `/notes/${crypto.randomUUID()}`);
-    expect(previewCandidates(links.map((link) => `[x](${link})`).join(" "))).toHaveLength(3);
+  test("at most 10 candidates per message; code ignored; plain text and outside links are not candidates", () => {
+    const links = Array.from({ length: 12 }, () => `/notes/${crypto.randomUUID()}`);
+    expect(previewCandidates(links.map((link) => `[x](${link})`).join(" ")).map((candidate) => candidate.href)).toEqual(links.slice(0, 10));
     expect(previewCandidates(`\`/notes/${noteId}\`\n\`\`\`\nhttp://localhost/notes/${noteId}\n\`\`\``)).toHaveLength(0);
     expect(previewCandidates(`MYT-12 and notes/${noteId} and https://example.org/notes/${noteId} and mailto:a@b.c`)).toHaveLength(0);
     expect(previewCandidates(`[a](/notes/${noteId}) [b](/notes/${noteId})`)).toHaveLength(1);
   });
 
-  test("a 100-message page with 300 links resolves within budget and never touches the network", () => {
+  test("a 100-message page with 1,000 internal links resolves within budget and never touches the network", () => {
     const rows: Array<ReturnType<typeof messageRow> & object> = [];
     const insert = db.query(`INSERT INTO messages (id, seq, channel_id, author_kind, author_user_id, body_md, text_fallback, created_at)
       VALUES (?, (SELECT value + 1 FROM message_seq WHERE id = 1), ?, 'user', ?, ?, '', ?)`);
     db.transaction(() => {
       for (let index = 0; index < 100; index += 1) {
         const id = Bun.randomUUIDv7();
-        const body = [`[n](${notePath(noteId)})`, `[m](/notes/${crypto.randomUUID()})`, `[c](${secret.href})`, `${origin}/notes/${crypto.randomUUID()}`, `https://example.org/x/${index}`].join(" ");
+        // MSG-E fixes (B6): 10 internal links, the readable ones after six nobody here can open, then more.
+        const unreadable = Array.from({ length: 6 }, () => `[u](/notes/${crypto.randomUUID()})`);
+        const body = [...unreadable, `[n](${notePath(noteId)})`, `[c](${secret.href})`, `${origin}/notes/${crypto.randomUUID()}`, `[r](${room.href})`, `[late](/notes/${noteId})`, `https://example.org/x/${index}`].join(" ");
         insert.run(id, room.id, bo.userId, body, new Date().toISOString());
         db.query("UPDATE message_seq SET value = value + 1 WHERE id = 1").run();
         rows.push(messageRow(id)!);
@@ -154,7 +156,7 @@ describe("T805: bounded, batched, nothing fetched", () => {
       views = messageViews(rows as never, channel, asha.userId) as Json[];
       messageViews(rows as never, channel, asha.userId);
       const spent = cpuMs(() => { views = messageViews(rows as never, channel, asha.userId) as Json[]; });
-      console.log(`previews: 100 messages, 300 internal links, ${spent.toFixed(1)} ms CPU`);
+      console.log(`previews: 100 messages, 1,000 internal links, ${spent.toFixed(1)} ms CPU`);
       expect(spent).toBeLessThan(400);
       const spentCy = cpuMs(() => messageViews(rows as never, channel, cy.userId));
       expect(spentCy).toBeLessThan(400);
@@ -164,7 +166,12 @@ describe("T805: bounded, batched, nothing fetched", () => {
       globalThis.fetch = restore.global;
     }
     expect(touched).toEqual([]);
-    for (const view of views) expect(view.previews.map((preview: Json) => preview.kind)).toEqual(["note", "channel"]);
-    expect(timeline(room.id, cy.userId, { limit: 100 }).messages.every((view) => (view.previews ?? []).length === 0)).toBe(true);
+    // The first 3 Asha can open, wherever they stand among the 10 considered (the 11th is never read).
+    for (const view of views) expect(view.previews.map((preview: Json) => preview.kind)).toEqual(["note", "channel", "channel"]);
+    // Cy can open only the room: one card, not none (an unreadable link never takes a place).
+    const ids = new Set(rows.map((row) => row.id));
+    const asCy = timeline(room.id, cy.userId, { limit: 100 }).messages.filter((view) => ids.has(view.id));
+    expect(asCy).toHaveLength(100);
+    for (const view of asCy) expect((view.previews ?? []).map((preview) => preview.href)).toEqual([room.href]);
   });
 });

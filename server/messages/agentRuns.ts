@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { audit, db, now } from "../db";
 import { logger } from "../log";
 import { toolResultEnd, toolResultMarker } from "../../shared/agents";
-import { extractAgentMention, MESSAGE_LIMITS, type AgentFailureCode, type AgentRefusalCode, type ChannelLevel, type MentionableAgent } from "../../shared/messages";
+import { extractAgentMention, MESSAGE_LIMITS, type AgentFailureCode, type AgentLimitWindow, type AgentRefusalCode, type ChannelLevel, type MentionableAgent } from "../../shared/messages";
 import { AgentError } from "../agents/status";
 import { chargeRateWindows, type RateWindow } from "../agents/limits";
 import {
@@ -16,7 +16,7 @@ import type { EventInput } from "./events";
 import { filesOf } from "./files";
 import { notifyMessage } from "./notifications";
 import { indexMessage } from "./search";
-import { fallbackText, followUnlessUnfollowed, hasLink, messageRow, messageView, MessagesError, nextSeq, notFound, requireMessage, write, type MessageRow } from "./service";
+import { fallbackText, followUnlessUnfollowed, hasLink, messageRow, MessagesError, nextSeq, notFound, removeAgentPlaceholder, requireMessage, write, type MessageRow } from "./service";
 
 const log = logger("messages");
 
@@ -87,13 +87,28 @@ function refundWindows(windows: readonly RateWindow[], chargedAtMs: number) {
  * Charges one run (D1585, MSG-E review finding 1): the person's own share first (`YOUR_LIMIT`), then the
  * conversation's cap (`CONVERSATION_LIMIT`; the person's charge is given back then). Null when admitted.
  */
-function chargeRun(channelId: string, userId: string, atMs: number): "YOUR_LIMIT" | "CONVERSATION_LIMIT" | null {
-  if (chargeRateWindows(personWindows(channelId, userId), atMs)) return "YOUR_LIMIT";
+function chargeRun(channelId: string, userId: string, atMs: number): { refused: "YOUR_LIMIT" | "CONVERSATION_LIMIT"; window: AgentLimitWindow } | null {
+  if (chargeRateWindows(personWindows(channelId, userId), atMs)) return { refused: "YOUR_LIMIT", window: windowHit(personWindows(channelId, userId), atMs) };
   if (chargeRateWindows(conversationWindows(channelId), atMs)) {
     refundWindows(personWindows(channelId, userId), atMs);
-    return "CONVERSATION_LIMIT";
+    return { refused: "CONVERSATION_LIMIT", window: windowHit(conversationWindows(channelId), atMs) };
   }
   return null;
+}
+
+/**
+ * Which of a refused charge's windows is full (MSG-E fixes B7: the refusal is worded for it): the
+ * same sliding estimate as `chargeRateWindows`, read only. The minute window when both are.
+ */
+function windowHit(windows: readonly RateWindow[], atMs: number): AgentLimitWindow {
+  for (const { bucket, limit, windowMs } of windows) {
+    const windowStart = Math.floor(atMs / windowMs) * windowMs;
+    const row = db.query("SELECT window_start, count, previous_count FROM agent_rate_limits WHERE bucket = ?").get(bucket) as { window_start: number; count: number; previous_count: number } | null;
+    const count = row && row.window_start === windowStart ? row.count : 0;
+    const previous = row && row.window_start === windowStart ? row.previous_count : row && row.window_start === windowStart - windowMs ? row.count : 0;
+    if (previous * (1 - (atMs - windowStart) / windowMs) + count + 1 > limit) return windowMs <= 60_000 ? "minute" : "hour";
+  }
+  return "hour";
 }
 
 /**
@@ -238,7 +253,7 @@ export function threadContext(channel: Pick<ChannelRow, "kind" | "name">, mentio
 
 // ---------------------------------------------------------------- starting (inside the post's transaction)
 
-export type AgentDecision = { started: true; messageId: string; launch: () => void } | { refused: AgentRefusalCode };
+export type AgentDecision = { started: true; messageId: string; launch: () => void } | { refused: AgentRefusalCode; window?: AgentLimitWindow };
 
 const refusalOf = (error: unknown): AgentRefusalCode | "INSIDE_RUN" => {
   if (!(error instanceof AgentError)) throw error;
@@ -272,7 +287,7 @@ export function decideAgentRun(input: { channel: ChannelRow; level: ChannelLevel
   }
   const chargedAt = agentCapClock.now();
   const capped = chargeRun(channel.id, userId, chargedAt);
-  if (capped) return { refused: capped };
+  if (capped) return capped;
   const runId = insertConversationRun(plan);
   const rootId = input.message.thread_root_id ?? input.message.id;
   const replyId = Bun.randomUUIDv7();
@@ -325,6 +340,8 @@ function failureOf(outcome: ConversationOutcome): { state: "failed" | "cancelled
   if (outcome.status === "timeout") return { state: "failed", code: "TIMEOUT" };
   if (outcome.status === "budget") return { state: "failed", code: "BUDGET_USED_UP" };
   if (outcome.errorCode === "MODEL_TIMEOUT") return { state: "failed", code: "TIMEOUT" };
+  // MSG-E fixes (B7): the model answered with an error, or no answer reached Nook at all.
+  if (outcome.errorCode === "PROVIDER_ERROR" && outcome.modelAnswered) return { state: "failed", code: "MODEL_ERROR" };
   if (outcome.errorCode === "PROVIDER_ERROR" || outcome.errorCode === "EGRESS_REFUSED" || outcome.errorCode === "TOO_LARGE") return { state: "failed", code: "MODEL_UNAVAILABLE" };
   if (outcome.errorCode === "ACCESS_REVOKED") return { state: "failed", code: "REFUSED" };
   if (outcome.errorCode === "NO_LONGER_ALLOWED") return { state: "failed", code: "NO_LONGER_ALLOWED" };
@@ -332,27 +349,61 @@ function failureOf(outcome: ConversationOutcome): { state: "failed" | "cancelled
 }
 
 /**
- * Writes a run's end into its reply (the reply still running; a reply already cancelled or removed is
- * left as it is). The answer: the text as the body, indexed for search, no mention recorded, no blocks;
- * the thread's followers (the person who asked among them) are notified as for any thread reply.
+ * Whether the message that asked for this reply still stands (MSG-E fixes A1): its recorded mention
+ * still names this reply and the message is not deleted.
  */
-export function finishReply(replyId: string, outcome: ConversationOutcome) {
+function mentionStands(replyId: string): boolean {
+  const row = db.query(`SELECT m.deleted_at FROM message_agent_mentions mam JOIN messages m ON m.id = mam.message_id WHERE mam.reply_id = ?`).get(replyId) as { deleted_at: string | null } | null;
+  return row !== null && row.deleted_at === null;
+}
+
+/** The end a run gets written, as `finishReply` decided it (tests read it). */
+export type FinishResult = "done" | "failed" | "removed" | "skipped";
+
+/**
+ * Writes a run's end into its reply, everything re-checked INSIDE the write (MSG-E fixes A1): the
+ * reply must still exist and be running, the message that asked must still stand, and the run must
+ * still be allowed where it was asked (`stillHere`). A reply whose question was deleted, or that was
+ * cancelled, is removed (no row, nobody notified, the thread's counters as before; B5); one no longer
+ * allowed fails `NO_LONGER_ALLOWED` without its text; a reply already gone is left alone. The answer:
+ * the text as the body, indexed for search, no mention recorded, no blocks; the thread's followers (the
+ * person who asked among them) are notified as for any thread reply. An empty answer is a failure
+ * (`EMPTY_ANSWER`, B7), never a "done" row with no text.
+ */
+export function finishReply(replyId: string, outcome: ConversationOutcome): FinishResult {
   try {
-    write((events) => {
+    return write((events): FinishResult => {
       const row = messageRow(replyId);
-      if (!row || row.agent_state !== "running") return;
+      if (!row || row.agent_state !== "running") return "skipped";
       const channel = db.query("SELECT * FROM channels WHERE id = ?").get(row.channel_id) as ChannelRow | null;
-      if (!channel) return;
-      const failure = failureOf(outcome);
+      if (!channel) return "skipped";
       const ids = { channelId: row.channel_id, messageId: replyId, agentId: row.agent_id ?? null, runId: row.agent_run_id, runBy: row.run_by_user_id };
+      // The question was deleted (whatever the run's own outcome), or the run was cancelled: no row at all.
+      if (outcome.status === "cancelled" || !mentionStands(replyId)) {
+        removeAgentPlaceholder(row, null, events);
+        audit(row.run_by_user_id ?? null, null, "messages.agent_run_cancelled", { ...ids, removed: true });
+        return "removed";
+      }
+      let failure = failureOf(outcome);
+      if (!failure) {
+        try {
+          if (row.run_by_user_id) stillHere(row.channel_id, row.run_by_user_id)();
+          else throw new AgentError(403, "NO_LONGER_ALLOWED", "The person who asked is gone");
+        } catch (error) {
+          if (!(error instanceof AgentError)) throw error;
+          failure = { state: "failed", code: "NO_LONGER_ALLOWED" };
+        }
+      }
+      if (!failure && !outcome.text.trim()) failure = { state: "failed", code: "EMPTY_ANSWER" };
       if (failure) {
         db.query("UPDATE messages SET agent_state = ?, agent_error = ? WHERE id = ? AND agent_state = 'running'").run(failure.state, failure.code, replyId);
         events.push({ channelId: row.channel_id, type: "message.updated", messageId: replyId, actorId: null });
-        audit(row.run_by_user_id ?? null, null, failure.state === "cancelled" ? "messages.agent_run_cancelled" : "messages.agent_run_failed", { ...ids, ...(failure.code ? { code: failure.code } : {}) });
-        return;
+        if (row.thread_root_id) events.push({ channelId: row.channel_id, type: "thread.updated", messageId: row.thread_root_id, actorId: null });
+        audit(row.run_by_user_id ?? null, null, "messages.agent_run_failed", { ...ids, ...(failure.code ? { code: failure.code } : {}) });
+        return "failed";
       }
       const text = outcome.text.trim();
-      const body = text ? `${text}${outcome.truncated ? TRUNCATED_NOTE : ""}` : "*(The agent gave no answer.)*";
+      const body = `${text}${outcome.truncated ? TRUNCATED_NOTE : ""}`;
       const fallback = fallbackText(body, null);
       db.query("UPDATE messages SET body_md = ?, text_fallback = ?, has_link = ?, agent_state = 'done', agent_error = NULL WHERE id = ? AND agent_state = 'running'")
         .run(body, fallback, hasLink(body, fallback) ? 1 : 0, replyId);
@@ -365,28 +416,35 @@ export function finishReply(replyId: string, outcome: ConversationOutcome) {
       // The answer arrived (D1586): the thread's followers hear of it like any reply; the person who asked follows it.
       notifyMessage({ channel, row: { id: row.id, seq: row.seq, channel_id: row.channel_id, thread_root_id: row.thread_root_id, broadcast: 0 }, authorId: null, authorName: row.agent_name ?? "An agent", mentions: [], fresh: true });
       audit(row.run_by_user_id ?? null, null, "messages.agent_run_finished", ids);
+      return "done";
     });
   } catch (error) {
     log.error("An agent's reply could not be written", { err: error instanceof Error ? error.name : "unknown" });
+    return "skipped";
   }
 }
 
 // ---------------------------------------------------------------- cancelling, deleting, the restart sweep
 
-/** `POST /messages/:id/agent/cancel` (D1586): the person who ran it, or the conversation's managers and owners. */
+/**
+ * `POST /messages/:id/agent/cancel` (D1586): the person who ran it, or the conversation's managers and
+ * owners. MSG-E fixes (B5): a cancelled run leaves NO row: the "Thinking…" reply is removed for
+ * everyone in the same write (the thread's counters as before the mention), then the run is stopped.
+ * Answers `{ cancelled: true, messageId, threadRootId }`.
+ */
 export function cancelAgentReply(messageId: string, userId: string) {
   const { message, level } = requireMessage(messageId, userId);
   if (!isAgentReply(message)) throw notFound();
   if (message.run_by_user_id !== userId && !levelAtLeast(level, "manage")) throw new MessagesError(403, "NOT_ALLOWED", "Only the person who asked, or the conversation's managers, can stop this answer");
   if (message.agent_state !== "running") throw new MessagesError(409, "NOT_RUNNING", "This answer is not running");
-  write((events) => {
-    if (db.query("UPDATE messages SET agent_state = 'cancelled', agent_error = NULL WHERE id = ? AND agent_state = 'running'").run(message.id).changes) {
-      events.push({ channelId: message.channel_id, type: "message.updated", messageId: message.id, actorId: userId });
-      audit(userId, null, "messages.agent_run_cancelled", { channelId: message.channel_id, messageId: message.id, agentId: message.agent_id ?? null, runId: message.agent_run_id, runBy: message.run_by_user_id });
-    }
+  const removed = write((events) => {
+    if (!removeAgentPlaceholder(message, userId, events)) return false;
+    audit(userId, null, "messages.agent_run_cancelled", { channelId: message.channel_id, messageId: message.id, agentId: message.agent_id ?? null, runId: message.agent_run_id, runBy: message.run_by_user_id, removed: true });
+    return true;
   });
+  if (!removed) throw new MessagesError(409, "NOT_RUNNING", "This answer is not running");
   if (message.agent_run_id) cancelConversationRun(message.agent_run_id);
-  return { message: messageView(messageRow(message.id)!, userId) };
+  return { cancelled: true as const, messageId: message.id, threadRootId: message.thread_root_id };
 }
 
 /**

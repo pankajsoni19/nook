@@ -279,7 +279,7 @@ describe("T800/T801: who pays, caps, slots, cancel, delete, restart", () => {
     expect(busy.body.agent).toEqual({ refused: "BUSY" });
     expect(busy.body.message.mentions.agents).toBeUndefined();
     // Cancel both by the runner.
-    for (const id of [slowA.body.agent.messageId, slowB.body.agent.messageId]) expect((await api(asha, "POST", `/messages/messages/${id}/agent/cancel`, {})).body.message.agent.state).toBe("cancelled");
+    for (const id of [slowA.body.agent.messageId, slowB.body.agent.messageId]) expect((await api(asha, "POST", `/messages/messages/${id}/agent/cancel`, {})).body).toMatchObject({ cancelled: true, messageId: id });
     for (const id of [slowA.body.agent.messageId, slowB.body.agent.messageId]) await waitDone(id);
     // Budget used up: refused before the provider is called.
     writeAgentSettings(admin.userId, { dailyTokensUser: 1 }, settings.revision);
@@ -306,12 +306,12 @@ describe("T800/T801: who pays, caps, slots, cancel, delete, restart", () => {
     };
     expect((await ask(asha)).started).toBe(true);
     expect((await ask(asha)).started).toBe(true);
-    expect(await ask(asha)).toEqual({ refused: "YOUR_LIMIT" });
+    expect(await ask(asha)).toEqual({ refused: "YOUR_LIMIT", window: "minute" });
     expect((await ask(bo)).started).toBe(true);
     expect((await ask(bo)).started).toBe(true);
     expect((await ask(cy)).started).toBe(true);
     // The room's minute is full: refused with the conversation's code, and Cy's own share is given back.
-    expect(await ask(cy)).toEqual({ refused: "CONVERSATION_LIMIT" });
+    expect(await ask(cy)).toEqual({ refused: "CONVERSATION_LIMIT", window: "minute" });
     const people = [asha, bo, cy];
     const perPerson = new Map<Session, number>([[asha, 2], [bo, 2], [cy, 1]]);
     let started = 5;
@@ -331,7 +331,7 @@ describe("T800/T801: who pays, caps, slots, cancel, delete, restart", () => {
     clock += 121_000;
     // Someone with their own share left is refused by the room's hour.
     const fresh = people.find((who) => perPerson.get(who)! < MESSAGE_LIMITS.agentRunsPerPersonPerHour)!;
-    expect(await ask(fresh)).toEqual({ refused: "CONVERSATION_LIMIT" });
+    expect(await ask(fresh)).toEqual({ refused: "CONVERSATION_LIMIT", window: "hour" });
     clock += 3_600_000 * 2;
     expect((await ask(asha)).started).toBe(true);
   }, 60_000);
@@ -345,15 +345,21 @@ describe("T800/T801: who pays, caps, slots, cancel, delete, restart", () => {
     // Asha owns the channel: she may cancel Bo's run.
     expect((await api(asha, "GET", `/messages/messages/${replyId}`)).body.message.agent.canCancel).toBe(true);
     expect(await api(cy, "POST", `/messages/messages/${replyId}/agent/cancel`, {})).toMatchObject({ status: 403, body: { code: "NOT_ALLOWED" } });
-    const cancelled = await api(asha, "POST", `/messages/messages/${replyId}/agent/cancel`, {});
-    expect(cancelled.body.message.agent).toEqual({ state: "cancelled", canCancel: false });
-    expect(await api(asha, "POST", `/messages/messages/${replyId}/agent/cancel`, {})).toMatchObject({ status: 409, body: { code: "NOT_RUNNING" } });
-    await Bun.sleep(100);
-    expect(stateOf(replyId)!.agent_state).toBe("cancelled");
     // Someone who can read the public channel but is not in it: 403; nobody who cannot read it learns more than 404.
     const outsider = await person("Agm Outsider");
     expect(await api(outsider, "POST", `/messages/messages/${replyId}/agent/cancel`, {})).toMatchObject({ status: 403, body: { code: "NOT_ALLOWED" } });
     expect((await api(guest, "POST", `/messages/messages/${replyId}/agent/cancel`, {})).status).toBe(404);
+    // MSG-E fixes (B5): a cancel leaves no row: the "Thinking…" reply goes for everyone, the thread's counters as before.
+    const rootBefore = messageRow(slow.body.message.id)!;
+    const cancelled = await api(asha, "POST", `/messages/messages/${replyId}/agent/cancel`, {});
+    expect(cancelled.body).toEqual({ cancelled: true, messageId: replyId, threadRootId: slow.body.message.id });
+    expect(messageRow(replyId)).toBeNull();
+    expect(rootBefore.reply_count).toBe(1);
+    expect(messageRow(slow.body.message.id)!.reply_count).toBe(0);
+    expect(messageRow(slow.body.message.id)!.last_reply_at).toBeNull();
+    expect((await api(asha, "POST", `/messages/messages/${replyId}/agent/cancel`, {})).status).toBe(404);
+    await Bun.sleep(100);
+    expect(stateOf(replyId)).toBeNull();
     // Delete the mentioning message while running: the run stops and the "Thinking…" row goes.
     const running = await mentionAgent(bo, channel.id, `${helperMention()} INJECT slow`);
     const runningReply = running.body.agent.messageId as string;
@@ -392,13 +398,13 @@ describe("T800/T801: who pays, caps, slots, cancel, delete, restart", () => {
     expect(asked.body.agent.started).toBe(true);
     const cancelled = await api(viewer, "POST", `/messages/messages/${asked.body.agent.messageId}/agent/cancel`, {});
     expect(cancelled.status).toBe(200);
-    expect(cancelled.body.message.agent.state).toBe("cancelled");
+    expect(cancelled.body.cancelled).toBe(true);
     await waitDone(asked.body.agent.messageId);
   });
 
   test("a provider failure fails the reply with a plain code; a long answer is cut at 8,000 characters", async () => {
     const failed = await mentionAgent(bo, channel.id, `${helperMention()} INJECT fail`);
-    expect(await waitDone(failed.body.agent.messageId)).toMatchObject({ agent_state: "failed", agent_error: "MODEL_UNAVAILABLE", body_md: "" });
+    expect(await waitDone(failed.body.agent.messageId)).toMatchObject({ agent_state: "failed", agent_error: "MODEL_ERROR", body_md: "" });
     const long = await mentionAgent(bo, channel.id, `${helperMention()} INJECT long`);
     const done = await waitDone(long.body.agent.messageId);
     expect(done!.body_md.length).toBeLessThan(MESSAGE_LIMITS.agentReplyChars + 100);
@@ -518,7 +524,7 @@ describe("tools, the feed, and outgoing webhooks", () => {
       expect(read.message.agent).toEqual({ state: "done" });
       expect(read.message.previews).toBeUndefined();
       const failedRead = JSON.parse((await invokeMcpToolForTests("get_message", { messageId: failed.body.agent.messageId }, key.id) as Json).content[0].text);
-      expect(failedRead.message.agent).toEqual({ state: "failed", error: "MODEL_UNAVAILABLE" });
+      expect(failedRead.message.agent).toEqual({ state: "failed", error: "MODEL_ERROR" });
       const feed = JSON.parse((await invokeMcpToolForTests("list_message_events", { channelId: channel.id, cursor }, key.id) as Json).content[0].text);
       const updated = (feed.events as Json[]).find((event) => event.type === "message.updated" && event.messageId === replyId);
       expect(updated.message.author.kind).toBe("agent");
