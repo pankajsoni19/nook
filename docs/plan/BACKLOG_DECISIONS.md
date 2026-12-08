@@ -352,3 +352,49 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Not bounded here:** Messages (lane MESSAGES; the two modules are reusable) and other FTS5 queries (Chat's own-chat search, the Knowledge chunk search, the standup feed's text filter, Time entries, Reports' schema search, Bookings): TODO.md.
 - **Fit:** D1701, D1714, D1721; T30 (20 searches per 10 s). Tests: `tests/searchBound.test.ts` (each CPU-budget test fails with the bound lifted). T860.
 - **Status:** final; `SEARCH_BOUND` to be tuned from real workspaces (TODO.md).
+
+## D1723: every row count in server/ comes from SQLite's changes(), through one helper, and a test keeps `.changes` out
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief (audit the `changes === 1` checks; RETURNING, a helper, `SELECT changes()` or a look-up first).
+- **Context:** in Bun 1.4.2, `stmt.run().changes` (and `db.run().changes`) is how far the connection's change counter moved, so it also counts the rows a trigger writes and the rows an ON DELETE CASCADE or SET NULL reaches. `removeFeed` and `cancelSchedules` had already moved to `RETURNING id`. Measured with a script against Bun 1.4.2 (`.changes` / SQLite's `changes()` after the statement):
+
+  | Statement | `.changes` | `changes()` |
+  |---|---|---|
+  | INSERT, UPDATE (match), DELETE, no triggers or children | 1 | 1 |
+  | UPDATE that matches but sets the same values | 1 | 1 |
+  | UPDATE / DELETE that matches nothing (with or without triggers) | 0 | 0 |
+  | INSERT … ON CONFLICT DO NOTHING / INSERT OR IGNORE, conflicting | 0 | 0 |
+  | INSERT … ON CONFLICT DO UPDATE, conflicting (no triggers / UPDATE trigger writing 1 row) | 1 / 2 | 1 / 1 |
+  | ON CONFLICT DO UPDATE … WHERE false | 0 | 0 |
+  | INSERT OR REPLACE replacing 1 row, or 2 conflicting rows | 1 | 1 |
+  | INSERT OR REPLACE over a parent with 2 CASCADE children (children deleted) | 3 | 1 |
+  | INSERT / UPDATE / DELETE with an AFTER trigger writing 2 / 1 / 1 rows | 3 / 2 / 2 | 1 |
+  | UPDATE with a `WHEN` trigger: fires / does not | 2 / 1 | 1 |
+  | INSERT / UPDATE / DELETE on an FTS5 external-content table with its sync triggers | 7 / 9 / 7 | 1 |
+  | DELETE of a parent with 3 CASCADE / 2 SET NULL children | 4 / 3 | 1 |
+  | the same inside `db.transaction`, through `db.run` or `db.prepare` | same | same |
+  | `DELETE … RETURNING id` with 2 CASCADE children: rows returned | 1 | n/a |
+  | INSERT OR IGNORE / DO NOTHING, conflicting, with a BEFORE INSERT trigger that writes | 1 | 0 |
+  | UPDATE matched, BEFORE trigger writes then `RAISE(IGNORE)` | 1 | 1 |
+
+  So `.changes` over-counts whenever the statement wrote at least one row of its own and something else wrote too: `=== 1` / `!== 1` and any count shown or summed can be wrong; `=== 0` / `> 0` / truthiness are right, except for an ignored insert on a table with a BEFORE INSERT trigger that writes (none in this schema: the only writing BEFORE trigger, `vault_secrets_bytes_delete`, is on DELETE and fires per matched row).
+- **Inventory** (228 reads outside server/messages, from the migrated schema's triggers by event, OF columns and WHEN, and its foreign keys; the table is in the lane's scratch `bl2-changes/inventory.md`): 141 UPDATE, 56 DELETE, 18 INSERT OR IGNORE, 11 on a table chosen at run time, 2 other forms. 89 compare to 1, 69 test zero / non-zero, 70 are counts (returned, summed, logged or sent to the client). Wrong today, 13: `deleteReminder` (`!== 1`; a reminder that has rung has a notification, whose `reminder_id` is SET NULL: the delete answered 404 "Reminder not found" and wrote no audit row, though the reminder was gone); six counts of deleted sessions (a session with a Google sign-in, link or re-auth flow row, kept up to an hour after use, CASCADEs it): the password change's `signedOut` ("2 other sessions were signed out" for one), the reset's audit count, Team block and "Sign out everywhere" (`sessionsRevoked`), and Google unlink by an admin and by the person (`sessionsEnded`, `otherSessionsEnded`); six sweep counts that only reach logs (reminders, report parameter sets, stale attachment links, collection search rows, routine runs). None was a compare-and-set, an idempotency or budget counter, or an access-relevant delete: every such check runs on a table with no trigger that fires for the columns it writes and no children on the rows it deletes, so 146 exact uses were right by luck of the schema and could become wrong with the next search or purge trigger.
+- **Decision:** `changedRows(statement, ...params)` in `server/db.ts` runs the statement on `db` and returns `SELECT changes()`; all 227 reads use it (the four ternaries of two statements call it in each branch), with each site's comparison, status code, transaction and audit row unchanged. The one left is `server/migrations/176_messages_webhooks.ts` (a migration runs on the Database it is given; its `=== 0` is right; lane MESSAGES's file), allowlisted with that reason. `tests/changedRows.test.ts` fails on any `.changes` read in server/ (comments ignored, server/messages excluded) outside the allowlist, and pins the facts above for bun:sqlite.
+- **Alternatives:**
+  - *`RETURNING id` at every site* (the `removeFeed` precedent). Pros: the answer is in the statement; no second query. Cons: 227 SQL strings rewritten, each turning `.run()` into `.all()` or `.get()`; a sweep that deletes thousands of rows returns them all to count them; `.get()` on a multi-row RETURNING leaves the statement unfinished; no single place to lint for.
+  - *A helper over `SELECT changes()`* (chosen). Pros: SQLite's own definition (the statement's rows only, not triggers, foreign-key actions or REPLACE's deletes), so every site that was right gives the same number; one mechanical edit per site; one name to lint for. Cons: a second prepared query per counted write (microseconds); the statement must run on `db` (every site does; migrations, which get their own Database, are excluded); it relies on nothing running between the two, which holds because bun:sqlite is synchronous on one connection.
+  - *Check existence first, then write without counting.* Pros: no counting. Cons: two statements per write and a gap between them, which breaks every compare-and-set (`WHERE revision = ?`, `status = 'pending'`) the counts guard.
+  - *Fix only the 13 wrong today.* Pros: smallest diff. Cons: the 146 exact uses break silently when a trigger or child table is added, and nothing would tell.
+- **Fit:** `removeFeed` and `cancelSchedules` keep RETURNING (right either way). The guard follows the source-scanning tests (`tests/noNativeSelect.test.ts`): it reads server/ with `Bun.Glob`, so it runs in the Docker verify image (no git, no docs). Tests: `tests/changedRows.test.ts`, by family, each on a row with children or trigger rows and its negative: calendar (a reminder with a notification; an event with a reminder, stale → 409), sessions (password change with a Google flow), team (block and revoke with a Google flow; second block 409), notes (draft of a published note, stale → 409), tasks (card with a comment, stale → 409), collections (row save and undo, stale → 409, second undo 409), vault (secret comment, whose size trigger fires, stale → 409), bookings (cancel, second → 409), Bin (report, shared file, chat: restore then already restored; check-in with participants: purge then 404), inbox (reject then 409), forms (action delete then 404). The reminder, password, block and revoke tests fail on the old code.
+- **Not done:** server/messages (16 reads, none wrong today; lane MESSAGES, TODO.md).
+- **Status:** final.
+
+## D1724: two tests that failed once under load: the migration chain gets the heavy-test timeout, H2 holds the instruction sweep
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** in one Docker verify run, `tests/workspaceMigrations.test.ts` "migrations 085-089 on a production-shaped 083 database" timed out at 5,134 ms of 5,000, and `tests/reportsEditReview.test.ts` "H2 … after the allowlist narrows" read `proposal.body.proposal.outOfDate` of undefined.
+- **Findings:** both migration tests build every migration through 089 on a fresh database: about 0.9 s each idle, 1.5–2.2 s with four heavy test files looping; nothing else in the file is near the limit. The H2 failure is the 5 s instruction sweep (`sweepInstructions`, M3), which rejects a proposal whose data source changed. When it ran between the test's PATCH of the allowlist and its GET of the proposal, the GET answered 409 "This instruction has no proposal to review" (by design: the instruction is rejected with "The data source changed…", which the queue shows), so the test read a body with no `proposal`. Reproduced every time by waiting 5.5 s at that point; the same gap would turn the next test's Apply into the same 409. Not a product bug.
+- **Decision:** the two migration tests get 30 s, as the repo's heavy tests do (`}, 30_000)` with a comment, like `tests/vaultReview27.test.ts`). The H2 describe holds the sweep for its two tests with `holdInstructionSweepForTests()` (new, in `server/reports/instructions.ts`, restarts the timer only if it was running), so what they check is the kick and Apply's own re-check. With the 5.5 s wait added, H2 passes.
+- **Alternatives:** *a longer timeout for H2* (the failure is a race, not slowness); *accept either answer in the test* (it would stop checking that a stale proposal reads `outOfDate`); *move the GET before the PATCH* (changes what is tested).
+- **Fit:** D1702 (a timing flake fixed by removing the race, not by waiting). Proved with 30 consecutive passes of each file while four heavy files (`searchBound`, `vaultReview27`, `team`, `bookings`) looped in parallel.
+- **Status:** final.
