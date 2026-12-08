@@ -89,3 +89,61 @@ test("the move-to-board heading wraps so \"to another board\" stays readable aft
   const sheet = readFileSync(new URL("../src/tasks/MoveCardSheet.tsx", import.meta.url), "utf8");
   expect(sheet).toContain('variant="sheet" busy={busy} className="task-move-board-sheet">');
 });
+
+/**
+ * The style rules of a stylesheet, at any @media depth: each selector of a rule (whitespace
+ * normalised), its declarations by property, and the at-rules around it. Comments are dropped, so
+ * formatting, order and grouping do not matter to the tests that read it.
+ */
+type CssRule = { selectors: string[]; declarations: Map<string, string>; within: string[] };
+function cssRules(stylesheet: string) {
+  const text = stylesheet.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules: CssRule[] = [];
+  const within: string[] = [];
+  let start = 0;
+  for (let at = 0; at < text.length; at += 1) {
+    const char = text[at];
+    if (char === "{") {
+      const head = text.slice(start, at).trim().replace(/\s+/g, " ");
+      const end = text.indexOf("}", at);
+      const inner = text.slice(at + 1, end);
+      if (head.startsWith("@") || inner.includes("{")) { within.push(head); start = at + 1; continue; }
+      const declarations = new Map<string, string>();
+      for (const part of inner.split(";")) {
+        const colon = part.indexOf(":");
+        if (colon > 0) declarations.set(part.slice(0, colon).trim(), part.slice(colon + 1).trim());
+      }
+      rules.push({ selectors: head.split(",").map((selector) => selector.trim()), declarations, within: [...within] });
+      at = end;
+      start = end + 1;
+    } else if (char === "}") {
+      within.pop();
+      start = at + 1;
+    }
+  }
+  return rules;
+}
+
+test("comment avatars stay under the sticky comment composer: only avatar stacks are lifted, inside their own stacking context (D1705)", () => {
+  const rules = cssRules(css);
+  const zIndex = (rule: CssRule) => rule.declarations.has("z-index") ? Number(rule.declarations.get("z-index")) : null;
+  // The composer sticks to the bottom of the drawer from 761 px and stacks above the thread.
+  const composer = rules.filter((rule) => rule.selectors.includes(".task-card-modal .task-comment-composer") && rule.within.some((at) => at.includes("min-width: 761px")));
+  expect(composer.some((rule) => rule.declarations.get("position") === "sticky")).toBe(true);
+  expect(composer.some((rule) => (zIndex(rule) ?? 0) >= 1)).toBe(true);
+  // An avatar stack is its own stacking context: its lifted avatars cannot reach the composer...
+  expect(rules.some((rule) => rule.selectors.includes(".task-card-people") && rule.declarations.get("isolation") === "isolate")).toBe(true);
+  // ...and inside it earlier avatars overlap later ones.
+  const stackZ = (n: number) => rules.filter((rule) => rule.selectors.includes(`.task-card-people > .task-avatar:nth-child(${n})`)).map(zIndex).find((z) => z !== null) ?? null;
+  expect(stackZ(1)).toBeGreaterThan(stackZ(2)!);
+  expect(stackZ(2)).toBeGreaterThan(stackZ(3)!);
+  // No other rule gives an avatar or a comment a z-index: a comment's avatar is the first child of
+  // its header, so an unscoped `.task-avatar:nth-child(1)` put it at z-index 3, over the composer.
+  const lifted = rules.filter((rule) => zIndex(rule) !== null).flatMap((rule) => rule.selectors)
+    .filter((selector) => /task-avatar|task-comment(?!-composer)/.test(selector));
+  for (const selector of lifted) expect(selector).toMatch(/^\.task-card-people\b/);
+  expect(lifted.length).toBeGreaterThan(0);
+  const dialog = readFileSync(new URL("../src/tasks/CardDialog.tsx", import.meta.url), "utf8");
+  expect(dialog).toContain('<Avatar className="task-avatar task-comment-avatar"');
+  expect(dialog).not.toMatch(/task-card-people[^\n]*task-comment-avatar/);
+});

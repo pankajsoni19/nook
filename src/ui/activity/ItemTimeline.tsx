@@ -13,6 +13,7 @@ import { MentionTextarea } from "../mentions/MentionTextarea";
 import { EmojiInsertButton } from "../EmojiInsertButton";
 import { MentionText } from "../mentions/Mentions";
 import type { MentionTarget } from "../mentions/mentionsApi";
+import { commentPlaceholder, commentPlaceholderHere } from "./commentPlaceholder";
 import "../workspace.css";
 
 /**
@@ -74,9 +75,12 @@ function ActivityLine({ entry, renderers }: { entry: ItemActivityEntry; renderer
 
 type PendingFile = { key: string; name: string; documentId: string | null };
 
+export { commentPlaceholder, commentPlaceholderHere };
+
 /** The comment composer (exported for the note comments panel, docs/plan/NOTE_COMMENTS.md D1445). */
 export function CommentBox({ initial = "", label, submitLabel, onSubmit, onCancel, autoFocus = false, target, files: allowFiles = false }: { initial?: string; label: string; submitLabel: string; onSubmit: (body: string, attachmentIds: string[]) => Promise<void>; onCancel?: () => void; autoFocus?: boolean; target: MentionTarget; files?: boolean }) {
   const [body, setBody] = useState(initial);
+  const [placeholder] = useState(commentPlaceholderHere);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<PendingFile[]>([]);
@@ -107,7 +111,7 @@ export function CommentBox({ initial = "", label, submitLabel, onSubmit, onCance
     }
   };
   return <div className="ui-comment-box">
-    <MentionTextarea ref={textarea} target={target} noun={WORK_KIND_LABELS[target.kind].toLowerCase()} aria-label={label} value={body} maxLength={ITEM_COMMENT_MAX} rows={2} autoFocus={autoFocus} placeholder="Write a comment… @ to mention, ⌘ Enter to send" disabled={busy}
+    <MentionTextarea ref={textarea} target={target} noun={WORK_KIND_LABELS[target.kind].toLowerCase()} aria-label={label} value={body} maxLength={ITEM_COMMENT_MAX} rows={2} autoFocus={autoFocus} placeholder={placeholder} disabled={busy}
       onValueChange={setBody}
       onKeyDown={(event) => {
         if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }

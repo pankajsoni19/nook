@@ -80,7 +80,7 @@ Seven modules built on shared foundations (people, links between items, comments
 - **Bookings**: booking types, availability, busy time from your calendars, and public booking pages with confirmation mail.
 - **Townhall**: named or anonymous Q&A with upvotes and moderation, live polls, word clouds, a presenter view, and a public audience link.
 
-They connect: standup answers update goals, form responses can create deals, finished tasks log on contacts, and time shows on goals, deals, and bookings. Public pages (`/p/…`) are on by default and each can be turned off by an admin.
+They connect: standup answers update goals, form responses can create deals, finished tasks log on contacts, and time shows on goals, deals, and bookings. Public pages (`/p/…`) are on by default and each can be turned off by an admin. [Messages](#messages) registers through the same module framework but has no Insights or access container of its own, so it has its own section above.
 
 <p align="center">
   <img src="docs/images/goals-dark.png" alt="Goals with key results and check-ins" width="49%" />

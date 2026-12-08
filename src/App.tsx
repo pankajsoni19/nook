@@ -112,6 +112,8 @@ import { clearPendingForUser, countPendingForUser } from "./whiteboards/pendingS
 import { usePendingWhiteboardSync } from "./whiteboards/pendingSync";
 import { notifyBinChanged } from "./bin/binApi";
 import { notifyBinned } from "./bin/binUndo";
+import { useDraftAutosave } from "./notes/useDraftAutosave";
+import { serialDraftSave } from "./notes/serialDraftSave";
 import { canPublish, DRAFT_CHANGED_MESSAGE, finalizeOpenNote, isDraftChangedError, mcpDraftBadge, shouldAutoPublish } from "./noteFinalization";
 import { confirmLaterMessage, confirmRequiredOf, publishFilesConfirm } from "./publishFilesConfirm";
 import { formatRoute, hubDocumentTitle, keysTabRoute, locationUrl, parseRoute, routeFromLocation, SETTINGS_SECTION_NAMES, settingsDocumentTitle, settingsPath, type KeysTab, type Route, type SettingsSection } from "./router";
@@ -1033,10 +1035,10 @@ export function App() {
   const confirmedFilesRef = useRef(new Map<string, Set<string>>());
   const loadedRef = useRef("");
   const savingPromiseRef = useRef<Promise<boolean> | null>(null);
+  const navigationLoadRef = useRef(0);
   const switchingRef = useRef(false);
   // F4: the list URL a removed item's entries were stepped back to, until that popstate lands.
   const removedStepBackRef = useRef<string | null>(null);
-  const autosaveTimerRef = useRef<number | null>(null);
   // The route requested before the workspace was ready (deep link, or the URL shown on the login page).
   const pendingRouteRef = useRef<Route | null>(routeFromLocation(window.location));
   const routeAppliedUserRef = useRef<string | null>(null);
@@ -1052,11 +1054,15 @@ export function App() {
   const flash = flashToast;
 
   const loadNavigation = useCallback(async (expectedUserId = sessionUserRef.current) => {
+    const load = ++navigationLoadRef.current;
     const [{ folders: folderRows }, { notes: noteRows }] = await Promise.all([
       api<{ folders: Folder[] }>("/folders"),
       api<{ notes: NoteSummary[] }>("/notes")
     ]);
     if (!expectedUserId || sessionUserRef.current !== expectedUserId) return { folders: [] as Folder[], notes: [] as NoteSummary[], stale: true };
+    // D1719: a draft save's reload is no longer awaited before the next step (a delete, say), so an
+    // older reload answering last must not put back what a newer one has already shown.
+    if (load !== navigationLoadRef.current) return { folders: folderRows, notes: noteRows, stale: false };
     setFolders(folderRows);
     setNotes(noteRows);
     nameNotes(folderRows, noteRows);
@@ -1213,17 +1219,22 @@ export function App() {
   // The sort menu is a history layer like any dropdown (D69): Back closes only the menu.
   useHistoryDialogGuard(sortOpen, () => setSortOpen(false));
 
-  const saveDraft = useCallback(async () => {
-    if (savingPromiseRef.current) await savingPromiseRef.current;
-    if (!(note?.isOwner || note?.canEdit) || markdown === loadedRef.current) return note?.hasDelta ?? false;
-    const noteId = note.id;
-    const draftMarkdown = markdown;
-    const revision = revisionRef.current;
-    const task = (async () => {
+  // D1719: `leaving` (the save sent as the page is left) asks for a keepalive request; the
+  // navigation reload runs after the PUT, outside savingPromiseRef (serialDraftSave).
+  const saveDraft = useCallback((options: { leaving?: boolean } = {}) => serialDraftSave(savingPromiseRef, {
+    due: () => Boolean(note?.isOwner || note?.canEdit) && markdown !== loadedRef.current,
+    skip: () => note?.hasDelta ?? false,
+    after: () => loadNavigation(),
+    onError: (reason) => setSaveState(reason instanceof ApiError && reason.status === 409 ? "conflict" : "error"),
+    put: async () => {
+      const noteId = note!.id;
+      const draftMarkdown = markdown;
+      const revision = revisionRef.current;
       setSaveState("saving");
       const result = await api<{ revision: number; title: string; hasDelta: boolean }>(`/notes/${noteId}/draft`, {
         method: "PUT",
-        body: JSON.stringify({ markdown: draftMarkdown, revision })
+        body: JSON.stringify({ markdown: draftMarkdown, revision }),
+        ...(options.leaving ? { keepalive: true } : {})
       });
       revisionRef.current = result.revision;
       loadedRef.current = draftMarkdown;
@@ -1236,30 +1247,12 @@ export function App() {
         draft_revision: result.revision
       } : current);
       setSaveState("saved");
-      await loadNavigation();
       return result.hasDelta;
-    })();
-    savingPromiseRef.current = task;
-    try {
-      return await task;
-    } catch (reason) {
-      setSaveState(reason instanceof ApiError && reason.status === 409 ? "conflict" : "error");
-      throw reason;
-    } finally {
-      if (savingPromiseRef.current === task) savingPromiseRef.current = null;
     }
-  }, [loadNavigation, markdown, note]);
+  }), [loadNavigation, markdown, note]);
 
-  useEffect(() => {
-    if (!(note?.isOwner || note?.canEdit) || markdown === loadedRef.current) return;
-    setSaveState("saving");
-    const timer = window.setTimeout(() => saveDraft().catch(() => undefined), 900);
-    autosaveTimerRef.current = timer;
-    return () => {
-      window.clearTimeout(timer);
-      if (autosaveTimerRef.current === timer) autosaveTimerRef.current = null;
-    };
-  }, [markdown, note?.id, note?.isOwner, note?.canEdit, saveDraft]);
+  // D1709: a save still waiting is sent when the page is left (Back to another page load, a closed tab).
+  const draftAutosave = useDraftAutosave({ dirty: Boolean(note?.isOwner || note?.canEdit) && markdown !== loadedRef.current, save: saveDraft, onSchedule: () => setSaveState("saving") });
 
   const visibleNotes = useMemo(() => notes.filter((item) => {
     const inSection = selectedFolder === "all" ? true : selectedFolder === "shared" ? item.is_owner === 0 : item.folder_id === selectedFolder;
@@ -1319,8 +1312,7 @@ export function App() {
   });
 
   function cancelPendingAutosave() {
-    if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
-    autosaveTimerRef.current = null;
+    draftAutosave.cancel();
   }
 
   function navigate(route: Route, options: { replace?: boolean; removed?: boolean; panel?: MobilePanel; filesPanel?: FilesPanel } = {}) {

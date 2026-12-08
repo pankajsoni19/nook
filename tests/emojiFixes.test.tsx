@@ -234,9 +234,9 @@ describe("T732 the picker's size, category jumps, Back, and the phone sheet", ()
     expect(picker).toContain(".emoji-picker-head .emoji-picker-jump button, .emoji-picker-head .emoji-picker-tones button, .emoji-picker-grid .emoji-picker-cell { min-height: 0; margin: 0; }");
     const suggest = readFileSync(join(repo, "src/ui/emojiSuggest.css"), "utf8");
     expect(suggest).toContain(".task-card-modal .task-comment-composer:has(.emoji-insert .ui-popup) { z-index: 4; }");
-    // The avatars it must cover sit at z-index 3; the shared tasks rules are unchanged.
+    // Avatar stacks sit at z-index 3 inside their own stacking context; a comment's avatar has none (D1705).
     const tasks = readFileSync(join(repo, "src/tasks/tasks.css"), "utf8");
-    expect(tasks).toContain(".task-avatar:nth-child(1) { position: relative; z-index: 3; }");
+    expect(tasks).toContain(".task-card-people > .task-avatar:nth-child(1) { position: relative; z-index: 3; }");
     expect(tasks).toContain(".task-composer-actions button { min-height: 40px; margin: 0; }");
   });
 });

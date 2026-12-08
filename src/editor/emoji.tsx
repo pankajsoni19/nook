@@ -5,6 +5,7 @@ import Suggestion, { type SuggestionKeyDownProps, type SuggestionMatch, type Sug
 import { emojiRuntimeIfLoaded, loadEmojiRuntime, type EmojiRuntime } from "../ui/emojiData";
 import { findEmojiTrigger } from "../ui/emojiTrigger";
 import type { EmojiSuggestRow } from "../ui/EmojiSuggestList";
+import { autocompleteAttribute, closeWhenLeft } from "./suggestionAria";
 
 /**
  * Emoji in the rich editor (docs/plan/EMOJI.md D1400, D1406, D1407, D1412): the `:shortcode` list, the
@@ -92,6 +93,8 @@ export const EmojiSuggestion = Extension.create<{ onOpen: ((editor: Editor) => v
   addProseMirrorPlugins() {
     const pluginKey = new PluginKey("emojiSuggestion");
     return [
+      autocompleteAttribute(this.editor),
+      closeWhenLeft(pluginKey),
       Suggestion<EmojiSuggestRow>({
         editor: this.editor,
         pluginKey,

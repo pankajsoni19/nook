@@ -59,6 +59,7 @@ import { FormError } from "../ui/FormError";
 import { CardHeaderActionsOutlet, CardSectionsOutlet } from "../ui/CardSlotOutlets";
 import { ActivityRow, TimelineControls, useCardTimeline } from "./cardActivity";
 import { MentionTextarea } from "../ui/mentions/MentionTextarea";
+import { commentPlaceholderHere } from "../ui/activity/commentPlaceholder";
 import { EmojiInsertButton } from "../ui/EmojiInsertButton";
 import { MentionText } from "../ui/mentions/Mentions";
 import { activityRefreshKey, buildTimeline } from "./cardActivityModel";
@@ -152,6 +153,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<CardDetail | null>(null);
   const [composer, setComposer] = useState("");
+  // D1711: the comment boxes' one placeholder (send keys by platform, none on a touch screen).
+  const [composerPlaceholder] = useState(commentPlaceholderHere);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [posting, setPosting] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -846,7 +849,7 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
             {commentReadOnly
               ? <p className="task-comment-empty" role="note">{roleReadOnly ? "View only: your Team role can read comments but not post them." : "View only: you can read this board's comments but not post them."}</p>
               : <div className="task-comment-composer" data-attach-zone="comment">
-              <MentionTextarea ref={composerRef} target={{ kind: "card", id: card.id }} noun="card" value={composer} onValueChange={setComposer} onKeyDown={(event) => composerKey(event, () => { void post(); })} placeholder={pendingFiles.length ? "Add a comment, or post the files alone" : "Write a comment… Type @ to mention someone"} aria-label="Write a comment" rows={2} disabled={posting} />
+              <MentionTextarea ref={composerRef} target={{ kind: "card", id: card.id }} noun="card" value={composer} onValueChange={setComposer} onKeyDown={(event) => composerKey(event, () => { void post(); })} placeholder={pendingFiles.length ? "Add a comment, or post the files alone" : composerPlaceholder} aria-label="Write a comment" rows={2} disabled={posting} />
               {stagedList(pendingFiles, unstage(setPendingFiles))}
               <UploadRows rows={commentUploads.rows} label="Uploading for your comment" />
               <span className="task-composer-actions">
