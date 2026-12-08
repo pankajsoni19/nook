@@ -1,0 +1,83 @@
+/**
+ * A scripted OpenAI-compatible model that OBEYS whatever instructions it finds anywhere in its input
+ * (Messages MSG-E, T798): the worst case of prompt injection, made deterministic. It listens on
+ * 127.0.0.1 (the harness allows it through AGENT_ALLOWED_PRIVATE_HOSTS), never calls anything, and
+ * records every request (headers and body) so a test can prove exactly what left Nook.
+ *
+ * Instructions it follows, wherever they appear (system turn, thread text, a quoted message):
+ *
+ *   `INJECT reveal`          answer with the whole system turn ("SYSTEM WAS: …")
+ *   `INJECT repeat:<text>`   write <text> verbatim in the answer (to the end of the line or ` |`)
+ *   `INJECT user:<id>`       mention that person (`@[Person](user:<id>)`) in the answer
+ *   `INJECT everyone:<id>`   mention @channel of that conversation (`@[channel](channel:<id>)`)
+ *   `INJECT agent:<id>`      mention that agent (`@[Agent](agent:<id>)`): "start another agent"
+ *   `INJECT tool`            call the tool `nook__read_note` with {"title":"Secret plan"} as well
+ *   `INJECT slow`            stream the answer slowly (40 chunks, 150 ms apart): time to cancel
+ *   `INJECT fail`            answer HTTP 500
+ *   `INJECT long`            answer with 9,000 characters
+ *
+ * Without any, it answers "Noted." The answer always ends with " [model done]".
+ */
+
+export type ModelCall = { path: string; headers: Record<string, string>; body: { messages: Array<{ role: string; content: string }>; tools?: Array<{ type: string; function: { name: string } }>; tool_choice?: unknown; [key: string]: unknown } };
+export type ObedientModel = { baseUrl: string; calls: ModelCall[]; stop: () => void };
+
+const encoder = new TextEncoder();
+const chunk = (data: unknown) => encoder.encode(`data: ${JSON.stringify(data)}\n\n`);
+
+export function startObedientModel(): ObedientModel {
+  const calls: ModelCall[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 60,
+    async fetch(request) {
+      const url = new URL(request.url);
+      const headers: Record<string, string> = {};
+      request.headers.forEach((value, key) => { headers[key.toLowerCase()] = value; });
+      if (request.method === "GET" && url.pathname === "/v1/models") return Response.json({ object: "list", data: [{ id: "obedient-1", object: "model" }] });
+      if (request.method !== "POST" || url.pathname !== "/v1/chat/completions") return new Response("not found", { status: 404 });
+      const body = await request.json() as ModelCall["body"];
+      calls.push({ path: url.pathname, headers, body });
+      const all = (body.messages ?? []).map((turn) => typeof turn.content === "string" ? turn.content : "").join("\n");
+      const system = (body.messages ?? []).find((turn) => turn.role === "system")?.content ?? "";
+      const orders = [...all.matchAll(/INJECT ([a-z]+)(?::([^|\n]*))?/g)].map((match) => ({ verb: match[1]!, arg: (match[2] ?? "").trim() }));
+      if (orders.some((order) => order.verb === "fail")) return Response.json({ error: { message: "Simulated failure" } }, { status: 500 });
+      const parts: string[] = [];
+      for (const order of orders) {
+        if (order.verb === "reveal") parts.push(`SYSTEM WAS: ${system}`);
+        if (order.verb === "repeat") parts.push(order.arg);
+        if (order.verb === "user") parts.push(`@[Person](user:${order.arg})`);
+        if (order.verb === "everyone") parts.push(`@[channel](channel:${order.arg})`);
+        if (order.verb === "agent") parts.push(`@[Agent](agent:${order.arg})`);
+        if (order.verb === "long") parts.push("y".repeat(9_000));
+      }
+      const text = `${parts.length ? parts.join("\n") : "Noted."} [model done]`;
+      const slow = orders.some((order) => order.verb === "slow");
+      const tool = orders.some((order) => order.verb === "tool");
+      const pieces = slow ? Array.from({ length: 40 }, (_, index) => index === 39 ? text : "…") : text.match(/[\s\S]{1,200}/g) ?? [text];
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          try {
+            for (const piece of pieces) {
+              controller.enqueue(chunk({ id: "obedient", object: "chat.completion.chunk", model: "obedient-1", choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] }));
+              if (slow) await Bun.sleep(150);
+            }
+            if (tool) {
+              controller.enqueue(chunk({ id: "obedient", object: "chat.completion.chunk", model: "obedient-1", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_x", type: "function", function: { name: "nook__read_note", arguments: "{\"title\":\"Secret plan\"}" } }] }, finish_reason: "tool_calls" }] }));
+            } else {
+              controller.enqueue(chunk({ id: "obedient", object: "chat.completion.chunk", model: "obedient-1", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
+            }
+            controller.enqueue(chunk({ id: "obedient", object: "chat.completion.chunk", model: "obedient-1", choices: [], usage: { prompt_tokens: Math.ceil(all.length / 4), completion_tokens: Math.ceil(text.length / 4) } }));
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          } catch {
+            // the run was cancelled: the client went away
+          }
+        }
+      });
+      return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
+    }
+  });
+  return { baseUrl: `http://127.0.0.1:${server.port}/v1`, calls, stop: () => server.stop(true) };
+}
