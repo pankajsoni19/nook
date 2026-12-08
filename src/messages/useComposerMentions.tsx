@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Megaphone } from "lucide-react";
-import type { MentionableResponse } from "../../shared/messages";
+import { AgentAvatar } from "./agentAvatar";
+import type { MentionableAgent, MentionableResponse } from "../../shared/messages";
 import { Avatar } from "../ui/Avatar";
 import { caretRect, popoverPlace } from "../ui/caretPopover";
 import { findMentionTrigger, mentionKeyAction, type MentionTrigger } from "../ui/mentions/mentionModel";
 import { resetMentionAvatars, seedMentionAvatars } from "../ui/mentions/mentionAvatars";
 import "../ui/mentions/mentions.css";
 import { errorCode, mentionable } from "./api";
-import { insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, storedMentions, type ChannelMentionRule, type MentionRow, type MentionToken } from "./messageMentionsModel";
+import { agentRows, holdsAgent, withAgents, insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, rebaseTokens, storedMentions, tokensAfterPick, type ChannelMentionRule, type MentionRow, type MentionToken } from "./messageMentionsModel";
 import { useUncontrolledEmoji } from "./useComposerEmoji";
 
 /**
@@ -78,9 +79,15 @@ type SuggestOptions = {
   activity?: () => ReadonlyMap<string, number>;
   /** Review C B3: `@channel` here (never in a 1:1 DM), or why it is shown disabled. */
   channelRule?: ChannelMentionRule;
+  /** MSG-E (D1584): the list offers agents (`you.canMentionAgents`; never in the inline edit: edits start no run). */
+  agents?: boolean;
+  /** MSG-E: an agent was picked (the composer's first-use note). */
+  onAgentPicked?: () => void;
+  /** MSG-E fixes (C): a line under "No one matches" (a DM: where agents can be asked). */
+  emptyHint?: string | null;
 };
 
-export function useComposerSuggest({ ref, value, onText, channelId, userId, canMentionChannel = false, initialTokens, activity, channelRule }: SuggestOptions) {
+export function useComposerSuggest({ ref, value, onText, channelId, userId, canMentionChannel = false, initialTokens, activity, channelRule, agents = false, onAgentPicked, emptyHint = null }: SuggestOptions) {
   const listId = useId();
   const [trigger, setTrigger] = useState<MentionTrigger | null>(null);
   const [rows, setRows] = useState<MentionRow[]>([]);
@@ -92,10 +99,26 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   const dismissed = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const tokens = useRef<MentionToken[]>(initialTokens ?? []);
+  /** The text the tokens' positions refer to (MSG-E fixes A2): every change moves or drops them. */
+  const tokensText = useRef(value);
+  /** Brings the tokens up to the box's text (a keystroke, a paste, an undo, a write by the emoji list or the format bar). */
+  const syncTokens = useCallback(() => {
+    const element = ref.current;
+    if (!element || element.value === tokensText.current) return;
+    const caret = typeof document !== "undefined" && document.activeElement === element && element.selectionStart === element.selectionEnd ? element.selectionEnd : null;
+    tokens.current = rebaseTokens(tokens.current, tokensText.current, element.value, caret);
+    tokensText.current = element.value;
+  }, [ref]);
+  // A programmatic write (the emoji list, the format bar) changes the box without a change event.
+  useLayoutEffect(() => { syncTokens(); });
   const activityRef = useRef(activity);
   activityRef.current = activity;
   const ruleRef = useRef(channelRule);
   ruleRef.current = channelRule;
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
+  /** The agents the last answer offered (MSG-E: "Show all" expands them in place). */
+  const offered = useRef<MentionableAgent[]>([]);
 
   const dismiss = () => {
     if (trigger === null) return;
@@ -133,7 +156,9 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     const apply = (response: MentionableResponse) => {
       const rule = ruleRef.current;
       const allowed = response.canMentionChannel && (rule ? rule.allowed : true);
-      const next = orderMentionRows(mentionRows(response.people, allowed, query, allowed ? null : rule?.blocked ?? null), userId, activityRef.current?.() ?? new Map());
+      offered.current = agentsRef.current ? response.agents ?? [] : [];
+      const next = withAgents(orderMentionRows(mentionRows(response.people, allowed, query, allowed ? null : rule?.blocked ?? null), userId, activityRef.current?.() ?? new Map()),
+        agentRows(offered.current, query, { taken: holdsAgent(ref.current?.value ?? "", tokens.current) }), query);
       if (mentionListCloses(trigger.query, next.length)) { dismissed.current = trigger.start; setTrigger(null); return; }
       setRows(next);
       setRowsFor(trigger.query);
@@ -159,7 +184,10 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   const measure = useCallback(() => {
     const element = ref.current;
     if (!element || !trigger) return;
-    setPlace(popoverPlace(caretRect(element, trigger.start), { width: window.innerWidth, height: window.innerHeight }, listRef.current?.offsetHeight ?? 220));
+    const base = popoverPlace(caretRect(element, trigger.start), { width: window.innerWidth, height: window.innerHeight }, listRef.current?.offsetHeight ?? 220);
+    // MSG-E fixes (C): on a phone the list is as wide as the composer (agents' descriptions read in one or two lines, not 68 px rows).
+    const box = window.innerWidth <= 760 ? (element.closest(".msg-composer-box") ?? element.parentElement)?.getBoundingClientRect() : null;
+    setPlace(box && box.width > base.width ? { ...base, left: Math.round(box.left), width: Math.round(box.width) } : base);
   }, [trigger, ref]);
   useLayoutEffect(() => { if (open) measure(); }, [open, measure, rows.length, status]);
   useEffect(() => {
@@ -171,10 +199,18 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   const pick = (row: MentionRow) => {
     const element = ref.current;
     if (!element || !trigger || !channelId) return;
-    // A disabled `@channel` row only says why (review C B3).
-    if (row.kind === "channel" && row.disabled) return;
+    // A disabled `@channel` row only says why (review C B3); so does an agent row while the box holds one (MSG-E).
+    if ((row.kind === "channel" || row.kind === "agent") && row.disabled) return;
+    if (row.kind === "more") {
+      // "Show all" agents: the list stays open, the agents expand in place.
+      setRows((current) => withAgents(current.filter((item) => item.kind !== "agent" && item.kind !== "more"), agentRows(offered.current, trigger.query, { all: true, taken: holdsAgent(element.value, tokens.current) }), trigger.query));
+      return;
+    }
+    if (row.kind === "agent") onAgentPicked?.();
+    syncTokens();
     const next = insertMentionRow(element.value, trigger, element.selectionStart, row, channelId);
-    tokens.current = [...tokens.current, next.token];
+    tokens.current = tokensAfterPick(tokens.current, element.value, element.selectionStart, next);
+    tokensText.current = next.text;
     // "@Name " is itself an "@query" the caret follows: the list stays closed for this "@".
     dismissed.current = trigger.start;
     setTrigger(null);
@@ -219,6 +255,15 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
             onMouseDown: (event: React.MouseEvent) => { event.preventDefault(); pick(row); },
             onMouseMove: () => { if (!selected) setActive(index); }
           } as const;
+          if (row.kind === "more") return <div key="@more" {...common} className={`mention-option msg-mention-option msg-mention-more${selected ? " is-active" : ""}`}><span className="mention-option-name">Show all {row.count} agents</span></div>;
+          if (row.kind === "agent") {
+            const agent = row.agent;
+            return <Fragment key={`agent:${agent.id}`}>{index === 0 || shownRows[index - 1]!.kind !== "agent" ? <p className="msg-mention-group" aria-hidden="true">Agents</p> : null}
+            <div {...common} aria-label={`${agent.name}, AI agent${row.disabled ? `, ${row.disabled}` : agent.description ? `, ${agent.description}` : ""}`} aria-disabled={row.disabled ? true : undefined} className={`mention-option msg-mention-option msg-mention-agent${selected ? " is-active" : ""}${row.disabled ? " msg-mention-disabled" : ""}`}>
+              <AgentAvatar icon={agent.icon} color={agent.color} className="mention-avatar" />
+              <span className="mention-option-text"><span className="mention-option-name msg-agent-name"><span>{agent.name}</span><span className="msg-ai-badge" aria-hidden="true">AI</span></span><small>{row.disabled ?? agent.description}</small></span>
+            </div></Fragment>;
+          }
           if (row.kind === "channel") return <div key="@channel" {...common} aria-disabled={row.disabled ? true : undefined} className={`mention-option msg-mention-option${selected ? " is-active" : ""}${row.disabled ? " msg-mention-disabled" : ""}`}>
             <span className="mention-avatar msg-mention-channel-icon" aria-hidden="true"><Megaphone /></span>
             <span className="mention-option-text"><span className="mention-option-name">@channel</span><small>{row.disabled ?? "Notify everyone here"}</small></span>
@@ -234,13 +279,15 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
           </div>;
         })}
         {!shownRows.length && <p className="mention-empty" role="status">{!fresh || status === "loading" ? "Looking…" : status === "limited" ? "Slow down a little, then type again." : status === "error" ? "Couldn't load people." : "No one matches"}</p>}
+        {!shownRows.length && fresh && status === "ready" && emptyHint && <p className="mention-empty msg-mention-hint">{emptyHint}</p>}
       </div>
     </div>, document.body) : null;
 
   /** The box's text as it is sent or saved (D1545): picked `@Name`s, a typed `@channel` you may use, and resolved full names, in the stored syntax. */
-  const stored = (text: string) => channelId === null ? text : storedMentions(text, tokens.current, {
-    channelId, canMentionChannel, known: knownNames.get(`${userId}:${channelId}`)
-  });
+  const stored = (text: string) => {
+    syncTokens();
+    return channelId === null ? text : storedMentions(text, tokens.current, { channelId, canMentionChannel, known: knownNames.get(`${userId}:${channelId}`) });
+  };
 
   return {
     /** Either list is open and has something to pick or is still looking: Enter belongs to it. */
@@ -248,12 +295,15 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     keyDown,
     write: emoji.write,
     stored,
-    /** The box was cleared (a send) or loaded with other text (a draft): its tokens. */
-    setTokens: (next: MentionToken[]) => { tokens.current = next; },
+    /** The box was cleared (a send) or loaded with other text (a draft): its tokens, for the text it holds now. */
+    // A cleared box (a send) forgets the dismissed "@" too: a new "@" at the start opens the list again.
+    setTokens: (next: MentionToken[]) => { tokens.current = next; tokensText.current = ref.current?.value ?? ""; dismissed.current = null; },
+    /** MSG-E fixes (C): an agent picked here still stands whole in the box (the first-use note shows only then). */
+    holdsAgent: holdsAgent(value, tokens.current),
     list: <>{emoji.list}{list}</>,
     props: {
       ...emoji.props,
-      onChange: (event: ChangeEvent<HTMLTextAreaElement>) => { if (emoji.writing.current) return; emoji.props.onChange(event); read(event.target.value); },
+      onChange: (event: ChangeEvent<HTMLTextAreaElement>) => { syncTokens(); if (emoji.writing.current) return; emoji.props.onChange(event); read(event.target.value); },
       onSelect: (event: { currentTarget: HTMLTextAreaElement }) => { emoji.props.onSelect(event); read(event.currentTarget.value); },
       onBlur: () => { emoji.props.onBlur(); setTrigger(null); },
       "aria-controls": emoji.open ? emoji.props["aria-controls"] : open ? listId : undefined,

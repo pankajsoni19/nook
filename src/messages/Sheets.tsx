@@ -10,6 +10,7 @@ import { failureText } from "./api";
 import { isTouchDevice } from "./composerModel";
 import { channelNameHint, tidyChannelName } from "./routeModel";
 import { plainMentions } from "./messageMentionsModel";
+import { LAYER, SHEET_CLICK_GRACE_MS } from "./layers";
 
 /**
  * The Messages sheets and dialogs (docs/plan/MESSAGES.md §5.6): Browse channels, Create channel, and the
@@ -19,8 +20,8 @@ import { plainMentions } from "./messageMentionsModel";
 
 // ---------------------------------------------------------------- create
 
-/** Each sheet names its history layer (H3) so Forward can open it again after Back closed it and the page moved on. */
-export const LAYER = { create: "messages.create", browse: "messages.browse", details: "messages.details", action: "messages.action", emoji: "messages.emoji", forward: "messages.forward", convert: "messages.convert", rowMenu: "messages.rowmenu" } as const;
+// The layer names and the long-press grace live in layers.ts (MSG-E: these sheets load on first use; the names stay in the Messages chunk).
+export { LAYER, SHEET_CLICK_GRACE_MS } from "./layers";
 
 export function CreateChannelDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (input: { name: string; kind: "public" | "private"; topic?: string }) => Promise<void> }) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.create}:new` });
@@ -142,8 +143,6 @@ export function BrowseSheet({ onClose, onOpen, onJoin, initialTab = "channels", 
 
 // ---------------------------------------------------------------- the phone's action sheet
 
-/** Clicks on the action sheet's scrim, × or actions this soon after it opened are the long press's finger lifting (B5). */
-export const SHEET_CLICK_GRACE_MS = 400;
 
 type ActionSheetProps = {
   message: MessageView;
@@ -174,6 +173,8 @@ type ActionSheetProps = {
 export function ActionSheet({ message, me, canPost, canManage, inThread, viaLongPress = false, onClose, onReact, onReply, onEdit, onCopyLink, onCopyText, onMarkUnread, onDelete, onFollow, onMoreReactions, onPin, onForward, canMarkUnread = canPost }: ActionSheetProps) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.action}:${message.id}${inThread ? ".t" : ""}` });
   const own = message.author?.id === me && message.kind === "user";
+  // MSG-E fixes (B1): an agent's row still "Thinking…" (or failed) is not forwarded, pinned or linked.
+  const unfinished = Boolean(message.agent && message.agent.state !== "done");
   // B5: a finger lifting after a long press must not close the sheet or pick an action in its first moment.
   const [openedAt] = useState(() => performance.now());
   const settled = () => !viaLongPress || performance.now() - openedAt >= SHEET_CLICK_GRACE_MS;
@@ -195,12 +196,12 @@ export function ActionSheet({ message, me, canPost, canManage, inThread, viaLong
       {canPost && !inThread && <li><button type="button" onClick={run(onReply)}><MessageSquareText aria-hidden="true" />Reply in thread</button></li>}
       {onFollow && !inThread && message.following !== null && message.following !== undefined && <li><button type="button" onClick={run(() => onFollow(!message.following))}>{message.following ? <BellOff aria-hidden="true" /> : <Bell aria-hidden="true" />}{message.following ? "Unfollow thread" : "Follow thread"}</button></li>}
       {own && canPost && !message.blocks && <li><button type="button" onClick={run(onEdit)}><Pencil aria-hidden="true" />Edit message</button></li>}
-      {onForward && <li><button type="button" onClick={run(onForward)}><Forward aria-hidden="true" />Forward message…</button></li>}
-      {onPin && <li><button type="button" onClick={run(() => onPin(!message.pinned))}>{message.pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}{message.pinned ? "Unpin from conversation" : "Pin to conversation"}</button></li>}
-      <li><button type="button" onClick={run(onCopyLink)}><Link aria-hidden="true" />Copy link</button></li>
+      {onForward && !unfinished && <li><button type="button" onClick={run(onForward)}><Forward aria-hidden="true" />Forward message…</button></li>}
+      {onPin && (message.pinned || !unfinished) && <li><button type="button" onClick={run(() => onPin(!message.pinned))}>{message.pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}{message.pinned ? "Unpin from conversation" : "Pin to conversation"}</button></li>}
+      {!unfinished && <li><button type="button" onClick={run(onCopyLink)}><Link aria-hidden="true" />Copy link</button></li>}
       <li><button type="button" onClick={run(onCopyText)}><Copy aria-hidden="true" />Copy text</button></li>
       {canMarkUnread && !inThread && <li><button type="button" onClick={run(onMarkUnread)}><CircleDot aria-hidden="true" />Mark unread</button></li>}
-      {((own && canPost) || canManage) && <li><button type="button" className="danger" onClick={run(onDelete)}><Trash2 aria-hidden="true" />Delete message…</button></li>}
+      {(((own || (message.author?.kind === "agent" && message.author.runBy?.id === me)) && canPost) || canManage) && <li><button type="button" className="danger" onClick={run(onDelete)}><Trash2 aria-hidden="true" />Delete message…</button></li>}
     </ul>
   </ModalDialog>;
 }

@@ -104,6 +104,17 @@ export function assertKeySlots(userId: string, keyId: string) {
   if (runs.length >= config.agents.maxConcurrentRuns) throw new AgentError(503, "AGENT_BUSY", "This Nook is running as many agents as it can; try again in a moment", { retryAfterSeconds: 5, scope: "instance" });
 }
 
+/**
+ * MSG-E (D1581): the person's and the instance's slots for a run with neither a chat nor a key (an
+ * agent mentioned in Messages): the same counts and codes as a chat's, shared with their chats and keys.
+ */
+export function assertPersonSlots(userId: string) {
+  const runs = [...active.values()];
+  const mine = runs.filter((run) => run.userId === userId).length;
+  if (mine >= RUN_SLOTS.user) throw new AgentError(429, "AGENT_BUSY", `You have ${mine} runs going (chats or API); wait for one to finish`, { retryAfterSeconds: 5 });
+  if (runs.length >= config.agents.maxConcurrentRuns) throw new AgentError(503, "AGENT_BUSY", "This Nook is answering as many chats as it can; try again in a moment", { retryAfterSeconds: 5 });
+}
+
 /** Concurrency slots (plan §2.2): 503 for the instance, 429 per user, 409 per chat. */
 function assertSlots(userId: string, chatId: string) {
   const runs = [...active.values()];

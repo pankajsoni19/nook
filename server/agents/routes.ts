@@ -146,7 +146,9 @@ const agentCreateSchema = z.object({
   starters: starters.optional(),
   tools: z.array(toolRefSchema).max(200).optional(),
   nookDirectWrites: z.boolean().optional(),
-  nookAuto: z.boolean().optional()
+  nookAuto: z.boolean().optional(),
+  // MSG-E (D1583): the owner's switch for answers in Messages (owner-only on update).
+  messagesKnowledge: z.boolean().optional()
 }).strict();
 const agentPatchSchema = agentCreateSchema.partial().extend({ expectedRevision: revision }).strict();
 const chatCreateSchema = z.object({ agentId: uuid }).strict();

@@ -117,8 +117,15 @@ export async function assertEgressAllowed(value: string, allowlist: readonly str
 
 export type EgressTarget = { url: URL; host: string; addresses: string[] };
 
+/**
+ * A caller's own refusal of a resolved address and port (Messages' outgoing webhooks, D1588, T792):
+ * checked on the very addresses the connection is pinned to, after the allowlist, so a name that
+ * resolves elsewhere a moment earlier cannot slip past it. True refuses (`URL_REFUSED`).
+ */
+export type EgressRefusal = (address: string, port: number) => boolean;
+
 /** `assertEgressAllowed` plus the addresses the check saw, so the connection can be pinned to one of them. */
-export async function resolveEgressTarget(value: string, allowlist: readonly string[] = config.agents.allowedPrivateHosts, ownPort: number = config.port): Promise<EgressTarget> {
+export async function resolveEgressTarget(value: string, allowlist: readonly string[] = config.agents.allowedPrivateHosts, ownPort: number = config.port, options: { refuse?: EgressRefusal } = {}): Promise<EgressTarget> {
   const url = checkEgressUrl(value);
   const host = hostOf(url);
   const addresses = await resolveBounded(host);
@@ -130,6 +137,8 @@ export async function resolveEgressTarget(value: string, allowlist: readonly str
   // Nook's own listener under another name (127.0.0.1, a container alias): the allowlist does not open it (review L2).
   const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
   if (local && port === ownPort) throw new EgressError("URL_REFUSED", "The endpoint must not be this Nook");
+  // D1588: the caller's own rule, on the same addresses (every one of them; the first is the one connected to).
+  if (options.refuse && addresses.some((address) => options.refuse!(address, port))) throw new EgressError("URL_REFUSED", "The endpoint must not be this Nook");
   return { url, host, addresses };
 }
 
@@ -149,10 +158,11 @@ export type EgressResponse = { status: number; headers: Headers; body: AsyncIter
  * the first-byte and total timeouts abort the request. `init.headers` must carry only what the
  * provider needs.
  */
-export async function egressFetch(value: string, init: { method: "GET" | "POST" | "DELETE"; headers?: Record<string, string>; body?: string; signal?: AbortSignal }, caps: EgressCaps, options: { allowlist?: readonly string[] } = {}): Promise<EgressResponse> {
+export async function egressFetch(value: string, init: { method: "GET" | "POST" | "DELETE"; headers?: Record<string, string>; body?: string; signal?: AbortSignal }, caps: EgressCaps, options: { allowlist?: readonly string[]; refuse?: EgressRefusal } = {}): Promise<EgressResponse> {
   // `allowlist`: the private hosts this caller may reach; AGENT_ALLOWED_PRIVATE_HOSTS unless the caller
-  // says otherwise (the chat image proxy passes its own, empty outside tests: review M1).
-  const target = await resolveEgressTarget(value, options.allowlist ?? config.agents.allowedPrivateHosts);
+  // says otherwise (the chat image proxy passes its own, empty outside tests: review M1). `refuse`: the
+  // caller's own refusal of a resolved address (D1588); absent for every caller but Messages' webhooks.
+  const target = await resolveEgressTarget(value, options.allowlist ?? config.agents.allowedPrivateHosts, config.port, options.refuse ? { refuse: options.refuse } : {});
   const { url } = target;
   const pinned = pinnedUrl(target);
   // Pinned (T307): the address the check saw, with the name in Host and in the TLS SNI, so the certificate

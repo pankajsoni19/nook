@@ -11,6 +11,8 @@ import { searchRows, type SearchRow } from "./search";
 import { filesOf } from "./files";
 import { parseSearch, resolveOperators } from "./operators";
 import { webhookAuthors } from "./webhookState";
+import { agentAuthors } from "./agentState";
+import { mentionableAgents } from "./agentRuns";
 import {
   authorOf, channelBriefs, channelView, invalid, keyNames, mayMentionChannel, MessagesError, messageRow, messageViews, notFound, requireChannel, requireMessage,
   threadStates, usersById, write, type MessageRow, type UserBits
@@ -147,7 +149,8 @@ export function mentionable(ref: string, userId: string, q: string): Mentionable
         AND ($q = '' OR instr(lower(u.display_name), $q) > 0) ${order} LIMIT ${limit - people.length}`).all({ channelId: channel.id, q: text }) as UserBits[];
     people.push(...others.map((row) => ({ ...authorOf(row), member: false })));
   }
-  return { people, canMentionChannel: mayMentionChannel(channel, userId, level, false) };
+  // MSG-E (D1584): the agents the caller may use, where they may mention agents ([] elsewhere).
+  return { people, canMentionChannel: mayMentionChannel(channel, userId, level, false), agents: mentionableAgents(channel, userId, level, text) };
 }
 
 // ---------------------------------------------------------------- thread follows (D1540)
@@ -258,7 +261,12 @@ export function mentionsOf(userId: string, cursor: string | null): MentionsPage 
     ORDER BY m.seq DESC LIMIT $limit`).all({ userId, before: cursor ? Number(cursor) : null, limit: limit + 1 }) as MessageRow[];
   const page = rows.slice(0, limit);
   const { channels, briefs } = briefsFor(page, userId);
-  const mentions: MentionHit[] = page.map((row) => ({ message: messageViews([row], channels.get(row.channel_id)!, userId)[0]!, channel: briefs.get(row.channel_id)! }));
+  // One view build per conversation of the page (previews resolved together), not one per message.
+  const byChannel = new Map<string, MessageRow[]>();
+  for (const row of page) byChannel.set(row.channel_id, [...(byChannel.get(row.channel_id) ?? []), row]);
+  const views = new Map<string, MessageView>();
+  for (const [channelId, rowsOfChannel] of byChannel) for (const view of messageViews(rowsOfChannel, channels.get(channelId)!, userId)) views.set(view.id, view);
+  const mentions: MentionHit[] = page.map((row) => ({ message: views.get(row.id)!, channel: briefs.get(row.channel_id)! }));
   return { mentions, nextCursor: rows.length > limit ? String(page.at(-1)!.seq) : null };
 }
 
@@ -276,15 +284,16 @@ export function searchHits(rows: readonly SearchRow[], userId: string): SearchHi
   // Hits are readable rows only (searchRows' access predicate); a file in its owner's Bin is left out.
   const files = filesOf(messages.map((row) => row.id));
   const hooks = webhookAuthors(messages);
+  const agents = agentAuthors(messages);
   return rows.flatMap((hit) => {
     const row = byId.get(hit.id);
     const channel = row ? channels.get(row.channel_id) : undefined;
     if (!row || !channel) return [];
-    const author = row.author_user_id ? authors.get(row.author_user_id) ?? null : hooks.get(row.id) ?? null;
+    const author = row.author_user_id ? authors.get(row.author_user_id) ?? null : hooks.get(row.id) ?? agents.get(row.id) ?? null;
     const brief: MessageBrief = {
       id: row.id, seq: row.seq, channelId: row.channel_id, threadRootId: row.thread_root_id, author,
       via: row.via_key_id && author?.kind === "person" ? keys.get(row.via_key_id) ?? "API key" : null,
-      createdAt: row.created_at, editedAt: row.edited_at, href: messageViews([row], channel, userId)[0]!.href
+      createdAt: row.created_at, editedAt: row.edited_at, href: messageViews([row], channel, userId, { previews: false })[0]!.href
     };
     const live = (files.get(row.id) ?? []).filter((file) => !file.removed && file.name);
     return [{ message: brief, snippet: hit.snippet, channel: briefs.get(channel.id)! as ChannelBrief,

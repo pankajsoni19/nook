@@ -242,7 +242,8 @@
 /* The jump pill and the reconnecting bar overlay the timeline (no reflow). */
 .msg-jump { position: absolute; z-index: 5; left: 50%; bottom: 12px; transform: translateX(-50%); min-height: 32px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #4b3f22; border-radius: 999px; padding: 0 14px; background: #1f1d16; color: #f3ce79; font-size: .8rem; font-weight: 700; white-space: nowrap; box-shadow: 0 10px 30px rgb(0 0 0 / 50%); cursor: pointer; transition: opacity .12s ease-out, visibility 0s; }
 /* Always mounted (its coming and going must not reflow the page): hidden by its attribute. */
-.msg-jump[data-shown="false"] { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity .12s ease-out, visibility 0s .12s; }
+/* MSG-E fixes (C): the pill leaves at once (a fade over the last row, its "… is thinking…" summary, read as a ghost); it still fades in. */
+.msg-jump[data-shown="false"] { visibility: hidden; opacity: 0; pointer-events: none; transition: none; }
 .msg-jump:hover { background: #2b271d; }
 .msg-jump svg { width: 15px; height: 15px; }
 @keyframes msg-pill { from { opacity: 0; transform: translate(-50%, 6px); } }
@@ -544,6 +545,8 @@
 /* A message that mentions you: a warm tint and a bar at the edge (stays under hover). */
 .msg-row.msg-mentions-me, .msg-brief.msg-mentions-me { background: rgb(201 161 74 / 8%); box-shadow: inset 3px 0 0 rgb(232 190 92 / 75%); }
 .msg-row.msg-mentions-me:hover, .msg-row.msg-mentions-me:focus-within { background: rgb(201 161 74 / 11%); }
+/* MSG-E fixes (C): on a phone the list takes the composer's width (set from its box), not the shared popover's 24 px inset. */
+@media (max-width: 760px) { .msg-mention-popover { max-width: calc(100vw - 16px); } }
 .msg-mention-popover .mention-list { max-height: min(320px, 46vh); }
 .msg-mention-option.msg-not-member .mention-option-name { color: #b9b9bf; }
 .msg-mention-option.msg-not-member .mention-avatar { opacity: .7; }
@@ -1103,3 +1106,30 @@ span.msg-image { cursor: default; }
   .msg-card-button { min-height: 44px; }
   .msg-outgoing-banner { padding: 6px 16px; }
 }
+
+/* MSG-E (D1586): agents. Square tile in the agent's colour (like a bot, never a person); the AI badge (Chat's look, distinct from BOT). */
+.msg-agent-avatar { border-radius: 9px; background: color-mix(in srgb, var(--agent, #8b7bd8) 34%, #18181b); color: #ece9ff; font-size: 1.05rem; line-height: 1; }
+.msg-agent-avatar svg { width: 58%; height: 58%; }
+.msg-avatar-xs.msg-agent-avatar { border-radius: 6px; font-size: .7rem; }
+.mention-avatar.msg-agent-avatar { border-radius: 7px; font-size: .9rem; }
+.msg-ai-badge { flex: none; align-self: center; display: inline-flex; align-items: center; margin-left: 0; border-radius: 999px; padding: 0 7px; background: #1f1d16; color: #f3ce79; font-size: .62rem; font-weight: 800; letter-spacing: .06em; line-height: 1.6; }
+.msg-agent-name > .msg-ai-badge { margin-left: 6px; }
+/* "run by" after the time: in a narrow pane it is the part that wraps, never the time. */
+.msg-meta > .msg-agent-by { order: 5; }
+.msg-agent-name { display: flex; align-items: center; min-width: 0; }
+.msg-agent-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.msg-mention-group { margin: 6px 9px 2px; color: #85858c; font-size: .68rem; font-weight: 750; letter-spacing: .05em; text-transform: uppercase; }
+.msg-mention-more .mention-option-name { padding-left: 36px; color: #c9c9ce; font-weight: 600; }
+.msg-agent-chip { padding-left: 2px; border-color: rgb(155 139 230 / 45%); background: rgb(139 123 216 / 16%); color: #d9d2ff; }
+.msg-agent-chip > svg { width: 14px; height: 14px; flex: none; }
+.msg-thread-thinking { color: #c6bdf5; }
+@media (max-width: 760px) { .msg-mention-more { min-height: 44px; } }
+/* MSG-E (D1588): a part of Messages whose code failed to load. */
+.msg-part-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 8px 0; border: 1px solid #4a2a30; border-radius: 10px; padding: 8px 10px 8px 12px; background: #1a1214; color: #f1d4d8; font-size: .82rem; }
+.msg-part-failed > span { flex: 1 1 auto; }
+/* MSG-E fixes (A4): a dialog's or sheet's notice is a small panel centred where the sheet would be, never over the composer. */
+.msg-part-floating { position: fixed; z-index: 80; inset: 0; display: grid; place-items: center; padding: 16px; pointer-events: none; }
+.msg-part-panel { width: min(360px, 100%); margin: 0; padding: 14px 14px 14px 16px; pointer-events: auto; box-shadow: 0 12px 32px rgb(0 0 0 / 45%); }
+.msg-part-panel > span { flex-basis: 100%; }
+/* MSG-E fixes (C): the DM hint sits right under "No one matches", in the same quiet words. */
+.msg-mention-popover .msg-mention-hint { padding-top: 0; }

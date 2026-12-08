@@ -501,18 +501,19 @@ describe("MSG-B: the thread ladder (D1535)", () => {
 
 describe("MSG-B: keep-alive panes (D1534)", () => {
   const same = (left: string, right: string) => left === right;
-  test("the three most recently used stay, in the order first opened; the least recently used goes", () => {
+  test("the four most recently used stay (MSG-E fixes: a 4-channel rotation never remounts), in the order first opened; the least recently used goes", () => {
     let panes = keepPane<string>([], "a", "a/");
     panes = keepPane(panes, "b", "b/");
     panes = keepPane(panes, "c", "c/");
-    expect(panes.map((pane) => pane.shortId)).toEqual(["a", "b", "c"]);
+    panes = keepPane(panes, "e", "e/");
+    expect(panes.map((pane) => pane.shortId)).toEqual(["a", "b", "c", "e"]);
     // Back to a: a visibility flip, the DOM order unchanged.
     panes = keepPane(panes, "a", "a/");
-    expect(panes.map((pane) => pane.shortId)).toEqual(["a", "b", "c"]);
-    // A fourth: b (least recently used) goes, not a.
+    expect(panes.map((pane) => pane.shortId)).toEqual(["a", "b", "c", "e"]);
+    // A fifth: b (least recently used) goes, not a.
     panes = keepPane(panes, "d", "d/");
-    expect(panes.map((pane) => pane.shortId)).toEqual(["a", "c", "d"]);
-    expect(KEEP_ALIVE_PANES).toBe(3);
+    expect(panes.map((pane) => pane.shortId)).toEqual(["a", "c", "e", "d"]);
+    expect(KEEP_ALIVE_PANES).toBe(4);
     // Nothing changed: the same array (no render).
     expect(keepPane(panes, "d", "d/", same)).toBe(panes);
     // A pane remembers the route it last showed (its thread).

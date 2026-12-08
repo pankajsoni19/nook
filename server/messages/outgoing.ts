@@ -7,6 +7,7 @@ import { setEventHook, type EventInput } from "./events";
 import { filesOf } from "./files";
 import { keyNames, messageRow, type MessageRow } from "./service";
 import { eventsOf, kickDispatch, urlHash, wordsOf, type WebhookRow } from "./webhooks";
+import { agentAuthors, isAgentReply } from "./agentState";
 import { ACTIVE_WEBHOOK_SQL, webhookSwitch } from "./webhookState";
 
 /**
@@ -41,6 +42,8 @@ function messagePayload(type: OutgoingEvent, row: MessageRow, channel: ChannelRo
   const base = { id: channel.id, name: channel.name ?? "", kind: channel.kind as "public" | "private" };
   if (type === "message.deleted") return { type, timestamp: at, data: { channel: base, message: { id: row.id, threadRootId: row.thread_root_id } } };
   const author = row.author_user_id ? db.query("SELECT id, display_name, kind FROM users WHERE id = ?").get(row.author_user_id) as { id: string; display_name: string; kind: string } | null : null;
+  // MSG-E (D1586): an agent's answer is marked as the agent's, with who ran it.
+  const agent = isAgentReply(row) ? agentAuthors([row]).get(row.id) ?? null : null;
   const via = row.via_key_id ? keyNames([row.via_key_id]).get(row.via_key_id) ?? "API key" : null;
   const files = (filesOf([row.id]).get(row.id) ?? []).filter((file) => !file.removed && file.name).map((file) => ({ name: file.name!, mime: file.mime, size: file.size }));
   const href = row.thread_root_id ? threadPath(channel.name, channel.short_id, row.thread_root_id) : messagePath(channel.name, channel.short_id, row.id);
@@ -52,7 +55,8 @@ function messagePayload(type: OutgoingEvent, row: MessageRow, channel: ChannelRo
       channel: base,
       message: {
         id: row.id, threadRootId: row.thread_root_id,
-        author: author ? { id: author.id, name: author.display_name, kind: author.kind === "service" ? "integration" : "person" } : null,
+        author: author ? { id: author.id, name: author.display_name, kind: author.kind === "service" ? "integration" : "person" }
+          : agent ? { id: agent.id || null, name: agent.name, kind: "agent", runBy: agent.runBy ?? null } : null,
         via, text: row.text_fallback, markdown: row.body_md, blocks, files, createdAt: row.created_at, editedAt: row.edited_at, url: `${config.appOrigin}${href}`
       }
     }
@@ -67,6 +71,8 @@ function messagePayload(type: OutgoingEvent, row: MessageRow, channel: ChannelRo
 }
 
 const insert = db.query("INSERT INTO message_webhook_deliveries (id, webhook_id, event_type, message_id, payload, next_at, created_at, url_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+/** MSG-E: whether the webhook already has an agent's answer queued or sent (it goes out once). */
+const sentAnswer = db.query("SELECT 1 FROM message_webhook_deliveries WHERE webhook_id = ? AND message_id = ? AND event_type = 'message.created' LIMIT 1");
 /** Whether the webhook may have received the message: a send under way or done, or an attempt made (a time-out may still have arrived). */
 const sentBefore = db.query("SELECT 1 FROM message_webhook_deliveries WHERE webhook_id = ? AND message_id = ? AND event_type <> 'message.deleted' AND (status IN ('sending','sent') OR attempts > 0) LIMIT 1");
 
@@ -136,10 +142,19 @@ export function enqueueOutgoing(events: readonly EventInput[]) {
     const row = messageRow(event.messageId);
     // System rows and webhook-authored messages never leave (T795).
     if (row && (row.author_kind === "system" || row.webhook_id)) continue;
+    // MSG-E (D1586): an agent's answer leaves once, when it is there: its "Thinking…" row (created) never
+    // does, nor a failed or cancelled one; the update that writes the answer goes out as `message.created`.
+    let type: OutgoingEvent = event.type;
+    if (row && isAgentReply(row) && event.type !== "message.deleted") {
+      if (event.type === "message.created" || row.agent_state !== "done") continue;
+      type = "message.created";
+    }
     if (event.type !== "message.deleted" && (!row || row.deleted_at !== null)) continue;
     const at = now();
     for (const hook of hooks) {
-      if (!eventsOf(hook).includes(event.type)) continue;
+      if (!eventsOf(hook).includes(type)) continue;
+      // An answer is sent once (a second update never repeats it).
+      if (type !== event.type && sentAnswer.get(hook.id, event.messageId)) continue;
       if (event.type === "message.deleted") {
         if (!sentBefore.get(hook.id, event.messageId)) continue;
       } else if (!matchesWords(row!.text_fallback, wordsOf(hook))) {
@@ -147,8 +162,8 @@ export function enqueueOutgoing(events: readonly EventInput[]) {
       }
       const payload = event.type === "message.deleted"
         ? { type: event.type, timestamp: at, data: { channel: { id: channel.id, name: channel.name ?? "", kind: channel.kind }, message: { id: event.messageId, threadRootId: row?.thread_root_id ?? null } } }
-        : messagePayload(event.type, row!, channel, at);
-      insert.run(Bun.randomUUIDv7(), hook.id, event.type, event.messageId, JSON.stringify(payload), at, at, urlHash(hook.url ?? ""));
+        : messagePayload(type, row!, channel, at);
+      insert.run(Bun.randomUUIDv7(), hook.id, type, event.messageId, JSON.stringify(payload), at, at, urlHash(hook.url ?? ""));
       queued += 1;
     }
   }

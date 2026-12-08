@@ -142,7 +142,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     outputSchema: z.object({ messages: z.array(MESSAGE_OUT), hasMoreBefore: z.boolean(), hasMoreAfter: z.boolean() }),
     handler: (args, key) => run(() => {
       const channel = memberChannel(args.channelId, key);
-      const page = timeline(channel.id, key.userId, { before: args.before, after: args.after, around: args.around, limit: args.limit });
+      const page = timeline(channel.id, key.userId, { before: args.before, after: args.after, around: args.around, limit: args.limit, previews: false });
       return { messages: page.messages.map(agentMessage), hasMoreBefore: page.hasMoreBefore, hasMoreAfter: page.hasMoreAfter };
     })
   }),
@@ -157,7 +157,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     outputSchema: z.object({ root: MESSAGE_OUT, replies: z.array(MESSAGE_OUT), hasMore: z.boolean() }),
     handler: (args, key) => run(() => {
       memberMessage(args.messageId, key);
-      const page = thread(args.messageId, key.userId, { after: args.after, limit: args.limit });
+      const page = thread(args.messageId, key.userId, { after: args.after, limit: args.limit, previews: false });
       return { root: agentMessage(page.root), replies: page.replies.map(agentMessage), hasMore: page.hasMore };
     })
   }),
@@ -170,7 +170,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     write: false,
     inputSchema: strictArgs({ messageId }),
     outputSchema: z.object({ message: MESSAGE_OUT }),
-    handler: ({ messageId: id }, key) => run(() => ({ message: agentMessage(messageView(memberMessage(id, key).message, key.userId)) }))
+    handler: ({ messageId: id }, key) => run(() => ({ message: agentMessage(messageView(memberMessage(id, key).message, key.userId, { previews: false })) }))
   }),
   defineTool({
     name: "search_messages",
@@ -263,7 +263,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     outputSchema: z.object({ pins: z.array(z.object({ message: MESSAGE_OUT, pinnedBy: z.string().nullable(), pinnedAt: z.string() })) }),
     handler: ({ channelId: ref }, key) => run(() => {
       const channel = memberChannel(ref, key);
-      return { pins: listPins(channel.id, key.userId).pins.map((pin) => ({ message: agentMessage(pin.message), pinnedBy: pin.pinnedBy?.name ?? null, pinnedAt: pin.pinnedAt })) };
+      return { pins: listPins(channel.id, key.userId, { previews: false }).pins.map((pin) => ({ message: agentMessage(pin.message), pinnedBy: pin.pinnedBy?.name ?? null, pinnedAt: pin.pinnedAt })) };
     })
   }),
   defineTool({
@@ -278,7 +278,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     outputSchema: z.object({ message: MESSAGE_OUT }),
     handler: ({ messageId: id }, key) => run(() => viaKey(key, () => {
       memberMessage(id, key);
-      return { message: agentMessage(setPin(id, key.userId, true).message) };
+      return { message: agentMessage(setPin(id, key.userId, true, { previews: false }).message) };
     }))
   }),
   defineTool({
@@ -293,7 +293,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     outputSchema: z.object({ message: MESSAGE_OUT }),
     handler: ({ messageId: id }, key) => run(() => viaKey(key, () => {
       memberMessage(id, key);
-      return { message: agentMessage(setPin(id, key.userId, false).message) };
+      return { message: agentMessage(setPin(id, key.userId, false, { previews: false }).message) };
     }))
   }),
   defineTool({

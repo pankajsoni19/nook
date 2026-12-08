@@ -7,8 +7,8 @@ import { reactionAggregates } from "../reactions/service";
 import { parseMessageBlocks, blocksToText, hasButtons, type MessageBlock } from "../../shared/messageBlocks";
 import {
   CHANNEL_NAME, MESSAGE_LIMITS, effectiveNotifyLevel, extractMentions, isDmKind, messagePath, messagesPath, threadPath,
-  type AddableUser, type BootstrapResponse, type UnreadCounts, type BrowseChannel, type ChannelBrief, type ChannelKind, type ChannelLevel, type ChannelMemberView, type ChannelSummary, type ChannelView,
-  type ForwardSource, type ForwardView, type MemberRole, type MessageAuthor, type MessagePin, type MessageView, type PostResult, type PostWarning, type ReadUpdatedData, type SystemEventType, type SystemMessage, type ThreadPage, type TimelinePage
+  type AddableUser, type AgentLimitWindow, type AgentRefusalCode, type BootstrapResponse, type UnreadCounts, type BrowseChannel, type ChannelBrief, type ChannelKind, type ChannelLevel, type ChannelMemberView, type ChannelSummary, type ChannelView,
+  type ForwardSource, type ForwardView, type MemberRole, type MessageAuthor, type MessagePin, type MessagePreview, type MessageView, type PostResult, type PostWarning, type ReadUpdatedData, type SystemEventType, type SystemMessage, type ThreadPage, type TimelinePage
 } from "../../shared/messages";
 import { fileCount, filesOf, FileRefusal, linkFiles, mayAttach, unlinkFiles, type PreparedFile } from "./files";
 import {
@@ -17,6 +17,9 @@ import {
 } from "./access";
 import { appendEvents, lastEventId, wakeStreams, type EventInput } from "./events";
 import { outgoingHosts, webhookAuthors } from "./webhookState";
+import { agentAuthors, agentAvailability, agentReplyState, isAgentReply, recordedAgentMentions, threadAgents } from "./agentState";
+import { messagePreviews } from "./previews";
+import { cancelConversationRun } from "../agents/conversation";
 import { pickablePeople } from "./people";
 import { bellKey, clearBell, notifyMessage } from "./notifications";
 import { indexMessage, unindexMessage } from "./search";
@@ -57,6 +60,9 @@ export type MessageRow = {
   forward_json: string | null; has_link: number;
   /** MSG-D (migration 176): an incoming webhook's message (D1574), its dropped parts, and a key's last replacement (D1571). */
   webhook_id?: string | null; webhook_name?: string | null; webhook_emoji?: string | null; dropped_parts?: number; updated_at?: string | null;
+  /** MSG-E (migration 177): an agent's reply (D1586): the agent and its snapshot, who ran it, the run, and its state. */
+  agent_id?: string | null; agent_name?: string | null; agent_icon?: string | null; agent_color?: string | null; run_by_user_id?: string | null;
+  agent_run_id?: string | null; agent_state?: "running" | "done" | "failed" | "cancelled" | null; agent_error?: string | null;
 };
 
 type StoredSystem = { type: SystemEventType; actorId?: string | null; userIds?: string[]; from?: string; to?: string; messageId?: string };
@@ -69,7 +75,7 @@ type StoredSystem = { type: SystemEventType; actorId?: string | null; userIds?: 
  * Snapshots written before that keep their stored `text`.
  */
 export type StoredForward = {
-  v: 1; sourceMessageId: string; sourceChannelId: string; author: { name: string; kind: "person" | "integration" }; createdAt: string;
+  v: 1; sourceMessageId: string; sourceChannelId: string; author: { name: string; kind: "person" | "integration" | "agent"; runBy?: string }; createdAt: string;
   text?: string; markdown: string; blocks: MessageBlock[] | null; source: { kind: ForwardSource["kind"]; name?: string }; files: Array<{ name: string; notShared: true }>;
   /**
    * The people the source message's mention rows recorded when it was forwarded (id → name then), so
@@ -189,8 +195,11 @@ function pinsOf(ids: readonly string[]): Map<string, { by: string | null; at: st
 
 export const channelHref = (channel: Pick<ChannelRow, "name" | "short_id">) => messagesPath(channel.name, channel.short_id);
 
-/** Message views for one reader, built in a few queries (authors, keys, reactions). */
-export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelRow, "name" | "short_id">, viewerId: string): MessageView[] {
+/**
+ * Message views for one reader, built in a few queries (authors, keys, reactions). `previews: false`
+ * skips the link previews (D1587) where nobody reads them (a search hit's href).
+ */
+export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelRow, "name" | "short_id">, viewerId: string, options: { previews?: boolean } = {}): MessageView[] {
   if (!rows.length) return [];
   const systems = new Map(rows.map((row) => [row.id, parseSystem(row.system_json)]));
   const userIds = new Set<string>();
@@ -205,7 +214,8 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
   // for people the message's mention rows record or who are in the conversation now (T776): any other
   // id someone typed stays unnamed, so a mention cannot look up an account's name.
   // An incoming webhook's text never mentions anyone (D1574): its tokens are escaped when posted, and none is read here.
-  const written = new Map(rows.map((row) => [row.id, row.deleted_at === null && row.author_kind === "user" && !row.webhook_id ? extractMentions(row.body_md).userIds : []]));
+  // MSG-E (D1586): neither does an agent's reply: its tokens read as text.
+  const written = new Map(rows.map((row) => [row.id, row.deleted_at === null && row.author_kind === "user" && !row.webhook_id && !isAgentReply(row) ? extractMentions(row.body_md).userIds : []]));
   const mentioned = namedMentions(rows, written);
   for (const ids of mentioned.values()) for (const id of ids) userIds.add(id);
   const live = rows.filter((row) => row.deleted_at === null).map((row) => row.id);
@@ -222,8 +232,21 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
   const channelWide = new Set((db.query("SELECT value AS id FROM json_each(?) WHERE EXISTS (SELECT 1 FROM message_mentions mm WHERE mm.message_id = value AND mm.kind = 'channel')").all(ids) as Array<{ id: string }>).map((item) => item.id));
   const follows = threadStates(viewerId, rows.filter((row) => row.thread_root_id === null && row.author_kind === "user").map((row) => row.id));
   const hooks = webhookAuthors(rows);
+  // MSG-E: agents' replies (author from the row's own columns, T802), their state for this reader, and
+  // the agent mentions recorded (only those render as chips, D1548 extended).
+  const agents = agentAuthors(rows);
+  const managerOf = new Map<string, boolean>();
+  const manages = (channelId: string) => {
+    if (!managerOf.has(channelId)) managerOf.set(channelId, levelAtLeast(channelLevel(db.query("SELECT * FROM channels WHERE id = ?").get(channelId) as ChannelRow | null, viewerId), "manage"));
+    return managerOf.get(channelId)!;
+  };
+  const agentMentions = recordedAgentMentions(live);
+  // MSG-E fixes (B4): the agents among each thread's repliers (their tiles in the summary) and one still thinking there.
+  const inThreads = threadAgents(rows.filter((row) => row.thread_root_id === null && row.reply_count > 0).map((row) => row.id));
+  // D1587: previews of Nook links, resolved for this reader now (never stored, never shared across readers).
+  const previews = options.previews === false ? new Map<string, MessagePreview[]>() : messagePreviews(rows, viewerId);
   return rows.map((row) => {
-    const author = row.author_user_id ? users.get(row.author_user_id) ?? null : hooks.get(row.id) ?? null;
+    const author = row.author_user_id ? users.get(row.author_user_id) ?? null : hooks.get(row.id) ?? agents.get(row.id) ?? null;
     const stored = systems.get(row.id);
     const system: SystemMessage | null = row.author_kind === "system" && stored ? {
       type: stored.type, actor: stored.actorId ? users.get(stored.actorId) ?? null : null,
@@ -237,12 +260,16 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
       author, via, markdown: row.body_md, blocks: parseBlocks(row.blocks_json), text: row.text_fallback, system,
       clientId: row.author_user_id === viewerId ? row.client_id : null,
       createdAt: row.created_at, editedAt: row.edited_at, deleted: row.deleted_at !== null,
-      replyCount: row.reply_count, lastReplyAt: row.last_reply_at, replyUsers: parseJsonArray(row.reply_user_ids).flatMap((id) => users.get(id) ?? []),
+      replyCount: row.reply_count, lastReplyAt: row.last_reply_at,
+      replyUsers: [...(inThreads.get(row.id)?.agents ?? []), ...parseJsonArray(row.reply_user_ids).flatMap((id) => users.get(id) ?? [])].slice(0, MESSAGE_LIMITS.replyUsers),
+      ...(row.thread_root_id === null && row.author_kind === "user" ? { agentRunning: inThreads.get(row.id)?.running ?? null } : {}),
       reactions: reactions.get(row.id) ?? [],
       href: row.thread_root_id ? threadPath(channel.name, channel.short_id, row.thread_root_id) : messagePath(channel.name, channel.short_id, row.id),
       mentions: {
         users: Object.fromEntries((mentioned.get(row.id) ?? []).flatMap((id) => { const user = users.get(id); return user ? [[id, user.name]] : []; })),
-        channel: channelWide.has(row.id), me: mine.has(row.id)
+        channel: channelWide.has(row.id), me: mine.has(row.id),
+        // Only on a message whose agent mention was recorded (it started a run).
+        ...(agentMentions.has(row.id) ? { agents: agentMentions.get(row.id)! } : {})
       },
       following: row.thread_root_id === null && row.author_kind === "user" ? follows.get(row.id)?.following ?? false : null,
       threadUnread: row.thread_root_id === null && row.author_kind === "user" ? follows.get(row.id)?.unread ?? 0 : null,
@@ -250,7 +277,9 @@ export function messageViews(rows: readonly MessageRow[], channel: Pick<ChannelR
       pinned: pinOf(pins.get(row.id), users),
       forward: row.deleted_at === null && row.forward_json ? (() => { const stored = parseForward(row.forward_json); return stored ? forwardView(stored, viewerId, forwardReadable) : null; })() : null,
       updatedAt: row.updated_at ?? null,
-      droppedParts: row.deleted_at === null ? row.dropped_parts ?? 0 : 0
+      droppedParts: row.deleted_at === null ? row.dropped_parts ?? 0 : 0,
+      agent: isAgentReply(row) ? agentReplyState(row, viewerId, row.agent_state === "running" && manages(row.channel_id)) : null,
+      previews: previews.get(row.id) ?? []
     } satisfies MessageView;
   });
 }
@@ -274,14 +303,14 @@ export function threadStates(userId: string, rootIds: readonly string[]): Map<st
   if (!rootIds.length) return new Map();
   const rows = db.query(`SELECT tf.root_id, tf.following, tf.last_read_seq,
       CASE WHEN tf.following = 1 THEN (SELECT COUNT(*) FROM messages r WHERE r.thread_root_id = tf.root_id AND r.seq > tf.last_read_seq AND r.deleted_at IS NULL
-        AND r.author_kind = 'user' AND r.author_user_id IS NOT tf.user_id) ELSE 0 END AS unread
+        AND r.author_kind = 'user' AND r.author_user_id IS NOT tf.user_id AND (r.agent_state IS NULL OR r.agent_state = 'done')) ELSE 0 END AS unread
     FROM thread_follows tf WHERE tf.user_id = ? AND tf.root_id IN (SELECT value FROM json_each(?))`).all(userId, JSON.stringify(rootIds)) as Array<{ root_id: string; following: number; last_read_seq: number; unread: number }>;
   return new Map(rows.map((row) => [row.root_id, { following: row.following === 1, unread: row.unread, lastReadSeq: row.last_read_seq }]));
 }
 
-export function messageView(row: MessageRow, viewerId: string): MessageView {
+export function messageView(row: MessageRow, viewerId: string, options: { previews?: boolean } = {}): MessageView {
   const channel = db.query("SELECT name, short_id FROM channels WHERE id = ?").get(row.channel_id) as Pick<ChannelRow, "name" | "short_id">;
-  return messageViews([row], channel, viewerId)[0]!;
+  return messageViews([row], channel, viewerId, options)[0]!;
 }
 
 const memberCountQuery = db.query("SELECT COUNT(*) AS count FROM channel_members m JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL WHERE m.channel_id = ?");
@@ -354,6 +383,8 @@ export function channelView(channel: ChannelRow, userId: string, level = channel
   const dm = isDmKind(channel.kind);
   const live = channel.archived_at === null;
   const people = conversationPeople([channel], userId).get(channel.id) ?? [];
+  // MSG-E (D1584): whether the composer offers agents here, and why not.
+  const agentsReason = agentAvailability(channel, userId, level);
   return {
     id: channel.id, shortId: channel.short_id, kind: channel.kind, name: channel.name ?? "", title: titleOf(channel, people), people, topic: channel.topic, href: channelHref(channel), revision: channel.revision,
     memberCount: memberCount(channel.id), pinCount: pinCountOf(channel.id), createdAt: channel.created_at, updatedAt: channel.updated_at, archivedAt: channel.archived_at,
@@ -379,7 +410,9 @@ export function channelView(channel: ChannelRow, userId: string, level = channel
       canPin: live && levelAtLeast(level, "post"),
       canArchive: !dm && writer && levelAtLeast(level, "manage"),
       canDelete: !dm && writer && level === "owner",
-      canConvertTo: !live || !writer ? [] : channel.kind === "group_dm" ? (member ? ["private"] : []) : dm ? [] : level === "owner" ? [channel.kind === "public" ? "private" : "public"] : []
+      canConvertTo: !live || !writer ? [] : channel.kind === "group_dm" ? (member ? ["private"] : []) : dm ? [] : level === "owner" ? [channel.kind === "public" ? "private" : "public"] : [],
+      canMentionAgents: agentsReason === null,
+      agentsReason
     },
     // MSG-D (D1575): where this channel's messages are sent, for every reader (the banner).
     outgoing: { hosts: dm ? [] : outgoingHosts(channel.id) }
@@ -782,7 +815,19 @@ export function leaveChannel(ref: string, userId: string): { removed: true } {
  * `files`: checked and measured by files.ts `prepareFiles` before the call (D1553); `forward`: a
  * forward's snapshot (D1554). With either, the Markdown may be empty.
  */
-export type PostInput = { markdown: string; blocks?: unknown; clientId?: string | null; threadRootId?: string | null; broadcast?: boolean; files?: readonly PreparedFile[]; forward?: StoredForward | null };
+export type PostInput = {
+  markdown: string; blocks?: unknown; clientId?: string | null; threadRootId?: string | null; broadcast?: boolean; files?: readonly PreparedFile[]; forward?: StoredForward | null;
+  /**
+   * MSG-E (D1585): the session route of a message a person typed passes the agent decision here; it is
+   * called inside the post's transaction once the message row exists, and its `launch` runs after the
+   * commit. Keys, webhooks, forwards and edits never pass it, so they never start a run.
+   */
+  agentDecision?: AgentHook;
+};
+
+/** What the agent hook gets (inside the write) and gives back (agentRuns.ts `decideAgentRun`). */
+export type AgentHook = (context: { channel: ChannelRow; level: ChannelLevel; userId: string; message: MessageRow; events: EventInput[] }) =>
+  ({ started: true; messageId: string; launch: () => void } | { refused: AgentRefusalCode; window?: AgentLimitWindow }) | null;
 
 /** Whether the text holds a web link (`has:link`, D1560). */
 export const hasLink = (...texts: string[]) => texts.some((text) => /https?:\/\//i.test(text));
@@ -853,7 +898,7 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
   // or one key): another key or the web app naming the same id gets CLIENT_ID_REUSED, never that message.
   const repeat = (row: MessageRow) => {
     if (row.channel_id !== channel.id || row.via_key_id !== (actor.keyId ?? null)) throw new MessagesError(409, "CLIENT_ID_REUSED", "This clientId was used for another message");
-    return { message: messageView(row, actor.userId), duplicate: true, notInChannel: [], warnings: [] };
+    return { message: messageView(row, actor.userId, { previews: !actor.keyId }), duplicate: true, notInChannel: [], warnings: [] };
   };
   const before = existing();
   if (before) return repeat(before);
@@ -869,6 +914,7 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
   const broadcast = Boolean(root && input.broadcast);
   const id = Bun.randomUUIDv7();
   let outcome: MentionOutcome = { added: [], direct: [], notInChannel: [], warnings: [] };
+  let agent: ReturnType<AgentHook> = null;
   try {
     write((events) => {
       const seq = nextSeq();
@@ -920,6 +966,8 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
         events.push({ channelId: channel.id, type: "read.updated", actorId: actor.userId, targetUserId: userId });
       }
       if (actor.keyId) audit(actor.userId, null, "messages.message_posted", { channelId: channel.id, messageId: id, ...(root ? { threadRootId: root.id } : {}) });
+      // MSG-E (D1585): a person's own typed message only (never a key, a forward, or an edit).
+      if (input.agentDecision && !actor.keyId && !forward) agent = input.agentDecision({ channel, level, userId: actor.userId, message: messageRow(id)!, events });
     });
   } catch (error) {
     // Two sends of one clientId at once: the second gets the first's message.
@@ -927,7 +975,14 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
     if (raced) return repeat(raced);
     throw error;
   }
-  return { message: messageView(messageRow(id)!, actor.userId), duplicate: false, notInChannel: pickablePeople(actor.userId, outcome.notInChannel), warnings: outcome.warnings };
+  // After the commit (D1585): the run starts; the poster alone learns a refusal.
+  const decided = agent as ReturnType<AgentHook>;
+  if (decided && "launch" in decided) decided.launch();
+  return {
+    // A key's post answer carries no previews: key tools drop them (D1587; MSG-E fixes B6).
+    message: messageView(messageRow(id)!, actor.userId, { previews: !actor.keyId }), duplicate: false, notInChannel: pickablePeople(actor.userId, outcome.notInChannel), warnings: outcome.warnings,
+    ...(decided ? { agent: "launch" in decided ? { started: true as const, messageId: decided.messageId } : { refused: decided.refused, ...(decided.window ? { window: decided.window } : {}) } } : {})
+  };
 }
 
 type MentionOutcome = {
@@ -977,7 +1032,7 @@ function storeMentions(channel: ChannelRow, messageId: string, actor: Actor, lev
  */
 const followQuery = db.query(`INSERT INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 1, 0)
   ON CONFLICT (root_id, user_id) DO UPDATE SET following = 1 WHERE following = 0 AND unfollowed = 0`);
-function followUnlessUnfollowed(rootId: string, userId: string) {
+export function followUnlessUnfollowed(rootId: string, userId: string) {
   followQuery.run(rootId, userId);
 }
 
@@ -1040,7 +1095,8 @@ function recountThread(rootId: string) {
 export function deleteMessage(userId: string, messageId: string): { deleted: true } {
   const { message, level, channel } = requireMessage(messageId, userId);
   if (message.deleted_at !== null) throw notFound();
-  const own = message.author_kind === "user" && message.author_user_id === userId;
+  // MSG-E (D1586): an agent's reply is the person's who ran it, for deleting (managers may too).
+  const own = message.author_kind === "user" && (message.author_user_id === userId || (isAgentReply(message) && message.run_by_user_id === userId));
   if (own ? !levelAtLeast(level, "post") : !(levelAtLeast(level, "manage") && canWriteContent(userId))) {
     if (!levelAtLeast(level, "post")) throw new MessagesError(403, "NOT_A_MEMBER", "Join the channel first");
     throw new MessagesError(403, "NOT_AUTHOR", "You can delete only your own messages");
@@ -1058,7 +1114,12 @@ export function deleteMessage(userId: string, messageId: string): { deleted: tru
  * tombstone while replies hang from it, else it is removed; a tombstone root whose last reply this was
  * goes too. Events for its readers are pushed to `events`.
  */
-function removeMessage(message: MessageRow, channel: ChannelRow, userId: string, events: EventInput[]) {
+function removeMessage(original: MessageRow, channel: ChannelRow, userId: string, events: EventInput[]) {
+  // MSG-E (D1585): a running answer this message started is cancelled and its "Thinking…" row goes; a
+  // running answer deleted itself is cancelled. The row is read again (its reply count may have dropped).
+  const removedReplies = cancelAgentForDeleted(original, userId, events);
+  if (removedReplies.length && original.thread_root_id === null) recountThread(original.id);
+  const message = removedReplies.length ? messageRow(original.id) ?? original : original;
   const channelId = message.channel_id;
   // Its files go with it (D1553): the links, so nobody reads them through it; the documents stay in their owner's Files.
   unlinkFiles(message.id);
@@ -1085,6 +1146,57 @@ function removeMessage(message: MessageRow, channel: ChannelRow, userId: string,
       events.push({ channelId, type: "thread.updated", messageId: root.id, actorId: userId });
     }
   }
+}
+
+/**
+ * MSG-E (D1585): a message is being deleted (inside its write). A running answer it started is
+ * cancelled (the run's abort) and its "Thinking…" row removed; a finished answer stays (a normal reply
+ * by the agent). A running answer deleted itself is cancelled. Returns the ids of rows removed here.
+ */
+function cancelAgentForDeleted(message: MessageRow, actorId: string, events: EventInput[]): string[] {
+  const ids = (row: MessageRow) => ({ channelId: row.channel_id, messageId: row.id, agentId: row.agent_id ?? null, runId: row.agent_run_id ?? null, runBy: row.run_by_user_id ?? null, deleted: true });
+  if (isAgentReply(message)) {
+    if (message.agent_state === "running" && message.agent_run_id) {
+      cancelConversationRun(message.agent_run_id);
+      audit(actorId, null, "messages.agent_run_cancelled", ids(message));
+    }
+    return [];
+  }
+  const pending = db.query(`SELECT m.* FROM message_agent_mentions mam JOIN messages m ON m.id = mam.reply_id
+    WHERE mam.message_id = ? AND m.agent_state = 'running'`).get(message.id) as MessageRow | null;
+  if (!pending) return [];
+  if (pending.agent_run_id) cancelConversationRun(pending.agent_run_id);
+  // Reactions and pins on the "Thinking…" row go with it (MSG-E closing: no orphaned rows).
+  db.query("DELETE FROM reactions WHERE target_kind = 'message' AND target_id = ?").run(pending.id);
+  db.query("DELETE FROM message_pins WHERE message_id = ?").run(pending.id);
+  db.query("DELETE FROM messages WHERE id = ?").run(pending.id);
+  events.push({ channelId: pending.channel_id, type: "message.deleted", messageId: pending.id, actorId });
+  audit(actorId, null, "messages.agent_run_cancelled", ids(pending));
+  return [pending.id];
+}
+
+/**
+ * MSG-E fixes (A1, B5): an agent's unfinished reply goes for everyone (a cancel, the mentioning message
+ * gone): the row is removed, its thread's counters are recounted (as before the mention), and a
+ * tombstone root left with no reply goes too. Call inside a write; events for readers go to `events`.
+ */
+export function removeAgentPlaceholder(reply: MessageRow, actorId: string | null, events: EventInput[]) {
+  const current = db.query("SELECT agent_state FROM messages WHERE id = ?").get(reply.id) as { agent_state: string | null } | null;
+  if (!current || current.agent_state === null || current.agent_state === "done") return false;
+  db.query("DELETE FROM reactions WHERE target_kind = 'message' AND target_id = ?").run(reply.id);
+  db.query("DELETE FROM message_pins WHERE message_id = ?").run(reply.id);
+  db.query("DELETE FROM messages WHERE id = ?").run(reply.id);
+  events.push({ channelId: reply.channel_id, type: "message.deleted", messageId: reply.id, actorId });
+  if (!reply.thread_root_id) return true;
+  const remaining = recountThread(reply.thread_root_id);
+  const root = messageRow(reply.thread_root_id);
+  if (root && root.deleted_at !== null && remaining === 0) {
+    db.query("DELETE FROM messages WHERE id = ?").run(root.id);
+    events.push({ channelId: reply.channel_id, type: "message.deleted", messageId: root.id, actorId });
+  } else if (root) {
+    events.push({ channelId: reply.channel_id, type: "thread.updated", messageId: root.id, actorId });
+  }
+  return true;
 }
 
 /**
@@ -1117,7 +1229,7 @@ const clampLimit = (limit: number | undefined) => Math.max(1, Math.min(Math.trun
 const TIMELINE = "channel_id = $channelId AND (thread_root_id IS NULL OR broadcast = 1)";
 
 /** A page of the channel's timeline (top-level messages and replies also sent to the channel), oldest first. */
-export function timeline(ref: string, userId: string, input: { before?: number; after?: number; around?: number; limit?: number }): TimelinePage {
+export function timeline(ref: string, userId: string, input: { before?: number; after?: number; around?: number; limit?: number; previews?: boolean }): TimelinePage {
   const { channel } = requireChannel(ref, userId);
   const limit = clampLimit(input.limit);
   const params = { channelId: channel.id };
@@ -1144,17 +1256,17 @@ export function timeline(ref: string, userId: string, input: { before?: number; 
     hasMoreAfter = input.before !== undefined && (db.query(`SELECT 1 FROM messages WHERE ${TIMELINE} AND seq >= $seq LIMIT 1`).get({ ...params, seq: input.before }) !== null);
     rows = before.slice(0, limit).reverse();
   }
-  return { messages: messageViews(rows, channel, userId), hasMoreBefore, hasMoreAfter };
+  return { messages: messageViews(rows, channel, userId, { previews: input.previews }), hasMoreBefore, hasMoreAfter };
 }
 
 /** A thread: its first message and a page of replies after `after` (a reply's id opens its thread). */
-export function thread(messageId: string, userId: string, input: { after?: number; limit?: number }): ThreadPage {
+export function thread(messageId: string, userId: string, input: { after?: number; limit?: number; previews?: boolean }): ThreadPage {
   const { message, channel } = requireMessage(messageId, userId);
   const root = message.thread_root_id ? messageRow(message.thread_root_id) : message;
   if (!root) throw notFound();
   const limit = clampLimit(input.limit ?? MESSAGE_LIMITS.pageMax);
   const rows = db.query("SELECT * FROM messages WHERE thread_root_id = ? AND seq > ? ORDER BY seq LIMIT ?").all(root.id, input.after ?? 0, limit + 1) as MessageRow[];
-  const views = messageViews([root, ...rows.slice(0, limit)], channel, userId);
+  const views = messageViews([root, ...rows.slice(0, limit)], channel, userId, { previews: input.previews });
   return { root: views[0]!, replies: views.slice(1), hasMore: rows.length > limit };
 }
 

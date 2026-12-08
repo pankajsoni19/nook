@@ -18,6 +18,8 @@ import "./files";
 import "./outgoing";
 import { incomingHook } from "./webhooks";
 import { startWebhookDispatcher } from "./webhookDispatch";
+// MSG-E (D1581–D1586): agents in conversations (the switch listener registers on load; the restart sweep).
+import { startAgentReplySweeper } from "./agentRuns";
 
 /**
  * Messages: the module entry (docs/plan/MESSAGES.md, D1500–D1522). Channels keep their own membership
@@ -123,3 +125,4 @@ registerWorkspaceModule({
 
 startEventSweeper();
 startWebhookDispatcher();
+startAgentReplySweeper();

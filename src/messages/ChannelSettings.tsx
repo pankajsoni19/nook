@@ -6,7 +6,7 @@ import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
 import { failureText } from "./api";
 import { Menu, type MenuItem } from "./Menu";
 import { bellState, levelPatch, notifyOptions, type SettingsState } from "./settingsModel";
-import { LAYER, SHEET_CLICK_GRACE_MS } from "./Sheets";
+import { LAYER, SHEET_CLICK_GRACE_MS } from "./layers";
 
 /**
  * Notification level, mute and star (docs/plan/MESSAGES.md §8.5, D1557, D1558): the same choices from

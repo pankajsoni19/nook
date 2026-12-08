@@ -8,6 +8,7 @@ import {
 import { account, channelLevel, channelRow, levelAtLeast, memberRow, type ChannelRow } from "./access";
 import { mayAttach, ownedFilesOf, type PreparedFile } from "./files";
 import { webhookAuthors } from "./webhookState";
+import { agentAuthors, isAgentReply } from "./agentState";
 import type { MessageBlock } from "../../shared/messageBlocks";
 import {
   checkName, FORWARD_SNAPSHOT_MAX_BYTES, invalid, isUniqueViolation, messageView, messageViews, MessagesError, nameTaken, notFound, parseForward, postMessage, readChannel, readOnly, refuseArchived,
@@ -28,11 +29,13 @@ import {
  * adds a system line (no notification); unpinning adds none. Other members' rows update through
  * `message.updated` (the released event CHECK has no pin event).
  */
-export function setPin(messageId: string, userId: string, on: boolean): { message: MessageView } {
+export function setPin(messageId: string, userId: string, on: boolean, options: { previews?: boolean } = {}): { message: MessageView } {
   const { message, channel, level } = requireMessage(messageId, userId);
   if (!levelAtLeast(level, "post")) throw new MessagesError(403, "NOT_A_MEMBER", "Join the channel first");
   refuseArchived(channel);
   if (message.author_kind === "system" || message.deleted_at !== null) throw invalid("System lines and deleted messages cannot be pinned", "PIN_NOT_ALLOWED");
+  // MSG-E fixes (B1): an agent's answer is pinned once it is there (never "Thinking…" or a failure); unpinning always works.
+  if (on && isAgentReply(message) && message.agent_state !== "done") throw invalid("This answer is not finished", "PIN_NOT_ALLOWED");
   write((events) => {
     if (on) {
       if (db.query("SELECT 1 FROM message_pins WHERE channel_id = ? AND message_id = ?").get(channel.id, message.id)) return;
@@ -47,15 +50,15 @@ export function setPin(messageId: string, userId: string, on: boolean): { messag
     }
     events.push({ channelId: channel.id, type: "message.updated", messageId: message.id, actorId: userId });
   });
-  return { message: messageView(db.query("SELECT * FROM messages WHERE id = ?").get(message.id) as MessageRow, userId) };
+  return { message: messageView(db.query("SELECT * FROM messages WHERE id = ?").get(message.id) as MessageRow, userId, options) };
 }
 
 /** `GET /channels/:ref/pins`: the conversation's pinned messages, newest pin first (readers only). */
-export function listPins(ref: string, userId: string): PinsPage {
+export function listPins(ref: string, userId: string, options: { previews?: boolean } = {}): PinsPage {
   const { channel } = requireChannel(ref, userId);
   const rows = db.query(`SELECT m.*, p.pinned_by AS pin_by, p.created_at AS pin_at FROM message_pins p JOIN messages m ON m.id = p.message_id
     WHERE p.channel_id = ? AND m.deleted_at IS NULL ORDER BY p.created_at DESC, m.seq DESC LIMIT ${MESSAGE_LIMITS.pinsPerChannel}`).all(channel.id) as Array<MessageRow & { pin_by: string | null; pin_at: string }>;
-  const views = messageViews(rows, channel, userId);
+  const views = messageViews(rows, channel, userId, options);
   const users = usersById(rows.flatMap((row) => row.pin_by ? [row.pin_by] : []));
   return { pins: rows.map((row, index) => ({ message: views[index]!, pinnedBy: row.pin_by ? users.get(row.pin_by) ?? null : null, pinnedAt: row.pin_at })) };
 }
@@ -79,6 +82,8 @@ const sourceKind = (channel: ChannelRow) => channel.kind;
 export function forwardMessage(actor: Actor, messageId: string, input: { targets: readonly string[]; comment?: string; confirmFiles?: boolean }): ForwardResult {
   const { message, channel } = requireMessage(messageId, actor.userId);
   if (message.author_kind === "system" || message.deleted_at !== null) throw invalid("System lines and deleted messages cannot be forwarded", "FORWARD_NOT_ALLOWED");
+  // MSG-E (D1586): an agent's answer travels once it is there (never "Thinking…", a failure, or a cancel).
+  if (isAgentReply(message) && message.agent_state !== "done") throw invalid("This answer is not finished", "FORWARD_NOT_ALLOWED");
   const refs = [...new Set(input.targets.map((ref) => ref.trim().toLowerCase()))];
   if (!refs.length || refs.length > MESSAGE_LIMITS.forwardTargets) throw invalid(`Forward to 1 to ${MESSAGE_LIMITS.forwardTargets} conversations`, "INVALID");
   const comment = (input.comment ?? "").trimEnd();
@@ -127,7 +132,7 @@ function snapshotOf(message: MessageRow, channel: ChannelRow, forwarderId: strin
     const { text: _derived, ...rest } = earlier;
     return { stored: { ...rest, files: [...earlier.files, ...notShared] }, carried, names };
   }
-  const author = message.author_user_id ? usersById([message.author_user_id]).get(message.author_user_id) ?? null : webhookAuthors([message]).get(message.id) ?? null;
+  const author = message.author_user_id ? usersById([message.author_user_id]).get(message.author_user_id) ?? null : webhookAuthors([message]).get(message.id) ?? agentAuthors([message]).get(message.id) ?? null;
   const kind = sourceKind(channel);
   // Review C A2 (D1548): the people the source's mention rows recorded, by their names now; any other token stays text.
   const recorded = (db.query("SELECT user_id FROM message_mentions WHERE message_id = ? AND kind = 'user'").all(message.id) as Array<{ user_id: string }>).map((row) => row.user_id);
@@ -138,7 +143,9 @@ function snapshotOf(message: MessageRow, channel: ChannelRow, forwarderId: strin
     stored: {
       v: 1, sourceMessageId: message.id, sourceChannelId: channel.id,
       // A webhook's message travels as a BOT (D1574).
-      author: { name: author?.name ?? "Someone", kind: author?.kind === "webhook" ? "integration" : author?.kind ?? "person" }, createdAt: message.created_at,
+      // MSG-E (D1586): an agent's answer travels as the agent, with who ran it (the name then).
+      author: author?.kind === "agent" ? { name: author.name, kind: "agent", ...(author.runBy ? { runBy: author.runBy.name } : {}) }
+        : { name: author?.name ?? "Someone", kind: author?.kind === "webhook" ? "integration" : author?.kind ?? "person" }, createdAt: message.created_at,
       // No `text`: it is derived from the Markdown and blocks when read (forwardText; review C finding 2).
       // A card's buttons answer only on the card itself (D1570): a forward keeps its links, not its buttons.
       markdown: message.body_md, blocks: message.blocks_json ? withoutButtons(JSON.parse(message.blocks_json) as MessageBlock[]) : null,

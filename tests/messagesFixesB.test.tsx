@@ -419,11 +419,13 @@ describe("review: further regressions", () => {
     expect(reads()).toBeGreaterThan(before);
   });
 
-  test("a fourth pane evicts the oldest while a send there is still pending: the send completes and is not lost", async () => {
+  test("a pane past the four kept evicts the oldest while a send there is still pending: the send completes and is not lost", async () => {
     const MORE = [
       { id: "02b2451e-53d2-751e-b208-1302a86d00e6", shortId: "7a0yduhnbh", name: "random" },
       { id: "03b2451e-53d2-751e-b208-1302a86d00e7", shortId: "7b0yduhnbh", name: "design" },
-      { id: "04b2451e-53d2-751e-b208-1302a86d00e8", shortId: "7c0yduhnbh", name: "support" }
+      { id: "04b2451e-53d2-751e-b208-1302a86d00e8", shortId: "7c0yduhnbh", name: "support" },
+      // MSG-E fixes (D1534): four panes are kept, so a fifth conversation evicts the oldest.
+      { id: "05b2451e-53d2-751e-b208-1302a86d00e9", shortId: "7d0yduhnbh", name: "ops" }
     ];
     const fake = data({
       channels: [summary({ lastReadSeq: 3 }), ...MORE.map((item) => summary({ ...item, href: `/messages/${item.name}-${item.shortId}`, lastReadSeq: 1 }))],
@@ -438,7 +440,7 @@ describe("review: further regressions", () => {
     await keyDown(composer(), "Enter");
     await view.waitFor(() => q(".msg-pending"));
     const pane = (name: string) => qa(".msg-channel-pane").find((element) => element.getAttribute("aria-label") === `#${name}`) ?? null;
-    for (const name of ["random", "design", "support"]) {
+    for (const name of ["random", "design", "support", "ops"]) {
       await view.click(qa(".msg-channel-row").find((row) => row.querySelector(".msg-channel-name")?.textContent === name)!);
       await view.waitFor(() => pane(name)?.getAttribute("data-active") === "true" && pane(name)!.querySelector(".msg-row"));
     }

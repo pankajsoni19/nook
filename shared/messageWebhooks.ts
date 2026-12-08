@@ -108,7 +108,8 @@ export type OutgoingPayload = {
     message?: {
       id: string;
       threadRootId: string | null;
-      author?: { id: string | null; name: string; kind: "person" | "integration" } | null;
+      /** MSG-E (D1586): an agent's finished answer is `kind: "agent"` (its id, its name then) with `runBy`, the person who ran it. */
+      author?: { id: string | null; name: string; kind: "person" | "integration" | "agent"; runBy?: { id: string; name: string } | null } | null;
       via?: string | null;
       text?: string;
       markdown?: string;
