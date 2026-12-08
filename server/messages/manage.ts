@@ -52,11 +52,11 @@ export function setPin(messageId: string, userId: string, on: boolean): { messag
 }
 
 /** `GET /channels/:ref/pins`: the conversation's pinned messages, newest pin first (readers only). */
-export function listPins(ref: string, userId: string): PinsPage {
+export function listPins(ref: string, userId: string, options: { previews?: boolean } = {}): PinsPage {
   const { channel } = requireChannel(ref, userId);
   const rows = db.query(`SELECT m.*, p.pinned_by AS pin_by, p.created_at AS pin_at FROM message_pins p JOIN messages m ON m.id = p.message_id
     WHERE p.channel_id = ? AND m.deleted_at IS NULL ORDER BY p.created_at DESC, m.seq DESC LIMIT ${MESSAGE_LIMITS.pinsPerChannel}`).all(channel.id) as Array<MessageRow & { pin_by: string | null; pin_at: string }>;
-  const views = messageViews(rows, channel, userId);
+  const views = messageViews(rows, channel, userId, options);
   const users = usersById(rows.flatMap((row) => row.pin_by ? [row.pin_by] : []));
   return { pins: rows.map((row, index) => ({ message: views[index]!, pinnedBy: row.pin_by ? users.get(row.pin_by) ?? null : null, pinnedAt: row.pin_at })) };
 }

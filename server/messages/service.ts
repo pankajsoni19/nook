@@ -1197,7 +1197,7 @@ const clampLimit = (limit: number | undefined) => Math.max(1, Math.min(Math.trun
 const TIMELINE = "channel_id = $channelId AND (thread_root_id IS NULL OR broadcast = 1)";
 
 /** A page of the channel's timeline (top-level messages and replies also sent to the channel), oldest first. */
-export function timeline(ref: string, userId: string, input: { before?: number; after?: number; around?: number; limit?: number }): TimelinePage {
+export function timeline(ref: string, userId: string, input: { before?: number; after?: number; around?: number; limit?: number; previews?: boolean }): TimelinePage {
   const { channel } = requireChannel(ref, userId);
   const limit = clampLimit(input.limit);
   const params = { channelId: channel.id };
@@ -1224,17 +1224,17 @@ export function timeline(ref: string, userId: string, input: { before?: number; 
     hasMoreAfter = input.before !== undefined && (db.query(`SELECT 1 FROM messages WHERE ${TIMELINE} AND seq >= $seq LIMIT 1`).get({ ...params, seq: input.before }) !== null);
     rows = before.slice(0, limit).reverse();
   }
-  return { messages: messageViews(rows, channel, userId), hasMoreBefore, hasMoreAfter };
+  return { messages: messageViews(rows, channel, userId, { previews: input.previews }), hasMoreBefore, hasMoreAfter };
 }
 
 /** A thread: its first message and a page of replies after `after` (a reply's id opens its thread). */
-export function thread(messageId: string, userId: string, input: { after?: number; limit?: number }): ThreadPage {
+export function thread(messageId: string, userId: string, input: { after?: number; limit?: number; previews?: boolean }): ThreadPage {
   const { message, channel } = requireMessage(messageId, userId);
   const root = message.thread_root_id ? messageRow(message.thread_root_id) : message;
   if (!root) throw notFound();
   const limit = clampLimit(input.limit ?? MESSAGE_LIMITS.pageMax);
   const rows = db.query("SELECT * FROM messages WHERE thread_root_id = ? AND seq > ? ORDER BY seq LIMIT ?").all(root.id, input.after ?? 0, limit + 1) as MessageRow[];
-  const views = messageViews([root, ...rows.slice(0, limit)], channel, userId);
+  const views = messageViews([root, ...rows.slice(0, limit)], channel, userId, { previews: input.previews });
   return { root: views[0]!, replies: views.slice(1), hasMore: rows.length > limit };
 }
 
