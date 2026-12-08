@@ -13,6 +13,11 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - Forward after Back now reopens a card's "Move to…" sheet at every screen width, as it already did for a note's comments; if the card was deleted or moved off the board meanwhile, Forward steps past it and Back still works.
 - **Docs:** the architecture notes now cover the whole product (the Vault, chat and agents, reports, the Inbox, the workspace module framework, backups, search everywhere, keys and the REST API, and every migration); the operations guide's older sections say what changed in plain words; and the user guide lists the Settings sections as the app shows them, with Report data sources, Report owners and Backups for admins.
 
+**Search in every app**
+
+- **Searching notes, whiteboards, collections, forms, goals, standups and contacts no longer stalls the server on texts that repeat a word.** These searches (the search page, ⌘K, and the `search_notes` and `search_crm` tools) built the preview line of every matching item, also of items never shown, and one long note repeating a word could take minutes. They now build previews only for the results shown, as Files search does, from a short part of each long text; previews of short texts are unchanged, and in a long text the preview shows the first place where the searched words come together.
+- **One search can no longer keep the server busy for seconds, whatever the workspace holds.** A search whose words appear more than about a million times in the index (for example in many large files that repeat one word) no longer ranks every match: it checks the newest items you can read for at most a quarter of a second and shows the matches it found, newest first (the API and tools report such results as truncated). Ordinary searches find the same results in the same order as before. Other people's items you cannot read never push yours out of these results.
+
 ## v0.54.0 — 2026-12-07
 
 Messages: interactive agent cards, an event stream for agents, bots in direct messages, and incoming and outgoing webhooks.

@@ -277,3 +277,78 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Reasoning:** the case above now marks the standalone `need` (and, searched unquoted as a prefix, the whole token `needlesx`, as FTS5 matches it); before, part of the word. The structural test and a randomized search of 19,252 texts (`scratchpad/backlog/final/attack-after.txt`) show no window-bound breach (at most 0.956 of ⌈n / 240⌉ + 1) and no row above 7.2 ms.
 - **Fit:** D1708, D1715. Test: `tests/documentSearch.test.ts` "a window is cut only where the tokenizer splits…" (fails on the previous code). Cost numbers: D1715's amendment. T860.
 - **Status:** final.
+
+## D1721: every search but Messages builds its previews after ranking, from bounded windows, in one shared module
+
+- **Date:** 2026-12-09. **Decided by:** feature director (the brief: the two-stage shape for every search that still selected `snippet()` in its ranked query); worker (BACKLOG) the implementation and measurements.
+- **Context:** the notes search (the search page and ⌘K), `search_notes`, whiteboards, collection rows and the `forms`, `goals`, `standups` and `contacts` scopes (with `search_crm`) selected FTS5's `snippet()` in the ranked, access-checked query, so SQLite ran it for every readable match before ORDER BY and LIMIT, at a cost quadratic in each text's hits, as Files did before D1701. Measured on 1678863d (`scratchpad/backlog/bl2-search/before-r1.txt`, one row, CPU): one 256 KiB note of `review C upload 7` lines 2.3 s; a note of `a` repeated over 300 s (timed out); a 70,000-character form of `a` 214 s; a 64 KiB board of `a` 186 s.
+- **Decision:** the Files preview code (D1708, D1714–D1716, D1720) moved to `server/searchSnippets.ts` (`pageSnippets` / `pageTexts`, with an `FtsTextSource` per table and a `SnippetStyle`: 16 marked words, 16 plain words for `search_notes`, 12 plain words for the module scopes). Each search's stage 1 is its ranked query selecting the rowid where it selected `snippet()`: every access predicate, join, ORDER BY and LIMIT is unchanged (the SQL diffed per search against 1678863d); stage 2 builds previews for the returned page only, by rowid, in the same synchronous call (standups only for the rows shown after the standups whose name matched; forms not for polls). Only a text's first 262,144 characters are windowed: a note's indexed text is not capped (2 MB), Files texts are below it. Titles keep FTS5's `highlight()` in stage 1 (short).
+- **Amended in the same wave (D1722):** a short text's `snippet()` and the D1716 look-up of a phrase that is also in the title no longer ask the main index (`MATCH … AND rowid = ?` first merges every word a prefix starts, in the whole table, once per row: 0.33 s a row for a four-letter prefix that a million words start with, 16 s for a 50-row page, `bl2-search/e7.ts`); the row is copied into a private table with the same tokenizer and columns, which gives the same snippet byte for byte (snippet() reads only that row's hits). Each private table is emptied by the helper that wrote it, not all five each time (about 20 µs a table, per row).
+- **Results:** identical to 1678863d (ids, order, titles, `truncated`, previews, other fields) for every search on ordinary data: 500 readable and 500 unreadable items of about 2,800 characters with one hit (`budget report`, and a prefix `lorem1`) and 200 short items (under 384 characters): 30 of 30 result sets (`final/ordinary-compare-norm.txt`; seed-time stamps and random short ids in links excluded). On 50 + 50 rows of the QA shape, ids, order, titles and previews identical for all ten searches (`final/qa-compare.txt`). On the seeded Files benchmark (32 person × query searches) byte-identical; on the seeded notes benchmark (1,500 notes of 105 KB; the page and `search_notes`) ids, order and titles identical in all 32 result sets and previews byte-identical except 44 of the 120 previews of two-word queries (the long-text window rule, as for Files since D1708).
+- **Measured** (CPU ms, 50-row page, median of 3; `final/hostile-after-r50.txt`, `final/hostile-before-r50-qa.txt`):
+
+  | Search | QA shape, 50 + 50 rows: before / after | dense `a` after | `ab` after |
+  |---|---|---|---|
+  | notes (page, ⌘K) | 125,458 / 295 | 419 | 285 |
+  | `search_notes` | 121,510 / 284 | 423 | 312 |
+  | Files | 70 / 313 | 423 | 317 |
+  | whiteboards | 7,774 / 80 | 587 | 214 |
+  | collection rows | 566 / 45 | 454 | 133 |
+  | forms | 8,355 / 88 | 706 | 217 |
+  | goals | 2,735 / 67 | 556 | 133 |
+  | standups | 4,312 / 85 | 572 | 194 |
+  | contacts | 699 / 47 | 491 | 145 |
+  | `search_crm` | 726 / 47 | 485 | 128 |
+
+  Before, the dense and `ab` shapes took minutes a row (above). Files' QA shape is slower (70 → 313 ms) because those 100 files hold 1.45 million positions of `review`, over D1722's gate: the same 50 files are found. Ordinary searches spend more on previews than whole-row `snippet()` did: 1–6 ms → 12–17 ms for 50 short texts (Files 13 → 17) and 3–9 ms → 38–61 ms for 50 texts of 2,800 characters (about 0.25 ms a short row and 0.8 ms a windowed one, as Files has cost since D1708; `final/short-*.txt`, `final/ordinary-*.txt`).
+- **Fit:** D1701, D1708, D1714–D1716, D1720. Tests: `tests/searchSnippets.test.ts` (per search: tokenizer equality, short previews equal to whole-row `snippet()`, a CPU budget for 50 texts with thousands of hits, private tables empty after a search and an error, others' and binned items on the long-text path, keys), `tests/searchBound.test.ts` (short previews never ask the main index). T860.
+- **Status:** final.
+
+## D1722: the ranked query of every search but Messages is bounded: a position gate, and over it a time-boxed check of the newest readable items
+
+- **Date:** 2026-12-09. **Decided by:** feature director (a hard, stated bound on one search's CPU in the ranked query; results reported honestly when cut); worker within the director's brief (the mechanism and its numbers, from measurement).
+- **Context:** after D1701 and D1721 a search's remaining cost was its ranked MATCH with bm25 (ORDER BY needs every matching row), linear in the matching rows and their hits: on 1678863d, `"a" "a a" "a a a" "a a a a"` over 1,000 readable 256 KiB files of `a` took 27 s of CPU, and four different `ab` phrases with `ab` ×8 39 s (`final/bound-files-before-1000.txt`), the event loop blocked meanwhile.
+- **Alternatives:** (a) a deadline: bun:sqlite 1.4.2 has no progress handler and no interrupt, and a statement in a worker keeps running after `terminate()` (`bl2-search/e2.ts`: 9 s more CPU after terminating at 0.3 s), so a running query cannot be stopped; a worker connection would move the work, not bound it. (b) a cap on rows inside the MATCH (`ORDER BY rowid DESC LIMIT n`): FTS5 still matches every row before the access check drops others', so a member whose few readable rows sit among many unreadable matches pays for all of them, and a prefix without a prefix index first merges every word it starts. (c) a cheaper order for large match sets: matching the phrases is the cost, not bm25. (d) per-person concurrency: one search at a time is still unbounded. (e, chosen) decide before the MATCH, from the index's own vocabulary, whether the work is small; if it is not, never ask the main index to match, and check the person's own readable items in a private table for a fixed time. Pros: a stated bound whatever the index holds; ordinary searches unchanged; access unchanged. Cons: the gate's own cost on every search (up to 0.25 s near the budget); over the gate results are newest first, not best, and may be cut; reads FTS5 shadow tables.
+- **Decision:** `server/searchBound.ts`, `boundedRows`, used by notes (the search page, ⌘K), `search_notes`, Files (`scope=files`, `search_documents`, "Pick from Nook"), whiteboards (and `list_whiteboards`' query), collection rows, forms (scope and `search_forms`), goals, standups and contacts (scope and `search_crm`). `SEARCH_BOUND = { positions: 1,000,000, candidates: 400, budgetMs: 250, maxBatch: 64 }`.
+  - **The gate** counts the positions of the query's words in the search's FTS5 table (an `fts5vocab` instance table in the connection's temp schema; each word once per place it holds in the query, a prefix over every word it starts, folded as the index folds), reading at most one million entries plus one per word. Measured: 80 ns an entry for one word, up to 240 ns for a prefix over a million different words: at most about 0.25 s; under 10 ms below 100,000 positions.
+  - **Within it** the search's ranked query runs unchanged, with the same results. Its work is in the same positions: measured 17–35 ns a counted position, at most about 0.07 s at the gate (`final/ceiling.txt`).
+  - **Over it** the search lists the index rows of the newest items the person can read (its own access predicate and a key's scope, at most 400), runs its own query for a batch of them with the MATCH replaced by their rowids (every condition applied again), and matches each row's title and text in a private table with the same tokenizer; a batch is sized from each row's token count (`<table>_docsize`) to fit the time left, at least one row. It stops when the page is full, the candidates run out, or 250 ms after the search began (the gate included; at least one batch runs). Titles are highlighted in the private table. Results are the newest matches among the items checked (contacts keep contacts, companies, deals, then notes); `truncated` is true unless every readable item was checked (`search_crm` has no `truncated`).
+  - **Stage 2** never asks the main index to match (D1721's amendment).
+- **The bound:** stage 1 of one search costs at most about 0.3 s of CPU: the gate (≤ 0.25 s) plus the ranked query (≤ 0.07 s), or 250 ms of wall time from the search's start plus one row's check (measured at most 34 ms for a 256 KiB text and 260 ms for a 2 MB note of one word), whatever the index holds and however many rows match. Measured stage 1 over the gate: 189–270 ms in every case below (Files and notes, 51 to 1,000 dense texts). The page's previews come on top (D1708/D1720: at most about 19 ms a row for the largest query on the most hostile 256 KiB text).
+- **Measured** (whole search, limit 50, CPU ms; before = 1678863d, one run; after = median of 3, stage 1's wall time in brackets; Files, the M1 query table, `final/bound-files-*.txt`):
+
+  | Text / query, N readable 256 KiB files | N = 51: before / after | 300 | 1,000 |
+  |---|---|---|---|
+  | `a ` / `"a"` | 249 / 320 (258) | 742 / 328 (256) | 2,127 / 329 (258) |
+  | `a ` / `"a" "a a" "a a a" "a a a a"` | 2,165 / 422 (257) | 8,483 / 427 (261) | 26,984 / 421 (260) |
+  | `a ` / eight- to five-`a` phrases | 3,183 / 340 (258) | 16,760 / 337 (258) | 54,775 / 336 (257) |
+  | `a ` / four eight-`a` phrases | 844 / 289 (256) | 4,710 / 290 (258) | 15,213 / 292 (256) |
+  | `a ` / one eight-`a` phrase | 840 / 288 (255) | 4,648 / 286 (254) | 17,061 / 289 (254) |
+  | `ab ` / `ab` | 139 / 307 (257) | 502 / 305 (257) | 1,631 / 305 (257) |
+  | `ab ` / `ab` ×8 | 265 / 332 (249) | 1,122 / 332 (245) | 3,582 / 337 (248) |
+  | `ab ` / four eight-`ab` phrases + `ab` ×8 | 888 / 352 (257) | 4,137 / 350 (258) | 15,303 / 358 (260) |
+  | `ab ` / four different `ab` phrases + `ab` ×8 | 2,471 / 382 (260) | 12,293 / 385 (261) | 39,199 / 386 (263) |
+  | `ab ` / `ab áb àb âb äb ãb åb āb` | 270 / 362 (260) | 1,079 / 335 (246) | 3,021 / 332 (242) |
+
+  Notes (the search page), the same texts as published notes, before = a99c7f30 (D1721 only; 1678863d takes over 300 s for one such note), one run; after = median of 3 (`final/bound-notes-*.txt`):
+
+  | Text / query, N readable 256 KiB notes | N = 51: before / after | 300 | 1,000 |
+  |---|---|---|---|
+  | `a ` / `"a"` | 219 / 327 (257) | 679 / 326 (256) | 1,992 / 326 (258) |
+  | `a ` / `"a" "a a" "a a a" "a a a a"` | 1,844 / 433 (265) | 8,158 / 426 (260) | 25,827 / 418 (256) |
+  | `a ` / eight- to five-`a` phrases | 3,123 / 336 (256) | 15,880 / 335 (254) | 52,707 / 333 (254) |
+  | `a ` / four eight-`a` phrases | 3,241 / 283 (270) | 18,037 / 283 (270) | 64,142 / 281 (268) |
+  | `a ` / one eight-`a` phrase | 840 / 290 (257) | 4,558 / 288 (256) | 14,848 / 289 (257) |
+  | `ab ` / `ab` | 146 / 304 (257) | 493 / 300 (256) | 1,352 / 305 (258) |
+  | `ab ` / `ab` ×8 | 1,002 / 277 (189) | 4,657 / 271 (190) | 14,571 / 274 (189) |
+  | `ab ` / four eight-`ab` phrases + `ab` ×8 | 3,501 / 301 (265) | 20,564 / 301 (265) | 61,710 / 304 (268) |
+  | `ab ` / four different `ab` phrases + `ab` ×8 | 3,472 / 389 (269) | 20,068 / 383 (263) | 54,595 / 388 (268) |
+  | `ab ` / `ab áb àb âb äb ãb åb āb` | 1,007 / 280 (192) | 5,307 / 339 (231) | 14,425 / 274 (190) |
+
+  At the gate's ceiling (Files, `final/ceiling.txt`): about 990,000 different words under one prefix, within the gate: gate 231 ms + ranked query 69 ms, the worst ranked path measured (about 0.3 s).
+
+  After, these searches show 10–50 of the matching files, newest first, with `truncated`; before, the best 50 by bm25. Small cases got slower (`"a"` over 51 files 249 → 320 ms; `ab` 139 → 307 ms): the gate and the time box cost more than ranking few rows of one word did. Ordinary searches take the ranked path and return identical results (D1721's comparisons); the gate adds up to about 95 ms where a word or prefix has a few hundred thousand positions (seeded Files benchmark: `review` 18 → 62 ms, `notes` 16 → 110 ms; seeded notes: titles 27 → 86 ms) and 0–15 ms elsewhere.
+- **Access:** candidates come from the search's own access predicate (and a key's scope), and the probe query applies every condition again, so an item the person cannot read is never checked and never takes a readable item's place: a member with three readable files and two notes among 60 dense files and 60 dense notes of another person (the real gate) gets all of theirs and `truncated: false`, and with only five candidates 60 newer unreadable matches do not displace a member's three, on every search (`tests/searchBound.test.ts`). The gate counts the whole table, so someone else's texts can send a person's search for the same word to the probed path: that changes its order (newest first) and may cut it, never what it may show.
+- **Not bounded here:** Messages (lane MESSAGES; the two modules are reusable) and other FTS5 queries (Chat's own-chat search, the Knowledge chunk search, the standup feed's text filter, Time entries, Reports' schema search, Bookings): TODO.md.
+- **Fit:** D1701, D1714, D1721; T30 (20 searches per 10 s). Tests: `tests/searchBound.test.ts` (each CPU-budget test fails with the bound lifted). T860.
+- **Status:** final; `SEARCH_BOUND` to be tuned from real workspaces (TODO.md).
