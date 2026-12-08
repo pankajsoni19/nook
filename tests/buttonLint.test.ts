@@ -86,6 +86,17 @@ describe("scripts/buttonLint.allow.json", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
+  test("no entry for every screen ('*') names only shared button classes: it would silence the rule for each use (D1710)", () => {
+    const shared = new Set(["primary-button", "secondary-button", "danger-button", "action-button", "icon-button", "ui-small-button", "ghost-button", "active"]);
+    const sharedOnly = (entry: LintAllow) => entry.screen === "*" && entry.selector.split(".").slice(1).every((name) => shared.has(name));
+    expect(allow.filter(sharedOnly)).toEqual([]);
+    // The check itself refuses the entry the review found, and a bare `button`.
+    expect(sharedOnly({ screen: "*", selector: "button.secondary-button.ui-small-button", rule: "padding", reason: "x" })).toBe(true);
+    expect(sharedOnly({ screen: "*", selector: "button", rule: "padding", reason: "x" })).toBe(true);
+    expect(sharedOnly({ screen: "*", selector: "button.icon-button.note-comments-button", rule: "narrow", reason: "x" })).toBe(false);
+    expect(sharedOnly({ screen: "today", selector: "button.secondary-button.ui-small-button", rule: "padding", reason: "x" })).toBe(false);
+  });
+
   test("a fresh instance's side-padding findings (left sidebar rows, the timer chip, the compact button, Reports' New rows) are allowed for padding only, with a specific reason (D1706)", () => {
     const fresh: Array<[string, string, string]> = [
       ["notes", "button.app-sidebar-link.app-sidebar-search", "SearchCtrl+K"],
@@ -106,6 +117,11 @@ describe("scripts/buttonLint.allow.json", () => {
     const boardRow = button({ selector: "button.task-board-open", label: "Launch planLAP2 cards", paddingLeft: 10, paddingRight: 10, lines: 2, height: 56 });
     expect(lintButtons("tasks", 390, [boardRow], allow)).toEqual([]);
     expect(lintButtons("tasks", 390, [{ ...boardRow, scrollWidth: 400, clientWidth: 300 }], allow).map((finding) => finding.rule)).toEqual(["overflow"]);
+    // D1710: the shared compact button is allowed as Today's Start timer on Home and Today only.
+    const compact = (label: string) => button({ selector: "button.secondary-button.ui-small-button", label, paddingLeft: 10, paddingRight: 10 });
+    expect(lintButtons("home", 390, [compact("Start timer")], allow).map((finding) => finding.rule)).toEqual(["target"]);
+    expect(lintButtons("today", 1280, [compact("Add goal")], allow).map((finding) => finding.rule)).toEqual(["padding"]);
+    expect(lintButtons("goals", 1280, [compact("Start timer")], allow).map((finding) => finding.rule)).toEqual(["padding"]);
     // Reports' New rows are allowed on Reports only.
     expect(lintButtons("notes", 1280, [button({ selector: "button.reports-nav-new", label: "New list", paddingRight: 8 })], allow).map((finding) => finding.rule)).toEqual(["padding"]);
   });

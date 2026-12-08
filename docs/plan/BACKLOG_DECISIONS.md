@@ -151,3 +151,12 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Shared code:** only Notes uses this timer. Checked, own mechanisms: whiteboards (own autosave, pagehide and IndexedDB copies, D194), the card description (explicit Save with "Discard changes?"), Forms' editor (own 700 ms timer, sends on unmount, warns on beforeunload while saving), Stand-up settings and Collections (no draft debounce for text).
 - **Fit:** `finalizeOpenNote` and the in-app leave path unchanged. Test: `tests/noteDraftAutosave.test.tsx` (unmount, pagehide and hidden tab send once with the newest text; nothing waiting sends nothing; the timer and a later flush do not double).
 - **Status:** final.
+
+## D1710: the compact button's padding exception is Today's Start timer on Home and Today only; no "*" entry may name only shared button classes
+
+- **Date:** 2026-12-08. **Decided by:** worker (BACKLOG), from the code review.
+- **Context:** D1706 allowed `button.secondary-button.ui-small-button` for padding on every screen (`"screen":"*"`). That class set is the shared compact button, used in about 60 places: the entry silenced the padding rule for each of them, not only for the one button the lint flagged (Today's Time card Start timer, on Home and Today, at 390 and 1280).
+- **Alternatives:** pad the shared button to 12 px (moves 60 accepted layouts, D1706 rejected it); a selector with a parent class (the allowlist matches the button's own classes only); *two entries, screens `home` and `today`, label "Start timer"* (chosen; the format matches labels exactly).
+- **Reasoning:** the exception now covers what was looked at. A test refuses any `"*"` entry whose classes are all shared button classes (primary, secondary, danger, action, ghost, icon, `ui-small-button`, `active`) or a bare `button`. The seeded instance now also lists My work's rows (LAP-1 is assigned to the admin since the stack check): the card row (`task-group-open`, two lines, 10 px sides) and the group heading (`task-group-toggle`, 6 px sides); allowed on `tasks-my` for padding and wrap with their reasons, as the Boards rows in D1706 (screenshot `shots/bl1fix/lint-1280-tasks-my.png`). Lint: fresh instance 824 buttons, seeded 912, 0 findings, exit 0 (`bl1fix/lint-{fresh,seeded}.log`).
+- **Fit:** D1706 (amended by this entry). Test: `tests/buttonLint.test.ts`.
+- **Status:** final.
