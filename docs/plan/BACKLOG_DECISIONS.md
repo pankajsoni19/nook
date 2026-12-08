@@ -1,0 +1,50 @@
+# Backlog lane: decision log (D1700–D1749)
+
+Append-only. One entry per decision, committed with the change it governs. The lane works through TODO.md leftovers that need no operator decision and do not touch Messages files (TODO.md, "In flight").
+
+Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternatives** · **Reasoning** · **Fit with repo history** · **Status**.
+
+---
+
+## D1700: wave BL-1 is cut into three serial writers
+
+- **Date:** 2026-12-08. **Decided by:** feature director.
+- **Context:** wave BL-1 takes six leftovers: the slow Files search, two flaky tests, the button lint, avatars in the card dialog, the editor list's ARIA, and the ARCHITECTURE / OPERATIONS / USING refresh. One writer works in a worktree at a time.
+- **Alternatives:**
+  - *One worker for all six.* Pros: one handover, one QA server. Cons: a diff across server, client and docs is too broad to review well, and one stuck item holds the rest.
+  - *Parallel worktrees, one per part.* Pros: wall-clock time. Cons: three merges and three QA setups for small changes; the parts would still be reviewed one by one.
+  - *Three serial writers in one worktree* (chosen): server (files search and flaky tests), UI (button lint, card dialog avatars, editor list ARIA), docs (ARCHITECTURE / OPERATIONS / USING refresh). Pros: one writer per worktree, each diff reviewable on its own, no merge between them. Cons: the parts run one after another.
+- **Reasoning:** the three parts share no files, so nothing is gained by running them together, and serial writers keep the one-writer-per-worktree rule.
+- **Fit:** the standing rule "one writer works on `main` at a time; parallel lanes use their own worktree" (TODO.md); lane EMOJI and lane NCOMMENTS were cut the same way.
+- **Status:** final for BL-1.
+
+## D1701: Files search ranks and checks access first, then builds snippets for the returned page only; past 200 hits, from an excerpt
+
+- **Date:** 2026-12-08. **Decided by:** worker (server), from a reproduction.
+- **Context:** `GET /api/search?scope=files` took about 12 s on the MSG-C QA data (TODO.md). Reproduced on a seeded copy (1,500 varied ~105 KB text files, 60 files shaped like the QA uploads, `review C upload N` repeated 6,000 times, 1,500 name-only files, four people): the owner's search for `review` took 13.5 s of CPU, a sharee's 7.9 s; ordinary words took 25–80 ms. Cause, measured: the query selected `snippet(document_fts, 1, …)`, which SQLite evaluates for every row that matches and passes the access check, before ORDER BY and LIMIT; and FTS5's snippet() costs time quadratic in the row's hits (it scores a window at every hit by walking every hit: 4 ms at 500 hits, 45 ms at 2,000, 395 ms at 6,000 on SQLite 3.53.2). Forty readable QA-shaped files cost 40 × 0.35 s. Even with the snippet moved after LIMIT, a page of 20 such files would cost 7 s, so both halves needed a fix.
+- **Alternatives:**
+  - *Move snippet() after LIMIT only.* Pros: exact output, small change. Cons: still 20 × 0.35 s for a page of files with many hits.
+  - *Write snippets in JavaScript from `highlight()`.* Pros: no FTS5 snippet cost. Cons: highlight() is also superlinear (its output is rebuilt per hit: 20 ms at 6,000 hits); choosing 16-token windows needs FTS5's tokenizer and sentence rules reimplemented; every snippet would change.
+  - *Store a shorter snippet source (a second column or table).* Pros: bounded cost. Cons: a migration and a reindex; hits after the cut would lose their snippet.
+  - *Two stages, FTS5's own snippet() for few hits, an excerpt for many* (chosen). Stage 1 is the same ranked query with the same access predicate, minus the snippet column (it returns the FTS rowid instead). Stage 2 runs only for the page's rows: a quick count in JavaScript of where a query phrase may start (substring at a word start, diacritics folded, a phrase by its longest word: never fewer than FTS5's hits); at most 200 places → FTS5's snippet() on the indexed row, the same call as before; more → snippet() on an excerpt of the text (up to the 200th place, or the stretch around where the last phrase first appears, plus 512 characters each side, cut between words), indexed in a private in-memory FTS5 table with the same tokenizer and matched with the phrases joined by OR; "…" added where the excerpt cut the text and the window reaches the cut. When the excerpt has no hit after all, the whole-text snippet() is used. Pros: no migration; the usual case is byte-identical; bounded cost. Cons: for a file with more than 200 hits the window is chosen among the excerpt's hits only.
+- **Reasoning:** the result list, its order and its access come from the unchanged query, so who sees what cannot change; the second stage reads only rows the first returned, by rowid. Results on the seeded data were byte-identical before and after for all 32 query/person pairs (the QA-shaped files' snippets included, as their text is uniform). The owner's 13.5 s search takes 40 ms; what remains is building the 20 snippets (about 1.5 ms each: reading and tokenizing a ~105 KB text); the ranked match itself is 1–5 ms. The quick count can undercount only where unicode61 folds a letter NFD does not (ø, ł, æ): such a file takes the exact, slower path.
+- **Fit:** keeps D35 (segments, never HTML), the Files listing access of lane FTS (`readableDocumentPredicate` inside the query, before LIMIT) and the snippet length of 16 tokens; MCP/REST `search_documents` and "Pick from Nook" share the function and get the same fix. No migration (190–194 stay free). Regression test: `tests/documentSearch.test.ts` "snippets of files with many hits" (a CPU-time budget of 1 s for 17 QA-shaped files, 6.7 s before; access for owner, other and binned; snippets equal FTS5's whole-text ones).
+- **Status:** final. Reversible by putting snippet() back in the SELECT.
+
+## D1702: the Runs panel test's 12,001 ms was the test's two clock reads, not the product
+
+- **Date:** 2026-12-08. **Decided by:** worker (server).
+- **Context:** `tests/reportsRunHistory.test.ts` "the Runs panel > lists every run newest first…" failed once under load with `durationMs` 12001 instead of 12000 (TODO.md, Watch). The seed wrote `started_at` from `Date.now() - 60_000` and `finished_at` from a second `Date.now() - 48_000`; the product computes `finished_at - started_at` from the stored values (server/reports/runHistory.ts).
+- **Alternatives:** widen the assertion to 12,000–12,050 ms (hides nothing real, but tests a tolerance instead of the value); freeze the clock for the test (touches the shared server's clock); read the clock once in the seed (chosen).
+- **Reasoning:** the product reports exactly what was stored; only the seed was racy. With a clock that advances 1 ms per read the old seed gives 12001 every time and the new one 12000.
+- **Fit:** the repo's habit of fixed timestamps over tolerances (tests/support/clock.ts).
+- **Status:** final; the Watch line is removed.
+
+## D1703: the started-booking cancel test failed by time of day; the test picks a half hour that is always a slot
+
+- **Date:** 2026-12-08. **Decided by:** worker (server).
+- **Context:** `tests/bookingsAudit2.test.ts` "the booker cannot cancel a booking under way; the host can" books a 60-minute call at the half hour starting 10 to 40 minutes ago on an all-day (00:00–24:00 UTC) schedule. With the clock set to 23:45 or 00:05 UTC it fails with "That time was just taken": a slot must fit inside one day's range (`computeSlots`, D1000), so a 60-minute call from 23:30 UTC is no slot. It failed every day from 23:40 to 00:10 UTC, about 2 % of runs at random times.
+- **Alternatives:** freeze the shared clock with `setSystemTime` (the public manage route reads `Date.now()` too, and the harness's sessions share the clock); change `computeSlots` to join a day's 24:00 end to the next day's 00:00 start (a product change to slot rules that the test does not ask for); pick the current half hour, or 23:00 when that half hour is 23:30 (chosen), so the call is under way and inside one day.
+- **Reasoning:** the cancel rule under test (D1126) is right; the test's choice of start was not valid at every time of day. With the clock forced to 12:05, 23:15, 23:30, 23:45, 23:59:59, 00:00 and 00:05 UTC the new test passes; the old one failed at 23:45 and 00:05.
+- **Fit:** slots that cross midnight in an all-day schedule are a product question, recorded in TODO.md leftovers.
+- **Status:** final.
