@@ -37,7 +37,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] The `:` list and the picker in the chat composer, titles, and other plain textareas (D1410); the hook binds to any textarea.
 - [ ] On a fresh page the `:` list can appear one key late while the emoji chunk loads; a textarea has no native undo after a `:name:` conversion; Android keyboards that compose words may never show the list (not tested on a device).
 - [ ] Raise the Unicode cap above Emoji 15.0 when systems draw the newer ones (D1402); Slack-style aliases if Messages wants them (D1403).
-- [ ] The button lint (`scripts/buttonMetrics.ts lint`) reports 111 padding findings on a fresh instance, the same on v0.49.0 and v0.50.0 (sidebar account, Search and Back buttons, the timer, Today's Start timer): allowlist them or fix the side padding. The v0.50.0 release diff against v0.49.0 changed no button.
 
 ## Leftovers (lane NCOMMENTS)
 
