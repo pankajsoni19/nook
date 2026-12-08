@@ -94,7 +94,17 @@ export const MESSAGE_LIMITS = {
   incomingPerMinute: 60,
   /** Outgoing word filters (D1575). */
   outgoingWords: 10,
-  outgoingWordLength: 50
+  outgoingWordLength: 50,
+  /** MSG-E (D1585): agent runs a conversation may start, per hour and per minute (on top of the Chat module's slots and budgets). */
+  agentRunsPerHour: 20,
+  agentRunsPerMinute: 5,
+  /** MSG-E (D1582): what an agent reads of "that thread": the latest 50 messages, 24,000 characters at most. */
+  agentContextMessages: 50,
+  agentContextChars: 24_000,
+  /** MSG-E (D1581): an agent's reply in a conversation, in characters (longer replies are cut with a marker). */
+  agentReplyChars: 8_000,
+  /** MSG-E (D1587): Nook links per message that get a preview card. */
+  previewsPerMessage: 3
 } as const;
 
 /** Lower-case letters, digits, `-` and `_`, 1–80 (Slack's rule, without the 21-character limit). */
@@ -202,14 +212,85 @@ export function extractMentions(markdown: string): { userIds: string[]; channelI
   return { userIds, channelIds };
 }
 
-export type AuthorKind = "person" | "integration" | "webhook";
+/**
+ * MSG-E (D1585): the agent a message's Markdown mentions: the FIRST `@[Name](agent:<id>)` outside code
+ * only (one agent per message; any later one is plain text), its id lower case; null when there is none.
+ */
+export function extractAgentMention(markdown: string): string | null {
+  if (!markdown.includes("(agent:")) return null;
+  const agent = new RegExp(AGENT_MENTION_PATTERN.source, "i").exec(blankCode(markdown));
+  return agent ? agent[2]!.toLowerCase() : null;
+}
+
+/** MSG-E (D1581): an agent mention as stored: `@[Agent name](agent:<agent id>)`. */
+export const AGENT_MENTION_PATTERN = /@\[([^\]\n]{1,120})\]\(agent:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
+export const agentMentionMarkdown = (name: string, agentId: string) => `@[${name.replace(/[[\]\n]/g, " ").slice(0, 120)}](agent:${agentId})`;
+
+export type AuthorKind = "person" | "integration" | "webhook" | "agent";
 /**
  * Who wrote a message. `webhook` (MSG-D, D1574): a message an incoming webhook posted: `id` is the
  * webhook's id (null once it was deleted with its channel's purge), `name` the name it posted under
  * (its own, or a `username` override that is never a team member's name), `addedBy` the person who
  * created it, `emoji` a catalog shortcode shown as its picture (`icon_emoji`). Always shown with a BOT badge.
  */
-export type MessageAuthor = { id: string; name: string; avatarUrl: string | null; kind: AuthorKind; addedBy?: { id: string; name: string } | null; emoji?: string | null };
+export type MessageAuthor = {
+  id: string; name: string; avatarUrl: string | null; kind: AuthorKind; addedBy?: { id: string; name: string } | null; emoji?: string | null;
+  /**
+   * MSG-E (D1586): an agent's reply (`kind: "agent"`): `id` is the agent's id ("" once the agent was
+   * purged), `name`, `icon` and `color` as they were when the reply was started (server-derived, never
+   * input, T802), `runBy` the person who mentioned it and whose budget paid (null once their account is
+   * gone). Always shown with an AI badge and "run by <name>".
+   */
+  icon?: string | null; color?: string | null; runBy?: { id: string; name: string } | null;
+};
+
+/** MSG-E (D1586): where an agent's reply stands. `running`: "Thinking…" (an empty placeholder); `done`: the answer is the message's text. */
+export const AGENT_REPLY_STATES = ["running", "done", "failed", "cancelled"] as const;
+export type AgentReplyStateName = typeof AGENT_REPLY_STATES[number];
+/** Why an agent's reply failed, each with one plain sentence (`agentErrorText`). */
+export const AGENT_FAILURE_CODES = ["BUDGET_USED_UP", "MODEL_UNAVAILABLE", "TIMEOUT", "REFUSED", "INTERRUPTED", "INTERNAL"] as const;
+export type AgentFailureCode = typeof AGENT_FAILURE_CODES[number];
+/** The words after "Couldn't answer: " for a failed reply (`runBy`: the name of the person who ran it). */
+export function agentErrorText(code: string | null | undefined, runBy: string | null | undefined): string {
+  switch (code) {
+    case "BUDGET_USED_UP": return runBy ? `${runBy}'s AI budget for today is used up.` : "the AI budget for today is used up.";
+    case "MODEL_UNAVAILABLE": return "the model did not respond.";
+    case "TIMEOUT": return "the answer took too long.";
+    case "REFUSED": return "the agent can no longer be used here.";
+    case "INTERRUPTED": return "the server restarted during the answer.";
+    default: return "something went wrong.";
+  }
+}
+/** `MessageView.agent`: an agent reply's state for this reader; `canCancel` for the person who ran it and the conversation's managers while it runs. */
+export type AgentReplyState = { state: AgentReplyStateName; error?: AgentFailureCode | null; canCancel: boolean };
+
+/**
+ * MSG-E (D1584, D1585): why a mention of an agent did not start a run, told to the person who posted
+ * only (`PostResult.agent.refused`); the message itself is posted and the mention reads as text.
+ */
+export const AGENT_REFUSAL_CODES = ["AGENTS_OFF", "NOT_SET_UP", "ROLE_REFUSED", "NOT_HERE", "AGENT_UNAVAILABLE", "CONVERSATION_LIMIT", "BUSY", "BUDGET_USED_UP"] as const;
+export type AgentRefusalCode = typeof AGENT_REFUSAL_CODES[number];
+/** The sentence the composer shows under the poster's message for each refusal. */
+export const AGENT_REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
+  AGENTS_OFF: "Agents are off in Messages for this workspace.",
+  NOT_SET_UP: "AI isn't set up on this workspace yet.",
+  ROLE_REFUSED: "Your role can't use agents.",
+  NOT_HERE: "Agents can't be asked in this conversation.",
+  AGENT_UNAVAILABLE: "That agent isn't available to you.",
+  CONVERSATION_LIMIT: "Agents have answered a lot here recently; try again in a few minutes.",
+  BUSY: "You already have agent answers running; try again when one finishes.",
+  BUDGET_USED_UP: "Your AI budget for today is used up."
+};
+/** `ChannelYou.agentsReason`: why the composer offers no agents here (nothing a member could not know). */
+export type AgentsUnavailableReason = "off" | "not_set_up" | "role" | "dm" | "archived";
+
+/**
+ * MSG-E (D1587): a compact card for a link to something inside Nook, resolved for the reader when the
+ * message is read (never stored, never cached across people). `href`: the item's in-app path (always
+ * relative); `kind`: a work kind (`note`, `card`, `document`…) or `channel` / `message`; `icon`: a
+ * lucide name.
+ */
+export type MessagePreview = { href: string; kind: string; title: string; subtitle?: string; icon?: string };
 
 /** `owner`: the actor took ownership of a channel left without a live owner (D1543; review C). */
 export type SystemEventType = "joined" | "left" | "added" | "removed" | "renamed" | "pinned" | "archived" | "unarchived" | "converted" | "owner";
@@ -256,7 +337,8 @@ export type ForwardSource = { kind: "public" | "private" | "dm" | "group_dm"; na
  */
 export type ForwardView = {
   sourceMessageId?: string;
-  author: { name: string; kind: AuthorKind };
+  /** `runBy` (MSG-E): an agent's answer keeps the name of the person who ran it. */
+  author: { name: string; kind: AuthorKind; runBy?: string };
   createdAt: string;
   text: string;
   markdown: string;
@@ -325,9 +407,22 @@ export type MessageView = {
   updatedAt: string | null;
   /** MSG-D (D1574): parts of an incoming webhook's message that could not be shown ("2 parts of this message could not be shown"); 0 otherwise. */
   droppedParts: number;
+  /** MSG-E (D1586): an agent's reply (`author.kind === "agent"`): its state for this reader; null on every other message. Always sent by the server. */
+  agent?: AgentReplyState | null;
+  /**
+   * MSG-E (D1587): up to 3 previews of Nook links in the text, resolved for THIS reader when the view
+   * is built (page loads, the thread, pins, Threads and Mentions, `GET /messages/:id`, post and edit
+   * answers, and each stream frame, which is built for its recipient). [] when none; always sent by
+   * the server (never in forwards' snapshots, search hits, notifications, webhooks or key tools).
+   */
+  previews?: MessagePreview[];
 };
 
-export type MessageMentions = { users: Record<string, string>; channel: boolean; me: boolean };
+export type MessageMentions = {
+  users: Record<string, string>; channel: boolean; me: boolean;
+  /** MSG-E (D1548 extended): the agent this message mentioned AND whose mention was recorded (it started a run), id → current name. Any other `@[..](agent:..)` is plain text. */
+  agents?: Record<string, string>;
+};
 
 /** A message as a search hit carries it (no body: the snippet is the text shown, T775). */
 export type MessageBrief = {
@@ -377,6 +472,14 @@ export type ChannelYou = {
   canDelete: boolean;
   /** Conversions you may make (D1559): `private` for a group DM (any member who can write content); the other kind for a channel (owners). */
   canConvertTo: Array<"public" | "private">;
+  /**
+   * MSG-E (D1584): the `@` list offers agents here and a typed agent mention would start a run (the
+   * switch on, AI set up, your role may chat, a channel you can post in or your own notes-to-self, not
+   * archived). Always sent by the server.
+   */
+  canMentionAgents?: boolean;
+  /** Why not, when `canMentionAgents` is false (null when it is true). */
+  agentsReason?: AgentsUnavailableReason | null;
 };
 
 export type ChannelView = {
@@ -500,11 +603,20 @@ export type PostResult = {
   /** People the message mentions who are not in the conversation (only people the author may see); nobody was notified. */
   notInChannel: MessageAuthor[];
   warnings: PostWarning[];
+  /**
+   * MSG-E (D1585): present only when the message (typed in the app) mentioned an agent: `started` with
+   * the agent's "Thinking…" reply (`messageId`, in the thread), or `refused` with a code for the poster
+   * only (the message was posted; the mention reads as text).
+   */
+  agent?: { started: true; messageId: string } | { refused: AgentRefusalCode };
 };
 
 /** `GET /channels/:ref/mentionable` (D1538): members first, then (public channels, non-guests) people who could read it. */
 export type MentionablePerson = MessageAuthor & { member: boolean };
-export type MentionableResponse = { people: MentionablePerson[]; canMentionChannel: boolean };
+/** MSG-E (D1584): an agent the caller may mention here (their own, or shared with them). */
+export type MentionableAgent = { id: string; name: string; icon: string | null; color: string | null; description: string };
+/** `agents` (MSG-E): [] unless the caller may mention agents in this conversation (`ChannelYou.canMentionAgents`). Always sent by the server. */
+export type MentionableResponse = { people: MentionablePerson[]; canMentionChannel: boolean; agents?: MentionableAgent[] };
 
 /** `GET /threads` (D1540). */
 export type FollowedThread = { root: MessageView; latestReplies: MessageView[]; unread: number; channel: ChannelBrief };

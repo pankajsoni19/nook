@@ -63,7 +63,9 @@ export function memberChannel(ref: string, key: McpKeyContext): ChannelRow {
 /** The agent-facing shape of a message (plan §5.5). */
 export const agentMessage = (message: MessageView) => ({
   id: message.id, seq: message.seq, channelId: message.channelId, threadRootId: message.threadRootId, broadcast: message.broadcast, kind: message.kind,
-  author: message.author ? { id: message.author.id, name: message.author.name, kind: message.author.kind } : null, via: message.via,
+  author: message.author ? { id: message.author.id, name: message.author.name, kind: message.author.kind, ...(message.author.kind === "agent" ? { runBy: message.author.runBy?.name ?? null } : {}) } : null, via: message.via,
+  // MSG-E (D1586): an agent's answer says where it stands (running, done, failed with a code, cancelled). Keys never get link previews (D1587).
+  ...(message.agent ? { agent: { state: message.agent.state, ...(message.agent.error ? { error: message.agent.error } : {}) } } : {}),
   text: message.text, markdown: message.markdown, blocks: message.blocks, system: message.system ? { type: message.system.type, actor: message.system.actor?.name ?? null, users: message.system.users.map((user) => user.name), from: message.system.from, to: message.system.to } : null,
   createdAt: message.createdAt, editedAt: message.editedAt, updatedAt: message.updatedAt, deleted: message.deleted, replyCount: message.replyCount, lastReplyAt: message.lastReplyAt,
   reactions: message.reactions.map((reaction) => ({ emoji: reaction.emoji, count: reaction.count, reacted: reaction.reacted })), url: url(message.href),

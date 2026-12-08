@@ -14,6 +14,8 @@ import { searchRetryAfter } from "./search";
 import { followedThreads, hideConversation, markThreadRead, mentionable, mentionsOf, openDm, resetDmCreateLimit, searchMessages, setFollow } from "./reach";
 import { eventStream } from "./stream";
 import { clickAction } from "./cards";
+import { cancelAgentReply, decideAgentRun } from "./agentRuns";
+import { fromAgentRun } from "../agents/depth";
 import { adminWebhooks, channelWebhooks, createWebhook, resendDelivery, retryWebhookNow, revokeWebhook, rotateWebhook, testWebhook, updateWebhook, webhookDeliveries } from "./webhooks";
 import { OUTGOING_EVENTS, WEBHOOK_DIRECTIONS } from "../../shared/messageWebhooks";
 import { ACTION_ID, BLOCK_LIMITS } from "../../shared/messageBlocks";
@@ -173,7 +175,9 @@ export const MESSAGES_READ_ONLY_WRITES = [
   { method: "POST" as const, path: "/api/messages/messages/:id/forward", why: "forward a message to conversations they may post in (D1554)" },
   { method: "PATCH" as const, path: "/api/messages/channels/:ref/membership", why: "own notification level, mute and star (D1557, D1558)" },
   // MSG-D (docs/plan/MESSAGES.md §9.1, D1570): a card's button is answered by members who may post there.
-  { method: "POST" as const, path: "/api/messages/messages/:id/actions", why: "click a card's button where they may post (D1570)" }
+  { method: "POST" as const, path: "/api/messages/messages/:id/actions", why: "click a card's button where they may post (D1570)" },
+  // MSG-E (docs/plan/MESSAGES.md §10.1, D1586): stop an agent's answer they asked for (or, as a manager, any in the conversation).
+  { method: "POST" as const, path: "/api/messages/messages/:id/agent/cancel", why: "stop an agent's answer they started where they may post (D1586)" }
 ];
 
 export function registerMessagesRoutes(router: ModuleRouter) {
@@ -295,7 +299,8 @@ export function registerMessagesRoutes(router: ModuleRouter) {
     const { fileIds, confirmFiles, ...rest } = body;
     // Files are read (their dimensions) only for a conversation the person may post in (D1553).
     const files = fileIds?.length ? (requirePostable(actor, ref(c)), await prepareFiles(actor.userId, fileIds, { confirmed: confirmFiles })) : [];
-    const result = postMessage(actor, ref(c), { ...rest, files });
+    // MSG-E (D1585): a message a person typed here may start an agent run; never one sent from inside a run.
+    const result = postMessage(actor, ref(c), { ...rest, files, ...(fromAgentRun(c.req.raw) ? {} : { agentDecision: decideAgentRun }) });
     return c.json(result, result.duplicate ? 200 : 201);
   }));
   router.post("/api/messages/channels/:ref/read", handle(async (c) => {
@@ -334,6 +339,11 @@ export function registerMessagesRoutes(router: ModuleRouter) {
   router.post("/api/messages/messages/:id/actions", handle(async (c) => {
     const body = await parseJson(c.req.raw, z.object({ actionId: z.string().min(1).max(BLOCK_LIMITS.actionId).regex(ACTION_ID) }).strict());
     return clickAction(userId(c), c.req.param("id") ?? "", body.actionId);
+  }));
+  // MSG-E (D1586): Cancel an agent's answer under way: the person who asked, or the conversation's managers.
+  router.post("/api/messages/messages/:id/agent/cancel", handle(async (c) => {
+    await parseJson(c.req.raw, empty);
+    return cancelAgentReply(c.req.param("id") ?? "", userId(c));
   }));
   // Webhooks (D1574–D1576): channel managers; creating, rotating, revoking (and a new outgoing URL) re-authenticate.
   router.get("/api/messages/channels/:ref/webhooks", handle((c) => channelWebhooks(ref(c), userId(c))));

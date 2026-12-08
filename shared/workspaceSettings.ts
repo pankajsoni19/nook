@@ -20,10 +20,16 @@ export type WorkspaceSettings = {
   messagesIncomingWebhooks: boolean;
   /** D1576: Messages' outgoing webhooks (channel messages sent to other hosts). */
   messagesOutgoingWebhooks: boolean;
+  /**
+   * MSG-E (D1581, migration 177): "Agents in Messages", off by default. On, people whose role may
+   * chat can @mention the Chat module's agents they may use in channels and their notes-to-self; the
+   * run is theirs (their slots and budget). Off: no new runs (running ones finish), no agents offered.
+   */
+  messagesAgents: boolean;
 };
 
 export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
-  publicForms: true, publicBookingPages: true, publicTownhall: true, defaultCurrency: "USD", messagesIncomingWebhooks: true, messagesOutgoingWebhooks: false
+  publicForms: true, publicBookingPages: true, publicTownhall: true, defaultCurrency: "USD", messagesIncomingWebhooks: true, messagesOutgoingWebhooks: false, messagesAgents: false
 };
 
 /** GET /api/workspace/settings. */

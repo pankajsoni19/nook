@@ -24,6 +24,8 @@ export type AgentRow = {
   provider_id: string | null; model: string | null; max_steps: number; temperature: number | null; max_output_tokens: number | null; nook_direct_writes: number;
   /** C2: give this agent Nook's tools automatically (057). */
   nook_auto: number;
+  /** MSG-E (D1583, migration 177): the owner lets it use its knowledge bases when answering in Messages. */
+  messages_knowledge?: number;
   visibility: string; all_users_level: string; revision: number; created_at: string; updated_at: string;
   deleted_at: string | null; deleted_by: string | null; purge_after: string | null; purge_started_at: string | null;
 };
@@ -70,6 +72,8 @@ export const agentSummary = (row: AgentRow, userId: string, level: ShareLevel = 
     providerId: row.provider_id, model: row.model, maxSteps: row.max_steps, temperature: row.temperature, maxOutputTokens: row.max_output_tokens,
     starters: starters(row.starters_json), revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at, isOwner: row.owner_id === userId,
     tools: managerView ? managerView.shown : configVisible ? tools : [], hiddenTools: managerView?.hidden.length ?? 0, nookDirectWrites: configVisible && row.nook_direct_writes === 1, linked: link === "live", linkState: link, trifecta: trifectaOf(tools, autoNook), nookAuto: row.nook_auto === 1,
+    // MSG-E (D1583): shown with the rest of the configuration (owner and managers); only the owner changes it.
+    ...(configVisible ? { messagesKnowledge: row.messages_knowledge === 1 } : {}),
     yourLevel: level === "owner" ? "owner" : level === "manage" ? "manage" : "view",
     ownerName: (ownerNameQuery.get(row.owner_id) as { display_name: string } | null)?.display_name ?? "Former member",
     usesNook: autoNook || tools.some((tool) => tool.source === "nook"),
@@ -122,6 +126,8 @@ export type AgentInput = {
   tools?: AgentToolRef[]; nookDirectWrites?: boolean;
   /** C2: Nook's tools automatically (the runner's internal key when no key is linked). */
   nookAuto?: boolean;
+  /** MSG-E (D1583): may use its knowledge bases when answering in Messages (the owner's switch). */
+  messagesKnowledge?: boolean;
 };
 
 function providerExists(id: string | null | undefined) {
@@ -145,7 +151,9 @@ export function createAgent(actor: { userId: string; role: string }, input: Agen
       input.maxSteps ?? AGENT_BOUNDS.maxSteps.default, input.temperature ?? null, input.maxOutputTokens ?? null, input.nookDirectWrites ? 1 : 0, input.nookAuto === false ? 0 : 1, timestamp, timestamp
     );
     if (input.tools) setAgentTools(id, actor.role, input.tools, { userId: actor.userId });
-    audit(actor.userId, null, "agents.agent.create", { agentId: id, tools: input.tools?.length ?? 0 });
+    // MSG-E (D1583): the creator is the owner, so they may switch it on at once.
+    if (input.messagesKnowledge) db.query("UPDATE agents SET messages_knowledge = 1 WHERE id = ?").run(id);
+    audit(actor.userId, null, "agents.agent.create", { agentId: id, tools: input.tools?.length ?? 0, ...(input.messagesKnowledge ? { messagesKnowledge: true } : {}) });
     return agentDetail(usableAgent(id, actor.userId), actor.userId);
   })();
 }
@@ -156,6 +164,10 @@ export function updateAgent(actor: { userId: string; role: string }, id: string,
   return db.transaction(() => {
     const row = manageableAgent(id, actor.userId);
     if (row.revision !== input.expectedRevision) throw new AgentError(409, "REVISION_MISMATCH", "This agent changed elsewhere; reload and try again", { revision: row.revision });
+    // MSG-E (D1583): only the owner decides whether its answers in Messages may use its knowledge (managers keep it as it is).
+    const knowledgeChange = input.messagesKnowledge !== undefined && (input.messagesKnowledge ? 1 : 0) !== (row.messages_knowledge ?? 0);
+    if (knowledgeChange && row.owner_id !== actor.userId) throw new AgentError(403, "OWNER_ONLY", "Only the agent's owner can let it use its knowledge in Messages");
+    if (knowledgeChange) db.query("UPDATE agents SET messages_knowledge = ? WHERE id = ?").run(input.messagesKnowledge ? 1 : 0, id);
     db.query(`UPDATE agents SET name = ?, description = ?, icon = ?, color = ?, system_prompt = ?, starters_json = ?, provider_id = ?, model = ?, max_steps = ?, temperature = ?, max_output_tokens = ?,
       nook_direct_writes = ?, nook_auto = ?, revision = revision + 1, updated_at = ? WHERE id = ?`).run(
       (input.name ?? row.name).trim(), input.description !== undefined ? input.description.trim() : row.description,
@@ -183,7 +195,7 @@ export function updateAgent(actor: { userId: string; role: string }, id: string,
       });
       if (mask) notifyAccess({ userId: row.owner_id, kind: "agent_changed", actorId: actor.userId, resource: { kind: "agent", id }, count: mask });
     }
-    audit(actor.userId, null, "agents.agent.update", { agentId: id, ...(input.tools ? { tools: input.tools.length } : {}), ...(row.owner_id !== actor.userId ? { asManager: true } : {}) });
+    audit(actor.userId, null, "agents.agent.update", { agentId: id, ...(input.tools ? { tools: input.tools.length } : {}), ...(row.owner_id !== actor.userId ? { asManager: true } : {}), ...(knowledgeChange ? { messagesKnowledge: input.messagesKnowledge === true } : {}) });
     return agentDetail(usableAgent(id, actor.userId), actor.userId);
   })();
 }

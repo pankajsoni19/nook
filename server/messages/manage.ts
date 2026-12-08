@@ -8,6 +8,7 @@ import {
 import { account, channelLevel, channelRow, levelAtLeast, memberRow, type ChannelRow } from "./access";
 import { mayAttach, ownedFilesOf, type PreparedFile } from "./files";
 import { webhookAuthors } from "./webhookState";
+import { agentAuthors, isAgentReply } from "./agentState";
 import type { MessageBlock } from "../../shared/messageBlocks";
 import {
   checkName, FORWARD_SNAPSHOT_MAX_BYTES, invalid, isUniqueViolation, messageView, messageViews, MessagesError, nameTaken, notFound, parseForward, postMessage, readChannel, readOnly, refuseArchived,
@@ -79,6 +80,8 @@ const sourceKind = (channel: ChannelRow) => channel.kind;
 export function forwardMessage(actor: Actor, messageId: string, input: { targets: readonly string[]; comment?: string; confirmFiles?: boolean }): ForwardResult {
   const { message, channel } = requireMessage(messageId, actor.userId);
   if (message.author_kind === "system" || message.deleted_at !== null) throw invalid("System lines and deleted messages cannot be forwarded", "FORWARD_NOT_ALLOWED");
+  // MSG-E (D1586): an agent's answer travels once it is there (never "Thinking…", a failure, or a cancel).
+  if (isAgentReply(message) && message.agent_state !== "done") throw invalid("This answer is not finished", "FORWARD_NOT_ALLOWED");
   const refs = [...new Set(input.targets.map((ref) => ref.trim().toLowerCase()))];
   if (!refs.length || refs.length > MESSAGE_LIMITS.forwardTargets) throw invalid(`Forward to 1 to ${MESSAGE_LIMITS.forwardTargets} conversations`, "INVALID");
   const comment = (input.comment ?? "").trimEnd();
@@ -127,7 +130,7 @@ function snapshotOf(message: MessageRow, channel: ChannelRow, forwarderId: strin
     const { text: _derived, ...rest } = earlier;
     return { stored: { ...rest, files: [...earlier.files, ...notShared] }, carried, names };
   }
-  const author = message.author_user_id ? usersById([message.author_user_id]).get(message.author_user_id) ?? null : webhookAuthors([message]).get(message.id) ?? null;
+  const author = message.author_user_id ? usersById([message.author_user_id]).get(message.author_user_id) ?? null : webhookAuthors([message]).get(message.id) ?? agentAuthors([message]).get(message.id) ?? null;
   const kind = sourceKind(channel);
   // Review C A2 (D1548): the people the source's mention rows recorded, by their names now; any other token stays text.
   const recorded = (db.query("SELECT user_id FROM message_mentions WHERE message_id = ? AND kind = 'user'").all(message.id) as Array<{ user_id: string }>).map((row) => row.user_id);
@@ -138,7 +141,9 @@ function snapshotOf(message: MessageRow, channel: ChannelRow, forwarderId: strin
     stored: {
       v: 1, sourceMessageId: message.id, sourceChannelId: channel.id,
       // A webhook's message travels as a BOT (D1574).
-      author: { name: author?.name ?? "Someone", kind: author?.kind === "webhook" ? "integration" : author?.kind ?? "person" }, createdAt: message.created_at,
+      // MSG-E (D1586): an agent's answer travels as the agent, with who ran it (the name then).
+      author: author?.kind === "agent" ? { name: author.name, kind: "agent", ...(author.runBy ? { runBy: author.runBy.name } : {}) }
+        : { name: author?.name ?? "Someone", kind: author?.kind === "webhook" ? "integration" : author?.kind ?? "person" }, createdAt: message.created_at,
       // No `text`: it is derived from the Markdown and blocks when read (forwardText; review C finding 2).
       // A card's buttons answer only on the card itself (D1570): a forward keeps its links, not its buttons.
       markdown: message.body_md, blocks: message.blocks_json ? withoutButtons(JSON.parse(message.blocks_json) as MessageBlock[]) : null,
