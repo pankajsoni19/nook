@@ -30,6 +30,10 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] **Product question:** in an all-day (00:00–24:00) schedule, a booking cannot cross midnight, because a slot must fit inside one day's range: a 60-minute call at 23:30 is never offered (found from the flaky test, D1703). Joining a day's 24:00 end to the next day's 00:00 start would allow it.
 - [ ] Files search's hit count (D1701) folds diacritics the NFD way; letters unicode61 folds and NFD does not (ø, ł, æ) can make a file with hundreds of such hits take the exact, slower snippet path. Only time is affected.
 - [ ] D1701 was measured on a seeded copy shaped like the MSG-C QA uploads, not on that QA server's own data, and ⌘K was not opened in a browser after the fix.
+- [ ] The editor lists' ARIA (D1704) was read in Chrome through the DevTools protocol, not heard with a screen reader (NVDA, VoiceOver); `aria-expanded` on a text box is outside ARIA 1.2's list for that role (the textarea composers make the same choice), so a validator may flag both.
+- [ ] The emoji picker's lift of the card's comment box (`:has(.emoji-insert .ui-popup) { z-index: 4 }` in `src/ui/emojiSuggest.css`) was added to cover the avatars D1705 lowered; it is harmless and was left in place, but may no longer be needed.
+- [ ] The board card's avatar stack was screenshotted only after D1705 (the before data had no assignees); the overlap order was checked by hit-testing at 1585, 1280 and 390.
+- [ ] With "Ctrl+Enter to send" (D1707) the note comments panel's placeholder takes the box's second row at 1280 (it fitted one row with "⌘ Enter"); the box has two rows, so nothing is cut.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 
