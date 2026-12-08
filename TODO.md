@@ -24,6 +24,13 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] README "Workspace modules" still says seven modules: Messages registers through the same framework but has no Insights or access container, so it got its own README section instead of joining the list. Decide whether the README should call it the eighth.
 - [ ] The refresh was checked against the code and the as-built plans; the running app was not opened for it.
 
+## Leftovers (lane BACKLOG; decisions in docs/plan/BACKLOG_DECISIONS.md)
+
+- [ ] Other searches select FTS5's `snippet()` in the ranked query, so it runs for every readable match before LIMIT and costs time quadratic in a row's hits, as Files did before D1701: notes (`server/searchRoutes.ts`), whiteboards, collection rows, and module searches (forms, goals, check-ins, CRM). Not measured; text with thousands of repeats of a word would show it. The same two-stage shape (rank and check access, then snippets for the page) would fix each. Messages search (`server/messages/search.ts`) has the same pattern and belongs to lane MESSAGES.
+- [ ] **Product question:** in an all-day (00:00–24:00) schedule, a booking cannot cross midnight, because a slot must fit inside one day's range: a 60-minute call at 23:30 is never offered (found from the flaky test, D1703). Joining a day's 24:00 end to the next day's 00:00 start would allow it.
+- [ ] Files search's hit count (D1701) folds diacritics the NFD way; letters unicode61 folds and NFD does not (ø, ł, æ) can make a file with hundreds of such hits take the exact, slower snippet path. Only time is affected.
+- [ ] D1701 was measured on a seeded copy shaped like the MSG-C QA uploads, not on that QA server's own data, and ⌘K was not opened in a browser after the fix.
+
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 
 - [ ] **Operator decision:** mail splits joined emoji (👨‍👩‍👧 arrives as 👨 👩 👧) because the mail filter removes U+200D with the other zero-width characters (D1424). Keeping a joiner between two pictographs would fix it; it is a change to a security filter.
