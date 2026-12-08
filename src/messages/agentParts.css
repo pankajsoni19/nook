@@ -1,0 +1,15 @@
+/* MSG-E (D1586): an agent reply that is not an answer yet, and the composer's first-use note (loads with AgentParts). */
+.msg-agent-running { min-height: 64px; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 4px 0; }
+.msg-agent-thinking { display: inline-flex; align-items: baseline; gap: 2px; margin: 0; color: #c6bdf5; font-size: .9rem; font-weight: 600; }
+.msg-agent-dots { display: inline-flex; gap: 3px; margin-left: 2px; }
+.msg-agent-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: msg-agent-dot 1.2s ease-in-out infinite; }
+.msg-agent-dots i:nth-child(2) { animation-delay: .2s; }
+.msg-agent-dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes msg-agent-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .msg-agent-dots i { animation: none; opacity: .7; } }
+.msg-agent-running .msg-inline-error { flex: 1 0 100%; margin: 0; font-size: .8rem; }
+.msg-agent-note { min-height: 22px; margin: 0; color: #9a9aa2; font-size: .86rem; font-style: italic; line-height: 22px; }
+.msg-agent-first { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 8px; border: 1px solid #34304a; border-radius: 10px; padding: 8px 10px 8px 12px; background: #15141c; color: #dcd8ee; font-size: .82rem; line-height: 1.45; }
+.msg-agent-first > svg { width: 16px; height: 16px; flex: none; margin-top: 2px; color: #b5a8f0; }
+.msg-agent-first p { flex: 1 1 auto; min-width: 0; margin: 0; }
+@media (max-width: 760px) { .msg-agent-running .msg-button, .msg-agent-first .msg-button { min-height: 44px; } .msg-agent-first { flex-wrap: wrap; } .msg-agent-first .msg-button { margin-left: auto; } }

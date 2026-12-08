@@ -1,7 +1,7 @@
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
+import { createContext, memo, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
 import { Bell, BellOff, CircleAlert, CircleDot, Copy, CornerUpRight, Forward, Link, LoaderCircle, MessageSquareText, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, SmilePlus, Trash2, UserPlus, Webhook, X } from "lucide-react";
 import { REACTIONS } from "../../shared/reactions";
-import type { MessageAuthor, MessageFile, MessageView } from "../../shared/messages";
+import type { MessageAuthor, MessageFile, MessagePreview, MessageView } from "../../shared/messages";
 import { Avatar } from "../ui/Avatar";
 import { ReactionPicker } from "../ui/ReactionPicker";
 import { MoreMenu } from "../ui/MoreMenu";
@@ -23,6 +23,27 @@ import type { PostNotice } from "./storeModel";
 import { droppedText, fullTimeLabel, hasKnownBlock, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
 import { MessageFiles, NotSharedFiles } from "./MessageFiles";
 import { forwardSourceLabel } from "./forwardModel";
+import { AgentAvatar } from "./agentAvatar";
+import { lazyPart } from "./lazyPart";
+
+/**
+ * MSG-E: an agent's "Thinking…" block and the refusal sentence (AgentParts), and previews of Nook links
+ * (PreviewCards), load outside the Messages chunk; both are fetched with Messages, and while they load
+ * their place is reserved at its exact height (nothing moves when they arrive).
+ */
+const loadAgentParts = () => import("./AgentParts");
+const AgentState = lazyPart("agentparts", () => loadAgentParts().then((module) => module.AgentState));
+const AgentRefusal = lazyPart("agentparts", () => loadAgentParts().then((module) => module.AgentRefusal));
+const loadPreviews = () => import("./PreviewCards");
+const PreviewCards = lazyPart("previewcards", () => loadPreviews().then((module) => module.PreviewCards));
+if (typeof window !== "undefined") window.setTimeout(() => { void loadPreviews().catch(() => undefined); void loadAgentParts().catch(() => undefined); }, 0);
+
+/** A preview card is 52 px with 6 px between (previewCards.css): what the row reserves while their code loads. */
+const previewsHeight = (count: number) => count * 52 + (count - 1) * 6;
+/** MSG-E (D1587): the previews drawn: only those whose href is a relative app path (anything else draws nothing). */
+export const safePreviews = (previews: readonly MessagePreview[] | undefined) => (previews ?? []).filter((preview) => /^\/(?![/\\])\S*$/.test(preview.href)).slice(0, 3);
+/** The person who ran an agent's reply (they, and managers, may delete it). */
+export const runnerOf = (message: MessageView) => message.author?.kind === "agent" ? message.author.runBy?.id ?? null : null;
 
 /**
  * One row of a timeline or a thread (docs/plan/MESSAGES.md §5.6 "Timeline", "Hover toolbar"): a full
@@ -152,6 +173,12 @@ function Author({ message }: { message: MessageView }) {
   const author = message.author;
   // A webhook (D1574): its name with the BOT badge always (a `username` override never hides it), and who added it.
   const hook = author?.kind === "webhook" ? webhookByline(author) : null;
+  // An agent's reply (D1586): its name, the AI badge (server-derived, T802) and who ran it (their own line on a phone, as "added by").
+  if (author?.kind === "agent") return <>
+    <span className="msg-author">{author.name}</span>
+    <span className="msg-ai-badge" title="An AI agent's answer">AI</span>
+    {author.runBy && <span className="msg-via msg-hook-by">{`run by ${author.runBy.name}`}</span>}
+  </>;
   return <>
     <span className="msg-author" title={hook ?? undefined}>{author?.name ?? "Unknown"}</span>
     {author?.kind === "integration" && <span className="msg-bot-badge" title="An integration posting through its API key">BOT</span>}
@@ -235,16 +262,19 @@ export function grow(element: HTMLTextAreaElement, max = 320, border = 2) {
 
 function ThreadSummary({ message }: { message: MessageView }) {
   const actions = useRowActions();
+  // MSG-E (D1586): the agent answering in this thread (from frames and the thread's pages): its avatar first, and "… is thinking…" while it runs.
+  const agent = useMessagesState(actions.store, (state) => state.agentThreads?.[message.id] ?? null);
   if (message.replyCount <= 0 || actions.inThread) return null;
   const unread = message.threadUnread ?? 0;
   return <button type="button" className={`msg-thread-summary${unread > 0 ? " msg-thread-unread" : ""}`} onClick={() => actions.onOpenThread(message)}
     aria-label={`${repliesLabel(message.replyCount)}${unread > 0 ? `, ${unread} new` : ""}. Open thread`}>
     <span className="msg-thread-avatars" aria-hidden="true">
-      {message.replyUsers.slice(0, 3).map((user) => <Avatar key={user.id} name={user.name} url={user.avatarUrl} integration={user.kind === "integration"} className="msg-avatar msg-avatar-xs" />)}
+      {agent && <AgentAvatar icon={agent.author.icon} color={agent.author.color} className="msg-avatar msg-avatar-xs" />}
+      {message.replyUsers.slice(0, agent ? 2 : 3).map((user) => <Avatar key={user.id} name={user.name} url={user.avatarUrl} integration={user.kind === "integration"} className="msg-avatar msg-avatar-xs" />)}
     </span>
     <span className="msg-thread-count">{repliesLabel(message.replyCount)}</span>
     {unread > 0 && <span className="msg-thread-new" aria-hidden="true">{unread > 99 ? "99+" : unread} new</span>}
-    <span className="msg-thread-last">{lastReplyLabel(message.lastReplyAt)}</span>
+    {agent?.running ? <span className="msg-thread-last msg-thread-thinking">{agent.author.name} is thinking…</span> : <span className="msg-thread-last">{lastReplyLabel(message.lastReplyAt)}</span>}
   </button>;
 }
 
@@ -257,14 +287,14 @@ function Toolbar({ message, own, onReactOpen, reactRef, onPin }: { message: Mess
     ...(followable(message) && !actions.inThread ? [message.following
       ? { id: "unfollow", label: "Unfollow thread", icon: BellOff, onSelect: () => actions.onFollow(message, false) }
       : { id: "follow", label: "Follow thread", icon: Bell, onSelect: () => actions.onFollow(message, true) }] : []),
-    ...(actions.onForward ? [{ id: "forward", label: "Forward message…", icon: Forward, onSelect: () => actions.onForward!(message) }] : []),
+    ...(actions.onForward && (!message.agent || message.agent.state === "done") ? [{ id: "forward", label: "Forward message…", icon: Forward, onSelect: () => actions.onForward!(message) }] : []),
     ...(actions.canPin && actions.onPin ? [message.pinned
       ? { id: "unpin", label: "Unpin from conversation", icon: PinOff, onSelect: () => onPin(false) }
       : { id: "pin", label: "Pin to conversation", icon: Pin, onSelect: () => onPin(true) }] : []),
     { id: "link", label: "Copy link", icon: Link, onSelect: () => actions.onCopyLink(message) },
     { id: "text", label: "Copy text", icon: Copy, onSelect: () => actions.onCopyText(message) },
     ...((actions.canMarkUnread ?? actions.canPost) && !actions.inThread ? [{ id: "unread", label: "Mark unread", icon: CircleDot, onSelect: () => actions.onMarkUnread(message) }] : []),
-    ...((own && actions.canPost) || actions.canManage ? [{ id: "delete", label: "Delete message…", icon: Trash2, danger: true, onSelect: () => actions.onDelete(message) }] : [])
+    ...(((own || runnerOf(message) === actions.me) && actions.canPost) || actions.canManage ? [{ id: "delete", label: "Delete message…", icon: Trash2, danger: true, onSelect: () => actions.onDelete(message) }] : [])
   ];
   return <div className="msg-toolbar" role="toolbar" aria-label="Message actions">
     {actions.canPost && <button ref={reactRef} type="button" className="msg-tool" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog" onClick={onReactOpen}><SmilePlus /></button>}
@@ -332,6 +362,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
   const pickerAnchor = pickFrom === "row" ? addRef : reactRef;
   const choices = REACTIONS.map((reaction) => ({ key: reaction.key, glyph: reaction.glyph, label: reaction.label, pressed: message.reactions.some((item) => item.emoji === reaction.key && item.reacted) }));
   const files = message.files ?? [];
+  const previews = safePreviews(message.previews);
   const body = message.deleted
     ? <p className="msg-tombstone">This message was deleted.</p>
     : editing ? <EditForm message={message} />
@@ -340,10 +371,13 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
           // A card made only of block types this client does not know (a newer schema): its text, as plain text (A9).
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
             // A files-only message (or a forward without a comment) has no text to draw.
+            // MSG-E (D1586): an agent's reply until its answer: "Thinking…" (64 px reserved), or why it ended.
+            : message.agent && message.agent.state !== "done" ? <Suspense fallback={<div style={{ minHeight: message.agent.state === "running" ? 64 : 22 }} />}><AgentState message={message} onCancel={() => actions.store.cancelAgent(message.id)} /></Suspense>
             : message.markdown || (!files.length && !message.forward) ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={actions.me} context={actions.context} /></div> : null}
         {message.forward ? <ForwardCard message={message} /> : <MessageFiles files={files} caption={`${message.author?.name ?? "Someone"} · ${fullTimeLabel(message.createdAt)}`} />}
         {message.editedAt && <span className="msg-edited" title={`Edited ${fullTimeLabel(message.editedAt)}`}>(edited)</span>}
         {(message.droppedParts ?? 0) > 0 && <p className="msg-dropped">{droppedText(message.droppedParts)}</p>}
+        {previews.length > 0 && <Suspense fallback={<div className="msg-previews-wait" style={{ height: previewsHeight(previews.length), margin: "6px 0 2px" }} />}><PreviewCards previews={previews} onOpen={actions.context.onNookLink} /></Suspense>}
       </>;
   const mentionsMe = Boolean(message.mentions?.me) && !message.deleted && !own;
   // Pinned (D1555): a marker that never changes the row's height (layout shift 0 when a pin arrives live):
@@ -375,13 +409,14 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
   }, [message.id, actions.inThread]);
   return <li ref={rowRef} className={`msg-row${showCompact ? " msg-compact" : ""}${message.deleted ? " msg-deleted" : ""}${editing ? " msg-editing" : ""}${flash ? " msg-flash" : ""}${picking ? " msg-picking" : ""}${mentionsMe ? " msg-mentions-me" : ""}${pinnedBy ? " msg-pinned" : ""}`}
     data-key={rowKey} data-anchor="1" data-message-id={message.id} tabIndex={focusable ? 0 : -1}
-    aria-label={message.deleted ? "Deleted message" : `${message.author?.name ?? "Unknown"}${message.author?.kind === "webhook" ? ` (${webhookByline(message.author)})` : ""}, ${timeLabel(message.createdAt)}${mentionsMe ? ", mentions you" : ""}`}
+    aria-label={message.deleted ? "Deleted message" : `${message.author?.name ?? "Unknown"}${message.author?.kind === "webhook" ? ` (${webhookByline(message.author)})` : message.author?.kind === "agent" ? ` (AI agent${message.author.runBy ? `, run by ${message.author.runBy.name}` : ""})` : ""}, ${timeLabel(message.createdAt)}${mentionsMe ? ", mentions you" : ""}`}
     onContextMenu={(event) => { if (isTouchDevice() && !message.deleted) { event.preventDefault(); actions.onActionSheet(message); } }}
     {...longPress}>
     <div className="msg-gutter">
       {showCompact && pinnedBy && <span className="msg-pin-gutter" title={pinnedBy} role="img" aria-label={pinnedBy}><Pin aria-hidden="true" /></span>}
       {showCompact ? <span className="msg-hover-time">{time}</span>
-        : message.author?.kind === "webhook" ? <WebhookAvatar emoji={message.author.emoji ?? null} /> : <Avatar name={message.author?.name ?? "?"} url={message.author?.avatarUrl} integration={integration} className="msg-avatar" />}
+        : message.author?.kind === "webhook" ? <WebhookAvatar emoji={message.author.emoji ?? null} />
+          : message.author?.kind === "agent" ? <AgentAvatar icon={message.author.icon} color={message.author.color} /> : <Avatar name={message.author?.name ?? "?"} url={message.author?.avatarUrl} integration={integration} className="msg-avatar" />}
     </div>
     <div className="msg-main">
       {!showCompact && <div className="msg-meta">
@@ -457,6 +492,7 @@ function PostNoticeBar({ message, notice }: { message: MessageView; notice: Post
     <div className="msg-post-notice-text">
       {names.length > 0 && <p>{notInChannelText(names, actions.where)} {actions.canAddPeople ? "They were not notified." : "They were not notified, and only people in it can read it."}</p>}
       {notice.warnings.map((warning) => <p key={warning.code}>{warning.message}</p>)}
+      {notice.agent && <Suspense fallback={null}><AgentRefusal code={notice.agent} /></Suspense>}
       {error && <p className="msg-inline-error" role="alert">{error}</p>}
     </div>
     <div className="msg-post-notice-actions">
@@ -535,6 +571,7 @@ function ForwardCard({ message }: { message: MessageView }) {
     <div className="msg-forward-meta">
       <span className="msg-author">{forward.author.name}</span>
       {forward.author.kind === "integration" && <span className="msg-bot-badge">BOT</span>}
+      {forward.author.kind === "agent" && <><span className="msg-ai-badge">AI</span>{forward.author.runBy && <span className="msg-via">run by {forward.author.runBy}</span>}</>}
       <span className="msg-time"><time dateTime={forward.createdAt} title={fullTimeLabel(forward.createdAt)}>{timeLabel(forward.createdAt)}</time></span>
     </div>
     {forward.blocks?.length && hasKnownBlock(forward.blocks) ? <BlockCard blocks={forward.blocks} context={actions.context} />

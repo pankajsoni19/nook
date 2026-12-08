@@ -1,4 +1,4 @@
-import { blankCode, CHANNEL_MENTION_PATTERN, channelMentionMarkdown, MESSAGE_LIMITS, type ChannelKind, type MentionablePerson, type MessageMentions, type MessageView } from "../../shared/messages";
+import { AGENT_MENTION_PATTERN, agentMentionMarkdown, blankCode, CHANNEL_MENTION_PATTERN, channelMentionMarkdown, MESSAGE_LIMITS, type ChannelKind, type MentionableAgent, type MentionablePerson, type MessageMentions, type MessageView } from "../../shared/messages";
 import { MENTION_PATTERN, mentionMarkdown } from "../../shared/itemActivity";
 import type { MentionTrigger } from "../ui/mentions/mentionModel";
 
@@ -9,7 +9,9 @@ import type { MentionTrigger } from "../ui/mentions/mentionModel";
  * show. Code spans and fenced blocks are left exactly as written.
  */
 
-type Found = { start: number; end: number; kind: "user" | "channel"; id: string; label: string };
+type Found = { start: number; end: number; kind: MentionKind; id: string; label: string };
+/** MSG-E: `agent` is `@[Name](agent:<id>)` (D1581). */
+export type MentionKind = "user" | "channel" | "agent";
 
 /** Every mention outside code, in order (positions in the original text). */
 export function findMentions(markdown: string): Found[] {
@@ -17,6 +19,7 @@ export function findMentions(markdown: string): Found[] {
   const found: Found[] = [];
   for (const match of text.matchAll(new RegExp(MENTION_PATTERN.source, "gi"))) found.push({ start: match.index!, end: match.index! + match[0].length, kind: "user", id: match[2]!.toLowerCase(), label: match[1]! });
   for (const match of text.matchAll(new RegExp(CHANNEL_MENTION_PATTERN.source, "gi"))) found.push({ start: match.index!, end: match.index! + match[0].length, kind: "channel", id: match[2]!.toLowerCase(), label: match[1]! });
+  if (text.includes("(agent:")) for (const match of text.matchAll(new RegExp(AGENT_MENTION_PATTERN.source, "gi"))) found.push({ start: match.index!, end: match.index! + match[0].length, kind: "agent", id: match[2]!.toLowerCase(), label: match[1]! });
   return found.sort((left, right) => left.start - right.start);
 }
 
@@ -24,7 +27,7 @@ export function findMentions(markdown: string): Found[] {
 export const NO_MENTIONS: MessageMentions = Object.freeze({ users: Object.freeze({}) as Record<string, string>, channel: false, me: false });
 
 /** One chip `chipPlan` kept: who (or `@channel`) and the label as written. */
-export type PlannedChip = { kind: "user" | "channel"; id: string; label: string };
+export type PlannedChip = { kind: MentionKind; id: string; label: string };
 
 /**
  * The Markdown the renderer is given, with chips only where they are real (MSG-B review B1): a mention
@@ -41,10 +44,15 @@ export function chipPlan(markdown: string, mentions: MessageMentions | null, cha
   let out = "";
   let last = 0;
   const here = channelId.toLowerCase();
+  // MSG-E (D1548, D1585): an agent is a chip only for the FIRST agent token, and only when the server recorded it (it started a run).
+  let agentSeen = false;
   for (const mention of findMentions(markdown)) {
+    const firstAgent = mention.kind === "agent" && !agentSeen;
+    if (mention.kind === "agent") agentSeen = true;
     const real = mention.kind === "user"
       ? mentions === null || Object.prototype.hasOwnProperty.call(mentions.users ?? {}, mention.id)
-      : mention.id === here && (mentions === null || mentions.channel);
+      : mention.kind === "agent" ? firstAgent && (mentions === null || Object.prototype.hasOwnProperty.call(mentions.agents ?? {}, mention.id))
+        : mention.id === here && (mentions === null || mentions.channel);
     if (!real) continue;
     out += `${markdown.slice(last, mention.start)}[${mention.label}](${nonce}:${chips.length})`;
     chips.push({ kind: mention.kind, id: mention.id, label: mention.label });
@@ -59,8 +67,8 @@ export function mentionTarget(href: string): { kind: "user" | "channel"; id: str
   return match ? { kind: match[1]!.toLowerCase() as "user" | "channel", id: match[2]!.toLowerCase() } : null;
 }
 
-/** The name a person's chip shows: their current name, else the label stored when the message was written. */
-export const mentionName = (mentions: MessageMentions | null | undefined, id: string, label: string) => mentions?.users?.[id] ?? label;
+/** The name a person's (or, MSG-E, an agent's) chip shows: the current name, else the label stored when the message was written. */
+export const mentionName = (mentions: MessageMentions | null | undefined, id: string, label: string, kind: MentionKind = "user") => (kind === "agent" ? mentions?.agents?.[id] : mentions?.users?.[id]) ?? label;
 
 /**
  * The text with each mention as "@Name" (Copy text, a one-line preview): current names, "@channel".
@@ -72,7 +80,7 @@ export function plainMentions(markdown: string, mentions: MessageMentions | null
   let last = 0;
   for (const mention of findMentions(markdown)) {
     out += markdown.slice(last, mention.start);
-    out += mention.kind === "channel" ? "@channel" : `@${mentionName(mentions, mention.id, mention.label)}`;
+    out += mention.kind === "channel" ? "@channel" : `@${mentionName(mentions, mention.id, mention.label, mention.kind)}`;
     last = mention.end;
   }
   return out + markdown.slice(last);
@@ -92,7 +100,28 @@ export function notInChannelText(names: readonly string[], where: "channel" | "c
  * One row of the composer's @ list: a person (members first, then people not in the conversation) or
  * `@channel`; `disabled` says why `@channel` cannot be used here (review C B3: shown, not picked).
  */
-export type MentionRow = { kind: "person"; person: MentionablePerson } | { kind: "channel"; disabled?: string };
+export type MentionRow = { kind: "person"; person: MentionablePerson } | { kind: "channel"; disabled?: string }
+  /** MSG-E (D1584): an agent you may ask here; `disabled` when the box already holds one ("One agent per message"). `more`: "Show all" agents. */
+  | { kind: "agent"; agent: MentionableAgent; disabled?: string } | { kind: "more"; count: number };
+
+/** With nothing typed, the agents shown under people before "Show all" (MSG-E). */
+export const AGENTS_IDLE = 3;
+export const ONE_AGENT = "One agent per message";
+
+/**
+ * MSG-E (D1584): the "Agents" group after people. Typed: matching agents ranked by how well the name
+ * matches (starts with the query, a word starts with it, contains it), then by name; nothing typed: the
+ * first AGENTS_IDLE and a "Show all" row unless `all`. `taken`: the box already holds an agent, so every
+ * agent row is shown disabled with the reason (one agent per message).
+ */
+export function agentRows(agents: readonly MentionableAgent[], query: string, options: { all?: boolean; taken?: boolean } = {}): MentionRow[] {
+  const typed = query.trim().toLowerCase();
+  const score = (name: string) => { const lower = name.toLowerCase(); return lower.startsWith(typed) ? 0 : lower.split(/\s+/).some((word) => word.startsWith(typed)) ? 1 : lower.includes(typed) ? 2 : 3; };
+  const ranked = typed ? agents.filter((agent) => score(agent.name) < 3).sort((left, right) => score(left.name) - score(right.name) || byName(left.name, right.name)) : [...agents];
+  const shown = typed || options.all ? ranked : ranked.slice(0, AGENTS_IDLE);
+  const rows: MentionRow[] = shown.map((agent) => options.taken ? { kind: "agent", agent, disabled: ONE_AGENT } : { kind: "agent", agent });
+  return shown.length < ranked.length ? [...rows, { kind: "more", count: ranked.length }] : rows;
+}
 
 /**
  * The rows for a query: people as the server ordered them (members first), and `@channel` when you may
@@ -151,7 +180,7 @@ export function channelMentionNote(text: string, rule: ChannelMentionRule): stri
  * sent them, alphabetically).
  */
 export function orderMentionRows(rows: readonly MentionRow[], me: string, activity: ReadonlyMap<string, number> = new Map()): MentionRow[] {
-  const rank = (row: MentionRow) => row.kind === "channel" ? 0 : !row.person.member ? 3 : row.person.id === me ? 2 : 1;
+  const rank = (row: Extract<MentionRow, { kind: "person" }>) => !row.person.member ? 3 : row.person.id === me ? 2 : 1;
   const people = rows.filter((row): row is Extract<MentionRow, { kind: "person" }> => row.kind === "person");
   const sorted = [...people].sort((left, right) => rank(left) - rank(right)
     || (activity.get(right.person.id) ?? -1) - (activity.get(left.person.id) ?? -1)
@@ -189,11 +218,11 @@ export function mentionListCloses(query: string, matches: number | null): boolea
  * `@channel`) and what it stands for. `at` is where it was inserted (two people with the same name are
  * told apart by order).
  */
-export type MentionToken = { text: string; kind: "user" | "channel"; id: string; at: number };
+export type MentionToken = { text: string; kind: MentionKind; id: string; at: number };
 
 const displayName = (name: string) => name.replace(/[\n\r]+/g, " ").trim();
 /** What a box shows for a row: "@Name" or "@channel". */
-export const tokenText = (row: MentionRow) => row.kind === "channel" ? "@channel" : `@${displayName(row.person.name)}`;
+export const tokenText = (row: MentionRow) => row.kind === "channel" ? "@channel" : row.kind === "agent" ? `@${displayName(row.agent.name)}` : row.kind === "person" ? `@${displayName(row.person.name)}` : "";
 
 /**
  * The text after a row is picked at the "@query": the person's `@Name` (or `@channel`) and a space (one
@@ -204,7 +233,8 @@ export function insertMentionRow(text: string, trigger: MentionTrigger, caret: n
   const shown = tokenText(row);
   const after = text.slice(caret);
   const insert = after.startsWith(" ") ? shown : `${shown} `;
-  const token: MentionToken = row.kind === "channel" ? { text: shown, kind: "channel", id: channelId.toLowerCase(), at: trigger.start } : { text: shown, kind: "user", id: row.person.id.toLowerCase(), at: trigger.start };
+  const token: MentionToken = row.kind === "channel" ? { text: shown, kind: "channel", id: channelId.toLowerCase(), at: trigger.start }
+    : row.kind === "agent" ? { text: shown, kind: "agent", id: row.agent.id.toLowerCase(), at: trigger.start } : { text: shown, kind: "user", id: (row as { person: MentionablePerson }).person.id.toLowerCase(), at: trigger.start };
   return { text: `${text.slice(0, trigger.start)}${insert}${after}`, caret: trigger.start + insert.length + (after.startsWith(" ") ? 1 : 0), token };
 }
 
@@ -252,7 +282,7 @@ function closesMention(text: string, end: number): boolean {
  */
 export function storedMentions(text: string, tokens: readonly MentionToken[], options: { channelId: string; canMentionChannel?: boolean; known?: ReadonlyMap<string, string | null> } = { channelId: "" }): string {
   if (!text.includes("@")) return text;
-  const byText = new Map<string, Array<{ kind: "user" | "channel"; id: string }>>();
+  const byText = new Map<string, Array<{ kind: MentionKind; id: string }>>();
   for (const token of [...tokens].sort((left, right) => left.at - right.at)) {
     const list = byText.get(token.text) ?? [];
     if (!list.some((item) => item.kind === token.kind && item.id === token.id)) list.push({ kind: token.kind, id: token.id });
@@ -281,7 +311,7 @@ export function storedMentions(text: string, tokens: readonly MentionToken[], op
     const count = used.get(shown) ?? 0;
     used.set(shown, count + 1);
     const target = targets[Math.min(count, targets.length - 1)]!;
-    out += text.slice(last, index) + (target.kind === "channel" ? channelMentionMarkdown(target.id) : mentionMarkdown(shown.slice(1), target.id));
+    out += text.slice(last, index) + (target.kind === "channel" ? channelMentionMarkdown(target.id) : target.kind === "agent" ? agentMentionMarkdown(shown.slice(1), target.id) : mentionMarkdown(shown.slice(1), target.id));
     last = index + shown.length;
     index = last - 1;
   }
@@ -300,7 +330,7 @@ export function displayMentions(markdown: string, mentions: MessageMentions | nu
   let last = 0;
   for (const mention of findMentions(markdown)) {
     out += markdown.slice(last, mention.start);
-    const shown = mention.kind === "channel" ? "@channel" : `@${displayName(mentionName(mentions, mention.id, mention.label)) || displayName(mention.label)}`;
+    const shown = mention.kind === "channel" ? "@channel" : `@${displayName(mentionName(mentions, mention.id, mention.label, mention.kind)) || displayName(mention.label)}`;
     tokens.push({ text: shown, kind: mention.kind, id: mention.id, at: out.length });
     out += shown;
     last = mention.end;
@@ -310,3 +340,6 @@ export function displayMentions(markdown: string, mentions: MessageMentions | nu
 
 /** The next row in a direction, wrapping (every row can be picked). */
 export const moveRow = (count: number, current: number, direction: 1 | -1) => count ? ((current < 0 ? (direction === 1 ? -1 : 0) : current) + direction + count) % count : -1;
+
+/** MSG-E (D1585): whether the box's text holds an agent picked in it that still stands whole (the other agent rows are then disabled). */
+export const holdsAgent = (text: string, tokens: readonly MentionToken[]) => tokens.some((token) => token.kind === "agent") && storedMentions(text, tokens.filter((token) => token.kind === "agent"), { channelId: "" }).includes("](agent:");

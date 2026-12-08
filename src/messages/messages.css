@@ -1103,3 +1103,23 @@ span.msg-image { cursor: default; }
   .msg-card-button { min-height: 44px; }
   .msg-outgoing-banner { padding: 6px 16px; }
 }
+
+/* MSG-E (D1586): agents. Square tile in the agent's colour (like a bot, never a person); the AI badge (Chat's look, distinct from BOT). */
+.msg-agent-avatar { border-radius: 9px; background: color-mix(in srgb, var(--agent, #8b7bd8) 34%, #18181b); color: #ece9ff; font-size: 1.05rem; line-height: 1; }
+.msg-agent-avatar svg { width: 58%; height: 58%; }
+.msg-avatar-xs.msg-agent-avatar { border-radius: 6px; font-size: .7rem; }
+.mention-avatar.msg-agent-avatar { border-radius: 7px; font-size: .9rem; }
+.msg-ai-badge { flex: none; align-self: center; display: inline-flex; align-items: center; margin-left: 6px; border-radius: 999px; padding: 0 7px; background: #1f1d16; color: #f3ce79; font-size: .62rem; font-weight: 800; letter-spacing: .06em; line-height: 1.6; }
+.msg-meta > .msg-ai-badge { margin-left: 0; }
+.msg-agent-name { display: flex; align-items: center; min-width: 0; }
+.msg-agent-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.msg-mention-group { margin: 6px 9px 2px; color: #85858c; font-size: .68rem; font-weight: 750; letter-spacing: .05em; text-transform: uppercase; }
+.msg-mention-more .mention-option-name { padding-left: 36px; color: #c9c9ce; font-weight: 600; }
+.msg-agent-chip { padding-left: 2px; border-color: rgb(155 139 230 / 45%); background: rgb(139 123 216 / 16%); color: #d9d2ff; }
+.msg-agent-chip > svg { width: 14px; height: 14px; flex: none; }
+.msg-thread-thinking { color: #c6bdf5; }
+@media (max-width: 760px) { .msg-mention-more { min-height: 44px; } }
+/* MSG-E (D1588): a part of Messages whose code failed to load. */
+.msg-part-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 8px 0; border: 1px solid #4a2a30; border-radius: 10px; padding: 8px 10px 8px 12px; background: #1a1214; color: #f1d4d8; font-size: .82rem; }
+.msg-part-failed > span { flex: 1 1 auto; }
+.msg-part-floating { position: fixed; z-index: 80; left: 50%; bottom: 24px; width: min(420px, calc(100vw - 32px)); margin: 0; transform: translateX(-50%); box-shadow: 0 12px 32px rgb(0 0 0 / 45%); }

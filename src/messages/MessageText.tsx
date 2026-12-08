@@ -1,4 +1,5 @@
 import { memo, useMemo, useState } from "react";
+import { Bot } from "lucide-react";
 import type { MessageMentions } from "../../shared/messages";
 import { Markdown, type RenderContext } from "../chat/markdown/render";
 import { MentionChip } from "../ui/mentions/Mentions";
@@ -31,11 +32,13 @@ export const MessageMarkdown = memo(function MessageMarkdown({ markdown, mention
       const chip = at >= 0 ? plan.chips[at] : undefined;
       if (chip) {
         if (chip.kind === "channel") return <span className="mention-chip msg-mention-channel">@channel</span>;
+        // MSG-E (D1548, D1586): a recorded agent mention (it started a run): the agent's chip, never a person's.
+        if (chip.kind === "agent") return <span className="mention-chip msg-agent-chip" title="AI agent"><Bot aria-hidden="true" />@{mentionName(mentions, chip.id, chip.label, "agent")}</span>;
         const mine = chip.id === me.toLowerCase() && Boolean(mentions?.me);
         return <span className={`msg-mention${mine ? " msg-mention-me" : ""}`}><MentionChip name={mentionName(mentions, chip.id, chip.label)} userId={chip.id} /></span>;
       }
-      // Any other `user:` / `channel:` link: its label as plain text (an "@" written before it stays).
-      return mentionTarget(href) ? <span>{label}</span> : null;
+      // Any other `user:` / `channel:` / `agent:` link: its label as plain text (an "@" written before it stays).
+      return mentionTarget(href) || /^agent:/i.test(href.trim()) ? <span>{label}</span> : null;
     }
   }), [context, mentions, me, nonce, plan]);
   return <Markdown text={plan.markdown} context={scoped} />;

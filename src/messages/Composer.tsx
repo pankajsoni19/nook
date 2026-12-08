@@ -13,6 +13,10 @@ import { channelMentionNote, displayMentions, type ChannelMentionRule } from "./
 import { pendingFileView, sendGate } from "./attachModel";
 import { AttachButton, FileChips, useAttachQueue } from "./ComposerFiles";
 import { formatShortcut, isMac, readFormatBar, writeFormatBar } from "./formatKeys";
+import { lazyPart } from "./lazyPart";
+
+/** MSG-E: the first-use note about asking an agent (AgentParts, loaded on first use). */
+const AgentFirstUse = lazyPart("agentparts", () => import("./AgentParts").then((module) => module.AgentFirstUse));
 
 /**
  * The formatting row and what its buttons and shortcuts write load with the row or the first shortcut
@@ -61,11 +65,13 @@ type ComposerProps = {
   channelRule?: ChannelMentionRule;
   /** How many files wait in the box (the pane says they were dropped when posting ends, review C). */
   pendingFilesRef?: MutableRefObject<number>;
+  /** MSG-E (D1584): the @ list offers agents here (`you.canMentionAgents`). */
+  canMentionAgents?: boolean;
 };
 
 const DRAFT_SAVE_MS = 250;
 
-export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef, role, channelRule, pendingFilesRef }: ComposerProps) {
+export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef, role, channelRule, pendingFilesRef, canMentionAgents = false }: ComposerProps) {
   // A draft is kept in the stored syntax; the box shows its mentions as @Name (D1545).
   const [opened] = useState(() => displayMentions(readDraft(scope), null));
   const initial = opened.text;
@@ -74,6 +80,8 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const [formatOpen, setFormatOpen] = useState(() => readFormatBar(scope.userId));
   const [linkRequest, setLinkRequest] = useState(0);
   const [linkAsking, setLinkAsking] = useState(false);
+  /** MSG-E: an agent was picked here: the first-use note shows (until "Got it", per person and device). */
+  const [agentNote, setAgentNote] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const emojiRef = useRef<HTMLButtonElement>(null);
   const pickerRoot = useRef<HTMLDivElement>(null);
@@ -149,7 +157,8 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     textRef.current?.focus({ preventScroll: true });
   };
 
-  const emoji = useComposerSuggest({ ref: textRef, value, onText: change, channelId: scope.channelId, userId: scope.userId, canMentionChannel, initialTokens: opened.tokens, activity, channelRule });
+  const emoji = useComposerSuggest({ ref: textRef, value, onText: change, channelId: scope.channelId, userId: scope.userId, canMentionChannel, initialTokens: opened.tokens, activity, channelRule,
+    agents: canMentionAgents, onAgentPicked: () => setAgentNote(true) });
   // `@channel` in the box: why it will not notify anyone, or how many it will tell (a note, never a dialog).
   const atNote = channelRule ? channelMentionNote(value, channelRule) : null;
   const storedRef = useRef(emoji.stored);
@@ -201,6 +210,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const failedFile = files.queue.some((item) => item.status === "failed");
   const hint = (failedFile ? null : gate.reason) ?? composerHint({ touch, length: value.length });
   return <div className="msg-composer">
+    {agentNote && canMentionAgents && <Suspense fallback={null}><AgentFirstUse userId={scope.userId} onDone={() => setAgentNote(false)} /></Suspense>}
     <div ref={boxRef} className={`msg-composer-box${formatOpen ? " msg-format-open" : ""}`}>
       <FileChips files={files} />
       {/* While its code loads, the open row keeps its height (nothing moves when it arrives). */}

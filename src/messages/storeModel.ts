@@ -1,5 +1,5 @@
 import type { ReactionAggregate } from "../../shared/reactions";
-import type { ChannelSummary, ChannelView, MembershipState, MessageAuthor, MessageEventData, MessageView, PinsPage, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
+import type { AgentRefusalCode, ChannelSummary, ChannelView, MembershipState, MessageAuthor, MessageEventData, MessageView, PinsPage, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
 import type { PendingMessage } from "./timelineModel";
 import { trackThreadBadge } from "./viewsModel";
 
@@ -68,11 +68,19 @@ export type MessagesState = {
   threadBadges: Record<string, number>;
   /** MSG-C (D1555): each conversation's pinned messages once loaded, newest pin first; kept live from `message.updated`. */
   pins?: Record<string, PinEntry[]>;
+  /** MSG-E (D1586): the agent answering in a thread, by root id, as frames and thread pages showed it (the summary's "… is thinking…" and avatar). */
+  agentThreads?: Record<string, AgentThread>;
+  /** MSG-E (D1588): the newest copy of each message a frame changed (the Threads view's copies follow it), at most LIVE_MAX. */
+  live?: Record<string, MessageView>;
 };
+
+export type AgentThread = { id: string; author: MessageAuthor; running: boolean };
+const LIVE_MAX = 200;
 
 export type PinEntry = PinsPage["pins"][number];
 
-export type PostNotice = { notInChannel: MessageAuthor[]; warnings: PostWarning[] };
+/** `agent` (MSG-E, D1584): why the message's agent mention started nothing, told to the poster only. */
+export type PostNotice = { notInChannel: MessageAuthor[]; warnings: PostWarning[]; agent?: AgentRefusalCode | null };
 
 export const initialState = (me: string): MessagesState => ({ me, channels: [], ready: false, caches: {}, threads: {}, dropped: {}, notices: {}, threadBadges: {}, pins: {} });
 
@@ -141,7 +149,7 @@ export function withThreadBadge(state: MessagesState, root: MessageView): Messag
 
 /** Keeps (or clears, when there is nothing to say) a message's post notice. */
 export function setNotice(state: MessagesState, messageId: string, notice: PostNotice | null): MessagesState {
-  const empty = !notice || (!notice.notInChannel.length && !notice.warnings.length);
+  const empty = !notice || (!notice.notInChannel.length && !notice.warnings.length && !notice.agent);
   const current = state.notices ?? {};
   if (empty) {
     if (!current[messageId]) return state;
@@ -273,6 +281,8 @@ export function applyThreadPage(state: MessagesState, rootId: string, page: Thre
   const current = state.threads[rootId] ?? emptyThread(rootId, page.root.channelId);
   const replies = append ? mergeMessages(current.replies, page.replies) : mergeMessages([], page.replies);
   const pending = current.pending.filter((item) => !replies.some((message) => message.clientId === item.clientId));
+  const agent = [...page.replies].reverse().find((message) => message.author?.kind === "agent");
+  if (agent) state = trackAgentReply(state, agent);
   return { ...state, threads: { ...state.threads, [rootId]: { ...current, channelId: page.root.channelId, root: page.root, replies, pending, hasMore: page.hasMore, loaded: true, gone: false, failed: false } } };
 }
 
@@ -368,8 +378,53 @@ export function receiveMessage(state: MessagesState, message: MessageView): Mess
   return next;
 }
 
+/**
+ * MSG-E (D1586): an agent's reply seen in a frame or a page: its thread's summary shows who answers and
+ * whether it is still thinking. A reply that went (deleted, the mention deleted) leaves it.
+ */
+export function trackAgentReply(state: MessagesState, message: MessageView): MessagesState {
+  if (message.author?.kind !== "agent" || !message.threadRootId) return state;
+  if (message.deleted) return forgetAgentReply(state, message.id);
+  const current = state.agentThreads ?? {};
+  const known = current[message.threadRootId];
+  const running = message.agent?.state === "running";
+  if (known && known.id === message.id && known.running === running) return state;
+  // An older reply's update never replaces a newer run under way in the same thread.
+  if (known && known.id !== message.id && known.running && !running) return state;
+  return { ...state, agentThreads: { ...current, [message.threadRootId]: { id: message.id, author: message.author, running } } };
+}
+
+/** A reply removed (its "Thinking…" row with the mentioning message, or deleted): its thread's summary forgets it. */
+export function forgetAgentReply(state: MessagesState, messageId: string): MessagesState {
+  const current = state.agentThreads ?? {};
+  const rootId = Object.keys(current).find((id) => current[id]!.id === messageId);
+  if (!rootId) return state;
+  const next = { ...current };
+  delete next[rootId];
+  return { ...state, agentThreads: next };
+}
+
+/** MSG-E (D1588): the newest copy of a message a frame changed, for copies outside the caches (the Threads view). */
+function keepLive(state: MessagesState, message: MessageView): MessagesState {
+  const live = { ...(state.live ?? {}) };
+  delete live[message.id];
+  live[message.id] = message;
+  const ids = Object.keys(live);
+  if (ids.length > LIVE_MAX) delete live[ids[0]!];
+  return { ...state, live };
+}
+
 /** Applies one stream frame (D1507). */
 export function applyEvent(state: MessagesState, event: MessageEventData): MessagesState {
+  const next = applyFrame(state, event);
+  const message = "message" in event ? event.message : undefined;
+  if (event.type === "message.deleted" && !message) return forgetAgentReply(next, event.messageId);
+  if (!message || event.type === "reaction.changed") return next;
+  const tracked = trackAgentReply(next, message);
+  return event.type === "message.updated" || event.type === "message.deleted" ? keepLive(tracked, message) : tracked;
+}
+
+function applyFrame(state: MessagesState, event: MessageEventData): MessagesState {
   switch (event.type) {
     case "message.created": {
       if (!event.message) return state;

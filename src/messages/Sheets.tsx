@@ -10,6 +10,7 @@ import { failureText } from "./api";
 import { isTouchDevice } from "./composerModel";
 import { channelNameHint, tidyChannelName } from "./routeModel";
 import { plainMentions } from "./messageMentionsModel";
+import { LAYER, SHEET_CLICK_GRACE_MS } from "./layers";
 
 /**
  * The Messages sheets and dialogs (docs/plan/MESSAGES.md §5.6): Browse channels, Create channel, and the
@@ -19,8 +20,8 @@ import { plainMentions } from "./messageMentionsModel";
 
 // ---------------------------------------------------------------- create
 
-/** Each sheet names its history layer (H3) so Forward can open it again after Back closed it and the page moved on. */
-export const LAYER = { create: "messages.create", browse: "messages.browse", details: "messages.details", action: "messages.action", emoji: "messages.emoji", forward: "messages.forward", convert: "messages.convert", rowMenu: "messages.rowmenu" } as const;
+// The layer names and the long-press grace live in layers.ts (MSG-E: these sheets load on first use; the names stay in the Messages chunk).
+export { LAYER, SHEET_CLICK_GRACE_MS } from "./layers";
 
 export function CreateChannelDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (input: { name: string; kind: "public" | "private"; topic?: string }) => Promise<void> }) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.create}:new` });
@@ -142,8 +143,6 @@ export function BrowseSheet({ onClose, onOpen, onJoin, initialTab = "channels", 
 
 // ---------------------------------------------------------------- the phone's action sheet
 
-/** Clicks on the action sheet's scrim, × or actions this soon after it opened are the long press's finger lifting (B5). */
-export const SHEET_CLICK_GRACE_MS = 400;
 
 type ActionSheetProps = {
   message: MessageView;
@@ -200,7 +199,7 @@ export function ActionSheet({ message, me, canPost, canManage, inThread, viaLong
       <li><button type="button" onClick={run(onCopyLink)}><Link aria-hidden="true" />Copy link</button></li>
       <li><button type="button" onClick={run(onCopyText)}><Copy aria-hidden="true" />Copy text</button></li>
       {canMarkUnread && !inThread && <li><button type="button" onClick={run(onMarkUnread)}><CircleDot aria-hidden="true" />Mark unread</button></li>}
-      {((own && canPost) || canManage) && <li><button type="button" className="danger" onClick={run(onDelete)}><Trash2 aria-hidden="true" />Delete message…</button></li>}
+      {(((own || (message.author?.kind === "agent" && message.author.runBy?.id === me)) && canPost) || canManage) && <li><button type="button" className="danger" onClick={run(onDelete)}><Trash2 aria-hidden="true" />Delete message…</button></li>}
     </ul>
   </ModalDialog>;
 }

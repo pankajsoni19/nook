@@ -318,7 +318,7 @@ export class MessagesStore {
       });
       const { message } = result;
       acked(pending.clientId);
-      this.update((state) => setNotice(receiveMessage(state, message), message.id, { notInChannel: result.notInChannel ?? [], warnings: result.warnings ?? [] }));
+      this.update((state) => setNotice(receiveMessage(state, message), message.id, { notInChannel: result.notInChannel ?? [], warnings: result.warnings ?? [], agent: result.agent && "refused" in result.agent ? result.agent.refused : null }));
       // The newest page did not load before the send (offline then): load it now, so the message shows.
       if ((!pending.threadRootId || pending.broadcast) && this.state.caches[pending.channelId]?.hasMoreAfter) void this.loadLatest(pending.channelId).catch(() => undefined);
     } catch (reason) {
@@ -484,6 +484,12 @@ export class MessagesStore {
       const next = forgetChannelExtras(state, channelId);
       return next.channels.some((item) => item.id === channelId) ? { ...next, channels: next.channels.filter((item) => item.id !== channelId) } : next;
     });
+  }
+
+  /** MSG-E (D1586): Cancel on an agent's "Thinking…" row; the answer (cancelled) replaces it; rejects with why not. */
+  async cancelAgent(messageId: string) {
+    const { message } = await messagesApi.cancelAgentRun(messageId);
+    this.update((state) => replaceMessage(state, message));
   }
 
   dismissNotice(messageId: string) {

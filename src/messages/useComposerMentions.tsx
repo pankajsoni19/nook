@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Megaphone } from "lucide-react";
-import type { MentionableResponse } from "../../shared/messages";
+import { AgentAvatar } from "./agentAvatar";
+import type { MentionableAgent, MentionableResponse } from "../../shared/messages";
 import { Avatar } from "../ui/Avatar";
 import { caretRect, popoverPlace } from "../ui/caretPopover";
 import { findMentionTrigger, mentionKeyAction, type MentionTrigger } from "../ui/mentions/mentionModel";
 import { resetMentionAvatars, seedMentionAvatars } from "../ui/mentions/mentionAvatars";
 import "../ui/mentions/mentions.css";
 import { errorCode, mentionable } from "./api";
-import { insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, storedMentions, type ChannelMentionRule, type MentionRow, type MentionToken } from "./messageMentionsModel";
+import { agentRows, holdsAgent, insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, storedMentions, type ChannelMentionRule, type MentionRow, type MentionToken } from "./messageMentionsModel";
 import { useUncontrolledEmoji } from "./useComposerEmoji";
 
 /**
@@ -78,9 +79,13 @@ type SuggestOptions = {
   activity?: () => ReadonlyMap<string, number>;
   /** Review C B3: `@channel` here (never in a 1:1 DM), or why it is shown disabled. */
   channelRule?: ChannelMentionRule;
+  /** MSG-E (D1584): the list offers agents (`you.canMentionAgents`; never in the inline edit: edits start no run). */
+  agents?: boolean;
+  /** MSG-E: an agent was picked (the composer's first-use note). */
+  onAgentPicked?: () => void;
 };
 
-export function useComposerSuggest({ ref, value, onText, channelId, userId, canMentionChannel = false, initialTokens, activity, channelRule }: SuggestOptions) {
+export function useComposerSuggest({ ref, value, onText, channelId, userId, canMentionChannel = false, initialTokens, activity, channelRule, agents = false, onAgentPicked }: SuggestOptions) {
   const listId = useId();
   const [trigger, setTrigger] = useState<MentionTrigger | null>(null);
   const [rows, setRows] = useState<MentionRow[]>([]);
@@ -96,6 +101,10 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   activityRef.current = activity;
   const ruleRef = useRef(channelRule);
   ruleRef.current = channelRule;
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
+  /** The agents the last answer offered (MSG-E: "Show all" expands them in place). */
+  const offered = useRef<MentionableAgent[]>([]);
 
   const dismiss = () => {
     if (trigger === null) return;
@@ -133,7 +142,9 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     const apply = (response: MentionableResponse) => {
       const rule = ruleRef.current;
       const allowed = response.canMentionChannel && (rule ? rule.allowed : true);
-      const next = orderMentionRows(mentionRows(response.people, allowed, query, allowed ? null : rule?.blocked ?? null), userId, activityRef.current?.() ?? new Map());
+      offered.current = agentsRef.current ? response.agents ?? [] : [];
+      const next = [...orderMentionRows(mentionRows(response.people, allowed, query, allowed ? null : rule?.blocked ?? null), userId, activityRef.current?.() ?? new Map()),
+        ...agentRows(offered.current, query, { taken: holdsAgent(ref.current?.value ?? "", tokens.current) })];
       if (mentionListCloses(trigger.query, next.length)) { dismissed.current = trigger.start; setTrigger(null); return; }
       setRows(next);
       setRowsFor(trigger.query);
@@ -171,8 +182,14 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   const pick = (row: MentionRow) => {
     const element = ref.current;
     if (!element || !trigger || !channelId) return;
-    // A disabled `@channel` row only says why (review C B3).
-    if (row.kind === "channel" && row.disabled) return;
+    // A disabled `@channel` row only says why (review C B3); so does an agent row while the box holds one (MSG-E).
+    if ((row.kind === "channel" || row.kind === "agent") && row.disabled) return;
+    if (row.kind === "more") {
+      // "Show all" agents: the list stays open, the agents expand in place.
+      setRows((current) => [...current.filter((item) => item.kind !== "agent" && item.kind !== "more"), ...agentRows(offered.current, trigger.query, { all: true, taken: holdsAgent(element.value, tokens.current) })]);
+      return;
+    }
+    if (row.kind === "agent") onAgentPicked?.();
     const next = insertMentionRow(element.value, trigger, element.selectionStart, row, channelId);
     tokens.current = [...tokens.current, next.token];
     // "@Name " is itself an "@query" the caret follows: the list stays closed for this "@".
@@ -219,6 +236,15 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
             onMouseDown: (event: React.MouseEvent) => { event.preventDefault(); pick(row); },
             onMouseMove: () => { if (!selected) setActive(index); }
           } as const;
+          if (row.kind === "more") return <div key="@more" {...common} className={`mention-option msg-mention-option msg-mention-more${selected ? " is-active" : ""}`}><span className="mention-option-name">Show all {row.count} agents</span></div>;
+          if (row.kind === "agent") {
+            const agent = row.agent;
+            return <Fragment key={`agent:${agent.id}`}>{index === 0 || shownRows[index - 1]!.kind !== "agent" ? <p className="msg-mention-group" aria-hidden="true">Agents</p> : null}
+            <div {...common} aria-disabled={row.disabled ? true : undefined} className={`mention-option msg-mention-option msg-mention-agent${selected ? " is-active" : ""}${row.disabled ? " msg-mention-disabled" : ""}`}>
+              <AgentAvatar icon={agent.icon} color={agent.color} className="mention-avatar" />
+              <span className="mention-option-text"><span className="mention-option-name msg-agent-name"><span>{agent.name}</span><span className="msg-ai-badge">AI</span></span><small>{row.disabled ?? agent.description}</small></span>
+            </div></Fragment>;
+          }
           if (row.kind === "channel") return <div key="@channel" {...common} aria-disabled={row.disabled ? true : undefined} className={`mention-option msg-mention-option${selected ? " is-active" : ""}${row.disabled ? " msg-mention-disabled" : ""}`}>
             <span className="mention-avatar msg-mention-channel-icon" aria-hidden="true"><Megaphone /></span>
             <span className="mention-option-text"><span className="mention-option-name">@channel</span><small>{row.disabled ?? "Notify everyone here"}</small></span>
