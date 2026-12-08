@@ -216,6 +216,8 @@ export function resetDocumentIndexForTests(state: { ready: boolean }) {
 export type DocumentSearchRow = {
   id: string; name: string; folder_id: string | null; mime_type: string; size_bytes: number; preview_kind: string;
   owner_id: string; owner_name: string; is_owner: 0 | 1; updated_at: string; title_marked: string; snippet_marked: string;
+  /** Whether the text has a phrase of the query (by the index, whether or not the snippet marks it). */
+  text_matched: boolean;
 };
 export type DocumentSearchHit = {
   id: string; name: string; title: Segment[]; snippet: Segment[]; folder_id: string | null; mime_type: string; size_bytes: number;
@@ -256,18 +258,19 @@ const searchQueries = { all: db.query(searchSql(false)), readable: db.query(sear
  * part of the query, before LIMIT. `readable` keeps the files `read_document_text` can read (text files and PDFs with text).
  */
 export function searchDocumentRows(userId: string, q: string, options: { limit: number; offset?: number; readable?: boolean; folderId?: string | null; keyScope?: SqlFilter }) {
-  const query = buildFtsQuery(q);
-  if (query === null) return { rows: [] as DocumentSearchRow[], truncated: false };
+  const built = buildFtsQuery(q);
+  if (built === null) return { rows: [] as DocumentSearchRow[], truncated: false };
+  const query = distinctFtsQuery(built);
   const scope = options.keyScope ?? NO_FILTER;
   const statement = scope.sql === "1" ? (options.readable ? searchQueries.readable : searchQueries.all) : db.query(searchSql(!!options.readable, scope.sql));
   const found = statement.all({
     ...scope.params,
     userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: options.limit + 1, offset: options.offset ?? 0, folderId: options.folderId ?? null,
     ...(options.readable ? { maxBytes: DOCUMENT_INDEX_LIMITS.textMaxBytes, maxPdfBytes: PDF_TEXT_LIMITS.maxBytes } : {})
-  }) as Array<Omit<DocumentSearchRow, "snippet_marked"> & { fts_rowid: number }>;
+  }) as Array<Omit<DocumentSearchRow, "snippet_marked" | "text_matched"> & { fts_rowid: number }>;
   const page = found.slice(0, options.limit);
-  const snippets = pageSnippets(query, page.map((row) => row.fts_rowid));
-  const rows = page.map(({ fts_rowid, ...row }, index): DocumentSearchRow => ({ ...row, snippet_marked: snippets[index]! }));
+  const texts = pageTexts(query, page.map((row) => row.fts_rowid));
+  const rows = page.map(({ fts_rowid, ...row }, index): DocumentSearchRow => ({ ...row, snippet_marked: texts[index]!.marked, text_matched: texts[index]!.inText }));
   return { rows, truncated: found.length > options.limit };
 }
 
@@ -288,9 +291,12 @@ export function searchDocumentRows(userId: string, q: string, options: { limit: 
  *   private in-memory FTS5 table with the same tokenizer, a few at a time, and FTS5 itself picks the
  *   window: the first with every phrase of the text (those of the query that are not only in the
  *   name) within a snippet's 16 words (`NEAR`), else the first with all of them, else the best by
- *   bm25 for any of them. The snippet is FTS5's snippet() over a window of the same size centred on
- *   that window's hits, with "…" added where the window cut the text. When the text has no hit (the
- *   name matched), the start of the text. The tables are emptied in `finally`.
+ *   bm25 for any of them, else (a phrase whose words are farther apart than the overlap, about 64
+ *   characters, is in no window whole) the best for any of the phrases' words. The snippet is
+ *   FTS5's snippet() over a window of the same size centred on that window's hits, with "…" added
+ *   where the window cut the text. When the text has no hit (the name matched), the start of the
+ *   text. The tables are emptied in `finally`. Windows are made in time linear in the text's length
+ *   (`windowsOf`).
  *
  * A long text's snippet is chosen at the first place where the phrases come together, not from the
  * whole text's best-scoring 16 words (which also counts extra hits): a file with hits all over may
@@ -298,7 +304,10 @@ export function searchDocumentRows(userId: string, q: string, options: { limit: 
  */
 export const SNIPPET_LIMITS = Object.freeze({ windowChars: 384, overlapChars: 64, snapChars: 80, firstWindows: 8 });
 
-/** Test hook: runs after a long text's windows are indexed (a test throws here to check the cleanup). */
+/**
+ * Test hook: runs after a long text's windows are indexed (a test throws here to check the cleanup).
+ * Production code never sets it; only tests assign it, and they put the no-op back.
+ */
 export const snippetTestHooks = { afterWindows: () => {} };
 
 const snippetOfRow = db.query(`SELECT snippet(document_fts, 1, $hitStart, $hitEnd, '…', ${SNIPPET_TOKENS}) AS marked
@@ -333,10 +342,12 @@ export function snippetIndexRowsForTests() {
   return count("SELECT COUNT(*) AS n FROM snippet_windows") + count("SELECT COUNT(*) AS n FROM snippet_shown") + count("SELECT COUNT(*) AS n FROM snippet_phrase_tokens");
 }
 
-/** The query's phrases (as `buildFtsQuery` writes them: `"w1 w2"`, maybe `*`), one per distinct token list. */
-function distinctPhrases(query: string) {
-  const phrases = query.match(/"[^"]*"\*?/g) ?? [];
-  if (phrases.length < 2) return phrases;
+/**
+ * What FTS5 reads each phrase as (as `buildFtsQuery` writes them: `"w1 w2"`, maybe `*`): its tokens
+ * in order, by the tokenizer itself (a private contentless table and its `fts5vocab` instance
+ * table), and `*` for a prefix.
+ */
+function phraseTokens(phrases: string[]) {
   const index = snippetIndex();
   try {
     const insert = index.query("INSERT INTO snippet_phrases (rowid, phrase) VALUES (?, ?)");
@@ -345,16 +356,40 @@ function distinctPhrases(query: string) {
     for (const { doc, term } of index.query("SELECT doc, term FROM snippet_phrase_tokens ORDER BY doc, offset").all() as Array<{ doc: number; term: string }>) {
       tokens.set(doc, [...(tokens.get(doc) ?? []), term]);
     }
-    const seen = new Set<string>();
-    return phrases.filter((phrase, at) => {
-      const key = `${(tokens.get(at + 1) ?? []).join(" ")}${phrase.endsWith("*") ? "*" : ""}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    return phrases.map((phrase, at) => ({ tokens: tokens.get(at + 1) ?? [], prefix: phrase.endsWith("*") }));
   } finally {
     emptySnippetIndex(index);
   }
+}
+const phraseKeys = (phrases: string[]) => phraseTokens(phrases).map(({ tokens, prefix }) => `${tokens.join(" ")}${prefix ? "*" : ""}`);
+
+/** `phrases` without those FTS5 reads like an earlier one (the first of each is kept, in order). */
+function distinctOf(phrases: string[]) {
+  if (phrases.length < 2) return phrases;
+  const keys = phraseKeys(phrases);
+  return phrases.filter((_, at) => keys.indexOf(keys[at]!) === at);
+}
+
+/** The query's phrases (`"w1 w2"`, maybe `*`), one per distinct token list. */
+const distinctPhrases = (query: string) => distinctOf(query.match(/"[^"]*"\*?/g) ?? []);
+
+/**
+ * `buildFtsQuery`'s output without phrases FTS5 reads like an earlier one (D1714): `"ab" "áb" "AB"`
+ * becomes `"ab"`. The phrases are AND-ed, so the same rows match; the ranked query (stage 1) no
+ * longer reads every hit once per copy. bm25 adds one score per phrase, so a query that repeated a
+ * word weighs that word less against its other words than before (the order of such results can
+ * change; which files match cannot).
+ */
+export const distinctFtsQuery = (query: string) => distinctPhrases(query).join(" ");
+
+/**
+ * The phrases' tokens as phrases of their own (`"w1 w2"*` → `"w1"`, `"w2"*`), each once. The tokens
+ * are the tokenizer's own (folded, and split where unicode61 splits a word at a mark), so each is
+ * one token again; they hold only token characters, never a quote.
+ */
+function wordsOf(phrases: string[]) {
+  const words = phraseTokens(phrases).flatMap(({ tokens, prefix }) => tokens.map((token, at) => `"${token}"${prefix && at === tokens.length - 1 ? "*" : ""}`));
+  return words.filter((word, at) => words.indexOf(word) === at);
 }
 
 /** The phrases a short text (a name) has, by FTS5 in the private table. */
@@ -372,6 +407,21 @@ function phrasesIn(text: string, phrases: string[]) {
 const separator = /[\p{Z}\p{P}\p{S}\p{Cc}]/u;
 const markOrLowSurrogate = /[\p{M}\uDC00-\uDFFF]/u;
 /**
+ * Each code point's class, tested once (bit 1: known, 2: a separator, 4: a mark, or a lone low
+ * surrogate): the window scans test every character they read. 1.1 MB, filled as characters are met.
+ */
+const codeClass = new Uint8Array(0x110000);
+function classOf(code: number) {
+  let found = codeClass[code]!;
+  if (found === 0) {
+    const character = String.fromCodePoint(code);
+    found = 1 | (separator.test(character) ? 2 : 0) | (markOrLowSurrogate.test(character) ? 4 : 0);
+    codeClass[code] = found;
+  }
+  return found;
+}
+const isMarkOrLowSurrogate = (text: string, at: number) => (classOf(text.charCodeAt(at)) & 4) !== 0;
+/**
  * Whether `text` may be cut at `at`: the ends, or just after a separator (a space, punctuation, a
  * symbol or a control: never part of a unicode61 token), never between a surrogate pair's halves.
  */
@@ -380,7 +430,10 @@ function cutsAt(text: string, at: number) {
   const code = text.charCodeAt(at - 1);
   if (code < 0x80) return !((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122));
   if (code >= 0xd800 && code < 0xdc00) return false;
-  return separator.test(code >= 0xdc00 && code < 0xe000 ? text.slice(at - 2, at) : text[at - 1]!);
+  if (code < 0xdc00 || code >= 0xe000) return (classOf(code) & 2) !== 0;
+  // A low surrogate: the character is the pair (a lone half is no separator).
+  const high = text.charCodeAt(at - 2);
+  return high >= 0xd800 && high < 0xdc00 && (classOf(text.codePointAt(at - 2)!) & 2) !== 0;
 }
 function firstCut(text: string, from: number, to: number) {
   for (let at = from; at <= to; at += 1) if (cutsAt(text, at)) return at;
@@ -391,30 +444,68 @@ function lastCut(text: string, from: number, to: number) {
   return -1;
 }
 
-/** The windows of a long text: [start, end) pairs, in order. Linear in the text's length. */
-function* windowsOf(text: string): Generator<[number, number]> {
+/**
+ * A window of a long text: `[start, end, lead]`. `lead` characters at its start continue a word the
+ * window before cut (no separator in its last `snapChars`); they are indexed as spaces, so the rest
+ * of a cut word is never a token of its own (`maskedWindow`).
+ */
+type Window = readonly [start: number, end: number, lead: number];
+
+/**
+ * The windows of a long text, in order, covering it without gaps. A text of n characters gets at
+ * most ⌈n / 240⌉ + 1 windows, and making each reads at most about 2 × `windowChars` characters, so
+ * the work is linear in n whatever the text holds (D1715, review H1). Why:
+ *
+ * - every window is at most `windowChars` long: its end is the last cut (just after a separator) in
+ *   its last `snapChars`, else `start + windowChars` backed off over combining marks and low
+ *   surrogates by at most `snapChars` (a longer run of marks is not a word anyone searches for, so
+ *   it is then cut before a mark), and the one step back that keeps a surrogate pair whole only
+ *   happens when that back-off did not move (the back-off itself stops on no low surrogate). So
+ *   `end ≥ start + windowChars − snapChars`;
+ * - the next window starts at the first cut in the last `overlapChars` before that end (the end is
+ *   one, so one is found), or at the end itself when the cut was inside a word: never before
+ *   `end − overlapChars` and never after `end`. So windows leave no gap, and every window but the
+ *   last starts at least `windowChars − snapChars − overlapChars` (240) characters after the one
+ *   before: at most ⌈n / 240⌉ + 1 windows;
+ * - each scan reads characters of its own window only: the end (at most `snapChars` + 1 each way),
+ *   the overlap (at most `overlapChars` + 1) and the lead (at most the window). Character classes
+ *   are looked up in a table filled once per code point, so no regular expression runs per character.
+ *
+ * Before D1715 a run of more combining marks than the cut looks back over, after separators, made
+ * every position of the separator run its own window after a 300-step back-off (16,000–19,000
+ * windows, about 0.5 s for one 256 KiB file).
+ */
+function* windowsOf(text: string): Generator<Window> {
   const { windowChars, overlapChars, snapChars } = SNIPPET_LIMITS;
   let start = 0;
-  while (start < text.length) {
+  for (;;) {
+    const limit = start + windowChars;
     let end = text.length;
-    if (start + windowChars < text.length) {
-      end = lastCut(text, start + windowChars - snapChars, start + windowChars);
+    if (limit < text.length) {
+      end = lastCut(text, limit - snapChars, limit);
       if (end < 0) {
         // No separator near: cut inside the word (its piece here is longer than any query word),
-        // never between a surrogate pair or before a combining mark.
-        end = start + windowChars;
-        while (end > start + 1 && markOrLowSurrogate.test(text[end]!)) end -= 1;
+        // before its combining marks where they are fewer than `snapChars`.
+        end = limit;
+        while (end > limit - snapChars && isMarkOrLowSurrogate(text, end)) end -= 1;
+        if (end === limit - snapChars && isMarkOrLowSurrogate(text, end)) end = limit;
+        const low = text.charCodeAt(end);
+        const high = text.charCodeAt(end - 1);
+        if (low >= 0xdc00 && low < 0xe000 && high >= 0xd800 && high < 0xdc00) end -= 1;
       }
     }
-    yield [start, end];
+    const firstSeparator = firstCut(text, start, end);
+    yield [start, end, (firstSeparator < 0 ? end : firstSeparator) - start];
     if (end === text.length) return;
-    // The next window starts after a separator, up to `overlapChars` back; after a cut inside a word,
-    // at the next separator (the rest of that word starts no token).
-    const next = firstCut(text, Math.max(start + 1, end - overlapChars), end);
-    start = next >= 0 && cutsAt(text, end) ? next : firstCut(text, end, text.length);
-    if (start < 0) return;
+    start = cutsAt(text, end) ? firstCut(text, Math.max(start + 1, end - overlapChars), end) : end;
   }
 }
+
+/** A window's text as indexed: its lead (the rest of a word cut before it) as spaces, the same length. */
+const maskedWindow = (text: string, [start, end, lead]: Window) => (lead === 0 ? text.slice(start, end) : " ".repeat(lead) + text.slice(start + lead, end));
+
+/** The windows of `text` (tests: the bound and the coverage). */
+export const snippetWindowsForTests = (text: string) => [...windowsOf(text)];
 
 /** A window of at most `windowChars` around [from, to) (a window's hits), cut after separators. */
 function centredWindow(text: string, from: number, to: number) {
@@ -431,15 +522,18 @@ const marked = (index: Database, fn: "highlight" | "snippet", query: string) => 
   : `SELECT snippet(snippet_shown, 0, ?, ?, '…', ${SNIPPET_TOKENS}) AS marked FROM snippet_shown WHERE snippet_shown MATCH ?`)
   .get(HIT_START, HIT_END, query) as { marked: string } | null)?.marked ?? null;
 
-/** FTS5's snippet() of a long text, from one window (see `SNIPPET_LIMITS`). */
-function windowSnippet(text: string, phrases: string[]) {
+/**
+ * FTS5's snippet() of a long text, from one window (see `SNIPPET_LIMITS`). `words`: the phrases'
+ * words on their own, for a text where no window holds a whole phrase (its words far apart).
+ */
+function windowSnippet(text: string, phrases: string[], words: string[]) {
   const index = snippetIndex();
-  const show = (start: number, end: number, tag = "") => {
+  const show = (body: string, tag = "") => {
     index.run("DELETE FROM snippet_shown");
-    index.query("INSERT INTO snippet_shown (rowid, body, tag) VALUES (1, ?, ?)").run(text.slice(start, end), tag);
+    index.query("INSERT INTO snippet_shown (rowid, body, tag) VALUES (1, ?, ?)").run(body, tag);
   };
   try {
-    const windows: Array<[number, number]> = [];
+    const windows: Window[] = [];
     const source = windowsOf(text);
     const insert = index.query("INSERT INTO snippet_windows (rowid, body) VALUES (?, ?)");
     const indexMore = (count: number) => index.transaction(() => {
@@ -447,7 +541,7 @@ function windowSnippet(text: string, phrases: string[]) {
         const next = source.next();
         if (next.done) return;
         windows.push(next.value);
-        insert.run(windows.length, text.slice(next.value[0], next.value[1]));
+        insert.run(windows.length, maskedWindow(text, next.value));
       }
     })();
     // The first window with every phrase within a snippet's length (as snippet() prefers), else with
@@ -455,8 +549,8 @@ function windowSnippet(text: string, phrases: string[]) {
     // doubling: a text with an early hit is not indexed to its end.
     const firstWith = index.query("SELECT rowid FROM snippet_windows WHERE snippet_windows MATCH ? AND rowid > ? ORDER BY rowid LIMIT 1");
     const all = phrases.join(" ");
-    const words = phrases.reduce((sum, phrase) => sum + phrase.split(" ").length, 0);
-    let query = phrases.length > 1 ? `NEAR(${all}, ${Math.max(0, SNIPPET_TOKENS - words)})` : all;
+    const wordCount = phrases.reduce((sum, phrase) => sum + phrase.split(" ").length, 0);
+    let query = phrases.length > 1 ? `NEAR(${all}, ${Math.max(0, SNIPPET_TOKENS - wordCount)})` : all;
     let chosen: { rowid: number } | null = null;
     if (phrases.length === 0) indexMore(1);
     for (let batch = SNIPPET_LIMITS.firstWindows; !chosen && phrases.length > 0; batch *= 2) {
@@ -467,18 +561,20 @@ function windowSnippet(text: string, phrases: string[]) {
     }
     snippetTestHooks.afterWindows();
     if (!chosen && phrases.length > 1) chosen = firstWith.get((query = all), 0) as { rowid: number } | null;
-    if (!chosen && phrases.length > 1) {
-      query = phrases.join(" OR ");
-      chosen = index.query("SELECT rowid FROM snippet_windows WHERE snippet_windows MATCH ? ORDER BY rank, rowid LIMIT 1").get(query) as { rowid: number } | null;
-    }
+    const best = index.query("SELECT rowid FROM snippet_windows WHERE snippet_windows MATCH ? ORDER BY rank, rowid LIMIT 1");
+    if (!chosen && phrases.length > 1) chosen = best.get((query = phrases.join(" OR "))) as { rowid: number } | null;
+    // No window holds a whole phrase (its words farther apart than a window's overlap): the best
+    // window for any of its words, so the preview still shows and marks one (D1716, review L1).
+    if (!chosen && words.length > 0 && words.join(" OR ") !== query) chosen = best.get((query = words.join(" OR "))) as { rowid: number } | null;
     // The window is centred on the hits that chose it; the snippet marks every phrase in it.
     const inBody = `body : (${query})`;
     const marks = `body : (${query.startsWith("NEAR(") ? all : query})`;
     let [start, end] = windows[0]!;
     let result: string | null = null;
     if (chosen) {
-      [start, end] = windows[chosen.rowid - 1]!;
-      show(start, end);
+      const window = windows[chosen.rowid - 1]!;
+      [start, end] = window;
+      show(maskedWindow(text, window));
       const hits = marked(index, "highlight", inBody) ?? "";
       const first = hits.indexOf(HIT_START);
       const last = hits.lastIndexOf(HIT_END);
@@ -486,7 +582,7 @@ function windowSnippet(text: string, phrases: string[]) {
         // Text offsets: the markers before a place are not part of the text.
         const markers = (hits.slice(0, last).match(/[\u0002\u0003]/g) ?? []).length;
         [start, end] = centredWindow(text, start + first, start + last - markers);
-        show(start, end);
+        show(text.slice(start, end));
       }
       // As on a whole row, snippet() may mark nothing where a long phrase overlaps itself (`"a a a a"` in "a a a a a …").
       result = marked(index, "snippet", marks);
@@ -494,7 +590,7 @@ function windowSnippet(text: string, phrases: string[]) {
     if (result === null) {
       // No hit in any window (only the name matched): the start of the text, as snippet() shows it.
       [start, end] = windows[0]!;
-      show(start, end, "start");
+      show(text.slice(start, end), "start");
       result = marked(index, "snippet", "tag : start") ?? "";
     }
     if (start > 0 && !result.startsWith("…")) result = `…${result}`;
@@ -505,23 +601,39 @@ function windowSnippet(text: string, phrases: string[]) {
   }
 }
 
-/** The snippets of `rowids` (index rows stage 1 returned) for the FTS5 query `query`; exported for tests. */
-export function pageSnippets(query: string, rowids: number[]) {
+/**
+ * The snippets of `rowids` (index rows stage 1 returned) for the FTS5 query `query`, and whether
+ * each row matched through its text (`inText`: a phrase of the query is in the text, by the index,
+ * whether or not the snippet could mark it; D1716). The main index is read for this row only, and
+ * only for a phrase that is also in the name.
+ */
+function pageTexts(query: string, rowids: number[]) {
   if (rowids.length === 0) return [];
-  const phrases = distinctPhrases(query);
+  // A phrase with no token (only marks) matches nothing and is ignored next to others by FTS5: it is
+  // in no name and no text, so it must not count as a phrase of the text.
+  const distinctAll = distinctPhrases(query);
+  const keys = phraseKeys(distinctAll);
+  const phrases = distinctAll.filter((_, at) => keys[at] !== "" && keys[at] !== "*");
   const distinct = phrases.join(" ");
+  let words: string[] | null = null;
   return rowids.map((rowid) => {
     const { title, body } = (textOfRow.get(rowid) as { title: string; body: string } | null) ?? { title: "", body: "" };
+    // The phrases the text has: the row matched, so a phrase not in the name is in the text; one in
+    // the name is looked up in the index (only then: its lookup reads the row's hits).
+    const inTitle = phrasesIn(title, phrases);
+    const textPhrases = phrases.filter((phrase) => !inTitle.has(phrase) || bodyHas.get(`body : (${phrase})`, rowid));
+    const inText = textPhrases.length > 0;
     if (body.length > SNIPPET_LIMITS.windowChars) {
-      // The phrases the text has: the row matched, so a phrase not in the name is in the text; one in
-      // the name is looked up in the index (only then: its lookup reads the row's hits).
-      const inTitle = phrasesIn(title, phrases);
-      return windowSnippet(body, phrases.filter((phrase) => !inTitle.has(phrase) || bodyHas.get(`body : (${phrase})`, rowid)));
+      words ??= wordsOf(phrases);
+      return { marked: windowSnippet(body, textPhrases, inText ? words : []), inText };
     }
     const row = snippetOfRow.get({ query: distinct || query, rowid, hitStart: HIT_START, hitEnd: HIT_END }) as { marked: string } | null;
-    return row?.marked ?? "";
+    return { marked: row?.marked ?? "", inText };
   });
 }
+
+/** The snippets of `rowids` (index rows stage 1 returned) for the FTS5 query `query`; exported for tests. */
+export const pageSnippets = (query: string, rowids: number[]) => pageTexts(query, rowids).map((row) => row.marked);
 
 /** `GET /api/search?scope=files`: the hits with highlighted name and snippet segments (never HTML). */
 export function searchDocuments(userId: string, q: string, limit: number) {
@@ -550,7 +662,7 @@ export function searchDocumentsForKey(userId: string, q: string, options: { fold
   const { rows, truncated } = searchDocumentRows(userId, q, { limit: options.limit, folderId: options.folderId, keyScope: options.keyScope });
   const results = rows.map((row): DocumentToolHit => ({
     id: row.id, name: row.name, snippet: plain(row.snippet_marked),
-    matched_in: [...(row.title_marked.includes(HIT_START) ? ["name" as const] : []), ...(row.snippet_marked.includes(HIT_START) ? ["text" as const] : [])],
+    matched_in: [...(row.title_marked.includes(HIT_START) ? ["name" as const] : []), ...(row.text_matched ? ["text" as const] : [])],
     folder_id: row.folder_id, mime_type: row.mime_type, size_bytes: row.size_bytes, owner_name: row.owner_name, is_owner: row.is_owner, updated_at: row.updated_at
   }));
   return { results, truncated, indexing: !ready };
