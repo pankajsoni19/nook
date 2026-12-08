@@ -8,7 +8,8 @@ import { failureText } from "./api";
 import { MessageFiles } from "./MessageFiles";
 import { MessageMarkdown } from "./MessageText";
 import { NO_MENTIONS } from "./messageMentionsModel";
-import { useMessagesState, type MessagesStore } from "./store";
+import type { MessagesStore } from "./store";
+import type { PinEntry } from "./storeModel";
 import { fullTimeLabel, hasKnownBlock } from "./timelineModel";
 import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
 import { cardBlockedReason } from "./cardActionsModel";
@@ -21,8 +22,10 @@ import { whenLabel } from "./viewsModel";
  * a route (`…/pins`), so Back and Forward reach it. It stays live: a pin or unpin anywhere
  * (`message.updated`) changes the list (storeModel `trackPin`).
  */
-export function PinsPane({ store, channel, me, context, active, onClose, onJump, confirm }: {
+export function PinsPane({ store, pins, channel, me, context, active, onClose, onJump, confirm }: {
   store: MessagesStore;
+  /** The conversation's pins from the store (read by the host: this pane loads outside the Messages chunk and imports none of its state). */
+  pins: PinEntry[] | null;
   channel: ChannelView;
   me: string;
   context: RenderContext;
@@ -32,7 +35,6 @@ export function PinsPane({ store, channel, me, context, active, onClose, onJump,
   /** MSG-D: a card button that asks first (cards here work as in the timeline). */
   confirm?: CardConfirm;
 }) {
-  const pins = useMessagesState(store, (state) => state.pins?.[channel.id] ?? null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null);

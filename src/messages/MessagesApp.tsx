@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Archive, ArchiveRestore, Ban, Bell, BellOff, BellRing, ChevronLeft, CircleAlert, Hash, LogIn, Lock, PanelLeftOpen, Pin, Plus, Send, Upload, Users, WifiOff, X } from "lucide-react";
 import { defaultNotifyLevel, isDmKind, type BrowseChannel, type ChannelSummary, type ChannelView, type MembershipPatch, type MessageView } from "../../shared/messages";
 import type { WorkspaceAppProps } from "../workspaceModules/types";
@@ -17,7 +17,6 @@ import { ChannelList, DmAvatar, type ListView } from "./ChannelList";
 import { Composer } from "./Composer";
 import { FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
 import { dragHasFiles, useFileDrop } from "../ui/attachments/useFileDrop";
-import { PinsPane } from "./PinsPane";
 import { BellMenu, RowSettingsSheet } from "./ChannelSettings";
 import type { SettingsState } from "./settingsModel";
 import { anyForwardTarget, forwardedText } from "./forwardModel";
@@ -65,6 +64,12 @@ const loadViews = () => import("./Views");
 const ThreadsView = lazyPart("views", () => loadViews().then((module) => module.ThreadsView));
 const MentionsView = lazyPart("views", () => loadViews().then((module) => module.MentionsView));
 const SearchView = lazyPart("views", () => loadViews().then((module) => module.SearchView));
+/** MSG-E closing (the chunk budget): the Pins pane travels in the views' chunk (fetched ahead the same way); its host reads the store. */
+const PinsPane = lazyPart("views", () => loadViews().then((module) => module.PinsPane));
+function PinsHost(props: Omit<ComponentProps<typeof PinsPane>, "pins">) {
+  const pins = useMessagesState(props.store, (state) => state.pins?.[props.channel.id] ?? null);
+  return <PinsPane {...props} pins={pins} />;
+}
 /** MSG-E (the chunk budget): Browse, New channel and the phone's action sheet load with Messages but outside its chunk. */
 const loadSheets = () => import("./Sheets");
 const BrowseSheet = lazyPart("sheets", () => loadSheets().then((module) => module.BrowseSheet), true);
@@ -891,8 +896,8 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
           : <p className="msg-read-only" role="note">You can read this channel but not post in it.</p>)}
     </div>
     {route.threadId && view && <ThreadPane shared={shared} channel={view} rootId={route.threadId} active={active} />}
-    {pinsOpen && !route.threadId && view && <PinsPane store={store} channel={view} me={shared.me} context={shared.context} active={active} confirm={shared.confirm}
-      onClose={() => backTo(shared, [segmentNow])} onJump={(messageId) => shared.go([segmentNow, "m", messageId])} />}
+    {pinsOpen && !route.threadId && view && <Suspense fallback={null}><PinsHost store={store} channel={view} me={shared.me} context={shared.context} active={active} confirm={shared.confirm}
+      onClose={() => backTo(shared, [segmentNow])} onJump={(messageId) => shared.go([segmentNow, "m", messageId])} /></Suspense>}
     {converting && view && <HistoryDialogReopen.Provider value={() => setConverting(converting)}><Suspense fallback={null}>
       <ConvertDialog channel={view} kind={converting} onClose={() => setConverting(null)} onConvert={(body) => store.convert(view.id, body)}
         onDone={(result) => {

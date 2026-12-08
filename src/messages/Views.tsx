@@ -17,6 +17,8 @@ import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
 import { viewCardBlocked } from "./cardActionsModel";
 import { appendPage, cardReplies, conversationOptions, fresherCopy, highlightParts, pagingStep, searchProblem, whenLabel } from "./viewsModel";
 import { AuthorAvatar, AuthorMarks } from "./authorParts";
+// MSG-E closing (the chunk budget): the Pins pane loads with these views, outside the Messages chunk.
+export { PinsPane } from "./PinsPane";
 
 /**
  * The module's own views (docs/plan/MESSAGES.md §7.5, §7.6; D1540, D1541): Threads (the threads you

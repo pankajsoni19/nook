@@ -633,5 +633,8 @@ describe("the chunk boundary", () => {
     }
     // The lazy chunks import nothing of the Messages chunk's state (the bundler would split it).
     for (const file of ["AgentParts.tsx", "PreviewCards.tsx"]) expect(readFileSync(join(dir, file), "utf8")).not.toMatch(/from "\.\/(store|storeModel|api|MessageRow|MessagesApp)"/);
+    // MSG-E closing (the 60 KB budget): the Pins pane rides in the views' chunk; it reads no store value itself (its host does).
+    expect(readFileSync(join(dir, "MessagesApp.tsx"), "utf8")).not.toMatch(/^import (?!type )[^;]*from "\.\/PinsPane"/m);
+    expect(readFileSync(join(dir, "PinsPane.tsx"), "utf8")).not.toMatch(/^import (?!type )[^;]*from "\.\/(store|storeModel|MessagesApp|MessageRow)"/m);
   });
 });
