@@ -46,6 +46,9 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] D1709 sends a note's waiting draft save on pagehide with a normal fetch (the repo has no keepalive or sendBeacon path); it reached the server in every headless Chrome run, but Firefox and Safari were not tried, and a save already in flight at pagehide makes the flush wait for it (the second request then starts as the page goes). Forms' editor (own 700 ms timer) sends on unmount and warns on beforeunload, but has no pagehide send: checked, not changed.
 - [ ] D1712's press-on-the-list rule was checked on the list's edge and with the wheel; headless Chrome draws no classic scrollbar, so dragging a real scrollbar thumb, and a touch drag of the list at 390, were not exercised.
 - [ ] Messages keeps its own two copies of the Apple-platform check (`src/messages/formatKeys.ts`, `webhookModel.ts`); `src/ui/platform.ts` (D1711) is the one to converge on (lane MESSAGES).
+- [ ] Files search previews: a run of 80 or more combining marks that the tokenizer folds away still cuts a word before the marks, which can leave a short prefix as its own token at a window's end (the documented long-run-of-marks corner).
+- [ ] Files search: the largest allowed query (4 phrases of 8 words plus 8 terms) over a page of 50 hostile 256 KiB files costs about 1 s of CPU for previews (about 19 ms a row); bounded and linear, but above the 500 ms aimed for.
+- [ ] docs/ARCHITECTURE.md: the viewer and guest Settings views and the per-route gates under /api/team were checked against code only.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 

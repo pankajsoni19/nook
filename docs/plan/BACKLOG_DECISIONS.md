@@ -256,6 +256,7 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Reasoning:** one convention for new text, no churn in correct text; the ids that remain still lead a reader to the plan.
 - **Fit with repo history:** a27a18a4.
 - **Status:** final.
+- **Note 2026-12-08:** an independent review of docs/ARCHITECTURE.md found 14 inaccuracies (2 in auth claims: the public route list missed the invite preview, and the Google link and unlink routes were listed as public); they were corrected in the commit that adds this note.
 
 ## D1719: the draft save sent as the page is left waits for at most one PUT and asks for keepalive when its body is small
 
