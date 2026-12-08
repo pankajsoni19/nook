@@ -1,4 +1,4 @@
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 import { buildFtsQuery, cleanIndexText, HIT_END, HIT_START, toSegments, type Segment } from "../search";
 import { readableCollectionPredicate } from "./access";
 import { MARKED_SNIPPETS, pageSnippets, type FtsTextSource } from "../searchSnippets";
@@ -84,8 +84,8 @@ export const RECONCILE_BATCH = 500;
 export function reconcileCollectionSearchIndex(): CollectionSearchCounts {
   const counts: CollectionSearchCounts = { indexed: 0, removed: 0 };
   db.transaction(() => {
-    counts.removed += db.query("DELETE FROM collection_row_fts WHERE rowid NOT IN (SELECT id FROM collection_row_search)").run().changes;
-    counts.removed += db.query("DELETE FROM collection_row_search WHERE id NOT IN (SELECT rowid FROM collection_row_fts)").run().changes;
+    counts.removed += changedRows(db.query("DELETE FROM collection_row_fts WHERE rowid NOT IN (SELECT id FROM collection_row_search)"));
+    counts.removed += changedRows(db.query("DELETE FROM collection_row_search WHERE id NOT IN (SELECT rowid FROM collection_row_fts)"));
   })();
   // Stale rows are read in keyset batches of RECONCILE_BATCH, each indexed in its own
   // transaction, so a large backlog never loads every id at once.

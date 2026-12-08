@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { purgeAfterFrom } from "../bin";
 import { NO_FILTER, type SqlFilter } from "../keyResources";
 import { withResourceLock } from "../storage";
@@ -1114,7 +1114,7 @@ export async function patchCard(userId: string, cardId: string, input: CardPatch
         // Children binned on their own keep their Bin entry and come back detached (D130).
         db.query("UPDATE cards SET parent_card_id = NULL WHERE parent_card_id = ? AND deleted_at IS NOT NULL").run(cardId);
       }
-      const updated = db.query(`UPDATE cards SET title = COALESCE($title, title), description = COALESCE($description, description),
+      const updated = changedRows(db.query(`UPDATE cards SET title = COALESCE($title, title), description = COALESCE($description, description),
           description_excerpt = COALESCE($excerpt, description_excerpt),
           due_on = CASE WHEN $setDue THEN $dueOn ELSE due_on END,
           due_time = CASE WHEN $setDue THEN $dueTime ELSE due_time END,
@@ -1128,7 +1128,7 @@ export async function patchCard(userId: string, cardId: string, input: CardPatch
           estimate = CASE WHEN $setEstimate THEN $estimate ELSE estimate END,
           priority = CASE WHEN $setPriority THEN $priority ELSE priority END,
           revision = revision + 1, updated_at = $timestamp
-        WHERE id = $cardId AND revision = $revision AND deleted_at IS NULL`).run({
+        WHERE id = $cardId AND revision = $revision AND deleted_at IS NULL`), {
         title: input.title ?? null,
         description: input.description ?? null,
         // Every description write refreshes the excerpt (D111).
@@ -1154,7 +1154,7 @@ export async function patchCard(userId: string, cardId: string, input: CardPatch
         cardId,
         revision: input.revision
       });
-      if (updated.changes !== 1) throw new Error("Concurrent card update detected");
+      if (updated !== 1) throw new Error("Concurrent card update detected");
       const changed = assignees ? replaceAssignees(cardId, assignees, userId, timestamp) : null;
       const tagsChanged = tagIds ? replaceCardTags(cardId, tagIds, timestamp) : null;
       const flagsChanged = flags ? replaceCardFlags(cardId, flags, timestamp) : null;
@@ -1268,8 +1268,8 @@ export async function deleteCard(userId: string, cardId: string) {
         WHERE deleted_at IS NULL AND board_id = $boardId AND (parent_card_id = $cardId
           OR parent_card_id IN (SELECT c.id FROM cards c WHERE c.parent_card_id = $cardId AND c.bin_root_id = $cardId))`);
       // Children first (they then carry the root), then their children.
-      let count = descendants.run({ deletedAt: deletedAt.toISOString(), userId, purgeAfter, cardId, boardId: board.id }).changes;
-      count += descendants.run({ deletedAt: deletedAt.toISOString(), userId, purgeAfter, cardId, boardId: board.id }).changes;
+      let count = changedRows(descendants, { deletedAt: deletedAt.toISOString(), userId, purgeAfter, cardId, boardId: board.id });
+      count += changedRows(descendants, { deletedAt: deletedAt.toISOString(), userId, purgeAfter, cardId, boardId: board.id });
       db.query("UPDATE boards SET updated_at = ? WHERE id = ?").run(deletedAt.toISOString(), board.id);
       recordCardActivity({ cardId, boardId: board.id, actorId: userId, kind: "binned", payload: count ? { count } : {}, at: deletedAt.toISOString() });
       audit(userId, null, "task.card_delete", { boardId: board.id, cardId, ...(count ? { descendantCount: count } : {}) });

@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { changedRows, db } from "../db";
 import { searchText } from "../search";
 import { MENTION_PATTERN } from "../../shared/itemActivity";
 
@@ -46,7 +46,7 @@ export function reconcileCardExcerpts() {
     db.transaction(() => {
       for (const row of rows) {
         const excerpt = descriptionExcerpt(row.description);
-        if (excerpt && update.run(excerpt, row.id).changes === 1) written += 1;
+        if (excerpt && changedRows(update, excerpt, row.id) === 1) written += 1;
       }
     })();
     after = rows[rows.length - 1]!.rowid;

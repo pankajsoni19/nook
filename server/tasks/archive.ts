@@ -1,4 +1,4 @@
-import { audit, db } from "../db";
+import { audit, changedRows, db } from "../db";
 import { normalizeCollapsedRows } from "../../shared/swimlanes";
 import { listColumns, requireBoardRoom, requireCardAt, requireReadableBoard, withBoardLock, cardDetail } from "./service";
 import { recordCardActivity } from "./activity";
@@ -165,7 +165,7 @@ export function sweepAutoArchive(nowMs = Date.now()) {
     const archived = db.transaction(() => {
       const perBoard = new Map<string, { count: number; days: number }>();
       for (const row of rows) {
-        if (archive.run({ now, id: row.id }).changes !== 1) continue;
+        if (changedRows(archive, { now, id: row.id }) !== 1) continue;
         // Card history (lane ACTIVITY): archived by Nook itself.
         recordCardActivity({ cardId: row.id, boardId: row.board_id, actorId: null, via: "system", kind: "archived", at: now });
         const entry = perBoard.get(row.board_id) ?? { count: 0, days: row.days };

@@ -1,5 +1,5 @@
 import { registerBinProvider, SWEEP_BATCH_SIZE, type BinItem, type BinSweepCounts, type PurgeOutcome, type PurgeReason, type RestoreOutcome } from "../bin";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { withResourceLock } from "../storage";
 import { sourceAccessChangedHook } from "../knowledge/hooks";
 import { editableCollectionPredicate, type CollectionVisibility } from "./access";
@@ -29,9 +29,8 @@ function purgeCollectionNow(collectionId: string, options: { reason: PurgeReason
   const binned: string[] = [];
   const outcome = db.transaction((): PurgeOutcome => {
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const marked = db.query(`UPDATE collections SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id: collectionId, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const marked = changedRows(db.query(`UPDATE collections SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id: collectionId, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return "not_found";
     const documents = (db.query(`SELECT a.document_id FROM collection_row_attachments a JOIN collection_rows r ON r.id = a.row_id WHERE r.collection_id = ?`)
       .all(collectionId) as Array<{ document_id: string }>).map((row) => row.document_id);
     const rowCount = (db.query("SELECT COUNT(*) AS count FROM collection_rows WHERE collection_id = ?").get(collectionId) as { count: number }).count;
@@ -53,9 +52,8 @@ function purgeRowNow(rowId: string, options: { reason: PurgeReason; actorId: str
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
     const row = db.query("SELECT collection_id FROM collection_rows WHERE id = ?").get(rowId) as { collection_id: string } | null;
     if (!row) return "not_found";
-    const marked = db.query(`UPDATE collection_rows SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id: rowId, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const marked = changedRows(db.query(`UPDATE collection_rows SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id: rowId, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return "not_found";
     const documents = (db.query("SELECT document_id FROM collection_row_attachments WHERE row_id = ?").all(rowId) as Array<{ document_id: string }>).map((item) => item.document_id);
     db.query("DELETE FROM collection_rows WHERE id = ?").run(rowId);
     hostLinksGone("row", [rowId]);
@@ -94,9 +92,9 @@ registerBinProvider("collection", {
       const live = (db.query("SELECT COUNT(*) AS count FROM collections WHERE owner_id = ? AND deleted_at IS NULL").get(userId) as { count: number }).count;
       if (live >= LIMITS.collectionsPerOwner) return { status: "limit_reached", message: `You can have up to ${LIMITS.collectionsPerOwner} collections` };
       return db.transaction((): RestoreOutcome => {
-        const restored = db.query(`UPDATE collections SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ?
-          WHERE id = ? AND owner_id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`).run(now(), id, userId);
-        if (restored.changes !== 1) return { status: "purging" };
+        const restored = changedRows(db.query(`UPDATE collections SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ?
+          WHERE id = ? AND owner_id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`), now(), id, userId);
+        if (restored !== 1) return { status: "purging" };
         audit(userId, null, "collection.restore", { collectionId: id });
         return { status: "restored", folderId: null, folderName: null, visibility: collection.visibility };
       })();
@@ -169,9 +167,9 @@ registerBinProvider("collection_row", {
       if (live >= LIMITS.liveRowsPerCollection) return { status: "limit_reached", message: `A collection can have up to ${LIMITS.liveRowsPerCollection} rows` };
       return db.transaction((): RestoreOutcome => {
         const timestamp = now();
-        const restored = db.query(`UPDATE collection_rows SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ?
-          WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`).run(timestamp, id);
-        if (restored.changes !== 1) return { status: "purging" };
+        const restored = changedRows(db.query(`UPDATE collection_rows SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ?
+          WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`), timestamp, id);
+        if (restored !== 1) return { status: "purging" };
         db.query("UPDATE collections SET updated_at = ? WHERE id = ?").run(timestamp, row.collection_id);
         audit(userId, null, "collection.row_restore", { collectionId: row.collection_id, rowId: id });
         return { status: "restored", folderId: row.collection_id, folderName: row.collection_name, visibility: row.visibility };
