@@ -18,6 +18,7 @@ import "./chat.css";
 import { notify } from "../ui/notify";
 import { notifyBinned, onBinRestored } from "../bin/binUndo";
 import { FormError } from "../ui/FormError";
+import { useWorkspaceSettings } from "../ui/units";
 
 type Navigate = (route: Route, options?: { replace?: boolean }) => void;
 
@@ -118,13 +119,14 @@ export function modelSuggestions(provider: AgentProviderChoice | null): Option<s
   return models.map((model) => ({ value: model, label: model === provider?.defaultModel ? `${model} (default)` : model }));
 }
 
-export type EditorForm = { name: string; description: string; icon: string; systemPrompt: string; providerId: string | null; model: string; maxSteps: number; temperature: string; starters: string; directWrites: boolean; tools: AgentToolRef[]; nookAuto?: boolean };
+export type EditorForm = { name: string; description: string; icon: string; systemPrompt: string; providerId: string | null; model: string; maxSteps: number; temperature: string; starters: string; directWrites: boolean; tools: AgentToolRef[]; nookAuto?: boolean; messagesKnowledge?: boolean };
 
 /** Whether the editor's fields differ from the agent as loaded (Wave 41 QA Q2): such a form is never refilled by a background load. */
 export function editorDiffers(agent: AgentDetail, form: EditorForm) {
   return form.name !== agent.name || form.description !== agent.description || form.icon !== (agent.icon ?? "") || form.systemPrompt !== (agent.systemPrompt ?? "")
     || (form.providerId ?? null) !== (agent.providerId ?? null) || form.model !== (agent.model ?? "") || form.maxSteps !== agent.maxSteps || form.temperature !== (agent.temperature === null ? "" : String(agent.temperature))
-    || form.starters !== agent.starters.join("\n") || form.directWrites !== agent.nookDirectWrites || (form.nookAuto !== undefined && form.nookAuto !== agent.nookAuto) || JSON.stringify(form.tools) !== JSON.stringify(agent.tools);
+    || form.starters !== agent.starters.join("\n") || form.directWrites !== agent.nookDirectWrites || (form.nookAuto !== undefined && form.nookAuto !== agent.nookAuto) || JSON.stringify(form.tools) !== JSON.stringify(agent.tools)
+    || (form.messagesKnowledge !== undefined && agent.messagesKnowledge !== undefined && form.messagesKnowledge !== agent.messagesKnowledge);
 }
 
 function AgentEditor({ agentId, navigate, flash, canCreate, onOpenChat, keysRoute }: { agentId: string; navigate: Navigate; flash: (message: string) => void; canCreate: boolean; onOpenChat: (agentId: string) => void; keysRoute: Route }) {
@@ -143,6 +145,8 @@ function AgentEditor({ agentId, navigate, flash, canCreate, onOpenChat, keysRout
   const [tools, setTools] = useState<AgentToolRef[]>([]);
   const [directWrites, setDirectWrites] = useState(false);
   const [nookAuto, setNookAuto] = useState(true);
+  /** MSG-E (D1583): the owner's "May use its knowledge when answering in Messages" (undefined: not theirs to change). */
+  const [messagesKnowledge, setMessagesKnowledge] = useState<boolean | undefined>(undefined);
   const [catalog, setCatalog] = useState<ToolCatalog | null>(null);
   const [linking, setLinking] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -150,7 +154,7 @@ function AgentEditor({ agentId, navigate, flash, canCreate, onOpenChat, keysRout
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const confirm = useConfirm();
-  const ids = { name: useId(), description: useId(), icon: useId(), prompt: useId(), provider: useId(), model: useId(), steps: useId(), temperature: useId(), starters: useId(), direct: useId() };
+  const ids = { name: useId(), description: useId(), icon: useId(), prompt: useId(), provider: useId(), model: useId(), steps: useId(), temperature: useId(), starters: useId(), direct: useId(), messagesKnowledge: useId() };
   const toList = { app: "settings" as const, section: "agents" as const };
 
   const fill = useCallback((detail: AgentDetail) => {
@@ -167,6 +171,7 @@ function AgentEditor({ agentId, navigate, flash, canCreate, onOpenChat, keysRout
     setTools(detail.tools);
     setDirectWrites(detail.nookDirectWrites);
     setNookAuto(detail.nookAuto !== false);
+    setMessagesKnowledge(detail.yourLevel === "owner" && detail.messagesKnowledge !== undefined ? detail.messagesKnowledge : undefined);
     setStale(false);
   }, []);
   const loadCatalog = useCallback(async () => {
@@ -191,7 +196,7 @@ function AgentEditor({ agentId, navigate, flash, canCreate, onOpenChat, keysRout
   navigateRef.current = navigate;
   // The form differs from the agent as loaded: never refilled behind the person's back (only Reload does).
   const dirtyRef = useRef<string | null>(null);
-  dirtyRef.current = agent !== null && editorDiffers(agent, { name, description, icon, systemPrompt, providerId, model, maxSteps, temperature, starters, directWrites, tools, nookAuto }) ? agent.id : null;
+  dirtyRef.current = agent !== null && editorDiffers(agent, { name, description, icon, systemPrompt, providerId, model, maxSteps, temperature, starters, directWrites, tools, nookAuto, messagesKnowledge }) ? agent.id : null;
   const load = useCallback(async (force = false) => {
     void loadCatalog();
     if (creating) return;
@@ -226,7 +231,7 @@ function AgentEditor({ agentId, navigate, flash, canCreate, onOpenChat, keysRout
         notify.success("Agent created");
         navigate({ ...toList, agentId: created.id }, { replace: true });
       } else if (agent) {
-        fill((await updateAgent(agent.id, { ...input, expectedRevision: agent.revision })).agent);
+        fill((await updateAgent(agent.id, { ...input, ...(messagesKnowledge !== undefined ? { messagesKnowledge } : {}), expectedRevision: agent.revision })).agent);
         notify.success("Saved");
       }
     } catch (reason) {
@@ -287,6 +292,7 @@ function AgentEditor({ agentId, navigate, flash, canCreate, onOpenChat, keysRout
       {agent && agent.hiddenTools > 0 && <p className="file-dialog-hint" role="note">{agent.hiddenTools === 1 ? "1 tool" : `${agent.hiddenTools} tools`} from servers or knowledge bases you can't use {agent.hiddenTools === 1 ? "is" : "are"} also picked. {agent.ownerName} manages {agent.hiddenTools === 1 ? "it" : "them"}; saving keeps {agent.hiddenTools === 1 ? "it" : "them"}.</p>}
       <ToolPicker catalog={catalog} tools={tools} directWrites={directWrites} linked={agent?.linked ?? false} linkState={agent?.linkState ?? "none"} creating={creating} onChange={setTools} onLink={() => setLinking(true)}
         nookAuto={nookAuto} onNookAuto={setNookAuto} onRestore={() => { void restoreNookKey().then(() => { notify.success(`${appName()}'s tools are on again for your agents`); void loadCatalog(); }, (reason) => notify.error(messageOf(reason, "Could not turn them on"))); }} />
+      {messagesKnowledge !== undefined && <MessagesKnowledgeField id={ids.messagesKnowledge} checked={messagesKnowledge} onChange={setMessagesKnowledge} />}
       <label className="ai-check" htmlFor={ids.direct}><input id={ids.direct} type="checkbox" checked={directWrites} onChange={(event) => setDirectWrites(event.target.checked)} />Allow direct Nook writes (otherwise every Nook change becomes an Inbox proposal)</label>
       <p className="file-dialog-hint">Direct writes also need a linked key with the write grant, and they still ask first in chats. Automatic tools only propose.</p>
       <h4>Starters</h4>
@@ -304,6 +310,19 @@ function AgentEditor({ agentId, navigate, flash, canCreate, onOpenChat, keysRout
     {sharing && agent && <AccessSheet kind="agent" id={agent.id} title={agent.name} guardHistory note={AGENT_SHARE_NOTE} onClose={() => setSharing(false)} onSaved={() => { setSharing(false); notify.success("Access updated"); }} />}
     {confirm.confirmElement}
   </div>;
+}
+
+/**
+ * MSG-E (D1583): the agent owner's switch for its knowledge in Messages, with the knowledge settings:
+ * off by default, and one honest line about who reads the answers. While the workspace's "Agents in
+ * Messages" is off it still shows (owners can prepare), saying so.
+ */
+function MessagesKnowledgeField({ id, checked, onChange }: { id: string; checked: boolean; onChange: (next: boolean) => void }) {
+  const workspace = useWorkspaceSettings();
+  return <>
+    <label className="ai-check" htmlFor={id}><input id={id} type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />May use its knowledge when answering in Messages</label>
+    <p className="file-dialog-hint">Answers in Messages are read by everyone in that conversation, including people who can't use this agent.{workspace.messagesAgents ? "" : " Agents in Messages is switched off for this workspace."}</p>
+  </>;
 }
 
 /**

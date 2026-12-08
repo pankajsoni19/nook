@@ -20,3 +20,5 @@
   .workspace-hooks-table td::before { content: attr(data-label); color: #8d8d94; font-size: .7rem; font-weight: 700; letter-spacing: .06em; line-height: 1.9; text-transform: uppercase; }
   .workspace-hooks-table td > * { min-width: 0; }
 }
+/* MSG-E (D1581): a quiet line under a switch (Agents in Messages without an AI provider). */
+.workspace-switch-note { font-style: italic; }

@@ -20,9 +20,9 @@ import "../ui/workspace.css";
  */
 type UnitsState = UnitPreferences & { revision: number };
 
-function PolicySwitch({ id, title, help, checked, disabled, onChange }: { id: string; title: string; help: string; checked: boolean; disabled: boolean; onChange: (next: boolean) => void }) {
+function PolicySwitch({ id, title, help, checked, disabled, onChange, note }: { id: string; title: string; help: string; checked: boolean; disabled: boolean; onChange: (next: boolean) => void; note?: string | null }) {
   return <li className={`modules-row email-row${checked ? "" : " off"}`}>
-    <span className="modules-row-text"><strong id={`${id}-label`}>{title}</strong><small id={`${id}-help`}>{help}</small></span>
+    <span className="modules-row-text"><strong id={`${id}-label`}>{title}</strong><small id={`${id}-help`}>{help}</small>{note && <small className="workspace-switch-note">{note}</small>}</span>
     <button type="button" role="switch" className="modules-switch" aria-checked={checked} aria-labelledby={`${id}-label`} aria-describedby={`${id}-help`} disabled={disabled} onClick={() => onChange(!checked)}>
       <span className="modules-switch-track" aria-hidden="true"><span className="modules-switch-thumb" /></span>
       <span className="modules-switch-state" aria-hidden="true">{checked ? "On" : "Off"}</span>
@@ -37,12 +37,18 @@ export function WorkspaceSettings({ role }: { role: string | undefined }) {
   const [workspace, setWorkspace] = useState<WorkspaceSettingsState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** MSG-E (D1581): whether Chat's AI is set up (agents in Messages need it); null until known. */
+  const [aiReady, setAiReady] = useState<boolean | null>(null);
   const confirm = useConfirm();
 
   useEffect(() => {
     api<UnitsState>("/preferences/units").then(setUnits, (reason) => setError(errorText(reason, "Could not load your units")));
     api<WorkspaceSettingsState>("/workspace/settings").then(setWorkspace, () => undefined);
   }, []);
+  useEffect(() => {
+    if (!admin) return;
+    api<{ enabled: boolean; hasProvider?: boolean }>("/agents/status").then((status) => setAiReady(status.enabled && status.hasProvider !== false), () => setAiReady(null));
+  }, [admin]);
 
   const saveUnits = async (patch: Partial<UnitPreferences>) => {
     if (!units) return;
@@ -107,6 +113,14 @@ export function WorkspaceSettings({ role }: { role: string | undefined }) {
             if (messagesOutgoingWebhooks) notify.dismiss();
             if (messagesOutgoingWebhooks && !await confirm.ask({ title: "Switch on outgoing webhooks?", message: "Channel managers will be able to send their channel's messages (their text, who wrote them, the channel's name, and the names, types and sizes of their files) to a web address outside this workspace. Each one asks them to confirm it's you, is recorded in the audit log, and shows a notice to the channel's members. You can switch it off at any time: sending stops at once.", confirmLabel: "Switch on" })) return;
             await saveWorkspace({ messagesOutgoingWebhooks });
+          })(); }} />
+        {/* MSG-E (D1581): agents in conversations; switching on asks first, since thread text then goes to an AI model provider. */}
+        <PolicySwitch id={`${id}-agents`} title="Agents in Messages" help="People can ask an AI agent in a channel by @mentioning it. The thread is sent to the agent's AI model; the answer is posted for everyone there, and the person who asked pays from their AI budget."
+          checked={workspace.settings.messagesAgents} disabled={busy} note={aiReady === false ? "Set up an AI provider in Settings → AI first." : null}
+          onChange={(messagesAgents) => { void (async () => {
+            if (messagesAgents) notify.dismiss();
+            if (messagesAgents && !await confirm.ask({ title: "Switch on agents in Messages?", message: "People who may use an agent will be able to @mention it in channels and in their own notes. The thread it is asked in (its text, who wrote it, and the names of its files) is sent to the agent's AI model provider, the answer is posted for everyone in the conversation, and the person who asked pays from their AI budget. Agents are never offered in direct messages with other people. You can switch it off at any time: new requests stop at once.", confirmLabel: "Switch on" })) return;
+            await saveWorkspace({ messagesAgents });
           })(); }} />
       </ul>
       <MessagesWebhooksOverview version={workspace.revision} />
