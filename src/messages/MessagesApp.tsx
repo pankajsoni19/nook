@@ -31,7 +31,8 @@ import { messagesStoreFor, useMessagesState, type MessagesStore } from "./store"
 import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChannel } from "./storeModel";
 import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmBot, dmIntroText, isSelfDm } from "./dmModel";
 import { authorActivity, channelMentionRule, plainMentions } from "./messageMentionsModel";
-import { mentionsRowCount, threadReadDue, threadsRowCount } from "./viewsModel";
+import { agentsHint } from "./messageMentionsModel";
+import { mentionsRowCount, threadLiveKey, threadReadDue, threadsRowCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel } from "./timelineModel";
 import { channelKeysAllowed, lastChannelKey, navigationKeyAction, type ComposerAction } from "./composerModel";
@@ -345,7 +346,12 @@ export default function MessagesApp(props: WorkspaceAppProps) {
     onThreadsSeen: (threads) => store.trackThreads(threads),
     confirm: confirm.ask,
     // MSG-E (D1588): the views' copies follow frames (a bot's card update, an agent's answer).
-    useLive: (messageId: string) => useMessagesState(store, (state) => state.live?.[messageId] ?? null)
+    useLive: (messageId: string) => useMessagesState(store, (state) => state.live?.[messageId] ?? null),
+    // MSG-E fixes (C): a Threads card's new replies (a stable key, then the copies it names).
+    useThreadLive: (rootId: string) => {
+      const key = useMessagesState(store, (state) => threadLiveKey(state.live, rootId));
+      return useMemo(() => key ? key.split(" ").flatMap((id) => store.state.live?.[id] ?? []) : [], [key]);
+    }
   }), [me.id, phone, context, channels, openHref, go, store, confirm.ask]);
   const listView: ListView = route.view === "threads" || route.view === "mentions" || route.view === "search" ? route.view : null;
 
@@ -870,7 +876,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     <div ref={composerRef} className="msg-composer-slot">
       {view && !failed && (archived ? <ArchivedBar channel={view} onUnarchive={() => store.archive(view.id, false).then(() => undefined)} />
         : view.you.canPost ? <Composer scope={{ userId: shared.me, channelId: view.id }} label={composerPlaceholder(view, shared.me)} placeholder={composerPlaceholder(view, shared.me)} autoFocus={!route.threadId && !pinsOpen}
-        canMentionChannel={channelMentionRule(view).allowed} canMentionAgents={Boolean(view.you.canMentionAgents)} channelRule={channelMentionRule(view)} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
+        canMentionChannel={channelMentionRule(view).allowed} canMentionAgents={Boolean(view.you.canMentionAgents)} agentsHint={agentsHint(view.you.agentsReason)} channelRule={channelMentionRule(view)} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
         canAttach={Boolean(view.you.canAttach)} attachRef={attachRef} role={shared.role} pendingFilesRef={pendingFiles}
         onSend={(text, options) => { store.send(view.id, text, { files: options.files, confirmFiles: options.confirmFiles }); }}
         onEditLast={() => {
@@ -1102,7 +1108,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
     {!thread?.gone && canCompose && <Composer scope={{ userId: shared.me, channelId: channel.id, threadRootId: rootId }} label="Reply in thread" placeholder="Reply…" broadcastTo={dm ? (channel.kind === "group_dm" ? "the conversation" : conversationTitle(channel, shared.me)) : `#${channel.name}`}
       canAttach={Boolean(channel.you.canAttach)} attachRef={attachRef} role={shared.role} pendingFilesRef={pendingFiles}
       autoFocus={!shared.phone} onSend={(text, options) => { store.send(channel.id, text, { threadRootId: rootId, broadcast: options.broadcast, files: options.files, confirmFiles: options.confirmFiles }); }}
-      canMentionChannel={channelMentionRule(channel).allowed} canMentionAgents={Boolean(channel.you.canMentionAgents)} channelRule={channelMentionRule(channel)} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
+      canMentionChannel={channelMentionRule(channel).allowed} canMentionAgents={Boolean(channel.you.canMentionAgents)} agentsHint={agentsHint(channel.you.agentsReason)} channelRule={channelMentionRule(channel)} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
       onEditLast={() => {
         const last = thread ? lastOwnEditable(thread.replies, shared.me) : null;
         if (!last) return false;

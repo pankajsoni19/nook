@@ -51,7 +51,8 @@ export function chipPlan(markdown: string, mentions: MessageMentions | null, cha
     if (mention.kind === "agent") agentSeen = true;
     const real = mention.kind === "user"
       ? mentions === null || Object.prototype.hasOwnProperty.call(mentions.users ?? {}, mention.id)
-      : mention.kind === "agent" ? firstAgent && (mentions === null || Object.prototype.hasOwnProperty.call(mentions.agents ?? {}, mention.id))
+      // MSG-E fixes (C): an unsent row (`mentions` null) draws its agent token as plain "@Name" until the server records it (a failed send must not look like a started run).
+      : mention.kind === "agent" ? firstAgent && mentions !== null && Object.prototype.hasOwnProperty.call(mentions.agents ?? {}, mention.id)
         : mention.id === here && (mentions === null || mentions.channel);
     if (!real) continue;
     out += `${markdown.slice(last, mention.start)}[${mention.label}](${nonce}:${chips.length})`;
@@ -107,6 +108,13 @@ export type MentionRow = { kind: "person"; person: MentionablePerson } | { kind:
 /** With nothing typed, the agents shown under people before "Show all" (MSG-E). */
 export const AGENTS_IDLE = 3;
 export const ONE_AGENT = "One agent per message";
+
+/**
+ * MSG-E fixes (C): the @ list's one hint line when no one matches in a DM or a group DM (agents are not
+ * asked there): known from the conversation's own view (`you.agentsReason`), no request, no agent names.
+ */
+export const DM_AGENTS_HINT = "Agents can be asked in channels and in your own notes.";
+export const agentsHint = (reason: string | null | undefined) => reason === "dm" ? DM_AGENTS_HINT : null;
 
 /** With nothing typed, the people shown before the Agents group (MSG-E fixes A3): the most recently active. */
 export const PEOPLE_BEFORE_AGENTS = 4;

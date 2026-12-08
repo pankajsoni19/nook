@@ -6,7 +6,7 @@ import {
   addPending, applyBootstrap, applyChannelView, applyEvent, applyIfCurrent, applyThreadPage, applyTimelinePage, channelEpoch, dropChannel, emptyCache, ensureThread,
   failPending, findPending, initialState, markThreadGone, networkFailedSends, newClientId, receiveMessage, removePending, renamePending, replaceMessage, retryPending,
   patchFound, setReactions, bumpOpened, forgetChannelExtras, setThreadFailed, trimCache, setNotice, removeFromNotice, applyThreadState, setPins, trackPin, applyMembership,
-  changePendingFor, type MessagesState
+  changePendingFor, findCachedMessage, noteCancelled, removeAgentReply, type MessagesState
 } from "./storeModel";
 import { purgeOtherUsersStorage } from "./composerModel";
 import { acked } from "./perf";
@@ -318,7 +318,7 @@ export class MessagesStore {
       });
       const { message } = result;
       acked(pending.clientId);
-      this.update((state) => setNotice(receiveMessage(state, message), message.id, { notInChannel: result.notInChannel ?? [], warnings: result.warnings ?? [], agent: result.agent && "refused" in result.agent ? result.agent.refused : null }));
+      this.update((state) => setNotice(receiveMessage(state, message), message.id, { notInChannel: result.notInChannel ?? [], warnings: result.warnings ?? [], agent: result.agent && "refused" in result.agent ? result.agent.refused : null, agentWindow: result.agent && "refused" in result.agent ? result.agent.window ?? null : null }));
       // The newest page did not load before the send (offline then): load it now, so the message shows.
       if ((!pending.threadRootId || pending.broadcast) && this.state.caches[pending.channelId]?.hasMoreAfter) void this.loadLatest(pending.channelId).catch(() => undefined);
     } catch (reason) {
@@ -486,10 +486,17 @@ export class MessagesStore {
     });
   }
 
-  /** MSG-E (D1586): Cancel on an agent's "Thinking…" row; the answer (cancelled) replaces it; rejects with why not. */
+  /**
+   * MSG-E (D1586), fixes B5: Cancel on an agent's "Thinking…" row. The row goes for everyone (no
+   * "Cancelled." reply); you see a quiet note under your message for this session. Rejects with why not.
+   */
   async cancelAgent(messageId: string) {
-    const { message } = await messagesApi.cancelAgentRun(messageId);
-    this.update((state) => replaceMessage(state, message));
+    const reply = findCachedMessage(this.state, messageId);
+    await messagesApi.cancelAgentRun(messageId);
+    this.update((state) => {
+      const noted = reply ? noteCancelled(state, reply) : state;
+      return removeAgentReply(noted, { id: messageId, channelId: reply?.channelId ?? "" });
+    });
   }
 
   dismissNotice(messageId: string) {

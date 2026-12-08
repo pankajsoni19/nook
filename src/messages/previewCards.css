@@ -10,4 +10,10 @@
 .msg-preview-kind { flex: none; color: #8d8d94; font-size: .68rem; font-weight: 750; letter-spacing: .05em; text-transform: uppercase; }
 .msg-preview-title { min-width: 0; overflow: hidden; color: #ececee; font-size: .86rem; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .msg-preview-sub { min-width: 0; overflow: hidden; color: #8d8d94; font-size: .78rem; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 760px) { .msg-previews { max-width: none; } }
+/* MSG-E fixes (C): at 390 a title keeps ONE line (two would break the fixed 52 px card the row reserves); the text gets more room instead. */
+@media (max-width: 760px) {
+  .msg-previews { max-width: none; }
+  .msg-preview { gap: 8px; padding: 0 10px 0 8px; }
+  .msg-preview-icon { width: 26px; height: 26px; }
+  .msg-preview-line { gap: 6px; }
+}

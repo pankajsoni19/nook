@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AtSign, ChevronLeft, CircleAlert, CircleHelp, Hash, Lock, MessagesSquare, Search, SearchX, X } from "lucide-react";
 import { agentErrorText, hitFilesLine, hitPlace, isDmKind, type ChannelBrief, type ChannelSummary, type FollowedThread, type MentionHit, type MessageAuthor, type MessageView, type SearchHit } from "../../shared/messages";
 import type { RenderContext } from "../chat/markdown/render";
-import { Avatar } from "../ui/Avatar";
 import { EmptyState } from "../ui/EmptyState";
 import { Select } from "../ui/Select";
 import { dmCandidates, errorCode, errorStatus, failureText, loadMentions, loadThreads, retryAfterSeconds, searchMessages, searchSuggest } from "./api";
@@ -16,8 +15,8 @@ import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeMode
 import { fullTimeLabel, hasKnownBlock, repliesLabel } from "./timelineModel";
 import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
 import { viewCardBlocked } from "./cardActionsModel";
-import { AgentAvatar } from "./agentAvatar";
-import { appendPage, conversationOptions, highlightParts, pagingStep, searchProblem, whenLabel } from "./viewsModel";
+import { appendPage, cardReplies, conversationOptions, fresherCopy, highlightParts, pagingStep, searchProblem, whenLabel } from "./viewsModel";
+import { AuthorAvatar, AuthorMarks } from "./authorParts";
 
 /**
  * The module's own views (docs/plan/MESSAGES.md §7.5, §7.6; D1540, D1541): Threads (the threads you
@@ -44,22 +43,14 @@ export type ViewShared = {
    * agent's answer), which replaces the view's own. Passed in, so this chunk imports nothing of the store.
    */
   useLive?: (messageId: string) => MessageView | null;
+  /** MSG-E fixes (C): the replies frames brought to a thread since the view loaded (its live copies), for a Threads card. */
+  useThreadLive?: (rootId: string) => MessageView[];
 };
 
 const noLive = () => null;
+const noThreadLive = (): MessageView[] => [];
 
-/** MSG-E (D1586): a person's, a bot's or an agent's mark after the name: BOT, or AI with "run by". */
-export function AuthorMarks({ author }: { author: MessageAuthor | null }) {
-  if (!author || author.kind === "person") return null;
-  if (author.kind === "agent") return <><span className="msg-ai-badge">AI</span>{author.runBy && <span className="msg-via">run by {author.runBy.name}</span>}</>;
-  return <span className="msg-bot-badge">BOT</span>;
-}
 
-/** An author's picture in the views: an agent's tile, else the person's or the bot's avatar. */
-function AuthorAvatar({ author, small = false }: { author: MessageAuthor | null; small?: boolean }) {
-  if (author?.kind === "agent") return <AgentAvatar icon={author.icon} color={author.color} className={`msg-avatar${small ? " msg-avatar-sm" : ""}`} />;
-  return <Avatar name={author?.name ?? "?"} url={author?.avatarUrl} integration={author?.kind === "integration" || author?.kind === "webhook"} className={`msg-avatar${small ? " msg-avatar-sm" : ""}`} />;
-}
 
 // ---------------------------------------------------------------- shared pieces
 
@@ -85,7 +76,8 @@ export function ConversationLabel({ channel, me }: { channel: Pick<ChannelBrief,
 function BriefMessage({ message: loaded, shared, small = false, channel = null }: { message: MessageView; shared: ViewShared; small?: boolean; channel?: Pick<ChannelBrief, "id" | "kind"> | null }) {
   // MSG-E (D1588): a frame changed this message after the view loaded (a bot updated its card, an agent answered): the newer copy.
   const live = (shared.useLive ?? noLive)(loaded.id);
-  const message = live ?? loaded;
+  // MSG-E fixes (B3): the newer of the two copies (a stale frame never overrides a fresher refetch).
+  const message = fresherCopy(live, loaded);
   // MSG-D: a card shows with its buttons; where the conversation is known not to take clicks (archived,
   // left, never joined: not in your list) they are off with the reason, as in the timeline (review MSG-D B6).
   const blocked = viewCardBlocked(channel, shared.channels);
@@ -187,27 +179,33 @@ export function ThreadsView({ shared, active }: { shared: ViewShared; active: bo
       : paged.status === "error" ? <div className="msg-state"><EmptyState icon={CircleAlert} title="Threads could not load" action={{ label: "Retry", onClick: () => setVisit((value) => value + 1) }}>{paged.error}</EmptyState></div>
         : paged.step === "empty" ? <div className="msg-state"><EmptyState icon={MessagesSquare} title="No threads yet">Threads you start, reply to, are mentioned in, or follow show here, newest first.</EmptyState></div>
           : <ul className="msg-thread-cards">
-            {paged.items.map((thread) => {
-              const hidden = Math.max(0, thread.root.replyCount - thread.latestReplies.length);
-              return <li key={thread.root.id} className={`msg-thread-card${thread.unread > 0 ? " unread" : ""}`}>
-                <header className="msg-thread-card-head">
-                  <ConversationLabel channel={thread.channel} me={shared.me} />
-                  {thread.unread > 0 && <span className="msg-new-badge">{thread.unread > 99 ? "99+" : thread.unread} new</span>}
-                </header>
-                <BriefMessage message={thread.root} shared={shared} channel={thread.channel} />
-                {hidden > 0 && <button type="button" className="msg-thread-card-more" onClick={() => openThread(thread)}>{repliesLabel(hidden).replace(/repl(y|ies)/, (word) => `more ${word}`)}</button>}
-                {thread.latestReplies.length > 0 && <div className="msg-thread-card-replies">
-                  {thread.latestReplies.map((reply) => <BriefMessage key={reply.id} message={reply} shared={shared} small channel={thread.channel} />)}
-                </div>}
-                <footer className="msg-thread-card-foot">
-                  <button type="button" className="msg-reply-box" onClick={() => openThread(thread)} aria-label={`Reply in the thread in ${thread.channel.title || thread.channel.name}`}>Reply…</button>
-                  <button type="button" className="msg-button" onClick={() => openThread(thread)}>View thread</button>
-                </footer>
-              </li>;
-            })}
+            {paged.items.map((thread) => <ThreadCard key={thread.root.id} thread={thread} shared={shared} openThread={openThread} />)}
           </ul>}
     {paged.status === "ready" && <MoreRow paged={paged} label="Show more threads" />}
   </ViewPane>;
+}
+
+/** One followed thread: its root, its latest replies (with replies frames brought since it loaded, MSG-E fixes C), Reply and View thread. */
+function ThreadCard({ thread, shared, openThread }: { thread: FollowedThread; shared: ViewShared; openThread: (thread: FollowedThread) => void }) {
+  const arrived = (shared.useThreadLive ?? noThreadLive)(thread.root.id);
+  const replies = useMemo(() => cardReplies(thread.latestReplies, arrived, Math.max(thread.latestReplies.length, 1)), [thread.latestReplies, arrived]);
+  const added = replies.filter((reply) => !thread.latestReplies.some((known) => known.id === reply.id)).length;
+  const hidden = Math.max(0, thread.root.replyCount + added - replies.length);
+  return <li className={`msg-thread-card${thread.unread > 0 ? " unread" : ""}`}>
+    <header className="msg-thread-card-head">
+      <ConversationLabel channel={thread.channel} me={shared.me} />
+      {thread.unread > 0 && <span className="msg-new-badge">{thread.unread > 99 ? "99+" : thread.unread} new</span>}
+    </header>
+    <BriefMessage message={thread.root} shared={shared} channel={thread.channel} />
+    {hidden > 0 && <button type="button" className="msg-thread-card-more" onClick={() => openThread(thread)}>{repliesLabel(hidden).replace(/repl(y|ies)/, (word) => `more ${word}`)}</button>}
+    {replies.length > 0 && <div className="msg-thread-card-replies">
+      {replies.map((reply) => <BriefMessage key={reply.id} message={reply} shared={shared} small channel={thread.channel} />)}
+    </div>}
+    <footer className="msg-thread-card-foot">
+      <button type="button" className="msg-reply-box" onClick={() => openThread(thread)} aria-label={`Reply in the thread in ${thread.channel.title || thread.channel.name}`}>Reply…</button>
+      <button type="button" className="msg-button" onClick={() => openThread(thread)}>View thread</button>
+    </footer>
+  </li>;
 }
 
 // ---------------------------------------------------------------- Mentions

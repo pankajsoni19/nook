@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Info } from "lucide-react";
-import { AGENT_REFUSAL_TEXT, agentErrorText, type AgentRefusalCode, type MessageView } from "../../shared/messages";
+import { AGENT_REFUSAL_TEXT, agentErrorText, agentRefusalText, type AgentLimitWindow, type AgentRefusalCode, type MessageView } from "../../shared/messages";
 import { ApiError } from "../api";
 import "./agentParts.css";
 
@@ -11,9 +11,9 @@ import "./agentParts.css";
  * Messages chunk (the row hands it the Cancel request), so the bundler keeps that chunk whole.
  */
 
-/** The words for a refused mention (the server's code; an unknown one reads as "not available"). */
-export function AgentRefusal({ code }: { code: AgentRefusalCode }) {
-  return <p>{AGENT_REFUSAL_TEXT[code] ?? AGENT_REFUSAL_TEXT.AGENT_UNAVAILABLE}</p>;
+/** The words for a refused mention (the server's code; an unknown one reads as "not available"), worded for the limit's window (MSG-E fixes B7). */
+export function AgentRefusal({ code, window = null }: { code: AgentRefusalCode; window?: AgentLimitWindow | null }) {
+  return <p>{AGENT_REFUSAL_TEXT[code] ? agentRefusalText(code, window) : AGENT_REFUSAL_TEXT.AGENT_UNAVAILABLE}</p>;
 }
 
 /** Why a Cancel did not go through, in plain words. */
@@ -35,7 +35,7 @@ export function AgentState({ message, onCancel }: { message: MessageView; onCanc
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const state = message.agent!;
-  if (state.state === "failed") return <p className="msg-agent-note">Couldn't answer: {agentErrorText(state.error, message.author?.runBy?.name)}</p>;
+  if (state.state === "failed") return <p className="msg-agent-note">Couldn't answer: {agentErrorText(state.error, message.author?.runBy?.name, state.owner)}</p>;
   if (state.state === "cancelled") return <p className="msg-agent-note">Cancelled.</p>;
   const cancel = () => {
     setBusy(true);
@@ -44,7 +44,7 @@ export function AgentState({ message, onCancel }: { message: MessageView; onCanc
   };
   return <div className="msg-agent-running">
     <p className="msg-agent-thinking" role="status"><span>Thinking</span><span className="msg-agent-dots" aria-hidden="true"><i /><i /><i /></span></p>
-    {state.canCancel && <button type="button" className="msg-button" disabled={busy} onClick={cancel}>{busy ? "Cancelling…" : "Cancel"}</button>}
+    {state.canCancel && <button type="button" className="msg-button" disabled={busy} onClick={cancel} aria-label={`Cancel ${message.author?.name ?? "the agent"}'s answer`}>{busy ? "Cancelling…" : "Cancel"}</button>}
     {error && <p className="msg-inline-error" role="alert">{error}</p>}
   </div>;
 }
@@ -55,12 +55,14 @@ export function firstUseSeen(userId: string) {
   try { return localStorage.getItem(firstUseKey(userId)) === "1"; } catch { return false; }
 }
 
-/** Above the composer the first time a person picks an agent: what asking one does. Never blocks Send. */
+/**
+ * Above the composer while an agent picked there stands in the box, until "Got it": what asking one
+ * does. Never blocks Send. A labelled region (MSG-E fixes C), compact on a phone (the icon inline).
+ */
 export function AgentFirstUse({ userId, onDone }: { userId: string; onDone: () => void }) {
   if (firstUseSeen(userId)) return null;
-  return <div className="msg-agent-first" role="note">
-    <Info aria-hidden="true" />
-    <p>Asking an agent sends this thread to its AI model. The answer is posted here for everyone, marked as run by you, and uses your AI budget.</p>
+  return <div className="msg-agent-first" role="region" aria-label="About asking an agent">
+    <p><Info aria-hidden="true" />Asking an agent sends this thread to its AI model. The answer is posted here for everyone, marked as run by you, and uses your AI budget.</p>
     <button type="button" className="msg-button" onClick={() => { try { localStorage.setItem(firstUseKey(userId), "1"); } catch { /* storage refused: shown again next time */ } onDone(); }}>Got it</button>
   </div>;
 }

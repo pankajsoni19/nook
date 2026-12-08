@@ -1,5 +1,5 @@
 import type { ReactionAggregate } from "../../shared/reactions";
-import type { AgentRefusalCode, ChannelSummary, ChannelView, MembershipState, MessageAuthor, MessageEventData, MessageView, PinsPage, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
+import type { AgentLimitWindow, AgentRefusalCode, ChannelSummary, ChannelView, MembershipState, MessageAuthor, MessageEventData, MessageView, PinsPage, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
 import type { PendingMessage } from "./timelineModel";
 import { trackThreadBadge } from "./viewsModel";
 
@@ -72,15 +72,22 @@ export type MessagesState = {
   agentThreads?: Record<string, AgentThread>;
   /** MSG-E (D1588): the newest copy of each message a frame changed (the Threads view's copies follow it), at most LIVE_MAX. */
   live?: Record<string, MessageView>;
+  /** MSG-E fixes (B5): "Cancelled. <Agent> did not answer." under the message whose run you cancelled, by message id (this session only). */
+  cancelNotes?: Record<string, string>;
 };
 
-export type AgentThread = { id: string; author: MessageAuthor; running: boolean };
+/**
+ * MSG-E (D1586), fixes B3/B4: `id`/`author` the newest agent reply (the summary's avatar); `runs` every
+ * reply still "Thinking…" (id → agent name; `running` while any is); `channelId` (dropped with it);
+ * `seen` frames showed a run end here (a root's older `agentRunning` no longer counts).
+ */
+export type AgentThread = { id: string; author: MessageAuthor; running: boolean; channelId?: string; runs?: Record<string, string>; seen?: boolean; gone?: boolean };
 const LIVE_MAX = 200;
 
 export type PinEntry = PinsPage["pins"][number];
 
 /** `agent` (MSG-E, D1584): why the message's agent mention started nothing, told to the poster only. */
-export type PostNotice = { notInChannel: MessageAuthor[]; warnings: PostWarning[]; agent?: AgentRefusalCode | null };
+export type PostNotice = { notInChannel: MessageAuthor[]; warnings: PostWarning[]; agent?: AgentRefusalCode | null; agentWindow?: AgentLimitWindow | null };
 
 export const initialState = (me: string): MessagesState => ({ me, channels: [], ready: false, caches: {}, threads: {}, dropped: {}, notices: {}, threadBadges: {}, pins: {} });
 
@@ -281,8 +288,8 @@ export function applyThreadPage(state: MessagesState, rootId: string, page: Thre
   const current = state.threads[rootId] ?? emptyThread(rootId, page.root.channelId);
   const replies = append ? mergeMessages(current.replies, page.replies) : mergeMessages([], page.replies);
   const pending = current.pending.filter((item) => !replies.some((message) => message.clientId === item.clientId));
-  const agent = [...page.replies].reverse().find((message) => message.author?.kind === "agent");
-  if (agent) state = trackAgentReply(state, agent);
+  // MSG-E fixes (B4): every agent reply of the page (two runs in one thread both count).
+  for (const reply of page.replies) if (reply.author?.kind === "agent") state = trackAgentReply(state, reply);
   return { ...state, threads: { ...state.threads, [rootId]: { ...current, channelId: page.root.channelId, root: page.root, replies, pending, hasMore: page.hasMore, loaded: true, gone: false, failed: false } } };
 }
 
@@ -338,7 +345,7 @@ export function findCachedMessage(state: MessagesState, messageId: string): Mess
 }
 
 /** The message as the server sent it, everywhere it is cached (its reaction chips keep their places). */
-export const replaceMessage = (state: MessagesState, message: MessageView) => patchMessage(state, message.id, (known) => keepReactionOrder(known, message));
+export const replaceMessage = (state: MessagesState, message: MessageView) => trackAgentReply(patchMessage(state, message.id, (known) => keepReactionOrder(known, message)), message);
 
 export const setReactions = (state: MessagesState, messageId: string, reactions: MessageView["reactions"]) => patchMessage(state, messageId, (message) => ({ ...message, reactions: stableReactions(message.reactions, reactions) }));
 
@@ -388,20 +395,88 @@ export function trackAgentReply(state: MessagesState, message: MessageView): Mes
   const current = state.agentThreads ?? {};
   const known = current[message.threadRootId];
   const running = message.agent?.state === "running";
-  if (known && known.id === message.id && known.running === running) return state;
-  // An older reply's update never replaces a newer run under way in the same thread.
-  if (known && known.id !== message.id && known.running && !running) return state;
-  return { ...state, agentThreads: { ...current, [message.threadRootId]: { id: message.id, author: message.author, running } } };
+  // MSG-E fixes (B4): every run under way in the thread, so it thinks while ANY is running.
+  const runs = { ...(known?.runs ?? {}) };
+  if (running) runs[message.id] = message.author.name;
+  else delete runs[message.id];
+  const anyRunning = Object.keys(runs).length > 0;
+  // The avatar is the newest agent's; an older reply's update never replaces a run under way.
+  const keepFace = known && known.id !== message.id && known.running && !running;
+  const next: AgentThread = keepFace ? { ...known, runs, running: anyRunning } : { id: message.id, author: message.author, channelId: message.channelId, runs, running: anyRunning };
+  if (known && known.id === next.id && known.running === next.running && sameRuns(known.runs, runs) && known.author === next.author) return state;
+  return { ...state, agentThreads: { ...current, [message.threadRootId]: next } };
 }
 
-/** A reply removed (its "Thinking…" row with the mentioning message, or deleted): its thread's summary forgets it. */
+const sameRuns = (left: Record<string, string> | undefined, right: Record<string, string>) => {
+  const keys = Object.keys(left ?? {});
+  return keys.length === Object.keys(right).length && keys.every((key) => left![key] === right[key]);
+};
+
+/**
+ * MSG-E fixes (B4): a thread summary's tiles (at most 3): the server's repliers, agents among them
+ * (`kind: "agent"`, from the moment one thinks, so its slot is there before the answer lands), and an
+ * agent frames showed that the root does not list yet, first.
+ */
+export function summaryTiles(replyUsers: readonly MessageAuthor[], thread: AgentThread | null | undefined): MessageAuthor[] {
+  const listed = (author: MessageAuthor) => replyUsers.some((user) => user.kind === "agent" && user.id === author.id && user.name === author.name);
+  const extra = thread && !thread.gone && !listed(thread.author) ? [thread.author] : [];
+  return [...extra, ...replyUsers].slice(0, 3);
+}
+
+/** The thread's "… is thinking…" name (MSG-E fixes B4): a run seen in frames, else the server's `agentRunning` on the root (a reload). */
+export function thinkingName(thread: AgentThread | null | undefined, root: Pick<MessageView, "agentRunning">): string | null {
+  // What frames and pages showed of the thread's agent replies is newer than a root loaded before them.
+  if (thread) return Object.values(thread.runs ?? {}).at(-1) ?? null;
+  return root.agentRunning?.name ?? null;
+}
+
+/** A reply removed (its "Thinking…" row with the mentioning message, cancelled, or deleted): its thread's summary forgets it. */
 export function forgetAgentReply(state: MessagesState, messageId: string): MessagesState {
   const current = state.agentThreads ?? {};
-  const rootId = Object.keys(current).find((id) => current[id]!.id === messageId);
+  const rootId = Object.keys(current).find((id) => current[id]!.id === messageId || Object.prototype.hasOwnProperty.call(current[id]!.runs ?? {}, messageId));
   if (!rootId) return state;
-  const next = { ...current };
-  delete next[rootId];
-  return { ...state, agentThreads: next };
+  const known = current[rootId]!;
+  const runs = { ...(known.runs ?? {}) };
+  delete runs[messageId];
+  // Another run still under way keeps the thread thinking (MSG-E fixes B4); the entry stays, marked `seen`,
+  // so the root's older `agentRunning` cannot bring "… is thinking…" back; `gone`: its avatar's reply went.
+  const next: AgentThread = { ...known, runs, running: Object.keys(runs).length > 0, seen: true, gone: known.gone || known.id === messageId };
+  return { ...state, agentThreads: { ...current, [rootId]: next } };
+}
+
+/**
+ * MSG-E fixes (B3): a conversation's entries outside its cache that MSG-E added, by channel: the views'
+ * live copies (`live`) and the agents answering in its threads (`agentThreads`). Dropped with it.
+ */
+function forgetAgentExtras(state: MessagesState, channelId: string): MessagesState {
+  const live = state.live ?? {};
+  const threads = state.agentThreads ?? {};
+  const liveIds = Object.keys(live).filter((id) => live[id]!.channelId === channelId);
+  const threadIds = Object.keys(threads).filter((id) => threads[id]!.channelId === channelId);
+  if (!liveIds.length && !threadIds.length) return state;
+  const keptLive = { ...live };
+  for (const id of liveIds) delete keptLive[id];
+  const keptThreads = { ...threads };
+  for (const id of threadIds) delete keptThreads[id];
+  return { ...state, live: keptLive, agentThreads: keptThreads };
+}
+
+/** MSG-E fixes (B5): the person who cancelled a run sees a quiet note under their message for the session. */
+export function noteCancelled(state: MessagesState, reply: Pick<MessageView, "id" | "threadRootId" | "seq" | "author">): MessagesState {
+  const rootId = reply.threadRootId;
+  if (!rootId) return state;
+  const thread = state.threads[rootId];
+  const root = thread?.root ?? findCachedMessage(state, rootId);
+  const agentId = reply.author?.id ?? "";
+  // The message that asked: your newest message in the thread up to the reply that mentioned this agent; else the root.
+  const asked = [root, ...(thread?.replies ?? [])].filter((item): item is MessageView => !!item && item.seq <= reply.seq && item.author?.id === state.me && Boolean(item.mentions.agents && agentId in item.mentions.agents)).at(-1);
+  const target = asked?.id ?? rootId;
+  return { ...state, cancelNotes: { ...(state.cancelNotes ?? {}), [target]: `Cancelled. ${reply.author?.name ?? "The agent"} did not answer.` } };
+}
+
+/** The reply of a cancelled run goes for everyone (MSG-E fixes B5): out of every cache, the thread's summary forgets it. */
+export function removeAgentReply(state: MessagesState, reply: Pick<MessageView, "id" | "channelId">): MessagesState {
+  return forgetLive(forgetAgentReply(removeMessage(state, reply.channelId, reply.id), reply.id), reply.id);
 }
 
 /** MSG-E (D1588): the newest copy of a message a frame changed, for copies outside the caches (the Threads view). */
@@ -414,14 +489,46 @@ function keepLive(state: MessagesState, message: MessageView): MessagesState {
   return { ...state, live };
 }
 
+/**
+ * MSG-E fixes (C): preview cards whose target went (a message deleted, a conversation dropped) leave
+ * every loaded message at once, rather than showing the gone text until a reload.
+ */
+export function prunePreviews(state: MessagesState, gone: (preview: { href: string; kind: string }) => boolean): MessagesState {
+  const prune = (message: MessageView) => message.previews?.some(gone) ? { ...message, previews: message.previews.filter((preview) => !gone(preview)) } : message;
+  let next = state;
+  for (const [channelId, cache] of Object.entries(state.caches)) {
+    if (!cache.messages.some((message) => message.previews?.some(gone))) continue;
+    next = { ...next, caches: { ...next.caches, [channelId]: { ...cache, messages: cache.messages.map(prune) } } };
+  }
+  for (const [rootId, thread] of Object.entries(state.threads)) {
+    if (!thread.replies.some((message) => message.previews?.some(gone)) && !thread.root?.previews?.some(gone)) continue;
+    next = { ...next, threads: { ...next.threads, [rootId]: { ...thread, root: thread.root ? prune(thread.root) : null, replies: thread.replies.map(prune) } } };
+  }
+  return next;
+}
+/** A message permalink's preview pointing at `messageId` (`…/m/<id>`, or its thread `…/t/<id>`). */
+const previewOfMessage = (messageId: string) => (preview: { href: string; kind: string }) => preview.kind === "message" && /\/[mt]\/([0-9a-f-]{36})$/i.exec(preview.href.split(/[?#]/)[0]!)?.[1]?.toLowerCase() === messageId.toLowerCase();
+/** A conversation's own previews (its channel card and its messages' cards), by its in-app path. */
+const previewOfChannel = (href: string) => (preview: { href: string; kind: string }) => (preview.kind === "channel" || preview.kind === "message") && (preview.href === href || preview.href.startsWith(`${href}/`));
+
+/** A message removed for good (no tombstone): its live copy goes (MSG-E fixes: a Threads card drops the reply). */
+function forgetLive(state: MessagesState, messageId: string): MessagesState {
+  if (!state.live?.[messageId]) return state;
+  const live = { ...state.live };
+  delete live[messageId];
+  return { ...state, live };
+}
+
 /** Applies one stream frame (D1507). */
 export function applyEvent(state: MessagesState, event: MessageEventData): MessagesState {
-  const next = applyFrame(state, event);
+  let next = applyFrame(state, event);
+  if (event.type === "message.deleted") next = prunePreviews(next, previewOfMessage(event.messageId));
   const message = "message" in event ? event.message : undefined;
-  if (event.type === "message.deleted" && !message) return forgetAgentReply(next, event.messageId);
+  if (event.type === "message.deleted" && !message) return forgetLive(forgetAgentReply(next, event.messageId), event.messageId);
   if (!message || event.type === "reaction.changed") return next;
   const tracked = trackAgentReply(next, message);
-  return event.type === "message.updated" || event.type === "message.deleted" ? keepLive(tracked, message) : tracked;
+  // A thread's new reply too (MSG-E fixes C): a Threads card shows replies that arrived after it loaded.
+  return event.type === "message.updated" || event.type === "message.deleted" || (event.type === "message.created" && message.threadRootId) ? keepLive(tracked, message) : tracked;
 }
 
 function applyFrame(state: MessagesState, event: MessageEventData): MessagesState {
@@ -542,6 +649,9 @@ export function dropChannel(state: MessagesState, channelId: string, always = tr
   const listed = state.channels.some((item) => item.id === channelId);
   const threaded = Object.values(state.threads).some((thread) => thread.channelId === channelId);
   if (!always && !state.caches[channelId] && !threaded && !listed) return state;
+  // Its cards in other conversations' messages go too (MSG-E fixes C; the server gives none once it is reloaded).
+  const href = state.channels.find((item) => item.id === channelId)?.href ?? state.caches[channelId]?.view?.href ?? null;
+  if (href) state = prunePreviews(state, previewOfChannel(href));
   state = forgetChannelExtras(state, channelId);
   const caches = { ...state.caches };
   delete caches[channelId];
@@ -567,7 +677,11 @@ export function forgetChannelExtras(state: MessagesState, channelId: string): Me
   const notices = state.notices ?? {};
   const keptBadges = Object.keys(badges).some((id) => ids.has(id)) ? Object.fromEntries(Object.entries(badges).filter(([id]) => !ids.has(id))) : badges;
   const keptNotices = Object.keys(notices).some((id) => ids.has(id)) ? Object.fromEntries(Object.entries(notices).filter(([id]) => !ids.has(id))) : notices;
-  return keptBadges === badges && keptNotices === notices ? state : { ...state, threadBadges: keptBadges, notices: keptNotices };
+  const cancelNotes = state.cancelNotes ?? {};
+  const keptCancelNotes = Object.keys(cancelNotes).some((id) => ids.has(id)) ? Object.fromEntries(Object.entries(cancelNotes).filter(([id]) => !ids.has(id))) : cancelNotes;
+  const kept = keptBadges === badges && keptNotices === notices && keptCancelNotes === cancelNotes ? state : { ...state, threadBadges: keptBadges, notices: keptNotices, cancelNotes: keptCancelNotes };
+  // MSG-E fixes (B3): the views' live copies and the threads' agents of this conversation go too.
+  return forgetAgentExtras(kept, channelId);
 }
 
 /**

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronLeft, CircleAlert, CornerDownRight, Pin, PinOff, X } from "lucide-react";
 import type { ChannelView, MessageView } from "../../shared/messages";
 import type { RenderContext } from "../chat/markdown/render";
-import { Avatar } from "../ui/Avatar";
+import { AuthorAvatar, AuthorMarks } from "./authorParts";
 import { EmptyState } from "../ui/EmptyState";
 import { failureText } from "./api";
 import { MessageFiles } from "./MessageFiles";
@@ -72,8 +72,10 @@ export function PinsPane({ store, channel, me, context, active, onClose, onJump,
                 const message = entry.message;
                 return <li key={message.id} className="msg-pin">
                   <div className="msg-pin-head">
-                    <Avatar name={message.author?.name ?? "?"} url={message.author?.avatarUrl} integration={message.author?.kind === "integration"} className="msg-avatar msg-avatar-sm" />
+                    {/* MSG-E fixes (B1): the author as the views show them (an agent's tile, AI and "run by"; BOT). */}
+                    <AuthorAvatar author={message.author} small />
                     <span className="msg-author">{message.author?.name ?? "Unknown"}</span>
+                    <AuthorMarks author={message.author} />
                     <span className="msg-time"><time dateTime={message.createdAt} title={fullTimeLabel(message.createdAt)}>{whenLabel(message.createdAt)}</time></span>
                   </div>
                   <div className="msg-pin-body">

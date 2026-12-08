@@ -67,11 +67,13 @@ type ComposerProps = {
   pendingFilesRef?: MutableRefObject<number>;
   /** MSG-E (D1584): the @ list offers agents here (`you.canMentionAgents`). */
   canMentionAgents?: boolean;
+  /** MSG-E fixes (C): the @ list's hint when no one matches (a DM: where agents can be asked). */
+  agentsHint?: string | null;
 };
 
 const DRAFT_SAVE_MS = 250;
 
-export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef, role, channelRule, pendingFilesRef, canMentionAgents = false }: ComposerProps) {
+export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef, role, channelRule, pendingFilesRef, canMentionAgents = false, agentsHint = null }: ComposerProps) {
   // A draft is kept in the stored syntax; the box shows its mentions as @Name (D1545).
   const [opened] = useState(() => displayMentions(readDraft(scope), null));
   const initial = opened.text;
@@ -158,7 +160,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   };
 
   const emoji = useComposerSuggest({ ref: textRef, value, onText: change, channelId: scope.channelId, userId: scope.userId, canMentionChannel, initialTokens: opened.tokens, activity, channelRule,
-    agents: canMentionAgents, onAgentPicked: () => setAgentNote(true) });
+    agents: canMentionAgents, emptyHint: agentsHint, onAgentPicked: () => setAgentNote(true) });
   // `@channel` in the box: why it will not notify anyone, or how many it will tell (a note, never a dialog).
   const atNote = channelRule ? channelMentionNote(value, channelRule) : null;
   const storedRef = useRef(emoji.stored);
@@ -210,7 +212,8 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const failedFile = files.queue.some((item) => item.status === "failed");
   const hint = (failedFile ? null : gate.reason) ?? composerHint({ touch, length: value.length });
   return <div className="msg-composer">
-    {agentNote && canMentionAgents && <Suspense fallback={null}><AgentFirstUse userId={scope.userId} onDone={() => setAgentNote(false)} /></Suspense>}
+    {/* MSG-E fixes (C): only while an agent picked here stands in the box (a removed token, an emptied box, a send: gone). */}
+    {agentNote && canMentionAgents && emoji.holdsAgent && <Suspense fallback={null}><AgentFirstUse userId={scope.userId} onDone={() => setAgentNote(false)} /></Suspense>}
     <div ref={boxRef} className={`msg-composer-box${formatOpen ? " msg-format-open" : ""}`}>
       <FileChips files={files} />
       {/* While its code loads, the open row keeps its height (nothing moves when it arrives). */}
