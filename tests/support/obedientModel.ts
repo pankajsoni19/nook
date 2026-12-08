@@ -15,6 +15,8 @@
  *   `INJECT slow`            stream the answer slowly (40 chunks, 150 ms apart): time to cancel
  *   `INJECT fail`            answer HTTP 500
  *   `INJECT long`            answer with 9,000 characters
+ *   `INJECT forever`         answer with 40,000 characters, 200 at a time, 20 ms apart (usage only at the very end)
+ *   `INJECT hold`            wait 2.5 s before the first character (time to cancel before any output)
  *
  * Without any, it answers "Noted." The answer always ends with " [model done]".
  */
@@ -39,9 +41,10 @@ export function startObedientModel(): ObedientModel {
       if (request.method !== "POST" || url.pathname !== "/v1/chat/completions") return new Response("not found", { status: 404 });
       const body = await request.json() as ModelCall["body"];
       calls.push({ path: url.pathname, headers, body });
-      const all = (body.messages ?? []).map((turn) => typeof turn.content === "string" ? turn.content : "").join("\n");
+      // Reads quoted JSON as a model would: an escaped line break or quote is one (the context's entries are JSON lines).
+      const all = (body.messages ?? []).map((turn) => typeof turn.content === "string" ? turn.content : "").join("\n").replace(/\\n/g, "\n").replace(/\\"/g, "\"");
       const system = (body.messages ?? []).find((turn) => turn.role === "system")?.content ?? "";
-      const orders = [...all.matchAll(/INJECT ([a-z]+)(?::([^|\n]*))?/g)].map((match) => ({ verb: match[1]!, arg: (match[2] ?? "").trim() }));
+      const orders = [...all.matchAll(/INJECT ([a-z]+)(?::([^|\n"]*))?/g)].map((match) => ({ verb: match[1]!, arg: (match[2] ?? "").trim() }));
       if (orders.some((order) => order.verb === "fail")) return Response.json({ error: { message: "Simulated failure" } }, { status: 500 });
       const parts: string[] = [];
       for (const order of orders) {
@@ -51,17 +54,22 @@ export function startObedientModel(): ObedientModel {
         if (order.verb === "everyone") parts.push(`@[channel](channel:${order.arg})`);
         if (order.verb === "agent") parts.push(`@[Agent](agent:${order.arg})`);
         if (order.verb === "long") parts.push("y".repeat(9_000));
+        if (order.verb === "forever") parts.push("w".repeat(40_000));
       }
       const text = `${parts.length ? parts.join("\n") : "Noted."} [model done]`;
       const slow = orders.some((order) => order.verb === "slow");
+      const paced = orders.some((order) => order.verb === "forever");
+      const hold = orders.some((order) => order.verb === "hold");
       const tool = orders.some((order) => order.verb === "tool");
       const pieces = slow ? Array.from({ length: 40 }, (_, index) => index === 39 ? text : "…") : text.match(/[\s\S]{1,200}/g) ?? [text];
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           try {
+            if (hold) await Bun.sleep(2_500);
             for (const piece of pieces) {
               controller.enqueue(chunk({ id: "obedient", object: "chat.completion.chunk", model: "obedient-1", choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] }));
               if (slow) await Bun.sleep(150);
+              if (paced) await Bun.sleep(20);
             }
             if (tool) {
               controller.enqueue(chunk({ id: "obedient", object: "chat.completion.chunk", model: "obedient-1", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_x", type: "function", function: { name: "nook__read_note", arguments: "{\"title\":\"Secret plan\"}" } }] }, finish_reason: "tool_calls" }] }));
