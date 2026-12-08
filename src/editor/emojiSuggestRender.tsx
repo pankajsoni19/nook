@@ -1,9 +1,10 @@
+import { useLayoutEffect } from "react";
 import { ReactRenderer } from "@tiptap/react";
 import type { SuggestionKeyDownProps, SuggestionProps } from "@tiptap/suggestion";
 import { EmojiSuggestList, type EmojiSuggestRow } from "../ui/EmojiSuggestList";
 import { mentionKeyAction } from "../ui/mentions/mentionModel";
 import { emojiOptionId } from "../ui/emojiTrigger";
-import { hideListAria, showListAria, suggestionListId } from "./suggestionAria";
+import { listAriaSync, suggestionListId } from "./suggestionAria";
 
 /**
  * The rich editor's `:shortcode` list (src/editor/emoji.tsx): the suggestion plugin's renderer. It
@@ -11,10 +12,11 @@ import { hideListAria, showListAria, suggestionListId } from "./suggestionAria";
  * (D1412), so the main chunk carries only the plugin's shell.
  */
 
-type ListProps = { id: string; rows: EmojiSuggestRow[]; active: number; onPick: (row: EmojiSuggestRow) => void; onActive: (index: number) => void };
+type ListProps = { id: string; rows: EmojiSuggestRow[]; active: number; onPick: (row: EmojiSuggestRow) => void; onActive: (index: number) => void; onRendered: (activeId: string | null) => void };
 
-/** The list as a component ReactRenderer can update. */
-function EmojiPopover(props: ListProps) {
+/** The list as a component ReactRenderer can update; tells the renderer which option it drew (D1712). */
+function EmojiPopover({ onRendered, ...props }: ListProps) {
+  useLayoutEffect(() => { onRendered(props.rows.length ? emojiOptionId(props.id, props.active) : null); });
   return <div className="emoji-suggest-popover-editor"><EmojiSuggestList {...props} /></div>;
 }
 
@@ -23,26 +25,23 @@ export function emojiSuggestRenderer() {
   let unmount: (() => void) | null = null;
   let current: SuggestionProps<EmojiSuggestRow> | null = null;
   let active = 0;
-  // The editable element and the list's id, for the editor's aria-controls and aria-activedescendant.
-  let dom: HTMLElement | null = null;
+  // The list's id, for the editor's aria-controls and aria-activedescendant, set once the list rendered.
   const id = suggestionListId("emoji");
+  const aria = listAriaSync(id);
   const props = (): ListProps => ({
     id, rows: current?.items ?? [], active,
     onPick: (row) => current?.command(row),
-    onActive: (index) => { active = index; refresh(); }
+    onActive: (index) => { active = index; refresh(); },
+    onRendered: aria.rendered
   });
-  const refresh = () => {
-    renderer?.updateProps(props());
-    if (dom) showListAria(dom, id, current?.items.length ? emojiOptionId(id, active) : null);
-  };
+  const refresh = () => { renderer?.updateProps(props()); };
   return {
     onStart(next: SuggestionProps<EmojiSuggestRow>) {
       current = next;
       active = 0;
-      dom = next.editor.view.dom;
       renderer = new ReactRenderer(EmojiPopover, { props: props(), editor: next.editor });
-      showListAria(dom, id, next.items.length ? emojiOptionId(id, 0) : null);
       const element = renderer.element as HTMLElement;
+      aria.open(next.editor.view.dom, element);
       // Above the card dialog and the app frame (the plugin positions it, absolutely, in <body>).
       element.classList.add("emoji-suggest-popover-host");
       // Out of the flow before the first measure: as a block in <body> it is the page's width, so the
@@ -57,6 +56,7 @@ export function emojiSuggestRenderer() {
           Object.assign(element.style, { position: strategy, left: `${Math.max(scrollX + 12, Math.min(x, max))}px`, top: `${y}px` });
         }
       });
+      aria.mounted();
     },
     onUpdate(next: SuggestionProps<EmojiSuggestRow>) {
       if (next.query !== current?.query) active = 0;
@@ -81,8 +81,7 @@ export function emojiSuggestRenderer() {
       return false;
     },
     onExit() {
-      hideListAria(dom, id);
-      dom = null;
+      aria.close();
       unmount?.();
       renderer?.destroy();
       renderer = null;

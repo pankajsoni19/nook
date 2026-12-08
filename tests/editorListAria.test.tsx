@@ -134,9 +134,87 @@ describe("the rich editor's : list", () => {
     await key(editor, "Escape");
   });
 
-  test("a read-only editor has no aria-autocomplete", async () => {
-    const { editor } = await mount(false);
+  test("aria-autocomplete follows the editor's editable state: true → false → true (D1712)", async () => {
+    const { editor } = await mount();
+    expect(aria(editor).autocomplete).toBe("list");
+    await act(async () => { editor.setEditable(false); });
     expect(aria(editor)).toEqual({ expanded: null, controls: null, active: null, autocomplete: null });
+    await act(async () => { editor.setEditable(true); });
+    expect(aria(editor).autocomplete).toBe("list");
+    const readOnly = await mount(false);
+    expect(aria(readOnly.editor).autocomplete).toBeNull();
+  });
+
+  test("each id the editor is given is in the document at the moment it is set (D1712)", async () => {
+    const { view, editor } = await mount();
+    const dom = editor.view.dom;
+    const unresolved: string[] = [];
+    const setAttribute = dom.setAttribute.bind(dom);
+    dom.setAttribute = (name: string, value: string) => {
+      if ((name === "aria-activedescendant" || name === "aria-controls") && !document.getElementById(value)) unresolved.push(`${name}=${value}`);
+      setAttribute(name, value);
+    };
+    await act(async () => { editor.commands.focus("end"); });
+    await type(editor, "Ship :sm");
+    const list = await view.waitFor(() => document.querySelector<HTMLElement>(".emoji-suggest"));
+    await view.waitFor(() => aria(editor).active !== null);
+    await key(editor, "ArrowDown");
+    await type(editor, "i");
+    await view.waitFor(() => aria(editor).active !== null);
+    expect(aria(editor).controls).toBe(list.id);
+    expect(unresolved).toEqual([]);
+    await key(editor, "Escape");
+  });
+
+  test("the editor becoming read-only closes an open list and clears its attributes; editable again, it stays closed (D1712)", async () => {
+    const { view, editor } = await mount();
+    await act(async () => { editor.commands.focus("end"); });
+    await type(editor, "Ship :sm");
+    await view.waitFor(() => document.querySelector(".emoji-suggest"));
+    await view.waitFor(() => aria(editor).active !== null);
+    await act(async () => { editor.setEditable(false); });
+    await view.waitFor(() => document.querySelector(".emoji-suggest") === null);
+    expect(aria(editor)).toEqual({ expanded: null, controls: null, active: null, autocomplete: null });
+    await act(async () => { editor.setEditable(true); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(document.querySelector(".emoji-suggest")).toBeNull();
+    expect(aria(editor)).toEqual({ expanded: null, controls: null, active: null, autocomplete: "list" });
+  });
+
+  test("leaving the page (pagehide) closes the list, so a page restored from the back/forward cache shows none (D1712)", async () => {
+    const { view, editor } = await mount();
+    await act(async () => { editor.commands.focus("end"); });
+    await type(editor, "Ship :sm");
+    await view.waitFor(() => document.querySelector(".emoji-suggest"));
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    await view.waitFor(() => document.querySelector(".emoji-suggest") === null);
+    expect(aria(editor)).toEqual({ expanded: null, controls: null, active: null, autocomplete: "list" });
+  });
+
+  test("focus leaving the editor closes the list; a press on the list itself keeps it (D1712)", async () => {
+    const { view, editor } = await mount();
+    const outside = document.createElement("button");
+    outside.textContent = "Elsewhere";
+    document.body.appendChild(outside);
+    try {
+      await act(async () => { editor.commands.focus("end"); });
+      await type(editor, "Ship :sm");
+      const list = await view.waitFor(() => document.querySelector<HTMLElement>(".emoji-suggest"));
+      // A press on the list (its scrollbar, padding): the editor's blur does not close it.
+      await act(async () => {
+        list.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        editor.view.dom.dispatchEvent(new FocusEvent("blur", { relatedTarget: null }));
+      });
+      await act(async () => { document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })); await new Promise((resolve) => setTimeout(resolve, 5)); });
+      expect(document.querySelector(".emoji-suggest")).not.toBeNull();
+      expect(aria(editor).expanded).toBe("true");
+      // Tab or a click elsewhere: closed, attributes gone.
+      await act(async () => { editor.view.dom.dispatchEvent(new FocusEvent("blur", { relatedTarget: outside })); });
+      await view.waitFor(() => document.querySelector(".emoji-suggest") === null);
+      expect(aria(editor)).toEqual({ expanded: null, controls: null, active: null, autocomplete: "list" });
+    } finally {
+      outside.remove();
+    }
   });
 });
 
@@ -160,6 +238,43 @@ describe("the rich editor's @ list", () => {
       await key(editor, "ArrowUp");
       await view.waitFor(() => aria(editor).active === options[0]!.id);
       await key(editor, "Escape");
+      await view.waitFor(() => document.querySelector(".mention-list") === null);
+      expect(aria(editor)).toEqual({ expanded: null, controls: null, active: null, autocomplete: "list" });
+    } finally {
+      restore();
+    }
+  });
+
+  test("typing on keeps the rows and the active option while the next people load (D1712)", async () => {
+    const restore = mockMentions();
+    try {
+      const { view, editor } = await mount();
+      await act(async () => { editor.commands.focus("end"); });
+      await type(editor, "@An");
+      await view.waitFor(() => aria(editor).active !== null, 3000);
+      const before = aria(editor).active;
+      // One more letter: TipTap reports loading with no people for its 120 ms debounce.
+      await type(editor, "a");
+      expect(aria(editor).active).toBe(before);
+      expect(pointedOption(editor).textContent).toContain("Ana Silva");
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+      expect(aria(editor).active).toBe(before);
+      await view.waitFor(() => document.querySelector(".mention-list [role=option]") !== null && aria(editor).active !== null, 3000);
+      pointedOption(editor);
+      await key(editor, "Escape");
+    } finally {
+      restore();
+    }
+  });
+
+  test("a blur to elsewhere closes the @ list too", async () => {
+    const restore = mockMentions();
+    try {
+      const { view, editor } = await mount();
+      await act(async () => { editor.commands.focus("end"); });
+      await type(editor, "@An");
+      await view.waitFor(() => aria(editor).active !== null, 3000);
+      await act(async () => { editor.view.dom.dispatchEvent(new FocusEvent("blur", { relatedTarget: document.body })); });
       await view.waitFor(() => document.querySelector(".mention-list") === null);
       expect(aria(editor)).toEqual({ expanded: null, controls: null, active: null, autocomplete: "list" });
     } finally {
