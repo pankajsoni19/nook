@@ -261,7 +261,12 @@ export function mentionsOf(userId: string, cursor: string | null): MentionsPage 
     ORDER BY m.seq DESC LIMIT $limit`).all({ userId, before: cursor ? Number(cursor) : null, limit: limit + 1 }) as MessageRow[];
   const page = rows.slice(0, limit);
   const { channels, briefs } = briefsFor(page, userId);
-  const mentions: MentionHit[] = page.map((row) => ({ message: messageViews([row], channels.get(row.channel_id)!, userId)[0]!, channel: briefs.get(row.channel_id)! }));
+  // One view build per conversation of the page (previews resolved together), not one per message.
+  const byChannel = new Map<string, MessageRow[]>();
+  for (const row of page) byChannel.set(row.channel_id, [...(byChannel.get(row.channel_id) ?? []), row]);
+  const views = new Map<string, MessageView>();
+  for (const [channelId, rowsOfChannel] of byChannel) for (const view of messageViews(rowsOfChannel, channels.get(channelId)!, userId)) views.set(view.id, view);
+  const mentions: MentionHit[] = page.map((row) => ({ message: views.get(row.id)!, channel: briefs.get(row.channel_id)! }));
   return { mentions, nextCursor: rows.length > limit ? String(page.at(-1)!.seq) : null };
 }
 

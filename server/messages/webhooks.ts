@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import type { AppEnv } from "../auth";
 import { config } from "../config";
 import { audit, db, now } from "../db";
-import { agentNet, checkSavedEndpoint, EgressError } from "../agents/egress";
+import { checkSavedEndpoint, EgressError } from "../agents/egress";
 import { openSecret, sealSecret } from "../agents/secrets";
 import { isPrivateAddress } from "../calendar/push";
 import { clientIp } from "../clientAddress";
@@ -225,27 +225,6 @@ const isLoopback = (address: string) => {
 export function addressIsThisNook(address: string, port: number) {
   if (port === config.port && isPrivateAddress(address)) return true;
   return isLoopback(address) && [...config.appOrigins].some((origin) => { try { return portOf(new URL(origin)) === port; } catch { return false; } });
-}
-
-/** Send time (and so Test and Send again): the URL's host as it resolves NOW (the resolver seam), refused when it is this Nook. */
-export async function pointsAtThisNook(value: string): Promise<boolean> {
-  let url: URL;
-  try { url = new URL(value); } catch { return false; }
-  const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "");
-  let addresses: string[];
-  if (isIP(host)) addresses = [host];
-  else {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      addresses = await Promise.race([agentNet.resolve(host), new Promise<string[]>((resolve) => { timer = setTimeout(() => resolve([]), agentNet.resolveTimeoutMs); })]);
-    } catch {
-      // Unresolvable: the egress guard answers DNS_FAILED itself.
-      return false;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  return addresses.some((address) => addressIsThisNook(address, portOf(url)));
 }
 
 /**

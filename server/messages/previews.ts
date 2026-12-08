@@ -3,7 +3,8 @@ import { config } from "../config";
 import { workKindAdapter } from "../links/adapters";
 import { isShortId } from "../../shared/friendlyUrls";
 import { parseWorkRef, WORK_KIND_LABELS, type ParsedWorkRef, type WorkKind, type WorkSummary } from "../../shared/workRefs";
-import { blankCode, isDmKind, MESSAGE_LIMITS, messagePath, messagesPath, threadPath, type MessagePreview } from "../../shared/messages";
+import { Marked, type Token, type Tokens } from "marked";
+import { isDmKind, MESSAGE_LIMITS, messagePath, messagesPath, threadPath, type MessagePreview } from "../../shared/messages";
 import { channelLevel, channelRow, isUuid, type ChannelRow } from "./access";
 
 /**
@@ -11,8 +12,10 @@ import { channelLevel, channelRow, isUuid, type ChannelRow } from "./access";
  * per-reader message view, resolved when the view is built for that reader, never stored, never kept
  * across readers (one memo per call), and never fetched from anywhere: no request leaves the server.
  *
- * - **Which links.** Up to 3 per message, the first internal ones in the Markdown outside code (link
- *   targets `[label](target)`, `<autolinks>`, and bare `http(s)://` URLs): a relative app path, or an
+ * - **Which links.** Up to 3 per message, the first internal link DESTINATIONS of the Markdown as the
+ *   view's renderer parses it (marked, GFM: `[label](target)`, reference links, `<autolinks>`, bare
+ *   `http(s)://` URLs in running text; never a URL inside a link's label or in code; review E
+ *   finding 8): a relative app path, or an
  *   absolute URL whose origin is one of this instance's APP_ORIGINS. Anything else (another host, a
  *   `mailto:`, a malformed URL) is not a candidate and costs nothing. Which links are candidates depends
  *   on the text only, never on what the reader may open.
@@ -30,10 +33,6 @@ import { channelLevel, channelRow, isUuid, type ChannelRow } from "./access";
 type Candidate = { href: string; ref: ParsedWorkRef | { kind: "channel" | "message"; channelRef: string; messageId?: string } };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** Link targets, autolinks and bare URLs (each pattern linear: no class re-scans what an earlier attempt crossed). */
-const LINK_TARGET = /\]\(\s*<?([^()\s<>]{1,2048})>?(?:\s+"[^"\n]*")?\s*\)/g;
-const AUTOLINK = /<(https?:\/\/[^<>\s]{1,2048})>/gi;
-const BARE_URL = /(?:^|[\s(])(https?:\/\/[^\s<>()[\]]{1,2048})/gi;
 
 /** The path of an internal href ("/notes/x"), or null for anything outside this instance. */
 function internalPath(href: string): string | null {
@@ -66,19 +65,49 @@ function eventRef(path: string): ParsedWorkRef | null {
   return match && UUID.test(match[1]!) ? { kind: "event", ref: match[1]!.toLowerCase(), by: "id" } : null;
 }
 
-/** The first `previewsPerMessage` internal links of a message's Markdown (outside code), in order, distinct. */
+/** The Markdown the message view renders (src/chat/markdown/render.tsx: GFM, soft breaks), lexed only. */
+const lexer = new Marked({ gfm: true, breaks: true });
+
+/** Texts' link destinations (by length and hash; at most 2,000 texts, oldest out first): a page re-read lexes nothing again. */
+const destinationsMemo = new Map<string, string[]>();
+
+/** Every link DESTINATION of the tokens, in document order (inline links, reference links, autolinks, GFM bare URLs). */
+function linkDestinations(tokens: readonly Token[], out: string[]) {
+  for (const token of tokens) {
+    if (out.length >= 50) return;
+    if (token.type === "link" && typeof (token as Tokens.Link).href === "string") out.push((token as Tokens.Link).href);
+    const nested = token as { tokens?: Token[]; items?: Token[]; header?: Array<{ tokens: Token[] }>; rows?: Array<Array<{ tokens: Token[] }>> };
+    if (nested.tokens) linkDestinations(nested.tokens, out);
+    if (nested.items) linkDestinations(nested.items, out);
+    if (nested.header) for (const cell of nested.header) linkDestinations(cell.tokens, out);
+    if (nested.rows) for (const row of nested.rows) for (const cell of row) linkDestinations(cell.tokens, out);
+  }
+}
+
+/**
+ * The first `previewsPerMessage` internal links of a message's Markdown, in order, distinct (MSG-E
+ * review finding 8, T804): only where a link GOES counts, as the renderer parses it (link labels and
+ * code are never read for URLs), so a label that looks like a Nook link but points elsewhere never
+ * puts a Nook card beside it.
+ */
 export function previewCandidates(markdown: string): Candidate[] {
   if (!markdown || (!markdown.includes("/") && !markdown.includes("http"))) return [];
-  const text = blankCode(markdown);
-  const found: Array<{ at: number; href: string }> = [];
-  for (const pattern of [LINK_TARGET, AUTOLINK, BARE_URL]) {
-    pattern.lastIndex = 0;
-    for (const match of text.matchAll(pattern)) found.push({ at: match.index ?? 0, href: match[1]!.replace(/[.,;:!?'"]+$/, "") });
+  // Which links a text holds depends on the text only: kept per text (never anything a reader sees).
+  const key = `${markdown.length}:${Bun.hash(markdown).toString(36)}`;
+  let found = destinationsMemo.get(key);
+  if (!found) {
+    found = [];
+    try {
+      linkDestinations(lexer.lexer(markdown), found);
+    } catch {
+      found = [];
+    }
+    if (destinationsMemo.size >= 2_000) destinationsMemo.delete(destinationsMemo.keys().next().value!);
+    destinationsMemo.set(key, found);
   }
-  found.sort((a, b) => a.at - b.at);
   const result: Candidate[] = [];
   const seen = new Set<string>();
-  for (const { href } of found) {
+  for (const href of found) {
     if (result.length >= MESSAGE_LIMITS.previewsPerMessage) break;
     const path = internalPath(href);
     if (!path || seen.has(path)) continue;

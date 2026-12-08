@@ -143,7 +143,7 @@ export function eventForKey(row: EventRow, key: McpKeyContext) {
   }
   if (row.message_id && row.type !== "reaction.changed") {
     const message = messageRow(row.message_id);
-    return { ...base, messageId: row.message_id, message: message && message.channel_id === row.channel_id ? agentMessage(messageView(message, key.userId)) : null };
+    return { ...base, messageId: row.message_id, message: message && message.channel_id === row.channel_id ? agentMessage(messageView(message, key.userId, { previews: false })) : null };
   }
   if (row.type === "reaction.changed") return { ...base, messageId: row.message_id };
   if (row.type === "member.changed") return { ...base, userId: row.target_user_id, memberCount: memberCount(row.channel_id) };

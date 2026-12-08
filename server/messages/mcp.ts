@@ -170,7 +170,7 @@ export const messagesMcpTools: McpToolSpec[] = [
     write: false,
     inputSchema: strictArgs({ messageId }),
     outputSchema: z.object({ message: MESSAGE_OUT }),
-    handler: ({ messageId: id }, key) => run(() => ({ message: agentMessage(messageView(memberMessage(id, key).message, key.userId)) }))
+    handler: ({ messageId: id }, key) => run(() => ({ message: agentMessage(messageView(memberMessage(id, key).message, key.userId, { previews: false })) }))
   }),
   defineTool({
     name: "search_messages",

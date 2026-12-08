@@ -299,14 +299,14 @@ export function threadStates(userId: string, rootIds: readonly string[]): Map<st
   if (!rootIds.length) return new Map();
   const rows = db.query(`SELECT tf.root_id, tf.following, tf.last_read_seq,
       CASE WHEN tf.following = 1 THEN (SELECT COUNT(*) FROM messages r WHERE r.thread_root_id = tf.root_id AND r.seq > tf.last_read_seq AND r.deleted_at IS NULL
-        AND r.author_kind = 'user' AND r.author_user_id IS NOT tf.user_id) ELSE 0 END AS unread
+        AND r.author_kind = 'user' AND r.author_user_id IS NOT tf.user_id AND (r.agent_state IS NULL OR r.agent_state = 'done')) ELSE 0 END AS unread
     FROM thread_follows tf WHERE tf.user_id = ? AND tf.root_id IN (SELECT value FROM json_each(?))`).all(userId, JSON.stringify(rootIds)) as Array<{ root_id: string; following: number; last_read_seq: number; unread: number }>;
   return new Map(rows.map((row) => [row.root_id, { following: row.following === 1, unread: row.unread, lastReadSeq: row.last_read_seq }]));
 }
 
-export function messageView(row: MessageRow, viewerId: string): MessageView {
+export function messageView(row: MessageRow, viewerId: string, options: { previews?: boolean } = {}): MessageView {
   const channel = db.query("SELECT name, short_id FROM channels WHERE id = ?").get(row.channel_id) as Pick<ChannelRow, "name" | "short_id">;
-  return messageViews([row], channel, viewerId)[0]!;
+  return messageViews([row], channel, viewerId, options)[0]!;
 }
 
 const memberCountQuery = db.query("SELECT COUNT(*) AS count FROM channel_members m JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL WHERE m.channel_id = ?");

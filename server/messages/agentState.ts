@@ -55,11 +55,12 @@ export function agentReplyState(row: AgentRowBits, viewerId: string, manager: bo
 /**
  * The agent mentions these messages recorded (they started a run, D1548 extended): message id →
  * { agent id → the agent's current name }. A purged agent's mention row goes with it (the token then
- * reads as text).
+ * reads as text); an agent in the Bin is no live chip either (MSG-E review finding 6): its token reads
+ * as text with the name it was typed with.
  */
 export function recordedAgentMentions(messageIds: readonly string[]): Map<string, Record<string, string>> {
   if (!messageIds.length) return new Map();
-  const rows = db.query(`SELECT mam.message_id, mam.agent_id, a.name FROM message_agent_mentions mam JOIN agents a ON a.id = mam.agent_id
+  const rows = db.query(`SELECT mam.message_id, mam.agent_id, a.name FROM message_agent_mentions mam JOIN agents a ON a.id = mam.agent_id AND a.deleted_at IS NULL
     WHERE mam.message_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(messageIds)) as Array<{ message_id: string; agent_id: string; name: string }>;
   return new Map(rows.map((row) => [row.message_id, { [row.agent_id]: row.name }]));
 }
