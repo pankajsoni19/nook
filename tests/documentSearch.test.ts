@@ -19,8 +19,8 @@ const { resetSearchRateLimit } = await import("../server/searchRoutes");
 const { StorageUnavailableError } = await import("../server/objectStore");
 const { PDF_TEXT_LIMITS } = await import("../server/pdfText");
 const { makePdf } = await import("./support/pdf");
-const { toSegments } = await import("../server/search");
-const { cpuMsAsync, HEAVY_TEST_TIMEOUT_MS } = await import("./support/cpuTime");
+const { buildFtsQuery, toSegments } = await import("../server/search");
+const { cpuMs, cpuMsAsync, HEAVY_TEST_TIMEOUT_MS } = await import("./support/cpuTime");
 
 
 type Json = Record<string, any>;
@@ -162,17 +162,34 @@ describe("Files search index: ranking", () => {
   });
 });
 
-describe("Files search index: snippets of files with many hits (D1701)", () => {
-  const { DOCUMENT_FTS_TOKENIZE, SNIPPET_LIMITS } = search;
+describe("Files search index: snippets after ranking, from bounded windows (D1701, D1708)", () => {
+  const { DOCUMENT_FTS_TOKENIZE, SNIPPET_LIMITS, pageSnippets, snippetIndexRowsForTests, snippetTestHooks } = search;
   /** FTS5's snippet() over a document's whole indexed text: what the search returned before D1701. */
   const wholeTextSnippet = (id: string, ftsQuery: string) => toSegments((db.query(`SELECT snippet(document_fts, 1, char(2), char(3), '…', 16) AS marked FROM document_fts
     WHERE document_fts MATCH ? AND rowid = (SELECT id FROM document_search WHERE document_id = ?)`).get(ftsQuery, id) as { marked: string }).marked);
   const hitOf = (found: { results: Json[] }, id: string) => found.results.find((hit) => hit.id === id)!;
+  const hits = (segments: Json[]) => segments.filter((segment) => segment.hit).map((segment) => (segment.text as string).toLowerCase());
+  const plainText = (segments: Json[]) => segments.map((segment) => segment.text as string).join("");
+  /** The snippet of `body` for the search `q`, from a scratch index row (removed again). */
+  let scratchRowid = 900_000_000;
+  function snip(body: string, q: string) {
+    const rowid = ++scratchRowid;
+    db.query("INSERT INTO document_fts (rowid, title, body) VALUES (?, '', ?)").run(rowid, body);
+    try {
+      return toSegments(pageSnippets(buildFtsQuery(q)!, [rowid])[0]!) as Json[];
+    } finally {
+      db.query("DELETE FROM document_fts WHERE rowid = ?").run(rowid);
+    }
+  }
+  /** Filler words that no query here matches. */
+  const filler = (count: number, from = 0) => Array.from({ length: count }, (_, at) => `lorem${(from + at) % 89}`).join(" ");
+  const savedHook = snippetTestHooks.afterWindows;
+  afterEach(() => { snippetTestHooks.afterWindows = savedHook; });
 
   test("a search over files with thousands of hits each stays cheap, and still sees only what the caller may list", async () => {
     // The MSG-C QA shape: ~105 KB text files of one short line repeated 6,000 times. snippet() is
     // quadratic in a file's hits (~0.35 s each here); it used to run for every matching file before
-    // LIMIT, so this search cost seconds of CPU. Now: the page's rows only, each from an excerpt.
+    // LIMIT, so this search cost seconds of CPU. Now: the page's rows only, each from a window.
     const term = word("qa");
     const text = (index: number) => `${term} C upload ${index}\n`.repeat(6000);
     const mine: string[] = [];
@@ -186,54 +203,222 @@ describe("Files search index: snippets of files with many hits (D1701)", () => {
 
     let found: { results: Json[]; truncated: boolean } = { results: [], truncated: false };
     const cpu = await cpuMsAsync(async () => { found = await find(owner, term, 50); });
-    // Before D1701 this was 17 x ~0.35 s of CPU; now about 2 ms a file. CPU time, so a loaded box does not stretch it.
+    // Before D1701 this was 17 x ~0.35 s of CPU; now about 1 ms a file. CPU time, so a loaded box does not stretch it.
     expect(cpu).toBeLessThan(1000);
     expect(ids(found).sort()).toEqual([...mine, shared].sort());
     expect(ids(found)).not.toContain(theirs);
     expect(ids(found)).not.toContain(binned);
     for (const hit of found.results) expect(hit.snippet.some((segment: Json) => segment.hit && segment.text.toLowerCase() === term)).toBe(true);
+    // Uniform text: the window's snippet is the whole text's.
+    expect(hitOf(found, mine[0]!).snippet).toEqual(wholeTextSnippet(mine[0]!, `"${term}"`));
     // The other person sees their own two and nothing of the owner's (no binned file either).
     expect(ids(await find(other, term, 50)).sort()).toEqual([theirs, shared].sort());
+    expect(snippetIndexRowsForTests()).toBe(0);
   }, HEAVY_TEST_TIMEOUT_MS);
 
-  test("a file with few hits gets FTS5's snippet() of its whole text, exactly as before", async () => {
+  test("a short text gets FTS5's snippet() of its whole row, byte for byte", async () => {
     const term = word("few");
-    const id = await upload(owner, "Few.md", `${"lead words here. ".repeat(500)}The ${term} sits in the middle. ${"tail words there. ".repeat(500)}${term} again.`);
+    const second = word("sec");
+    const body = `Lead words here. The ${term} sits in the middle, near ${second}. ${"Tail words there. ".repeat(12)}${term} again.`;
+    expect(body.length).toBeLessThanOrEqual(SNIPPET_LIMITS.windowChars);
+    const id = await upload(owner, "Few.md", body);
     expect(hitOf(await find(owner, term), id).snippet).toEqual(wholeTextSnippet(id, `"${term}"`));
-    expect(hitOf(await find(owner, `${term.slice(0, 5)}`), id).snippet).toEqual(wholeTextSnippet(id, `"${term.slice(0, 5)}"*`));
+    expect(hitOf(await find(owner, term.slice(0, 5)), id).snippet).toEqual(wholeTextSnippet(id, `"${term.slice(0, 5)}"*`));
+    expect(hitOf(await find(owner, `${term} ${second}`), id).snippet).toEqual(wholeTextSnippet(id, `"${term}" "${second}"*`));
+    expect(hitOf(await find(owner, `"sits in the middle" ${term} `), id).snippet).toEqual(wholeTextSnippet(id, `"sits in the middle" "${term}"`));
   });
 
-  test("a file with more hits than the limit: the excerpt's snippet; for uniform text it equals the whole text's", async () => {
-    const term = word("many");
-    const id = await upload(owner, "Many.txt", `Intro line.\n${`${term} C upload\n`.repeat(SNIPPET_LIMITS.maxHits * 5)}`, "text/plain");
+  test("a long text: the hit is marked for one word, a prefix, a phrase, far-apart words and a hit in the last window", () => {
+    const long = (inserted: string, at: number) => `${filler(at)} ${inserted} ${filler(3000 - at, at)}`;
+    const one = snip(long("needle", 1500), "needle");
+    expect(hits(one)).toEqual(["needle"]);
+    expect(one[0]!.text.startsWith("…")).toBe(true);
+    expect(one.at(-1)!.text.endsWith("…")).toBe(true);
+    expect(hits(snip(long("needle", 1500), "needl"))).toEqual(["needle"]);
+    // The phrase, not its words on their own earlier on.
+    const phrase = snip(`${filler(200)} quick ${filler(200, 7)} brown ${long("quick brown", 1500)}`, `"quick brown"`);
+    expect(hits(phrase)).toEqual(["quick brown"]);
+    // Both words in one window: both marked; 2,800 words apart: one of them.
+    expect(hits(snip(long("first then second", 1500), "first second"))).toEqual(["first", "second"]);
+    const apart = snip(`${filler(100)} first ${filler(2800, 100)} second ${filler(100, 3)}`, "first second");
+    expect(hits(apart).length).toBe(1);
+    expect(["first", "second"]).toContain(hits(apart)[0]!);
+    // Only at the very end: the last window.
+    const last = snip(`${filler(40_000)} needle`, "needle");
+    expect(hits(last)).toEqual(["needle"]);
+    expect(last[0]!.text.startsWith("…")).toBe(true);
+    expect(last.at(-1)!.text.endsWith("…")).toBe(false);
+    // Only the name matched: the start of the text, as snippet() shows it.
+    const none = snip(filler(3000), "lorem88 nothing");
+    expect(hits(none)).toEqual(["lorem88"]);
+    expect(plainText(snip(filler(3000), "zzzname")).startsWith("lorem0 lorem1 lorem2")).toBe(true);
+  });
+
+  test("a long text whose name has one of the words: the text's word is marked; a name-only match shows the start", async () => {
+    const named = word("nm");
+    const inText = word("tx");
+    const id = await upload(owner, `${named} plan.txt`, `${filler(3000)} ${inText} ${filler(3000, 3)}`, "text/plain");
+    const both = await find(owner, `${named} ${inText}`);
+    expect(ids(both)).toEqual([id]);
+    expect(hits(hitOf(both, id).snippet)).toEqual([inText]);
+    const nameOnly = hitOf(await find(owner, named), id).snippet;
+    expect(hits(nameOnly)).toEqual([]);
+    expect(plainText(nameOnly).startsWith("lorem0 lorem1")).toBe(true);
+    expect(plainText(nameOnly).endsWith("…")).toBe(true);
+  });
+
+  test("a phrase across a window cut is still found whole", () => {
+    // Single-letter filler puts the phrase at every offset around the first cut (windowChars).
+    const around = SNIPPET_LIMITS.windowChars;
+    for (let pad = Math.floor((around - 40) / 2); pad <= Math.ceil((around + 20) / 2); pad += 1) {
+      const segments = snip(`${"q ".repeat(pad)}alpha omega ${"q ".repeat(800)}`, `"alpha omega"`);
+      expect({ pad, hits: hits(segments) }).toEqual({ pad, hits: ["alpha omega"] });
+    }
+  });
+
+  test("Devanagari, Hangul and emoji-heavy texts: the hit is marked and the text stays well-formed", () => {
+    const devanagari = snip(`${"हिंदी भाषा में परीक्षण ".repeat(400)}यह खोजशब्द है ${"हिंदी भाषा में परीक्षण ".repeat(400)}`, "खोजशब्द");
+    expect(devanagari.some((segment) => segment.hit)).toBe(true);
+    expect(plainText(devanagari)).toContain("खोजशब्द");
+    const hangul = snip(`${"한국어 문장을 검색하는 테스트입니다 ".repeat(400)}바늘찾기 ${"한국어 문장을 검색하는 테스트입니다 ".repeat(400)}`, "바늘찾기");
+    expect(hits(hangul)).toEqual(["바늘찾기"]);
+    // Emoji at every alignment, and a run with no separator at all (cut inside a word, never inside a pair).
+    for (let shift = 0; shift < 6; shift += 1) {
+      const emoji = snip(`${"x".repeat(shift)}${"😀🎉👍🏽🇮🇳".repeat(300)} note ${"😀🎉👍🏽🇮🇳".repeat(300)}`, "note");
+      expect(hits(emoji)).toEqual(["note"]);
+      expect(plainText(emoji).isWellFormed()).toBe(true);
+      const letters = snip(`${"x".repeat(shift)}${"𝒜".repeat(700)} needle ${"𝒜".repeat(700)}`, "needle");
+      expect(hits(letters)).toEqual(["needle"]);
+      expect(plainText(letters).isWellFormed()).toBe(true);
+      expect(plainText(snip(`${"x".repeat(shift)}${"𝒜".repeat(700)}`, "zzzname")).isWellFormed()).toBe(true);
+    }
+  });
+
+  test("phrases FTS5 reads alike are counted once: the snippet is the one for a single copy", () => {
+    const body = `${filler(300)} café menu ${filler(300, 5)}`;
+    expect(snip(body, "café Cafe CAFE cafe menu")).toEqual(snip(body, "café menu"));
+    const short = "The café menu changes daily; the cafe opens at nine.";
+    expect(snip(short, "café Café cafe")).toEqual(snip(short, "café"));
+  });
+
+  test("the private tables are empty after a search and after an error", () => {
+    expect(snip(`${filler(3000)} needle`, "needle").length).toBeGreaterThan(0);
+    expect(snippetIndexRowsForTests()).toBe(0);
+    snippetTestHooks.afterWindows = () => { throw new Error("stopped for the test"); };
+    expect(() => snip(`${filler(3000)} needle`, "needle lorem1")).toThrow("stopped for the test");
+    expect(snippetIndexRowsForTests()).toBe(0);
+  });
+
+  test("texts that made snippets cost seconds stay within a CPU budget (review M1-M3, D1708)", async () => {
+    const person = await createUser("FTS budget");
+    const a64 = "a".repeat(64);
+    const fill = (unit: string) => unit.repeat(Math.ceil((256 * 1024) / new TextEncoder().encode(unit).byteLength));
+    const cases: Array<[string, string, string]> = [
+      ["QA shape", "review C upload 7\n".repeat(6000), "review"],
+      // M1: combining marks unicode61 splits at (the old count found no hit and ran snippet() on the whole text).
+      ["marks", fill("xाab "), "ab"],
+      // M2: the phrase only after a thousand of its longest word.
+      ["phrase late", `${"beta\n".repeat(1000)}${"x beta\n".repeat(36_000)}`, `"x beta"`],
+      ["phrase after a word", `${"report x\n".repeat(300)}${"report done\n".repeat(6000)}`, `"report done"`],
+      // M3: one giant word, repeated query words.
+      ["giant word", `${a64} ${"a".repeat(262_079)}`, `${a64} ${a64} ${a64}`],
+      ["repeated words", fill("ab "), `"ab" "ab" "ab" "ab" ab ab ab ab ab ab ab ab`]
+    ];
+    for (const [name, text] of cases) for (let copy = 0; copy < 3; copy += 1) await upload(person, `${name} ${copy}.txt`, text, "text/plain");
+    const rowsOf = (names: string[]) => names.map((name) => (db.query(`SELECT s.id FROM document_search s JOIN documents d ON d.id = s.document_id
+      WHERE d.owner_id = ? AND d.name = ?`).get(person.userId, name) as { id: number }).id);
+    for (const [name, , q] of cases) {
+      // The snippets alone (what D1708 bounds): 1-3 ms a file after, 0.07-16 s before.
+      const rows = rowsOf([0, 1, 2].map((copy) => `${name} ${copy}.txt`));
+      pageSnippets(buildFtsQuery(q)!, rows); // warm
+      const snippets = cpuMs(() => pageSnippets(buildFtsQuery(q)!, rows));
+      expect({ name, over: snippets > 150 }).toEqual({ name, over: false });
+      // The whole search, stage 1 included (about 5-170 ms after; up to 48 s before).
+      let found: { results: Json[]; truncated: boolean } = { results: [], truncated: false };
+      const cpu = await cpuMsAsync(async () => { found = await find(person, q, 50); });
+      expect({ name, over: cpu > 2000 }).toEqual({ name, over: false });
+      expect(found.results.length).toBeGreaterThanOrEqual(3);
+      for (const hit of found.results) expect({ name, marked: hit.snippet.some((segment: Json) => segment.hit) }).toEqual({ name, marked: true });
+    }
+    expect(snippetIndexRowsForTests()).toBe(0);
+  }, HEAVY_TEST_TIMEOUT_MS);
+
+  test("each file's snippet is its own: two many-hit files on one page", async () => {
+    const shared = word("both");
+    const mineWord = word("onlya");
+    const theirWord = word("onlyb");
+    const a = await upload(owner, "A.txt", `${shared} ${mineWord}\n`.repeat(3000), "text/plain");
+    const b = await upload(owner, "B.txt", `${shared} ${theirWord}\n`.repeat(3000), "text/plain");
+    const found = await find(owner, shared);
+    expect(ids(found).sort()).toEqual([a, b].sort());
+    const textOf = (id: string) => plainText(hitOf(found, id).snippet);
+    expect(textOf(a)).toContain(mineWord);
+    expect(textOf(a)).not.toContain(theirWord);
+    expect(textOf(b)).toContain(theirWord);
+    expect(textOf(b)).not.toContain(mineWord);
+  });
+
+  test("search_documents with a chosen-file or chosen-folder key: out-of-scope many-hit files are absent and not counted", async () => {
+    const person = await createUser("FTS key scope");
+    const term = word("ks");
+    const folder = async (name: string) => (await api(person, "POST", "/folders", { name })).body.folder.id as string;
+    const granted = await folder("Granted");
+    const otherFolder = await folder("Other");
+    const many = (unique: string) => `${term} ${unique}\n`.repeat(2000);
+    const uploadIn = async (folderId: string | null, name: string, unique: string) => {
+      const form = new FormData();
+      form.append("file", new Blob([many(unique)], { type: "text/plain" }), name);
+      const response = await request(`/files${folderId ? `?folderId=${folderId}` : ""}`, { method: "POST", body: form }, person);
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { document: { id: string } }).document.id;
+    };
+    const inGranted = [await uploadIn(granted, "g1.txt", "grantedone"), await uploadIn(granted, "g2.txt", "grantedtwo")];
+    const elsewhere = [await uploadIn(otherFolder, "o1.txt", "otherone"), await uploadIn(otherFolder, "o2.txt", "othertwo"), await uploadIn(null, "r1.txt", "rootone")];
+    await whenDocumentIndexIdle();
+    const { createApiKey } = await import("../server/apiKeys");
+    const { invokeMcpToolForTests } = await import("../server/mcpTools");
+    const { resetMcpLimits } = await import("../server/mcpRateLimit");
+    const keyOver = (kind: "document" | "folder", id: string) => createApiKey(person.userId, { name: "Scoped", surfaces: "both", grants: [{ module: "files", permission: "read", resourceKind: kind, resourceId: id }], expiresInDays: 30 }).id;
+    const call = async (keyId: string, args: Record<string, unknown>) => {
+      resetMcpLimits();
+      const result = await invokeMcpToolForTests("search_documents", args, keyId);
+      return { value: JSON.parse(result.content[0]!.text) as Json, text: result.content[0]!.text };
+    };
+    const byFile = keyOver("document", elsewhere[0]!);
+    for (const limit of [1, 10]) {
+      const answer = await call(byFile, { query: term, limit });
+      expect(answer.value.results.map((hit: Json) => hit.id)).toEqual([elsewhere[0]]);
+      expect(answer.value.truncated).toBe(false);
+      for (const outside of ["grantedone", "grantedtwo", "othertwo", "rootone"]) expect(answer.text).not.toContain(outside);
+      expect(answer.text).toContain("otherone");
+    }
+    const byFolder = keyOver("folder", granted);
+    const first = await call(byFolder, { query: term, limit: 1 });
+    expect(inGranted).toContain(first.value.results[0].id);
+    expect(first.value.results.length).toBe(1);
+    expect(first.value.truncated).toBe(true);
+    const both = await call(byFolder, { query: term, limit: 2 });
+    expect(both.value.results.map((hit: Json) => hit.id).sort()).toEqual([...inGranted].sort());
+    expect(both.value.truncated).toBe(false);
+    for (const outside of ["otherone", "othertwo", "rootone"]) expect(both.text).not.toContain(outside);
+  });
+
+  test("a file whose purge has started is not found, nor its text shown", async () => {
+    const term = word("pg");
+    const unique = word("gone");
+    const id = await upload(owner, "Purging.txt", `${term} ${unique}\n`.repeat(2000), "text/plain");
+    expect(ids(await find(owner, term))).toEqual([id]);
+    db.query("UPDATE documents SET purge_started_at = ? WHERE id = ?").run(new Date().toISOString(), id);
     const found = await find(owner, term);
-    expect(hitOf(found, id).snippet.some((segment: Json) => segment.hit)).toBe(true);
-    expect(hitOf(found, id).snippet).toEqual(wholeTextSnippet(id, `"${term}"`));
-    // Two words, the second only after a thousand hits of the first: the excerpt is the stretch where
-    // it first appears, so the window with both words is still the one shown.
-    const late = word("late");
-    const id2 = await upload(owner, "Late.txt", `${`${term} C upload\n`.repeat(SNIPPET_LIMITS.maxHits * 5)}${term} and ${late} meet here.\n${`${term} C upload\n`.repeat(SNIPPET_LIMITS.maxHits * 5)}`, "text/plain");
-    const both = await find(owner, `${term} ${late}`);
-    expect(ids(both)).toEqual([id2]);
-    const shown = hitOf(both, id2).snippet;
-    expect(shown.some((segment: Json) => segment.hit && segment.text.toLowerCase() === late)).toBe(true);
-    expect(shown).toEqual(wholeTextSnippet(id2, `"${term}" "${late}"`));
-    expect(shown[0]!.text.startsWith("…")).toBe(true);
-    expect(shown.at(-1)!.text.endsWith("…")).toBe(true);
+    expect(found.results).toEqual([]);
+    expect(JSON.stringify(found)).not.toContain(unique);
+    expect(snippetIndexRowsForTests()).toBe(0);
   });
 
-  test("when the quick count finds more places than FTS5 has hits, the whole text's snippet() is used", async () => {
-    const term = word("ph");
-    // The phrase is counted by its longest word (the term, 300 times), but the phrase itself is only at the end.
-    const id = await upload(owner, "Phrase.txt", `${`${term} alpha\n`.repeat(SNIPPET_LIMITS.maxHits + 100)}${"filler ".repeat(600)}${term} beta.`, "text/plain");
-    const found = await find(owner, `"${term} beta"`);
-    expect(ids(found)).toEqual([id]);
-    expect(hitOf(found, id).snippet).toEqual(wholeTextSnippet(id, `"${term} beta"`));
-  });
-
-  test("the excerpt index uses the tokenizer of document_fts", () => {
+  test("the private tables use the tokenizer of document_fts; the limits cannot be changed at run time", () => {
     const sql = (db.query("SELECT sql FROM sqlite_master WHERE name = 'document_fts'").get() as { sql: string }).sql;
     expect(sql).toContain(`tokenize='${DOCUMENT_FTS_TOKENIZE}'`);
+    expect(Object.isFrozen(SNIPPET_LIMITS)).toBe(true);
   });
 });
 
