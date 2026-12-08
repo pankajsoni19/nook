@@ -7,7 +7,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 **Current state (2026-12-07).**
 - **v0.54.0** (2026-12-07): Messages wave MSG-D (interactive agent cards, the feed held open and streamed, bots in DMs, incoming and outgoing webhooks behind admin switches) and the README and docs refresh. Before it, **v0.53.0** (2026-12-06): Messages wave MSG-C (files and images, pins, forward, archive, delete and convert, notification levels, mute and star, search operators, formatting toolbar); **v0.52.0** (2026-12-06): Messages wave MSG-B (DMs and group DMs, @mentions, notifications, thread follows, Threads and Mentions views, message search, any-emoji reactions); **v0.51.0** (2026-12-05): Messages wave MSG-A (channels, threads, realtime, unread, reactions, agent cards, MCP/REST tools and the event feed); **v0.50.0** (2026-12-05): emoji while you write and threaded comments on notes; **v0.49.0** (2026-11-18): the new-version notice; **v0.48.1** (fixes) on **v0.48.0**: PRs #3–#12 (workspace modules, left sidebar, ⌘K search everywhere, @mentions, Tasks keys/timeline/priority, friendly URLs). Every merged PR from now on gets a GitHub release.
-- Migrations: **001–123, 155, 160, 165, 172–176** are released and immutable (176 in v0.54.0, 175 in v0.53.0, 173–174 in v0.52.0, 172 in v0.51.0, 165 in v0.50.0; the rest by v0.48.0); earlier: **001–078** (045, 054, 067, 070, 071, 072, 075 unused; 054 reserved for Messages). **166–171** are unused or reserved (170 for an emoji skin-tone preference), and **177–189** stay reserved for Messages. Parallel lanes take id blocks, so check `server/migrations/` and `server/migrations/workspace/index.ts` before picking one.
+- Migrations: **001–123, 155, 160, 165, 172–176** are released and immutable (176 in v0.54.0, 175 in v0.53.0, 173–174 in v0.52.0, 172 in v0.51.0, 165 in v0.50.0; the rest by v0.48.0); the ids missing inside 001–123 are unused (023, 024, 045, 054, 067, 070–072, 075, 084, 092, 095, 098, 101, 105, 108–110, 114, 117–119, 121; 054 is no longer needed by Messages), and so are **124–154, 156–159, 161–164**. **166–171** are unused or reserved (170 for an emoji skin-tone preference), and **177–189** stay reserved for Messages. Parallel lanes take id blocks, so check `server/migrations/` and `server/migrations/workspace/index.ts` before picking one.
 - Development lands on `main` through pull requests, each after its gates pass.
 
 ## In flight (requested 2026-12-05)
@@ -18,7 +18,9 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (docs refresh)
 
-- [ ] The refresh was checked against the code and the as-built plans; the running app was not opened for it.
+- [ ] The Settings lists in docs/USING.md were checked in the app for an admin and a member; for viewers and guests only in the code (`src/settings/hubModel.ts`): the QA instance has no viewer or guest account.
+- [ ] Files page search: a query whose top 20 text hits are all files the name filter already shows draws no "In file text" list, so files that match only in their text are not shown (40 `review-upload-NN.txt` files plus `meeting-notes.md` and `budget.csv` holding "review": the page shows the 40 by name and neither text-only file; the API returns them with `limit=50`). The page asks for 20 and then drops the name matches.
+- [ ] ⌘K's Files rows show the preview line as plain text, without the highlighted word the Files page shows (`src/shell/paletteSearch.ts` hints are strings).
 
 ## Leftovers (lane BACKLOG; decisions in docs/plan/BACKLOG_DECISIONS.md)
 
@@ -28,7 +30,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] D1714 dedupes repeated phrases for Files search only; notes, whiteboards, collections and module searches still send repeats to FTS5 (not measured slow; would change their ranking as it did Files').
 - [ ] D1716: for a phrase in no window whole, the window is the best by bm25 for any of its words, so the preview can mark one word somewhere other than where the phrase is; `matched_in` is right either way. Not seen on real files.
 - [ ] D1708 previews of long texts: a phrase longer than about 64 characters is only found across a window cut as single words; FTS5's snippet() marks nothing where a long phrase overlaps itself (`"a a a a"` in `a a a a …`, as the whole-row snippet() did). Measured on synthetic texts and the seeded copy, not on the MSG-C QA server's data, and not looked at in a browser.
-- [ ] D1701 was measured on a seeded copy shaped like the MSG-C QA uploads, not on that QA server's own data, and ⌘K was not opened in a browser after the fix.
+- [ ] D1701 was measured on a seeded copy shaped like the MSG-C QA uploads, not on that QA server's own data. (⌘K and the Files page were opened in a browser on the BACKLOG QA server with 40 such files: about 0.3 s from the last keystroke to results, the 250–300 ms debounce included; the API answered in 17–61 ms.)
 - [ ] The editor lists' ARIA (D1704) was read in Chrome through the DevTools protocol, not heard with a screen reader (NVDA, VoiceOver); `aria-expanded` on a text box is outside ARIA 1.2's list for that role (the textarea composers make the same choice), so a validator may flag both.
 - [ ] The emoji picker's lift of the card's comment box (`:has(.emoji-insert .ui-popup) { z-index: 4 }` in `src/ui/emojiSuggest.css`) was added to cover the avatars D1705 lowered; it is harmless and was left in place, but may no longer be needed.
 - [ ] The board card's avatar stack was screenshotted only after D1705 (the before data had no assignees); the overlap order was checked by hit-testing at 1585, 1280 and 390.

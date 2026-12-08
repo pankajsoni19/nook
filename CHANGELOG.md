@@ -11,6 +11,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - In a card's comments, people's avatars no longer show through the comment box at the bottom when a comment scrolls under it.
 - The comment boxes on notes, cards, goals, contacts and other items share one short hint, "Comment… @ to mention · Ctrl+Enter sends" (⌘+Enter on a Mac), which fits on one line in the note comments panel; phones and tablets show no key hint. The new card form's "Ctrl+Enter creates" follows the same rule.
 - On a phone, Forward after Back now reopens a card's "Move to…" sheet, as it already did for a note's comments.
+- **Docs:** the architecture notes now cover the whole product (the Vault, chat and agents, reports, the Inbox, the workspace module framework, backups, search everywhere, keys and the REST API, and every migration); the operations guide's older sections say what changed in plain words; and the user guide lists the Settings sections as the app shows them, with Report data sources, Report owners and Backups for admins.
 
 ## v0.54.0 — 2026-12-07
 
