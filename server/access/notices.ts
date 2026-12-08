@@ -1,4 +1,4 @@
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 import { presentItem } from "./effective";
 import { ACCESS_KINDS, type AccessKind, type Level } from "./levels";
 import { vaultTitleFor } from "../vault/access";
@@ -369,9 +369,9 @@ export const unreadAccessNotices = (userId: string) =>
   (db.query("SELECT COUNT(*) AS count FROM access_notices WHERE user_id = ? AND read_at IS NULL").get(userId) as { count: number }).count;
 
 export function markAccessNoticesRead(userId: string, target: { ids: string[] } | { all: true }, timestamp: string) {
-  return ("all" in target
-    ? db.query("UPDATE access_notices SET read_at = ? WHERE user_id = ? AND read_at IS NULL").run(timestamp, userId)
-    : db.query("UPDATE access_notices SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND id IN (SELECT value FROM json_each(?))").run(timestamp, userId, JSON.stringify(target.ids))).changes;
+  return "all" in target
+    ? changedRows(db.query("UPDATE access_notices SET read_at = ? WHERE user_id = ? AND read_at IS NULL"), timestamp, userId)
+    : changedRows(db.query("UPDATE access_notices SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND id IN (SELECT value FROM json_each(?))"), timestamp, userId, JSON.stringify(target.ids));
 }
 
-export const sweepAccessNotices = (cutoff: string) => db.query("DELETE FROM access_notices WHERE created_at < ?").run(cutoff).changes;
+export const sweepAccessNotices = (cutoff: string) => changedRows(db.query("DELETE FROM access_notices WHERE created_at < ?"), cutoff);

@@ -3,7 +3,7 @@ import type { Context, Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import type { AppEnv } from "./auth";
-import { audit, db, now } from "./db";
+import { audit, changedRows, db, now } from "./db";
 import { notifyAccess } from "./access/notices";
 import { mailNewSignIn, startWelcomeMail } from "./mail/signInMail";
 import { kickMailDispatch } from "./mail/dispatcher";
@@ -54,8 +54,8 @@ const newToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).t
 
 /** Keeps the MAX_DEVICES most recently seen devices of an account. */
 function prune(userId: string) {
-  return db.query(`DELETE FROM sign_in_devices WHERE user_id = ? AND id NOT IN (
-      SELECT id FROM sign_in_devices WHERE user_id = ? ORDER BY last_seen_at DESC, first_seen_at DESC LIMIT ?)`).run(userId, userId, MAX_DEVICES).changes;
+  return changedRows(db.query(`DELETE FROM sign_in_devices WHERE user_id = ? AND id NOT IN (
+      SELECT id FROM sign_in_devices WHERE user_id = ? ORDER BY last_seen_at DESC, first_seen_at DESC LIMIT ?)`), userId, userId, MAX_DEVICES);
 }
 
 function insertDevice(userId: string, token: string, families: { browser: BrowserFamily; os: OsFamily }, at: string, ifMissing = false) {
@@ -80,12 +80,11 @@ export function recordSignIn(c: Context, userId: string, signIn: SignInContext, 
     const families = deviceFamilies(c.req.header("User-Agent"));
     const at = now();
     const isNew = db.transaction(() => {
-      const known = existing ? db.query("UPDATE sign_in_devices SET last_seen_at = ?, browser = ?, os = ? WHERE user_id = ? AND token_hash = ?")
-        .run(at, families.browser, families.os, userId, deviceHash(userId, existing)).changes === 1 : false;
+      const known = existing ? changedRows(db.query("UPDATE sign_in_devices SET last_seen_at = ?, browser = ?, os = ? WHERE user_id = ? AND token_hash = ?"), at, families.browser, families.os, userId, deviceHash(userId, existing)) === 1 : false;
       if (known) return false;
       // An account from before migration 044 with no device yet (its session expired, or this is its
       // usual second browser): the first device is its baseline, recorded without a notice or mail.
-      const baseline = db.query("UPDATE users SET device_baseline = 0 WHERE id = ? AND device_baseline = 1").run(userId).changes === 1
+      const baseline = changedRows(db.query("UPDATE users SET device_baseline = 0 WHERE id = ? AND device_baseline = 1"), userId) === 1
         && !db.query("SELECT 1 FROM sign_in_devices WHERE user_id = ? LIMIT 1").get(userId);
       insertDevice(userId, token, families, at);
       if (signIn.registered || baseline) return false;
@@ -159,15 +158,15 @@ export function listDevices(c: Context, userId: string): DeviceView[] {
 export function forgetDevices(userId: string, deviceId: string | null) {
   return db.transaction(() => {
     const removed = deviceId === null
-      ? db.query("DELETE FROM sign_in_devices WHERE user_id = ?").run(userId).changes
-      : db.query("DELETE FROM sign_in_devices WHERE user_id = ? AND id = ?").run(userId, deviceId).changes;
+      ? changedRows(db.query("DELETE FROM sign_in_devices WHERE user_id = ?"), userId)
+      : changedRows(db.query("DELETE FROM sign_in_devices WHERE user_id = ? AND id = ?"), userId, deviceId);
     if (removed > 0) audit(userId, null, deviceId === null ? "auth.devices_forgotten" : "auth.device_forgotten", { count: removed });
     return removed;
   })();
 }
 
 /** Clears an account's devices: a block and a Google reset or re-link start the list over. Call inside their transaction. */
-export const clearDevices = (userId: string) => db.query("DELETE FROM sign_in_devices WHERE user_id = ?").run(userId).changes;
+export const clearDevices = (userId: string) => changedRows(db.query("DELETE FROM sign_in_devices WHERE user_id = ?"), userId);
 
 const deviceId = z.string().uuid();
 

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { containerName, containerReachable } from "./access/workspaceItems";
 import { channelNameForKey, channelReachableForKey } from "./messages/access";
 import { z } from "zod";
-import { audit, db, now } from "./db";
+import { audit, changedRows, db, now } from "./db";
 import { config } from "./config";
 import { addressBucket } from "./clientAddress";
 import { recordAccessEvent, type AccessVia } from "./access/events";
@@ -1014,8 +1014,8 @@ export function narrowApiKey(userId: string, keyId: string, patch: z.infer<typeo
 
 /** Withdraws the pending proposals a key made (review M1), when it stops working. */
 function supersedeProposals(keyId: string, ownerId: string, timestamp: string) {
-  return db.query(`UPDATE proposals SET status = 'superseded', result_code = 'KEY_REVOKED', resolved_at = ?, base_draft_markdown = NULL
-    WHERE key_id = ? AND owner_id = ? AND status = 'pending'`).run(timestamp, keyId, ownerId).changes;
+  return changedRows(db.query(`UPDATE proposals SET status = 'superseded', result_code = 'KEY_REVOKED', resolved_at = ?, base_draft_markdown = NULL
+    WHERE key_id = ? AND owner_id = ? AND status = 'pending'`), timestamp, keyId, ownerId);
 }
 
 /**
@@ -1100,7 +1100,7 @@ export function rotateApiKey(userId: string, keyId: string, graceHours: typeof G
     } else {
       db.query("UPDATE mcp_api_keys SET revoke_after = ? WHERE id = ?").run(revokeAfter, row.id);
     }
-    const routines = db.query("UPDATE routines SET key_id = ? WHERE key_id = ? AND owner_id = ?").run(created.id, row.id, userId).changes;
+    const routines = changedRows(db.query("UPDATE routines SET key_id = ? WHERE key_id = ? AND owner_id = ?"), created.id, row.id, userId);
     recordAccessEvent({ actorId, via: "web", action: "key.rotated", targetUserId: userId, keyId: row.id, meta: { newKeyId: created.id, graceHours, routinesMoved: routines } }, createdAt);
     recordAccessEvent({ actorId, via: "web", action: "key.created", targetUserId: userId, keyId: created.id, meta: { rotatedFrom: row.id, grants: grantSummary(grants), expiresInDays: days } }, createdAt);
     audit(actorId, null, "mcp.key_created", { keyId: created.id, name: row.name, scopes: created.scopes, rotatedFrom: row.id });
@@ -1115,8 +1115,8 @@ export function revokeOwnKey(userId: string, keyId: string, by: "self" | "google
   return db.transaction(() => {
     const timestamp = now();
     // The owner is recorded as the actor, so a revoke during a rotation grace reads "self", not "rotation".
-    const result = db.query("UPDATE mcp_api_keys SET revoked_at = ?, revoked_by = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL").run(timestamp, userId, keyId, userId);
-    if (!result.changes) return false;
+    const result = changedRows(db.query("UPDATE mcp_api_keys SET revoked_at = ?, revoked_by = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL"), timestamp, userId, keyId, userId);
+    if (!result) return false;
     const superseded = supersedeProposals(keyId, userId, timestamp);
     audit(userId, null, "mcp.key_revoked", { keyId, ...(superseded ? { proposalsSuperseded: superseded } : {}) });
     recordAccessEvent({ actorId: by === "self" ? userId : null, via: "web", action: "key.revoked", targetUserId: userId, keyId, meta: { by } }, timestamp);
@@ -1152,14 +1152,14 @@ export function sweepKeyGraces(nowMs = Date.now()) {
     .all(timestamp) as Array<{ id: string; user_id: string; revoke_after: string }>;
   for (const key of due) {
     db.transaction(() => {
-      if (!db.query("UPDATE mcp_api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(key.revoke_after, key.id).changes) return;
+      if (!changedRows(db.query("UPDATE mcp_api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL"), key.revoke_after, key.id)) return;
       supersedeProposals(key.id, key.user_id, timestamp);
       recordAccessEvent({ actorId: null, via: "sweeper", action: "key.grace_ended", targetUserId: key.user_id, keyId: key.id }, timestamp);
     })();
   }
   flushKeyUsage();
   const cutoffDay = new Date(nowMs - 90 * DAY_MS).toISOString().slice(0, 10);
-  const trimmed = db.query("DELETE FROM api_key_usage WHERE day < ?").run(cutoffDay).changes;
+  const trimmed = changedRows(db.query("DELETE FROM api_key_usage WHERE day < ?"), cutoffDay);
   db.query("DELETE FROM api_key_surface_usage WHERE day < ?").run(cutoffDay);
   return { gracesEnded: due.length, usageTrimmed: trimmed };
 }

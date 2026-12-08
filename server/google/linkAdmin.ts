@@ -6,7 +6,7 @@ import { revokeOwnKey } from "../apiKeys";
 import { clearAvatar } from "../avatars";
 import { revokeUserPushSubscriptions } from "../calendar/push";
 import { passwordAuthEnabled } from "../config";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { pauseRoutinesOf } from "../inbox/routineHooks";
 import { kickMailDispatch } from "../mail/dispatcher";
 import { mailAccountEvent, mailPasswordChanged } from "../mail/triggers";
@@ -278,7 +278,7 @@ export const emailDomain = (email: string) => email.slice(email.lastIndexOf("@")
 
 export function consumeGoogleLinkAllowance(userId: string, nowMs = Date.now()) {
   const at = new Date(nowMs).toISOString();
-  return db.query("UPDATE users SET google_link_allowed_until = NULL WHERE id = ? AND disabled_at IS NULL AND google_link_allowed_until IS NOT NULL AND google_link_allowed_until > ?").run(userId, at).changes === 1;
+  return changedRows(db.query("UPDATE users SET google_link_allowed_until = NULL WHERE id = ? AND disabled_at IS NULL AND google_link_allowed_until IS NOT NULL AND google_link_allowed_until > ?"), userId, at) === 1;
 }
 
 /**
@@ -314,7 +314,7 @@ export async function unlinkGoogleForAccount(actor: Actor, targetId: string, via
   // other method.
   const sessionsEnded = db.transaction(() => {
     db.query("DELETE FROM google_identities WHERE id = ?").run(identity.id);
-    const ended = db.query("DELETE FROM sessions WHERE user_id = ?").run(targetId).changes;
+    const ended = changedRows(db.query("DELETE FROM sessions WHERE user_id = ?"), targetId);
     revokeUserPushSubscriptions(targetId, "google_unlinked");
     audit(actor?.id ?? null, null, "team.google_unlinked", { targetId, via, sessionsEnded: ended });
     recordAccessEvent({ actorId: actor?.id ?? null, via, action: "account.google_unlinked", targetUserId: targetId });

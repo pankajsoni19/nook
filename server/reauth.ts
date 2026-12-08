@@ -1,5 +1,5 @@
 import { config, googleAuthEnabled, passwordAuthEnabled } from "./config";
-import { audit, db, type UserRow } from "./db";
+import { audit, changedRows, db, type UserRow } from "./db";
 import { isUsablePasswordHash, verifyPassword } from "./passwords";
 import { decryptRecoveryCodes, decryptTotpSecret, encryptRecoveryCodes, recoveryCodeMatches, verifyTotp } from "./totp";
 
@@ -20,11 +20,11 @@ export function consumeTotp(user: Pick<UserRow, "id" | "totp_secret" | "totp_las
   }
   const counter = verifyTotp(secret, code, user.totp_last_counter);
   if (counter === null) return null;
-  const result = db.query(`
+  const result = changedRows(db.query(`
     UPDATE users SET totp_last_counter = ?
     WHERE id = ? AND totp_secret = ? AND (totp_last_counter IS NULL OR totp_last_counter < ?)
-  `).run(counter, user.id, user.totp_secret, counter);
-  return result.changes === 1 ? counter : null;
+  `), counter, user.id, user.totp_secret, counter);
+  return result === 1 ? counter : null;
 }
 
 export function consumeRecoveryCode(user: Pick<UserRow, "id" | "totp_recovery_codes">, code: string) {
@@ -35,9 +35,8 @@ export function consumeRecoveryCode(user: Pick<UserRow, "id" | "totp_recovery_co
     if (index < 0) return false;
     const remaining = codes.filter((_, itemIndex) => itemIndex !== index);
     const encrypted = encryptRecoveryCodes(remaining, config.totpEncryptionKey, user.id);
-    const result = db.query("UPDATE users SET totp_recovery_codes = ? WHERE id = ? AND totp_recovery_codes = ?")
-      .run(encrypted, user.id, user.totp_recovery_codes);
-    return result.changes === 1;
+    const result = changedRows(db.query("UPDATE users SET totp_recovery_codes = ? WHERE id = ? AND totp_recovery_codes = ?"), encrypted, user.id, user.totp_recovery_codes);
+    return result === 1;
   } catch {
     audit(user.id, null, "auth.totp_recovery_unreadable");
     return false;

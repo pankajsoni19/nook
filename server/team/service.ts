@@ -10,7 +10,7 @@ import { logger } from "../log";
 import { revokeUserPushSubscriptions } from "../calendar/push";
 import { clearDevices } from "../signInDevices";
 import { isEmailAllowed } from "../config";
-import { audit, db, now, type UserRow } from "../db";
+import { audit, changedRows, db, now, type UserRow } from "../db";
 import { joinedWithInvite } from "./invites";
 import { can, type Role } from "./roles";
 import { userRole } from "./userRole";
@@ -269,8 +269,8 @@ export function setRole(actor: TeamActor, targetId: string, input: { role: Role;
     }
     // A guest reads no vault (V-O3): what the person could read there rotates (review M3).
     const reach = snapshotVaultReach([target.id]);
-    const result = db.query("UPDATE users SET role = ? WHERE id = ? AND role = ?").run(input.role, target.id, target.role);
-    if (result.changes !== 1) throw new TeamError(409, "ROLE_CHANGED", "This role was changed by someone else. Review it and try again.", { currentRole: userRole(target.id) });
+    const result = changedRows(db.query("UPDATE users SET role = ? WHERE id = ? AND role = ?"), input.role, target.id, target.role);
+    if (result !== 1) throw new TeamError(409, "ROLE_CHANGED", "This role was changed by someone else. Review it and try again.", { currentRole: userRole(target.id) });
     rotateOnLostReach(actor?.id ?? null, reach);
     recordEvent(target.id, actor, options.via, "role_change", { fromRole: target.role, toRole: input.role });
     // Agent inbox D152: a read-only role cannot use routines, so they pause (resume after a promotion).
@@ -301,13 +301,12 @@ export function blockUser(actor: TeamActor, targetId: string, reason: string | n
     const timestamp = now();
     // A blocked account reads no vault: each vault it could read rotates its data key (review M3).
     const reach = snapshotVaultReach([target.id]);
-    const result = db.query("UPDATE users SET disabled_at = ?, blocked_by = ?, block_reason = ? WHERE id = ? AND disabled_at IS NULL AND role = ?")
-      .run(timestamp, actor?.id ?? null, cleanReason, target.id, target.role);
-    if (result.changes !== 1) throw new TeamError(409, "ROLE_CHANGED", "This account changed while you were blocking it. Review it and try again.", { currentRole: userRole(target.id) });
+    const result = changedRows(db.query("UPDATE users SET disabled_at = ?, blocked_by = ?, block_reason = ? WHERE id = ? AND disabled_at IS NULL AND role = ?"), timestamp, actor?.id ?? null, cleanReason, target.id, target.role);
+    if (result !== 1) throw new TeamError(409, "ROLE_CHANGED", "This account changed while you were blocking it. Review it and try again.", { currentRole: userRole(target.id) });
     rotateOnLostReach(actor?.id ?? null, reach);
     // Report organization phase 2 (D482): reports nobody else can own go to an admin.
     handOverReportsOf(target.id, actor?.id ?? null);
-    const sessions = db.query("DELETE FROM sessions WHERE user_id = ?").run(target.id).changes;
+    const sessions = changedRows(db.query("DELETE FROM sessions WHERE user_id = ?"), target.id);
     // Recognised devices start over (migration 044): after an unblock, every sign-in is new again.
     clearDevices(target.id);
     revokeUserPushSubscriptions(target.id, "user_blocked");
@@ -327,8 +326,8 @@ export function unblockUser(actor: TeamActor, targetId: string, options: { via: 
     const target = loadTarget(targetId, options.kind);
     if (!target) throw notFound();
     if (target.disabled_at === null) throw new TeamError(409, "NOT_BLOCKED", "This account is not blocked");
-    const result = db.query("UPDATE users SET disabled_at = NULL, blocked_by = NULL, block_reason = NULL WHERE id = ? AND disabled_at IS NOT NULL").run(target.id);
-    if (result.changes !== 1) throw new TeamError(409, "NOT_BLOCKED", "This account is not blocked");
+    const result = changedRows(db.query("UPDATE users SET disabled_at = NULL, blocked_by = NULL, block_reason = NULL WHERE id = ? AND disabled_at IS NOT NULL"), target.id);
+    if (result !== 1) throw new TeamError(409, "NOT_BLOCKED", "This account is not blocked");
     recordEvent(target.id, actor, options.via, "unblock");
     audit(actor?.id ?? null, null, "team.user_unblocked", auditMeta(options.via, { targetId: target.id }));
     mailAccountEvent(target.id, "unblocked", actor?.id ?? null);
@@ -346,7 +345,7 @@ export function revokeSessions(actor: TeamActor, targetId: string, options: { vi
     const target = loadTarget(targetId);
     if (!target) throw notFound();
     if (actor && actor.id === target.id) throw new TeamError(409, "SELF_ACTION", "Use Sign out to end your own session");
-    const sessions = db.query("DELETE FROM sessions WHERE user_id = ?").run(target.id).changes;
+    const sessions = changedRows(db.query("DELETE FROM sessions WHERE user_id = ?"), target.id);
     revokeUserPushSubscriptions(target.id, "sessions_revoked");
     recordEvent(target.id, actor, options.via, "sessions_revoked");
     audit(actor?.id ?? null, null, "team.sessions_revoked", auditMeta(options.via, { targetId: target.id, sessions }));
@@ -370,8 +369,8 @@ export async function removeMemberAvatar(actor: TeamActor, targetId: string, opt
     if (actor && actor.id === target.id) throw new TeamError(409, "SELF_ACTION", "Change your own picture in Settings");
     const source = avatarSourceOf(target.avatar_id);
     if (source === "none") throw new TeamError(409, "NO_AVATAR", "This person has no profile picture");
-    const result = db.query("UPDATE users SET avatar_id = ? WHERE id = ? AND avatar_id = ?").run(AVATAR_REMOVED, target.id, target.avatar_id);
-    if (result.changes !== 1) throw new TeamError(409, "NO_AVATAR", "This picture changed while you were removing it. Review it and try again.");
+    const result = changedRows(db.query("UPDATE users SET avatar_id = ? WHERE id = ? AND avatar_id = ?"), AVATAR_REMOVED, target.id, target.avatar_id);
+    if (result !== 1) throw new TeamError(409, "NO_AVATAR", "This picture changed while you were removing it. Review it and try again.");
     notifyAccess({ userId: target.id, kind: "avatar_removed", actorId: actor?.id ?? null });
     audit(actor?.id ?? null, null, "account.avatar_removed_by_admin", auditMeta(options.via, { targetId: target.id, previousSource: source }));
     return target.avatar_id;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { recordAccessEvent } from "../access/events";
 import { notifyAccess } from "../access/notices";
 import { uuid } from "../validation";
@@ -107,9 +107,8 @@ export function patchTemplate(actorId: string, id: string, input: { name?: strin
       if (row.revision !== input.revision) throw new TemplateError(409, "TEMPLATE_CHANGED", "Someone else changed this template. It now shows the latest.", { revision: row.revision });
       const groupIds = input.groupIds ? checkGroups(input.groupIds) : null;
       const timestamp = now();
-      const changed = db.query(`UPDATE access_templates SET name = COALESCE(?, name), role = COALESCE(?, role), group_ids = COALESCE(?, group_ids),
-        updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ?`)
-        .run(input.name ?? null, input.role ?? null, groupIds ? JSON.stringify(groupIds) : null, timestamp, id, input.revision).changes;
+      const changed = changedRows(db.query(`UPDATE access_templates SET name = COALESCE(?, name), role = COALESCE(?, role), group_ids = COALESCE(?, group_ids),
+        updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ?`), input.name ?? null, input.role ?? null, groupIds ? JSON.stringify(groupIds) : null, timestamp, id, input.revision);
       if (!changed) throw new TemplateError(409, "TEMPLATE_CHANGED", "Someone else changed this template. It now shows the latest.", { revision: row.revision });
       recordAccessEvent({ actorId, via: "web", action: "template.updated", meta: { templateId: id, templateName: input.name ?? row.name, fields: Object.keys(input).filter((key) => key !== "revision") } }, timestamp);
     })();
@@ -155,7 +154,7 @@ function joinGroups(actorId: string | null, userId: string, groupIds: readonly s
     const group = db.query("SELECT (SELECT COUNT(*) FROM group_members gm WHERE gm.group_id = g.id) AS members FROM user_groups g WHERE g.id = ?").get(groupId) as { members: number } | null;
     if (!group || group.members >= GROUP_MEMBERS_LIMIT) { skipped += 1; continue; }
     if (guestJoinRefused(groupId, [userId])) { skipped += 1; guestRefused += 1; continue; }
-    const inserted = db.query("INSERT OR IGNORE INTO group_members (group_id, user_id, added_by, added_at) VALUES (?, ?, ?, ?)").run(groupId, userId, actorId, timestamp).changes;
+    const inserted = changedRows(db.query("INSERT OR IGNORE INTO group_members (group_id, user_id, added_by, added_at) VALUES (?, ?, ?, ?)"), groupId, userId, actorId, timestamp);
     if (!inserted) continue;
     added += 1;
     db.query("UPDATE user_groups SET updated_at = ?, revision = revision + 1 WHERE id = ?").run(timestamp, groupId);
