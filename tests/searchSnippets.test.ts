@@ -132,4 +132,21 @@ describe("previews after ranking, for every search but Messages (D1721)", () => 
     expect(crmIn.map((hit) => hit.id)).toEqual([inBook.interaction]);
     expect(shared.snippetIndexRowsForTests()).toBe(0);
   });
+
+  for (const kind of KINDS.filter((each) => ["notes (search page, ⌘K)", "files", "forms"].includes(each.name))) {
+    test(`${kind.name}: short texts' previews never ask the main index, where a prefix that 400,000 words start with costs a merge per row`, async () => {
+      const person = await createUser(`Prefix ${kind.name}`);
+      const stem = `q${crypto.randomUUID().replace(/-/g, "").slice(0, 4)}`;
+      // Another person's texts: 400,000 different words that start with the stem, one position each.
+      db.transaction(() => {
+        for (let at = 0; at < 16; at += 1) kind.seed(them.userId, `Words ${at}`, Array.from({ length: 25_000 }, () => `${stem}${crypto.randomUUID().slice(0, 8)}`).join(" "));
+      })();
+      const mine = Array.from({ length: 20 }, (_, at) => kind.seed(person.userId, `Short ${at}`, `a short text with ${stem}x in it ${at}`).id);
+      let found: { ids: string[] } = { ids: [] };
+      const cpu = cpuMs(() => { found = kind.search(person.userId, stem, 20) as typeof found; });
+      expect([...found.ids].sort()).toEqual([...mine].sort());
+      // With a main-index snippet() per row: about 0.13 s a row, 2.6 s for the page.
+      expect({ kind: kind.name, over: cpu > 1000 }).toEqual({ kind: kind.name, over: false });
+    }, HEAVY_TEST_TIMEOUT_MS);
+  }
 });

@@ -2,7 +2,6 @@ import { changedRows, db, now } from "../db";
 import { buildFtsQuery, cleanIndexText, HIT_END, HIT_START, toSegments, type Segment } from "../search";
 import { readableCollectionPredicate } from "./access";
 import { MARKED_SNIPPETS, pageSnippets, type FtsTextSource } from "../searchSnippets";
-import { boundedRows } from "../searchBound";
 import { parseStoredSchema, readValues, type CollectionSchema, type FieldDefinition, type RowValues } from "./schema";
 import { logger } from "../log";
 
@@ -125,33 +124,20 @@ export type RowSearchHit = { rowId: string; collectionId: string; collectionName
 
 /** Where row texts are (migration 012): previews are built for the returned page only (D1721). */
 export const COLLECTION_ROW_TEXT: FtsTextSource = Object.freeze({ table: "collection_row_fts", title: "title", body: "body", bodyIndex: 1 });
-/**
- * `stage`: `ranked` is the search (MATCH, bm25, LIMIT); `probe` is the same query for the index rows
- * in `$probe` instead of the MATCH, with the plain title, for a query over the position budget: each
- * row's text is matched in a private table (server/searchBound.ts, D1722).
- */
-const searchSql = (collectionFilter: string, stage: "ranked" | "probe" = "ranked") => `
+const searchSql = (collectionFilter: string) => `
   SELECT r.id AS rowId, c.id AS collectionId, c.name AS collectionName,
-         ${stage === "probe" ? "collection_row_fts.title" : "highlight(collection_row_fts, 0, $hitStart, $hitEnd)"} AS title_marked,
+         highlight(collection_row_fts, 0, $hitStart, $hitEnd) AS title_marked,
          collection_row_fts.rowid AS fts_rowid,
          r.updated_at
   FROM collection_row_fts
   JOIN collection_row_search s ON s.id = collection_row_fts.rowid
   JOIN collection_rows r ON r.id = s.row_id AND r.deleted_at IS NULL
   JOIN collections c ON c.id = r.collection_id
-  WHERE ${stage === "probe" ? "collection_row_fts.rowid IN (SELECT value FROM json_each($probe))" : "collection_row_fts MATCH $query"} AND ${readableCollectionPredicate} ${collectionFilter}
-  ${stage === "ranked" ? `ORDER BY bm25(collection_row_fts, 8.0, 1.0), r.updated_at DESC
-  LIMIT $limit` : ""}
+  WHERE collection_row_fts MATCH $query AND ${readableCollectionPredicate} ${collectionFilter}
+  ORDER BY bm25(collection_row_fts, 8.0, 1.0), r.updated_at DESC
+  LIMIT $limit
 `;
-const filters = { all: "", one: "AND c.id = $collectionId" };
-const queries = { all: db.query(searchSql(filters.all)), one: db.query(searchSql(filters.one)) };
-/** The index rows of rows the caller can read, newest first (the candidates over the position budget, D1722). */
-const candidatesSql = (collectionFilter: string) => `
-  SELECT s.id AS rowid FROM collection_row_search s
-  JOIN collection_rows r ON r.id = s.row_id AND r.deleted_at IS NULL
-  JOIN collections c ON c.id = r.collection_id
-  WHERE ${readableCollectionPredicate} ${collectionFilter}
-  ORDER BY r.updated_at DESC, r.id DESC LIMIT $candidates`;
+const queries = { all: db.query(searchSql("")), one: db.query(searchSql("AND c.id = $collectionId")) };
 
 /**
  * Rows the caller can read that match `q`. The ACL is part of the query, before LIMIT (T60); the
@@ -160,15 +146,8 @@ const candidatesSql = (collectionFilter: string) => `
 export function searchCollectionRows(userId: string, q: string, options: { collection: "all" | string; limit: number }) {
   const query = buildFtsQuery(q);
   if (query === null) return { results: [] as RowSearchHit[], truncated: false };
-  const which = options.collection === "all" ? "all" : "one";
-  const params = { userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: options.limit + 1, collectionId: which === "one" ? options.collection : null };
-  type Found = Omit<RowSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number };
-  const { rows, complete } = boundedRows<Found>({
-    source: COLLECTION_ROW_TEXT, query, limit: options.limit + 1,
-    ranked: () => queries[which].all(params) as Found[],
-    candidates: (count) => (db.query(candidatesSql(filters[which])).all({ ...params, candidates: count }) as Array<{ rowid: number }>).map((row) => row.rowid),
-    probe: (rowids) => db.query(searchSql(filters[which], "probe")).all({ ...params, probe: JSON.stringify(rowids) }) as Found[]
-  });
+  const params = { userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: options.limit + 1 };
+  const rows = (options.collection === "all" ? queries.all.all(params) : queries.one.all({ ...params, collectionId: options.collection })) as Array<Omit<RowSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number }>;
   const page = rows.slice(0, options.limit);
   const snippets = pageSnippets(COLLECTION_ROW_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
   const results = page.map(({ title_marked, fts_rowid, ...row }, index): RowSearchHit => ({
@@ -176,5 +155,5 @@ export function searchCollectionRows(userId: string, q: string, options: { colle
     title: toSegments(title_marked),
     snippet: toSegments(snippets[index]!)
   }));
-  return { results, truncated: rows.length > options.limit || !complete };
+  return { results, truncated: rows.length > options.limit };
 }

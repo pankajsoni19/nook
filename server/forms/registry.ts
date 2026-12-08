@@ -16,7 +16,6 @@ import { formIdOf, formRow, formRowById, levelOf, listItem, respondableSql, sync
 import { formPath } from "../../shared/forms";
 import { WORK_KIND_ICONS } from "../../shared/workRefs";
 import { pageSnippets, PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
-import { boundedRows } from "../searchBound";
 
 const slog = logger("forms");
 
@@ -174,35 +173,20 @@ const ftsQuery = (q: string) => q.trim().split(/\s+/).filter(Boolean).slice(0, 8
 /** Where form texts are (migration 091): previews are built for the returned page only (D1721). */
 export const FORM_TEXT: FtsTextSource = Object.freeze({ table: "forms_fts", title: "title", body: "body", bodyIndex: 2 });
 
-/** Readable or open to the person (the scope's and the tool's predicate). */
-const formReach = () => `(${readableContainerSql("form", "f")} OR ${respondableSql("f")})`;
-/** The forms' index rows the person reaches, newest first (the candidates over the position budget, D1722; `c0` is `form_id`). */
-const formCandidates = (userId: string, count: number) => (db.query(`SELECT fc.id AS rowid FROM forms_fts_content fc JOIN forms f ON f.id = fc.c0
-  WHERE ${formReach()} ORDER BY f.updated_at DESC, f.id DESC LIMIT $count`).all({ userId, count }) as Array<{ rowid: number }>).map((row) => row.rowid);
-/** The ranked query for the rows in `$probe` instead of the MATCH, over the position budget (D1722; the text is matched in a private table). */
-const formProbe = (columns: string) => `SELECT ${columns} FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id
-  WHERE forms_fts.rowid IN (SELECT value FROM json_each($probe)) AND ${formReach()}`;
-
 export const formsSearchScope: SearchScopeDef = {
   scope: "forms", label: "Forms", module: "forms", roles: ["admin", "member", "viewer", "guest"],
   search: ({ userId, q, limit }) => {
     const match = ftsQuery(q);
     if (!match) return { results: [], truncated: false };
-    type Found = FormRow & { fts_rowid: number };
-    const { rows, complete } = boundedRows<Found>({
-      source: FORM_TEXT, query: match, limit: limit + 1,
-      ranked: () => db.query(`SELECT f.*, forms_fts.rowid AS fts_rowid FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id
-      WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank LIMIT $limit`).all({ match, userId, limit: limit + 1 }) as Found[],
-      candidates: (count) => formCandidates(userId, count),
-      probe: (rowids) => db.query(formProbe("f.*, forms_fts.rowid AS fts_rowid")).all({ match, userId, probe: JSON.stringify(rowids) }) as Found[]
-    });
+    const rows = db.query(`SELECT f.*, forms_fts.rowid AS fts_rowid FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id
+      WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank LIMIT $limit`).all({ match, userId, limit: limit + 1 }) as Array<FormRow & { fts_rowid: number }>;
     // Previews for the returned page only, and only where one is shown (polls show their kind).
     const page = rows.slice(0, limit);
     const previewed = page.filter((row) => row.kind !== "poll" && row.kind !== "time_poll");
     const snips = new Map(pageSnippets(FORM_TEXT, match, previewed.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS).map((snip, index) => [previewed[index]!.id, snip]));
     return {
       results: page.map((row) => ({ kind: "form" as const, id: row.id, title: row.title, snippet: (row.kind === "poll" ? "Poll" : row.kind === "time_poll" ? "Find a time" : snips.get(row.id) || "Form").slice(0, 200), href: formPath(row.title, row.short_id), updatedAt: row.updated_at })),
-      truncated: rows.length > limit || !complete
+      truncated: rows.length > limit
     };
   }
 };
@@ -211,13 +195,8 @@ export const formsSearchScope: SearchScopeDef = {
 export function searchForms(userId: string, q: string, limit = 20) {
   const match = ftsQuery(q);
   if (!match) return [];
-  const { rows } = boundedRows<FormRow & { fts_rowid: number }>({
-    source: FORM_TEXT, query: match, limit,
-    ranked: () => db.query(`SELECT f.*, forms_fts.rowid AS fts_rowid FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank LIMIT $limit`).all({ match, userId, limit }) as Array<FormRow & { fts_rowid: number }>,
-    candidates: (count) => formCandidates(userId, count),
-    probe: (rowids) => db.query(formProbe("f.*, forms_fts.rowid AS fts_rowid")).all({ match, userId, probe: JSON.stringify(rowids) }) as Array<FormRow & { fts_rowid: number }>
-  });
-  return rows.map(({ fts_rowid, ...row }) => listItem(row as FormRow, userId));
+  const rows = db.query(`SELECT f.* FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank LIMIT $limit`).all({ match, userId, limit }) as FormRow[];
+  return rows.map((row) => listItem(row, userId));
 }
 
 // ---------------------------------------------------------------- datasets (§B.10)

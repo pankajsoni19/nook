@@ -1,5 +1,5 @@
 /**
- * The full-text searches but Messages, as tests/searchSnippets.test.ts and tests/searchBound.test.ts
+ * The full-text searches but Messages, as tests/searchSnippets.test.ts and tests/searchPool.test.ts
  * drive them: each search's FTS5 table, the longest text it indexes for one item, its preview style,
  * its FTS5 query, a way to write an item straight into the database, and the search itself.
  */

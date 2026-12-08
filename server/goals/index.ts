@@ -17,7 +17,6 @@ import { HEALTH_LABEL } from "../../shared/tones";
 import { WORK_KIND_ICONS, type WorkSummary } from "../../shared/workRefs";
 import "../../shared/goalsActivity";
 import { pageSnippets, PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
-import { boundedRows } from "../searchBound";
 
 /** Where goal texts are (migration 097): previews are built for the returned page only (D1721). */
 export const GOAL_TEXT: FtsTextSource = Object.freeze({ table: "goals_fts", title: "title", body: "body", bodyIndex: 2 });
@@ -142,23 +141,14 @@ registerWorkspaceModule({
     search: ({ userId, q, limit }) => {
       const terms = q.trim().split(/\s+/).filter(Boolean).slice(0, 8).map((term) => `"${term.replace(/"/g, "")}"*`).join(" ");
       if (!terms) return { results: [], truncated: false };
-      type Found = { id: string; title: string; short_id: string; updated_at: string; fts_rowid: number };
-      // Over the position budget: the newest goals the person can read, checked without rank (D1722; `c0` is `goal_id`).
-      const { rows, complete } = boundedRows<Found>({
-        source: GOAL_TEXT, query: terms, limit: limit + 1,
-        ranked: () => db.query(`SELECT g.id, g.title, g.short_id, g.updated_at, f.rowid AS fts_rowid FROM goals_fts f JOIN goals g ON g.id = f.goal_id
-        WHERE goals_fts MATCH $terms AND ${readableGoalSql("g")} ORDER BY rank LIMIT $limit`).all({ terms, userId, limit: limit + 1 }) as Found[],
-        candidates: (count) => (db.query(`SELECT fc.id AS rowid FROM goals_fts_content fc JOIN goals g ON g.id = fc.c0 WHERE ${readableGoalSql("g")}
-          ORDER BY g.updated_at DESC, g.id DESC LIMIT $count`).all({ userId, count }) as Array<{ rowid: number }>).map((row) => row.rowid),
-        probe: (rowids) => db.query(`SELECT g.id, g.title, g.short_id, g.updated_at, f.rowid AS fts_rowid FROM goals_fts f JOIN goals g ON g.id = f.goal_id
-          WHERE f.rowid IN (SELECT value FROM json_each($probe)) AND ${readableGoalSql("g")}`).all({ terms, userId, probe: JSON.stringify(rowids) }) as Found[]
-      });
+      const rows = db.query(`SELECT g.id, g.title, g.short_id, g.updated_at, f.rowid AS fts_rowid FROM goals_fts f JOIN goals g ON g.id = f.goal_id
+        WHERE goals_fts MATCH $terms AND ${readableGoalSql("g")} ORDER BY rank LIMIT $limit`).all({ terms, userId, limit: limit + 1 }) as Array<{ id: string; title: string; short_id: string; updated_at: string; fts_rowid: number }>;
       // Previews for the returned page only (D1721).
       const page = rows.slice(0, limit);
       const snippets = pageSnippets(GOAL_TEXT, terms, page.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
       return {
         results: page.map((row, index) => ({ kind: "goal" as const, id: row.id, title: row.title, snippet: snippets[index]!.trim() || undefined, href: goalHref(row), updatedAt: row.updated_at })),
-        truncated: rows.length > limit || !complete
+        truncated: rows.length > limit
       };
     }
   }],

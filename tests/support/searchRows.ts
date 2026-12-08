@@ -3,7 +3,7 @@
  * test can build hundreds of long texts in a second or two. Each `seed` makes one item owned by
  * `ownerId` whose indexed title is `title` and indexed text is `text`, and returns the id the
  * search reports and the index rowid. Used by tests/searchSnippets.test.ts and
- * tests/searchBound.test.ts.
+ * tests/searchPool.test.ts.
  */
 import { db } from "./harness";
 import type { FtsTextSource } from "../../server/searchSnippets";

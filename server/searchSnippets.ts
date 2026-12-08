@@ -26,7 +26,7 @@ import { HIT_END, HIT_START } from "./search";
  *   indexed row gives (snippet() reads only that row's hits), without asking the main index: there
  *   a lookup of one row by its rowid first merges every word a prefix starts in the whole table
  *   (about 0.3 s for a prefix of four letters that a million different words start with), once per
- *   row (D1722).
+ *   row (D1721, D1725).
  * - **Longer texts** are cut into windows of at most `windowChars` characters, after a separator
  *   where one is near (never inside a surrogate pair), each overlapping the one before by up to
  *   `overlapChars` so a short phrase across a cut is still whole in one. The windows go into a
@@ -83,8 +83,6 @@ function snippetIndex() {
       CREATE VIRTUAL TABLE snippet_phrase_tokens USING fts5vocab(snippet_phrases, 'instance');
       CREATE VIRTUAL TABLE token_probe USING fts5(body, content='', tokenize='${SEARCH_FTS_TOKENIZE}');
       CREATE VIRTUAL TABLE token_probe_tokens USING fts5vocab(token_probe, 'instance');
-      CREATE VIRTUAL TABLE probe_row USING fts5(title, body, content='', tokenize='${SEARCH_FTS_TOKENIZE}');
-      CREATE VIRTUAL TABLE probe_row_tokens USING fts5vocab(probe_row, 'instance');
       CREATE VIRTUAL TABLE short_row USING fts5(title, body, tokenize='${SEARCH_FTS_TOKENIZE}');`);
   }
   return snippetDb;
@@ -93,7 +91,6 @@ const EMPTY_TABLE = {
   windows: "INSERT INTO snippet_windows (snippet_windows) VALUES ('delete-all')",
   phrases: "INSERT INTO snippet_phrases (snippet_phrases) VALUES ('delete-all')",
   shown: "DELETE FROM snippet_shown",
-  probe: "INSERT INTO probe_row (probe_row) VALUES ('delete-all')",
   short: "DELETE FROM short_row"
 } as const;
 /**
@@ -108,7 +105,7 @@ function emptySnippetIndex(index: Database, tables: ReadonlyArray<keyof typeof E
 export function snippetIndexRowsForTests() {
   const index = snippetIndex();
   const count = (sql: string) => (index.query(sql).get() as { n: number }).n;
-  return count("SELECT COUNT(*) AS n FROM snippet_windows") + count("SELECT COUNT(*) AS n FROM snippet_shown") + count("SELECT COUNT(*) AS n FROM snippet_phrase_tokens") + count("SELECT COUNT(*) AS n FROM token_probe_tokens") + count("SELECT COUNT(*) AS n FROM probe_row_tokens") + count("SELECT COUNT(*) AS n FROM short_row");
+  return count("SELECT COUNT(*) AS n FROM snippet_windows") + count("SELECT COUNT(*) AS n FROM snippet_shown") + count("SELECT COUNT(*) AS n FROM snippet_phrase_tokens") + count("SELECT COUNT(*) AS n FROM token_probe_tokens") + count("SELECT COUNT(*) AS n FROM short_row");
 }
 
 /**
@@ -192,42 +189,6 @@ function phrasesIn(text: string, phrases: string[]) {
     return new Set(phrases.filter((phrase) => has.get(`body : (${phrase})`)));
   } finally {
     emptySnippetIndex(index, ["shown"]);
-  }
-}
-
-/**
- * `text` (a title) with every phrase of `query` marked, as FTS5's highlight() marks that column of
- * a row the query matched: the instances of each phrase in it, found by the same tokenizer in the
- * private table (D1722). Used where the main index is not asked for the title's highlight.
- */
-export function highlightPhrases(text: string, query: string, start: string, end: string) {
-  const all = queryPhrases(query);
-  const keys = phraseKeys(all);
-  const phrases = all.filter((_, at) => keys[at] !== "" && keys[at] !== "*");
-  if (text === "" || phrases.length === 0) return text;
-  const index = snippetIndex();
-  try {
-    index.query("INSERT INTO snippet_shown (rowid, body, tag) VALUES (1, ?, '')").run(text);
-    const row = index.query("SELECT highlight(snippet_shown, 0, ?, ?) AS marked FROM snippet_shown WHERE snippet_shown MATCH ?")
-      .get(start, end, `body : (${phrases.join(" OR ")})`) as { marked: string } | null;
-    return row?.marked ?? text;
-  } finally {
-    emptySnippetIndex(index, ["shown"]);
-  }
-}
-
-/**
- * Whether an index row with this title and text matches `query`, decided by FTS5 in a private
- * table with the same tokenizer (the main index's MATCH reads every position of the query's words
- * in the whole table first, D1722): the work is the row's own text, whatever the index holds.
- */
-export function textMatches(query: string, title: string, body: string) {
-  const index = snippetIndex();
-  try {
-    index.query("INSERT INTO probe_row (rowid, title, body) VALUES (1, ?, ?)").run(title, body);
-    return Boolean(index.query("SELECT 1 AS found FROM probe_row WHERE probe_row MATCH ?").get(query));
-  } finally {
-    emptySnippetIndex(index, ["probe"]);
   }
 }
 
@@ -465,7 +426,7 @@ function textOfStatement(source: FtsTextSource) {
  * (the one stage 1 ran), and whether each row matched through its text (`inText`: a phrase of the
  * query is in the text, whether or not the preview could mark it; D1716). Only these rows' own
  * title and text are read, by rowid; every match is made in the private tables, never by the main
- * index (D1722). A phrase also in the title is looked for in the text read (the first `scanChars`
+ * index (D1721, D1725). A phrase also in the title is looked for in the text read (the first `scanChars`
  * characters: a Files text is never longer).
  *
  * `shortQuery`: the query a short text's snippet() runs with: `"query"` (the default) is byte for

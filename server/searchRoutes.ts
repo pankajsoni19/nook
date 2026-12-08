@@ -4,7 +4,6 @@ import type { AppEnv } from "./auth";
 import { db } from "./db";
 import { buildFtsQuery, HIT_END, HIT_START, MAX_QUERY_LENGTH, toSegments, type Segment } from "./search";
 import { MARKED_SNIPPETS, pageSnippets, type FtsTextSource } from "./searchSnippets";
-import { boundedRows } from "./searchBound";
 import { searchCollectionRows, type RowSearchHit } from "./collections/search";
 import { searchWhiteboards, type WhiteboardSearchHit } from "./whiteboards/search";
 import { searchDocuments, type DocumentSearchHit } from "./documentSearch";
@@ -189,14 +188,9 @@ export function resetSearchRateLimit() {
  */
 const folderIdExpression = visibleNoteFolderIdExpression;
 
-/**
- * `stage`: `ranked` is the search (MATCH, bm25, LIMIT); `probe` is the same query for the index rows
- * in `$probe` instead of the MATCH, with the plain title, for a query over the position budget: each
- * row's text is matched in a private table (server/searchBound.ts, D1722).
- */
-const searchSql = (folderFilter: string, stage: "ranked" | "probe" = "ranked") => `
+const searchSql = (folderFilter: string) => `
   SELECT n.id, r.kind AS source,
-         ${stage === "probe" ? "note_fts.title" : "highlight(note_fts, 0, $hitStart, $hitEnd)"} AS title_marked,
+         highlight(note_fts, 0, $hitStart, $hitEnd) AS title_marked,
          note_fts.rowid AS fts_rowid,
          ${folderIdExpression} AS folder_id,
          u.display_name AS owner_name,
@@ -208,7 +202,7 @@ const searchSql = (folderFilter: string, stage: "ranked" | "probe" = "ranked") =
   JOIN notes n ON n.id = r.note_id
   JOIN users u ON u.id = n.owner_id
   LEFT JOIN folders f ON f.id = n.folder_id
-  WHERE ${stage === "probe" ? "note_fts.rowid IN (SELECT value FROM json_each($probe))" : "note_fts MATCH $query"}
+  WHERE note_fts MATCH $query
     AND n.deleted_at IS NULL
     AND (
       (r.kind = 'draft' AND n.owner_id = $userId AND n.draft_revision IS NOT NULL)
@@ -217,30 +211,14 @@ const searchSql = (folderFilter: string, stage: "ranked" | "probe" = "ranked") =
           AND ${readableNotePredicate})
     )
     ${folderFilter}
-  ${stage === "ranked" ? `ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC
-  LIMIT $limit` : ""}
+  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC
+  LIMIT $limit
 `;
 
-/** The index rows the caller may search, newest first (the candidates over the position budget, D1722). */
-const candidatesSql = (folderFilter: string) => `
-  SELECT r.id AS rowid FROM note_search_rows r
-  JOIN notes n ON n.id = r.note_id
-  LEFT JOIN folders f ON f.id = n.folder_id
-  WHERE n.deleted_at IS NULL
-    AND (
-      (r.kind = 'draft' AND n.owner_id = $userId AND n.draft_revision IS NOT NULL)
-      OR (r.kind = 'published' AND n.current_version > 0
-          AND NOT (n.owner_id = $userId AND n.draft_revision IS NOT NULL)
-          AND ${readableNotePredicate})
-    )
-    ${folderFilter}
-  ORDER BY n.updated_at DESC, r.id DESC LIMIT $candidates`;
-
-const folderFilters = { all: "", shared: "AND n.owner_id <> $userId", folder: `AND ${folderIdExpression} = $folderId` };
 const queries = {
-  all: db.query(searchSql(folderFilters.all)),
-  shared: db.query(searchSql(folderFilters.shared)),
-  folder: db.query(searchSql(folderFilters.folder))
+  all: db.query(searchSql("")),
+  shared: db.query(searchSql("AND n.owner_id <> $userId")),
+  folder: db.query(searchSql(`AND ${folderIdExpression} = $folderId`))
 };
 
 type SearchRow = Omit<NoteSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number };
@@ -265,14 +243,11 @@ export function searchNotes(userId: string, q: string, options: { folder: "all" 
     hitEnd: HIT_END,
     limit: options.limit + 1
   };
-  const which = options.folder === "all" ? "all" : options.folder === "shared" ? "shared" : "folder";
-  const bound = { ...params, folderId: which === "folder" ? options.folder : null };
-  const { rows, complete } = boundedRows<SearchRow>({
-    source: NOTE_TEXT, query, limit: options.limit + 1,
-    ranked: () => queries[which].all(bound) as SearchRow[],
-    candidates: (count) => (db.query(candidatesSql(folderFilters[which])).all({ ...bound, candidates: count }) as Array<{ rowid: number }>).map((row) => row.rowid),
-    probe: (rowids) => db.query(searchSql(folderFilters[which], "probe")).all({ ...bound, probe: JSON.stringify(rowids) }) as SearchRow[]
-  });
+  const rows = (options.folder === "all"
+    ? queries.all.all(params)
+    : options.folder === "shared"
+      ? queries.shared.all(params)
+      : queries.folder.all({ ...params, folderId: options.folder })) as SearchRow[];
   const page = rows.slice(0, options.limit);
   const snippets = pageSnippets(NOTE_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
   const results = page.map(({ title_marked, fts_rowid, ...row }, index): NoteSearchHit => ({
@@ -280,7 +255,7 @@ export function searchNotes(userId: string, q: string, options: { folder: "all" 
     title: toSegments(title_marked),
     snippet: toSegments(snippets[index]!)
   }));
-  return { results, truncated: rows.length > options.limit || !complete };
+  return { results, truncated: rows.length > options.limit };
 }
 
 /** An MCP search hit (D32): published text only, plain strings, no scores. */
@@ -301,7 +276,7 @@ export type PublishedSearchHit = {
  * draft-derived `notes.title`. Snippets carry no markers, so the text is
  * plain. The same live ACL applies before LIMIT.
  */
-const publishedSearchSql = (keyCondition: string, stage: "ranked" | "probe" = "ranked") => `
+const publishedSearchSql = (keyCondition: string) => `
   SELECT n.id, v.title, n.current_version AS version,
          note_fts.rowid AS fts_rowid,
          ${folderIdExpression} AS folder_id,
@@ -314,25 +289,15 @@ const publishedSearchSql = (keyCondition: string, stage: "ranked" | "probe" = "r
   JOIN note_versions v ON v.note_id = n.id AND v.version_number = n.current_version
   JOIN users u ON u.id = n.owner_id
   LEFT JOIN folders f ON f.id = n.folder_id
-  WHERE ${stage === "probe" ? "note_fts.rowid IN (SELECT value FROM json_each($probe))" : "note_fts MATCH $query"}
+  WHERE note_fts MATCH $query
     AND n.deleted_at IS NULL AND n.current_version > 0
     AND ${readableNotePredicate}
     AND ($folderId IS NULL OR ${folderIdExpression} = $folderId)
     AND ${keyCondition}
-  ${stage === "ranked" ? `ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC
-  LIMIT $limit` : ""}
+  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC
+  LIMIT $limit
 `;
 const publishedSearch = db.query(publishedSearchSql("1"));
-/** The published index rows the caller may search, newest first (the candidates over the position budget, D1722). */
-const publishedCandidatesSql = (keyCondition: string) => `
-  SELECT r.id AS rowid FROM note_search_rows r
-  JOIN notes n ON n.id = r.note_id
-  LEFT JOIN folders f ON f.id = n.folder_id
-  WHERE r.kind = 'published' AND n.deleted_at IS NULL AND n.current_version > 0
-    AND ${readableNotePredicate}
-    AND ($folderId IS NULL OR ${folderIdExpression} = $folderId)
-    AND ${keyCondition}
-  ORDER BY n.updated_at DESC, r.id DESC LIMIT $candidates`;
 
 /**
  * `keyScope` (Wave 34): an API key limited to chosen notes or folders passes its filter over
@@ -343,20 +308,13 @@ export function searchPublishedNotes(userId: string, q: string, options: { folde
   if (query === null) return { results: [] as PublishedSearchHit[], truncated: false };
   const scope = options.keyScope ?? NO_FILTER;
   const statement = scope.sql === "1" ? publishedSearch : db.query(publishedSearchSql(scope.sql));
-  const params = {
+  const rows = statement.all({
     ...scope.params,
     userId,
     query,
     folderId: options.folderId,
     limit: options.limit + 1
-  };
-  type Found = Omit<PublishedSearchHit, "snippet"> & { fts_rowid: number };
-  const { rows, complete } = boundedRows<Found>({
-    source: NOTE_TEXT, query, limit: options.limit + 1,
-    ranked: () => statement.all(params) as Found[],
-    candidates: (count) => (db.query(publishedCandidatesSql(scope.sql)).all({ ...params, candidates: count }) as Array<{ rowid: number }>).map((row) => row.rowid),
-    probe: (rowids) => db.query(publishedSearchSql(scope.sql, "probe")).all({ ...params, probe: JSON.stringify(rowids) }) as Found[]
-  });
+  }) as Array<Omit<PublishedSearchHit, "snippet"> & { fts_rowid: number }>;
   const page = rows.slice(0, options.limit);
   const snippets = pageSnippets(NOTE_TEXT, query, page.map((row) => row.fts_rowid), PLAIN_NOTE_SNIPPETS);
   const results = page.map(({ fts_rowid, ...row }, index): PublishedSearchHit => {
@@ -364,7 +322,7 @@ export function searchPublishedNotes(userId: string, q: string, options: { folde
     const { id, title, version, ...rest } = row;
     return { id, title, version, snippet: snippets[index]!, ...rest };
   });
-  return { results, truncated: rows.length > options.limit || !complete };
+  return { results, truncated: rows.length > options.limit };
 }
 
 const invalid = (detail: string) => ({ error: "Invalid request", details: [detail] });
