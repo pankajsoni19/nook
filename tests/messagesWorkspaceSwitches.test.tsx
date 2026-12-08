@@ -117,6 +117,8 @@ describe("Settings → Workspace: Agents in Messages (D1581)", () => {
     await view.click(view.button("Switch on")!);
     await view.waitFor(() => agentsSwitch(view.container).getAttribute("aria-checked") === "true");
     expect(api.calls.filter((call) => call.method === "PUT").map((call) => call.body)).toEqual([{ settings: { messagesAgents: true }, revision: 3 }]);
+    // MSG-E fixes (C): focus is back on the switch (not the page heading).
+    await view.waitFor(() => document.activeElement === agentsSwitch(view.container));
     // Switching off saves at once.
     await view.click(agentsSwitch(view.container));
     await view.waitFor(() => agentsSwitch(view.container).getAttribute("aria-checked") === "false");
@@ -129,6 +131,9 @@ describe("Settings → Workspace: Agents in Messages (D1581)", () => {
     const note = await view.waitFor(() => view.container.querySelector(".workspace-switch-note"));
     expect(note.textContent).toBe("Set up an AI provider in Settings → AI first.");
     expect(agentsSwitch(view.container).disabled).toBe(false);
+    // MSG-E fixes (C): the note describes the switch and links to Settings → AI.
+    expect(agentsSwitch(view.container).getAttribute("aria-describedby")?.split(" ")).toContain(note.id);
+    expect(note.querySelector("a")?.getAttribute("href")).toBe("/settings/ai");
   });
 
   test("members see no switch (and nothing asks for the AI status)", async () => {
