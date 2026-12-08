@@ -2,7 +2,7 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { config } from "../config";
-import { audit, db } from "../db";
+import { audit, changedRows, db } from "../db";
 import { readPrivateFile, writePrivateFileAtomic } from "../storage";
 import { onNotification, type NotificationCreated } from "./reminders";
 import { logger } from "../log";
@@ -272,10 +272,10 @@ export async function subscribe(userId: string, input: { endpoint: string; p256d
 }
 
 export function unsubscribeDevice(userId: string, target: { id: string } | { endpoint: string }) {
-  const result = "id" in target
-    ? db.query("DELETE FROM push_subscriptions WHERE id = ? AND user_id = ?").run(target.id, userId)
-    : db.query("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?").run(target.endpoint, userId);
-  if (result.changes !== 1) throw new PushError(404, "Device not found");
+  const removed = "id" in target
+    ? changedRows(db.query("DELETE FROM push_subscriptions WHERE id = ? AND user_id = ?"), target.id, userId)
+    : changedRows(db.query("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?"), target.endpoint, userId);
+  if (removed !== 1) throw new PushError(404, "Device not found");
   audit(userId, null, "push.unsubscribe", {});
   return { ok: true as const };
 }
@@ -328,7 +328,7 @@ export async function sendPush(row: SubscriptionRow, nowMs = Date.now()): Promis
  * disabled, or whose email is no longer allowed, so their devices stop being woken.
  */
 export function revokeUserPushSubscriptions(userId: string, reason: string) {
-  const removed = db.query("DELETE FROM push_subscriptions WHERE user_id = ?").run(userId).changes;
+  const removed = changedRows(db.query("DELETE FROM push_subscriptions WHERE user_id = ?"), userId);
   if (removed) audit(userId, null, "push.subscriptions_revoked", { reason, count: removed });
   return removed;
 }

@@ -1,4 +1,4 @@
-import { audit, db } from "../db";
+import { audit, changedRows, db } from "../db";
 import { calendarAudiencePredicate, readableEvent, type EventRow } from "./access";
 import { isValidTimeZone, nextOccurrence, parseLocal, zonedToUtc, type RecurrenceRule, type SeriesInput } from "./recurrence";
 import { mailReminder } from "../mail/calendarMail";
@@ -162,8 +162,8 @@ export function createReminder(userId: string, input: ReminderInput, options: { 
 }
 
 export function deleteReminder(userId: string, reminderId: string) {
-  const result = db.query("DELETE FROM reminders WHERE id = ? AND user_id = ?").run(reminderId, userId);
-  if (result.changes !== 1) throw new ReminderError(404, "Reminder not found");
+  const result = changedRows(db.query("DELETE FROM reminders WHERE id = ? AND user_id = ?"), reminderId, userId);
+  if (result !== 1) throw new ReminderError(404, "Reminder not found");
   audit(userId, null, "reminder.delete", { reminderId });
   return { ok: true as const };
 }
@@ -262,8 +262,8 @@ export function runDispatch(options: { nowMs?: number } = {}): DispatchCounts | 
         continue;
       }
       db.transaction(() => {
-        const claimed = db.query("UPDATE reminders SET claimed_at = ? WHERE id = ? AND claimed_at IS NULL AND next_fire_at = ?").run(now, row.id, row.next_fire_at);
-        if (claimed.changes !== 1) return;
+        const claimed = changedRows(db.query("UPDATE reminders SET claimed_at = ? WHERE id = ? AND claimed_at IS NULL AND next_fire_at = ?"), now, row.id, row.next_fire_at);
+        if (claimed !== 1) return;
         const fireMs = Date.parse(row.next_fire_at!);
         const late = nowMs - fireMs;
         let occurrenceStart: string | null = null;
@@ -456,16 +456,16 @@ export function listNotifications(userId: string, options: { unread: boolean; li
 
 export function markNotificationsRead(userId: string, target: { ids: string[] } | { all: true }, nowMs = Date.now()) {
   const now = iso(nowMs);
-  const result = "all" in target
-    ? db.query("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL").run(now, userId)
-    : db.query("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND id IN (SELECT value FROM json_each(?))").run(now, userId, JSON.stringify(target.ids));
-  return { ok: true as const, updated: result.changes + markAccessNoticesRead(userId, target, now) };
+  const updated = "all" in target
+    ? changedRows(db.query("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL"), now, userId)
+    : changedRows(db.query("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND id IN (SELECT value FROM json_each(?))"), now, userId, JSON.stringify(target.ids));
+  return { ok: true as const, updated: updated + markAccessNoticesRead(userId, target, now) };
 }
 
 /** Sweeper step: notifications older than 30 days, and fired standalone reminders past the same age. */
 export function sweepNotifications(nowMs = Date.now()) {
   const cutoff = iso(nowMs - NOTIFICATION_RETENTION_MS);
-  const notifications = db.query("DELETE FROM notifications WHERE created_at < ?").run(cutoff).changes + sweepAccessNotices(cutoff);
-  const reminders = db.query("DELETE FROM reminders WHERE event_id IS NULL AND next_fire_at IS NULL AND last_fired_at < ?").run(cutoff).changes;
+  const notifications = changedRows(db.query("DELETE FROM notifications WHERE created_at < ?"), cutoff) + sweepAccessNotices(cutoff);
+  const reminders = changedRows(db.query("DELETE FROM reminders WHERE event_id IS NULL AND next_fire_at IS NULL AND last_fired_at < ?"), cutoff);
   return { notifications, reminders };
 }
