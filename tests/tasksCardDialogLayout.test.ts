@@ -89,3 +89,18 @@ test("the move-to-board heading wraps so \"to another board\" stays readable aft
   const sheet = readFileSync(new URL("../src/tasks/MoveCardSheet.tsx", import.meta.url), "utf8");
   expect(sheet).toContain('variant="sheet" busy={busy} className="task-move-board-sheet">');
 });
+
+test("comment avatars stay under the sticky comment composer: only avatar stacks are lifted, inside their own stacking context (D1705)", () => {
+  // The composer sticks at z-index 1 from 761 px; nothing in a comment may paint above it.
+  expect(block("min-width: 761px")).toContain(".task-card-modal .task-comment-composer { position: sticky; bottom: 0; z-index: 1;");
+  // Earlier avatars of a stack overlap later ones (z-index 3, 2, 1), scoped to the stack...
+  expect(css).toContain(".task-card-people { isolation: isolate; }");
+  for (const [n, z] of [[1, 3], [2, 2], [3, 1]]) expect(css).toContain(`.task-card-people > .task-avatar:nth-child(${n}) { position: relative; z-index: ${z}; }`);
+  // ...and no rule lifts an avatar or a comment anywhere else: a comment's avatar is the first child of
+  // its header, so the unscoped `.task-avatar:nth-child(1)` put it at z-index 3, over the composer.
+  const lifted = [...css.matchAll(/([^{}]+)\{[^}]*z-index:[^}]*\}/g)].map((match) => match[1]!.trim()).filter((selector) => /task-avatar|task-comment(?!-composer)/.test(selector));
+  expect(lifted).toEqual([1, 2, 3].map((n) => `.task-card-people > .task-avatar:nth-child(${n})`));
+  const dialog = readFileSync(new URL("../src/tasks/CardDialog.tsx", import.meta.url), "utf8");
+  expect(dialog).toContain('<Avatar className="task-avatar task-comment-avatar"');
+  expect(dialog).not.toMatch(/task-card-people[^\n]*task-comment-avatar/);
+});

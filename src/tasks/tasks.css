@@ -423,10 +423,13 @@ svg.task-column-status.done { color: #6fbf85; }
 .tasks-app .task-card-meta > .task-card-people { flex: none; display: inline-flex; align-items: center; margin-left: auto; padding-right: 2px; }
 .task-avatar { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border: 2px solid #1a1a1d; border-radius: 999px; margin-left: -4px; background: #3a3a40; color: #f2f2f3; font-size: .6rem; font-weight: 700; letter-spacing: .02em; }
 .task-avatar:first-child { margin-left: 0; }
-/* Earlier avatars overlap later ones, so every initial stays readable. */
-.task-avatar:nth-child(1) { position: relative; z-index: 3; }
-.task-avatar:nth-child(2) { position: relative; z-index: 2; }
-.task-avatar:nth-child(3) { position: relative; z-index: 1; }
+/* Earlier avatars overlap later ones, so every initial stays readable. Only inside a stack, and the
+   stack is its own stacking context: a lone avatar (a comment's, a picker's) has no z-index, so the
+   card dialog's sticky comment composer stays above the comments scrolling under it (D1705). */
+.task-card-people { isolation: isolate; }
+.task-card-people > .task-avatar:nth-child(1) { position: relative; z-index: 3; }
+.task-card-people > .task-avatar:nth-child(2) { position: relative; z-index: 2; }
+.task-card-people > .task-avatar:nth-child(3) { position: relative; z-index: 1; }
 .ui-option-icon .task-avatar.picker-avatar, .ui-chip .task-avatar.picker-avatar { width: 22px; height: 22px; margin: 0; border: 0; font-size: .58rem; }
 .task-avatar.tone-0 { background: #4b3a1c; color: #f5d995; }
 .task-avatar.tone-1 { background: #1f3b4d; color: #a9d6f5; }
