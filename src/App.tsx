@@ -112,6 +112,7 @@ import { clearPendingForUser, countPendingForUser } from "./whiteboards/pendingS
 import { usePendingWhiteboardSync } from "./whiteboards/pendingSync";
 import { notifyBinChanged } from "./bin/binApi";
 import { notifyBinned } from "./bin/binUndo";
+import { useDraftAutosave } from "./notes/useDraftAutosave";
 import { canPublish, DRAFT_CHANGED_MESSAGE, finalizeOpenNote, isDraftChangedError, mcpDraftBadge, shouldAutoPublish } from "./noteFinalization";
 import { confirmLaterMessage, confirmRequiredOf, publishFilesConfirm } from "./publishFilesConfirm";
 import { formatRoute, hubDocumentTitle, keysTabRoute, locationUrl, parseRoute, routeFromLocation, SETTINGS_SECTION_NAMES, settingsDocumentTitle, settingsPath, type KeysTab, type Route, type SettingsSection } from "./router";
@@ -1036,7 +1037,6 @@ export function App() {
   const switchingRef = useRef(false);
   // F4: the list URL a removed item's entries were stepped back to, until that popstate lands.
   const removedStepBackRef = useRef<string | null>(null);
-  const autosaveTimerRef = useRef<number | null>(null);
   // The route requested before the workspace was ready (deep link, or the URL shown on the login page).
   const pendingRouteRef = useRef<Route | null>(routeFromLocation(window.location));
   const routeAppliedUserRef = useRef<string | null>(null);
@@ -1250,16 +1250,8 @@ export function App() {
     }
   }, [loadNavigation, markdown, note]);
 
-  useEffect(() => {
-    if (!(note?.isOwner || note?.canEdit) || markdown === loadedRef.current) return;
-    setSaveState("saving");
-    const timer = window.setTimeout(() => saveDraft().catch(() => undefined), 900);
-    autosaveTimerRef.current = timer;
-    return () => {
-      window.clearTimeout(timer);
-      if (autosaveTimerRef.current === timer) autosaveTimerRef.current = null;
-    };
-  }, [markdown, note?.id, note?.isOwner, note?.canEdit, saveDraft]);
+  // D1709: a save still waiting is sent when the page is left (Back to another page load, a closed tab).
+  const draftAutosave = useDraftAutosave({ dirty: Boolean(note?.isOwner || note?.canEdit) && markdown !== loadedRef.current, save: saveDraft, onSchedule: () => setSaveState("saving") });
 
   const visibleNotes = useMemo(() => notes.filter((item) => {
     const inSection = selectedFolder === "all" ? true : selectedFolder === "shared" ? item.is_owner === 0 : item.folder_id === selectedFolder;
@@ -1319,8 +1311,7 @@ export function App() {
   });
 
   function cancelPendingAutosave() {
-    if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
-    autosaveTimerRef.current = null;
+    draftAutosave.cancel();
   }
 
   function navigate(route: Route, options: { replace?: boolean; removed?: boolean; panel?: MobilePanel; filesPanel?: FilesPanel } = {}) {
