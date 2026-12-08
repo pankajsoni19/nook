@@ -12,6 +12,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## In flight (requested 2026-12-05)
 
+- [ ] **Messages follow-ups (lane MESSAGES, wave MSG-E; operator approved both on 2026-12-08, "Yes, both")** — (1) Nook chat agents as @mentionable participants in channels and threads: behind an admin switch that is off by default; the person who mentions must be allowed to use the agent and their budget pays; the agent sees only that thread; the reply is marked as run by that person; agents never react to bots or each other; a per-conversation cap. (2) Link previews for Nook's own links only (notes, cards, files…), checked per viewer, no outbound fetch. Previews of outside links stay unbuilt unless asked for.
 - [ ] **Messages module** (lane MESSAGES; research in docs/plan/research/2026-09-30-messages-module.md, reopened 2026-12-05 after the 2026-10-12 "not planned"; plan in docs/plan/MESSAGES.md, decision log in docs/plan/MESSAGES_DECISIONS.md; migrations 172–176 released, 177–189 reserved; D1500–D1699, T760–T859): Slack-style messaging with channels, DMs, threads, @mentions and a clean UI, and authenticated agents that send structured data in and get structured data out. All four planned waves shipped (v0.51.0–v0.54.0): **MSG-A in v0.51.0** (channels, threads, realtime, unread, reactions, agent cards and tools); **MSG-B in v0.52.0** (DMs, mentions, notifications, thread follows, search, full emoji reactions); **MSG-C in v0.53.0** (files and images, pins, archive and delete, forward, notification levels and mute, star, conversions, search operators, formatting toolbar); **MSG-D in v0.54.0** (interactive agent cards, the feed held open, bots in DMs, incoming and outgoing webhooks, each behind an admin switch). What remains is the operator's decision on the two open boundaries (below) and the leftovers.
 
 ## Leftovers (docs refresh)
@@ -145,7 +146,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Waiting on the operator
 
-- [ ] **Messages: two remaining security boundaries (D1506)** — Nook chat agents as @mentionable channel participants, and link unfurl. Not built until the operator answers; to be decided after wave MSG-D. (The operator approved the other two on 2026-12-05: Slack-compatible incoming webhook URLs and signed outgoing webhooks, each behind an admin on/off policy, for wave MSG-D.)
 
 - [ ] **Real-model check of chat agents on data sources** (lane AGENTSQL, D592): only the scripted provider has called the data tools. On a host with a working model, give an agent a data source (Settings → Report data sources → Chat agents may use this data source) and check that it searches before it queries, aggregates in SQL rather than paging raw rows, and summarizes instead of repeating the table.
 
