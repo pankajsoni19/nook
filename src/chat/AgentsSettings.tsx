@@ -293,6 +293,7 @@ function AgentEditor({ agentId, navigate, flash, canCreate, onOpenChat, keysRout
       <ToolPicker catalog={catalog} tools={tools} directWrites={directWrites} linked={agent?.linked ?? false} linkState={agent?.linkState ?? "none"} creating={creating} onChange={setTools} onLink={() => setLinking(true)}
         nookAuto={nookAuto} onNookAuto={setNookAuto} onRestore={() => { void restoreNookKey().then(() => { notify.success(`${appName()}'s tools are on again for your agents`); void loadCatalog(); }, (reason) => notify.error(messageOf(reason, "Could not turn them on"))); }} />
       {messagesKnowledge !== undefined && <MessagesKnowledgeField id={ids.messagesKnowledge} checked={messagesKnowledge} onChange={setMessagesKnowledge} />}
+      {messagesKnowledge === undefined && agent && agent.yourLevel !== "owner" && agent.messagesKnowledge !== undefined && <p className="file-dialog-hint">{messagesKnowledgeLine(agent.messagesKnowledge)}</p>}
       <label className="ai-check" htmlFor={ids.direct}><input id={ids.direct} type="checkbox" checked={directWrites} onChange={(event) => setDirectWrites(event.target.checked)} />Allow direct Nook writes (otherwise every Nook change becomes an Inbox proposal)</label>
       <p className="file-dialog-hint">Direct writes also need a linked key with the write grant, and they still ask first in chats. Automatic tools only propose.</p>
       <h4>Starters</h4>
@@ -319,11 +320,17 @@ function AgentEditor({ agentId, navigate, flash, canCreate, onOpenChat, keysRout
  */
 function MessagesKnowledgeField({ id, checked, onChange }: { id: string; checked: boolean; onChange: (next: boolean) => void }) {
   const workspace = useWorkspaceSettings();
+  const hint = `${id}-hint`;
   return <>
-    <label className="ai-check" htmlFor={id}><input id={id} type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />May use its knowledge when answering in Messages</label>
-    <p className="file-dialog-hint">Answers in Messages are read by everyone in that conversation, including people who can't use this agent.{workspace.messagesAgents ? "" : " Agents in Messages is switched off for this workspace."}</p>
+    <label className="ai-check" htmlFor={id}><input id={id} type="checkbox" checked={checked} aria-describedby={hint} onChange={(event) => onChange(event.target.checked)} />May use its knowledge when answering in Messages</label>
+    <p className="file-dialog-hint" id={hint}>{MESSAGES_KNOWLEDGE_WARNING}{workspace.messagesAgents ? "" : " Agents in Messages is switched off for this workspace."}</p>
   </>;
 }
+
+/** MSG-E fixes (B2, T799): what the owner is told under the switch, right below it. */
+export const MESSAGES_KNOWLEDGE_WARNING = "Answers in Messages are read by everyone in that conversation, including people who can't use this agent or open its knowledge. If a channel has an outgoing webhook, the answer, including any knowledge passages in it, is also sent outside Nook.";
+/** MSG-E fixes (B2): the read-only line for managers who see the setting but may not change it (the summary already tells them). */
+export const messagesKnowledgeLine = (on: boolean) => on ? "Its owner lets it use its knowledge when answering in Messages." : "It does not use its knowledge when answering in Messages.";
 
 /**
  * The Model section's Provider and Model fields. Provider is a custom select (D91): "Default (<name>)"

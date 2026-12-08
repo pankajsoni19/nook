@@ -1,7 +1,8 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { Globe2, Ruler } from "lucide-react";
 import { api, ApiError } from "../api";
 import { HUB_TITLE_ID } from "./hubModel";
+import { settingsPath } from "../router";
 import { Select } from "../ui/Select";
 import { errorText, notify } from "../ui/notify";
 import { setUnitPreferences, setWorkspaceSettings } from "../ui/units";
@@ -20,10 +21,32 @@ import "../ui/workspace.css";
  */
 type UnitsState = UnitPreferences & { revision: number };
 
-function PolicySwitch({ id, title, help, checked, disabled, onChange, note }: { id: string; title: string; help: string; checked: boolean; disabled: boolean; onChange: (next: boolean) => void; note?: string | null }) {
+/**
+ * MSG-E fixes (C): after a switch that asks first is saved, focus goes back to the switch (the confirm
+ * returned it there, then the save disabled it for a moment and focus fell to the page).
+ */
+export function refocusSwitch(switchId: string) {
+  const run = () => {
+    const element = document.getElementById(switchId);
+    const active = document.activeElement;
+    if (element && (!active || active === document.body || !active.isConnected || active.closest(".settings-content") === null || active.id === HUB_TITLE_ID || active.tagName === "H1" || active.tagName === "H2")) element.focus({ preventScroll: true });
+  };
+  if (typeof window === "undefined") return;
+  window.requestAnimationFrame ? window.requestAnimationFrame(run) : window.setTimeout(run, 0);
+}
+
+/** Settings → AI, opened inside the app (the router follows history), else as a plain link. */
+function openAiSettings(event: MouseEvent<HTMLAnchorElement>) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  window.history.pushState(window.history.state, "", settingsPath("ai"));
+  window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+}
+
+function PolicySwitch({ id, title, help, checked, disabled, onChange, note }: { id: string; title: string; help: string; checked: boolean; disabled: boolean; onChange: (next: boolean) => void; note?: ReactNode }) {
   return <li className={`modules-row email-row${checked ? "" : " off"}`}>
-    <span className="modules-row-text"><strong id={`${id}-label`}>{title}</strong><small id={`${id}-help`}>{help}</small>{note && <small className="workspace-switch-note">{note}</small>}</span>
-    <button type="button" role="switch" className="modules-switch" aria-checked={checked} aria-labelledby={`${id}-label`} aria-describedby={`${id}-help`} disabled={disabled} onClick={() => onChange(!checked)}>
+    <span className="modules-row-text"><strong id={`${id}-label`}>{title}</strong><small id={`${id}-help`}>{help}</small>{note && <small className="workspace-switch-note" id={`${id}-note`}>{note}</small>}</span>
+    <button type="button" id={`${id}-switch`} role="switch" className="modules-switch" aria-checked={checked} aria-labelledby={`${id}-label`} aria-describedby={note ? `${id}-help ${id}-note` : `${id}-help`} disabled={disabled} onClick={() => onChange(!checked)}>
       <span className="modules-switch-track" aria-hidden="true"><span className="modules-switch-thumb" /></span>
       <span className="modules-switch-state" aria-hidden="true">{checked ? "On" : "Off"}</span>
     </button>
@@ -113,14 +136,17 @@ export function WorkspaceSettings({ role }: { role: string | undefined }) {
             if (messagesOutgoingWebhooks) notify.dismiss();
             if (messagesOutgoingWebhooks && !await confirm.ask({ title: "Switch on outgoing webhooks?", message: "Channel managers will be able to send their channel's messages (their text, who wrote them, the channel's name, and the names, types and sizes of their files) to a web address outside this workspace. Each one asks them to confirm it's you, is recorded in the audit log, and shows a notice to the channel's members. You can switch it off at any time: sending stops at once.", confirmLabel: "Switch on" })) return;
             await saveWorkspace({ messagesOutgoingWebhooks });
+            refocusSwitch(`${id}-hooks-out-switch`);
           })(); }} />
         {/* MSG-E (D1581): agents in conversations; switching on asks first, since thread text then goes to an AI model provider. */}
         <PolicySwitch id={`${id}-agents`} title="Agents in Messages" help="People can ask an AI agent in a channel by @mentioning it. The thread is sent to the agent's AI model; the answer is posted for everyone there, and the person who asked pays from their AI budget."
-          checked={workspace.settings.messagesAgents} disabled={busy} note={aiReady === false ? "Set up an AI provider in Settings → AI first." : null}
+          checked={workspace.settings.messagesAgents} disabled={busy}
+          note={aiReady === false ? <>Set up an AI provider in <a href={settingsPath("ai")} onClick={openAiSettings}>Settings → AI</a> first.</> : null}
           onChange={(messagesAgents) => { void (async () => {
             if (messagesAgents) notify.dismiss();
             if (messagesAgents && !await confirm.ask({ title: "Switch on agents in Messages?", message: "People who may use an agent will be able to @mention it in channels and in their own notes. The thread it is asked in (its text, who wrote it, and the names of its files) is sent to the agent's AI model provider, the answer is posted for everyone in the conversation, and the person who asked pays from their AI budget. Agents are never offered in direct messages with other people. You can switch it off at any time: new requests stop at once.", confirmLabel: "Switch on" })) return;
             await saveWorkspace({ messagesAgents });
+            refocusSwitch(`${id}-agents-switch`);
           })(); }} />
       </ul>
       <MessagesWebhooksOverview version={workspace.revision} />
