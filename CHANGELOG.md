@@ -4,11 +4,15 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 ## Unreleased
 
-Messages: ask Nook's agents in a channel, and see previews of Nook links (server side; the screens follow).
+Messages: ask Nook's agents in a channel, and see previews of Nook links.
 
 - **Agents in conversations.** With **Agents in Messages** switched on (Settings → Workspace, off by default), people whose role may use Chat can @mention an agent they may use in a channel or in their notes-to-self. The agent reads that thread only and answers once in it, marked AI and "run by" the person who asked, whose run slots and daily budget pay. It has no tools: it cannot read anyone's notes or files, act, notify people or start another agent; its knowledge bases are used only when the agent's owner allows it for Messages. A "Thinking…" reply shows at once and can be cancelled by the person who asked or the channel's managers; deleting the question stops it. Not in DMs with other people, never from keys, bots or webhooks; 5 runs a minute and 20 an hour per conversation.
 - **Previews of Nook links.** Up to three links in a message to notes, files, tasks, channels, messages and other items get a small card for readers who can open them, checked for each reader when the message is shown; nothing is stored, nothing is fetched from the internet, and links to other sites stay plain links.
 - **Outgoing webhooks** refuse an address that points back at this Nook on the very address they connect to (a host that changes its DNS answer between two checks is refused too).
+- **Asking an agent, on screen.** The `@` list has an **Agents** group (their emoji tile, an **AI** badge, a description; one agent per message) and a first-use note says what asking one does. The answer's row shows the agent with **AI** and "run by", "Thinking…" with **Cancel**, then the answer in place, or one plain sentence when it could not answer; a refusal is told quietly under your own message; the thread's summary says who is thinking. Forwards and search show the AI badge too.
+- **Preview cards** under messages for Nook links, each one link into the app, at a fixed height so nothing moves when they appear.
+- **Settings:** a third Messages switch, **Agents in Messages** (asks before switching on; says when no AI provider is set up), and in the agent editor the owner's **May use its knowledge when answering in Messages**, with its warning.
+- **Parts of Messages that fail to load** (after a release, or offline) say "This part couldn't load." with **Retry** in their place instead of breaking the page; the Threads view's copies of a bot's card and of an agent's answer now update live.
 - Upgrade: migration 177 (see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades)).
 
 ## v0.54.0 — 2026-12-07
