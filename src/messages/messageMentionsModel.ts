@@ -108,14 +108,56 @@ export type MentionRow = { kind: "person"; person: MentionablePerson } | { kind:
 export const AGENTS_IDLE = 3;
 export const ONE_AGENT = "One agent per message";
 
+/** With nothing typed, the people shown before the Agents group (MSG-E fixes A3): the most recently active. */
+export const PEOPLE_BEFORE_AGENTS = 4;
+
+/** How well a name matches a typed query: 0 it starts with it, 1 a word does, 2 it contains it, 3 not at all. */
+export function nameMatch(name: string, query: string): number {
+  const typed = query.trim().toLowerCase();
+  if (!typed) return 0;
+  const lower = name.toLowerCase();
+  return lower.startsWith(typed) ? 0 : lower.split(/\s+/).some((word) => word.startsWith(typed)) ? 1 : lower.includes(typed) ? 2 : 3;
+}
+
 /**
- * MSG-E (QA 1280): the Agents group goes after the people IN the conversation and before people who
- * are not (up to 20 of them could otherwise push a matching agent out of sight).
+ * Where the Agents group goes among the people (MSG-E fixes A3; a 34-member channel had them at row 21).
+ * Nothing typed: after the first PEOPLE_BEFORE_AGENTS people (the list's most recently active), then the
+ * rest. Typed: an agent whose name STARTS with the query goes above every person whose name does not
+ * (who only has a word starting with it, or contains it); the other agents follow the people who match
+ * as well or better, and always come before people who are not in the conversation.
  */
-export function withAgents(rows: readonly MentionRow[], agents: readonly MentionRow[]): MentionRow[] {
+export function withAgents(rows: readonly MentionRow[], agents: readonly MentionRow[], query = ""): MentionRow[] {
   if (!agents.length) return [...rows];
-  const at = rows.findIndex((row) => row.kind === "person" && !row.person.member);
-  return at < 0 ? [...rows, ...agents] : [...rows.slice(0, at), ...agents, ...rows.slice(at)];
+  const typed = query.trim();
+  const insert = (list: readonly MentionRow[], at: number, items: readonly MentionRow[]) => at < 0 ? [...list, ...items] : [...list.slice(0, at), ...items, ...list.slice(at)];
+  const outsider = (list: readonly MentionRow[]) => list.findIndex((row) => row.kind === "person" && !row.person.member);
+  if (!typed) {
+    let seen = 0;
+    let at = -1;
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index]!;
+      if (row.kind === "person" && !row.person.member) { at = index; break; }
+      if (row.kind === "person") seen += 1;
+      if (seen === PEOPLE_BEFORE_AGENTS) { at = index + 1; break; }
+    }
+    return insert(rows, at, agents);
+  }
+  const strong = agents.filter((row) => row.kind === "agent" && nameMatch(row.agent.name, typed) === 0);
+  const rest = agents.filter((row) => !strong.includes(row));
+  const weakestScore = rest.reduce((worst, row) => row.kind === "agent" ? Math.min(worst, nameMatch(row.agent.name, typed)) : worst, 3);
+  // The weaker agents (and "Show all"): after the people who match at least as well, before people outside the conversation.
+  let out = [...rows];
+  if (rest.length) {
+    const firstOutside = outsider(out);
+    const worse = out.findIndex((row) => row.kind === "person" && nameMatch(row.person.name, typed) > weakestScore);
+    const at = worse < 0 ? firstOutside : firstOutside < 0 ? worse : Math.min(worse, firstOutside);
+    out = insert(out, at, rest);
+  }
+  if (strong.length) {
+    const firstWeaker = out.findIndex((row) => (row.kind === "person" && (nameMatch(row.person.name, typed) > 0 || !row.person.member)) || row.kind === "agent" || row.kind === "more");
+    out = insert(out, firstWeaker, strong);
+  }
+  return out;
 }
 
 /**
@@ -225,8 +267,8 @@ export function mentionListCloses(query: string, matches: number | null): boolea
 
 /**
  * A mention picked (or opened for editing) in one text box: what the box shows (`@Daniel Kim`,
- * `@channel`) and what it stands for. `at` is where it was inserted (two people with the same name are
- * told apart by order).
+ * `@channel`) and what it stands for. `at` is where its "@" stands NOW (MSG-E fixes A2: moved with
+ * every edit by `rebaseTokens`; two people with the same name are told apart by place).
  */
 export type MentionToken = { text: string; kind: MentionKind; id: string; at: number };
 
@@ -246,6 +288,17 @@ export function insertMentionRow(text: string, trigger: MentionTrigger, caret: n
   const token: MentionToken = row.kind === "channel" ? { text: shown, kind: "channel", id: channelId.toLowerCase(), at: trigger.start }
     : row.kind === "agent" ? { text: shown, kind: "agent", id: row.agent.id.toLowerCase(), at: trigger.start } : { text: shown, kind: "user", id: (row as { person: MentionablePerson }).person.id.toLowerCase(), at: trigger.start };
   return { text: `${text.slice(0, trigger.start)}${insert}${after}`, caret: trigger.start + insert.length + (after.startsWith(" ") ? 1 : 0), token };
+}
+
+/**
+ * The box's tokens after a pick (MSG-E fixes A2): the ones already there moved past the inserted name
+ * (the "@query" it replaced drops any token it covered), then the new one at its place.
+ */
+export function tokensAfterPick(tokens: readonly MentionToken[], before: string, caretBefore: number, picked: { text: string; token: MentionToken }): MentionToken[] {
+  // Everything after the caret was kept as it was: the edit ends where that text starts again.
+  const keptFrom = picked.text.length - (before.length - caretBefore);
+  const moved = rebaseTokens(tokens, before, picked.text, keptFrom).filter((token) => token.at !== picked.token.at);
+  return [...moved, picked.token].sort((left, right) => left.at - right.at);
 }
 
 /** Members' names the @ list resolved for a conversation: name → id, or null when two members share it. */
@@ -281,46 +334,105 @@ function closesMention(text: string, end: number): boolean {
 }
 
 /**
- * The box's text as it is stored and sent (D1545). Each `@Name` that matches a token picked in this
- * box and still stands whole (an "@" at the start or after a space or "(", and no letter, digit or "_"
- * right after; Markdown emphasis around it counts as nothing, so `**@Priya**` is a mention: review C B5) becomes `@[Name](user:<id>)`; `@channel` becomes `@[channel](channel:<id>)` when picked,
- * or typed while you may use it (`canMentionChannel`); a typed `@Full Name` of a member converts only
- * when the @ list resolved that exact name, to one person, for this conversation (`known`). A token
- * whose text was edited no longer matches and stays plain text; code spans and blocks, and mentions
- * already in the stored syntax, are left exactly as written. The longest name wins ("@Dan" vs "@Dan
- * Kim"); the same name picked for two people goes to them in the order they were picked in the text.
+ * Where one edit of a box's text happened (MSG-E fixes A2): `start`, and its end in the old text
+ * (`oldEnd`) and in the new (`newEnd`). With the caret after the edit (a keystroke, a paste, a cut, an
+ * undo), everything after the caret is taken as unchanged, so deleting the first of two equal names
+ * is told from deleting the second; without it (a programmatic write), the longest common start and
+ * end. Null when nothing changed.
+ */
+export function textEdit(before: string, after: string, caret: number | null = null): { start: number; oldEnd: number; newEnd: number } | null {
+  if (before === after) return null;
+  let suffix = -1;
+  if (caret !== null && caret >= 0 && caret <= after.length && before.endsWith(after.slice(caret)) && before.length - (after.length - caret) >= 0) suffix = after.length - caret;
+  let prefix = 0;
+  if (suffix >= 0) {
+    const limit = Math.min(after.length - suffix, before.length - suffix);
+    while (prefix < limit && before[prefix] === after[prefix]) prefix += 1;
+  } else {
+    const limit = Math.min(before.length, after.length);
+    while (prefix < limit && before[prefix] === after[prefix]) prefix += 1;
+    suffix = 0;
+    while (suffix < limit - prefix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix += 1;
+  }
+  return { start: prefix, oldEnd: before.length - suffix, newEnd: after.length - suffix };
+}
+
+/**
+ * The box's tokens after its text changed from `before` to `after` (MSG-E fixes A2): each token is
+ * bound to its position. A token before the edit stays; one after it moves with the text; one the edit
+ * touched is dropped (its text is no longer the one picked), except when the edit only wrapped it or
+ * unwrapped it (formatting: `**@Priya**`), which moves it. A token whose text no longer stands exactly
+ * at its place is dropped.
+ */
+export function rebaseTokens(tokens: readonly MentionToken[], before: string, after: string, caret: number | null = null): MentionToken[] {
+  const edit = textEdit(before, after, caret);
+  if (!edit) return tokens.filter((token) => after.startsWith(token.text, token.at));
+  const delta = edit.newEnd - edit.oldEnd;
+  const oldPart = before.slice(edit.start, edit.oldEnd);
+  const newPart = after.slice(edit.start, edit.newEnd);
+  const wrapped = oldPart && newPart.includes(oldPart) ? newPart.indexOf(oldPart) : -1;
+  const unwrapped = newPart && oldPart.includes(newPart) ? oldPart.indexOf(newPart) : -1;
+  return tokens.flatMap((token): MentionToken[] => {
+    const end = token.at + token.text.length;
+    if (end <= edit.start) return [token];
+    if (token.at >= edit.oldEnd) return [{ ...token, at: token.at + delta }];
+    if (wrapped >= 0 && token.at >= edit.start && end <= edit.oldEnd) return [{ ...token, at: token.at + wrapped }];
+    if (unwrapped >= 0 && token.at >= edit.start + unwrapped && end <= edit.start + unwrapped + newPart.length) return [{ ...token, at: token.at - unwrapped }];
+    return [];
+  }).filter((token) => after.startsWith(token.text, token.at));
+}
+
+/**
+ * The tokens that stand whole where they were picked (MSG-E fixes A2), by position: the token's text
+ * exactly at `at`, outside code, opening and closing as a mention does. Two at one place: the later pick.
+ */
+export function liveTokens(text: string, tokens: readonly MentionToken[]): Map<number, MentionToken> {
+  const live = new Map<number, MentionToken>();
+  if (!tokens.length) return live;
+  const blanked = blankCode(text);
+  for (const token of tokens) {
+    if (!token.text.startsWith("@") || !text.startsWith(token.text, token.at) || blanked.slice(token.at, token.at + token.text.length) !== token.text) continue;
+    if (!opensMention(text, token.at) || !closesMention(text, token.at + token.text.length)) continue;
+    live.set(token.at, token);
+  }
+  return live;
+}
+
+/**
+ * The box's text as it is stored and sent (D1545). A token picked in this box becomes its mention only
+ * where it stands, whole (MSG-E fixes A2: bound to its position and kind, never matched by its text,
+ * so a person picked where an agent of the same name was deleted is the person; "whole": an "@" at the
+ * start or after a space or "(", and no letter, digit or "_" right after; Markdown emphasis around it
+ * counts as nothing, review C B5). Typed text: `@channel` becomes `@[channel](channel:<id>)` while you
+ * may use it (`canMentionChannel`); a typed `@Full Name` of a member converts only when the @ list
+ * resolved that exact name, to one person, for this conversation (`known`), and never to an agent.
+ * Code spans and blocks, and mentions already in the stored syntax, are left exactly as written; the
+ * longest typed name wins ("@Dan" vs "@Dan Kim").
  */
 export function storedMentions(text: string, tokens: readonly MentionToken[], options: { channelId: string; canMentionChannel?: boolean; known?: ReadonlyMap<string, string | null> } = { channelId: "" }): string {
   if (!text.includes("@")) return text;
-  const byText = new Map<string, Array<{ kind: MentionKind; id: string }>>();
-  for (const token of [...tokens].sort((left, right) => left.at - right.at)) {
-    const list = byText.get(token.text) ?? [];
-    if (!list.some((item) => item.kind === token.kind && item.id === token.id)) list.push({ kind: token.kind, id: token.id });
-    byText.set(token.text, list);
-  }
-  if (options.canMentionChannel && options.channelId && !byText.has("@channel")) byText.set("@channel", [{ kind: "channel", id: options.channelId.toLowerCase() }]);
+  const live = liveTokens(text, tokens);
+  const typed = new Map<string, { kind: MentionKind; id: string }>();
+  if (options.canMentionChannel && options.channelId) typed.set("@channel", { kind: "channel", id: options.channelId.toLowerCase() });
   for (const [name, id] of options.known ?? []) {
     const shown = `@${name}`;
-    if (id && !byText.has(shown) && shown !== "@channel") byText.set(shown, [{ kind: "user", id }]);
+    if (id && shown !== "@channel") typed.set(shown, { kind: "user", id });
   }
-  if (!byText.size) return text;
-  const candidates = [...byText.keys()].sort((left, right) => right.length - left.length);
+  if (!live.size && !typed.size) return text;
+  const candidates = [...typed.keys()].sort((left, right) => right.length - left.length);
   const blanked = blankCode(text);
   const stored = findMentions(text);
-  const used = new Map<string, number>();
   let out = "";
   let last = 0;
   for (let index = 0; index < text.length; index += 1) {
     if (blanked[index] !== "@" || !opensMention(text, index)) continue;
     if (stored.some((mention) => index >= mention.start && index < mention.end)) continue;
-    const shown = candidates.find((candidate) => text.startsWith(candidate, index)
+    const token = live.get(index);
+    const shown = token?.text ?? candidates.find((candidate) => text.startsWith(candidate, index)
       && blanked.slice(index, index + candidate.length) === candidate
       && closesMention(text, index + candidate.length));
     if (!shown) continue;
-    const targets = byText.get(shown)!;
-    const count = used.get(shown) ?? 0;
-    used.set(shown, count + 1);
-    const target = targets[Math.min(count, targets.length - 1)]!;
+    const target = token ?? typed.get(shown)!;
     out += text.slice(last, index) + (target.kind === "channel" ? channelMentionMarkdown(target.id) : target.kind === "agent" ? agentMentionMarkdown(shown.slice(1), target.id) : mentionMarkdown(shown.slice(1), target.id));
     last = index + shown.length;
     index = last - 1;
@@ -351,5 +463,5 @@ export function displayMentions(markdown: string, mentions: MessageMentions | nu
 /** The next row in a direction, wrapping (every row can be picked). */
 export const moveRow = (count: number, current: number, direction: 1 | -1) => count ? ((current < 0 ? (direction === 1 ? -1 : 0) : current) + direction + count) % count : -1;
 
-/** MSG-E (D1585): whether the box's text holds an agent picked in it that still stands whole (the other agent rows are then disabled). */
-export const holdsAgent = (text: string, tokens: readonly MentionToken[]) => tokens.some((token) => token.kind === "agent") && storedMentions(text, tokens.filter((token) => token.kind === "agent"), { channelId: "" }).includes("](agent:");
+/** MSG-E (D1585): whether the box's text holds an agent picked in it that still stands whole where it was picked (the other agent rows are then disabled). */
+export const holdsAgent = (text: string, tokens: readonly MentionToken[]) => tokens.some((token) => token.kind === "agent") && [...liveTokens(text, tokens).values()].some((token) => token.kind === "agent");

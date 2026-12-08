@@ -30,9 +30,11 @@ describe("D1545: the box shows @Name; the stored syntax is made on send", () => 
     expect(storedMentions(odd.text, [odd.token], { channelId: CH })).toBe(`cc @[Ro ops 🚀 Lee](user:${DAN}) `);
   });
 
-  test("the same name twice converts both; the same name picked for two people goes to them in order", () => {
+  test("a picked name converts where it was picked only (MSG-E fixes A2); the same name picked for two people goes to each by place", () => {
     const token: MentionToken = { text: "@Daniel Kim", kind: "user", id: DAN, at: 0 };
-    expect(storedMentions("@Daniel Kim and again @Daniel Kim.", [token], { channelId: CH })).toBe(`@[Daniel Kim](user:${DAN}) and again @[Daniel Kim](user:${DAN}).`);
+    // The second "@Daniel Kim" was typed, not picked: text (unless the @ list resolved the name, `known`).
+    expect(storedMentions("@Daniel Kim and again @Daniel Kim.", [token], { channelId: CH })).toBe(`@[Daniel Kim](user:${DAN}) and again @Daniel Kim.`);
+    expect(storedMentions("@Daniel Kim and again @Daniel Kim.", [token], { channelId: CH, known: new Map([["Daniel Kim", DAN]]) })).toBe(`@[Daniel Kim](user:${DAN}) and again @[Daniel Kim](user:${DAN}).`);
     const second: MentionToken = { text: "@Daniel Kim", kind: "user", id: DAN2, at: 16 };
     expect(storedMentions("@Daniel Kim and @Daniel Kim", [second, token], { channelId: CH })).toBe(`@[Daniel Kim](user:${DAN}) and @[Daniel Kim](user:${DAN2})`);
   });
@@ -51,7 +53,8 @@ describe("D1545: the box shows @Name; the stored syntax is made on send", () => 
     expect(storedMentions("@Daniel K", [token], { channelId: CH })).toBe("@Daniel K");
     expect(storedMentions("`@Daniel Kim` and\n```\n@Daniel Kim\n```", [token], { channelId: CH })).toBe("`@Daniel Kim` and\n```\n@Daniel Kim\n```");
     // Stored syntax already in the text (pasted) is left alone.
-    expect(storedMentions(`@[Bo](user:${DAN2}) @Daniel Kim`, [token], { channelId: CH })).toBe(`@[Bo](user:${DAN2}) @[Daniel Kim](user:${DAN})`);
+    const pasted = `@[Bo](user:${DAN2}) @Daniel Kim`;
+    expect(storedMentions(pasted, [{ ...token, at: pasted.indexOf("@Daniel") }], { channelId: CH })).toBe(`@[Bo](user:${DAN2}) @[Daniel Kim](user:${DAN})`);
   });
 
   test("@channel: picked converts; typed converts only when you may use it (B5)", () => {
