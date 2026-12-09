@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
-  attachRefusal, busyUpload, claimLocalPreviews, createUploadLimiter, dropRefusal, forgetLocalPreview, LOCAL_PREVIEWS_MAX_BYTES, localPreview, localPreviewSize, noAttachText, oversizeText,
-  rememberLocalPreview, resetLocalPreviewsForTests, retryQueued, sendGate, uploadRetryDelay, UPLOADS_IN_FLIGHT, withoutPeriod, type QueuedFile
+  claimLocalPreviews, dropRefusal, forgetLocalPreview, LOCAL_PREVIEWS_MAX_BYTES, localPreview, localPreviewSize, noAttachText,
+  rememberLocalPreview, resetLocalPreviewsForTests, sendGate, withoutPeriod, type QueuedFile
 } from "../src/messages/attachModel";
+import { attachRefusal, busyUpload, createUploadLimiter, oversizeText, retryQueued, uploadRetryDelay, UPLOADS_IN_FLIGHT } from "../src/messages/attachQueueModel";
 import { chipPlan, channelMentionNote, channelMentionRule, mentionRows, NO_MENTIONS, orderMentionRows, rebaseTokens, storedMentions } from "../src/ui/mentions/mentionTokensModel";
 import { applyFormat, formatShortcut, normalizeLinkUrl, shortcutLabel } from "../src/messages/formatModel";
 import { completeAsTyped, localSuggestions, nameFilters, operatorProblems, rankSuggestions, suggestKeyAction, tokenAt, type Suggestion } from "../src/messages/searchOperatorsModel";

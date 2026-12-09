@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { addToQueue, attachRefusal, FILES_MAX, imageBox, imageGrid, IMAGE_MAX, IMAGE_MAX_PHONE_WIDTH, isPreviewImage, localPreview, nameParts, pendingFileView, rememberLocalPreview, removeFromQueue, resetLocalPreviewsForTests, retryQueued, sendGate, transferKind, type QueuedFile } from "../src/messages/attachModel";
+import { addToQueue, attachRefusal, removeFromQueue, retryQueued } from "../src/messages/attachQueueModel";
+import { FILES_MAX, imageBox, imageGrid, IMAGE_MAX, IMAGE_MAX_PHONE_WIDTH, isPreviewImage, localPreview, nameParts, pendingFileView, rememberLocalPreview, resetLocalPreviewsForTests, sendGate, transferKind, type QueuedFile } from "../src/messages/attachModel";
 import { applyFormat, formatActive, formatShortcut, insertLink, normalizeLinkUrl, readFormatBar, writeFormatBar, formatBarKey, type Selection } from "../src/messages/formatModel";
 import { applySuggestion, localSuggestions, operatorsOnly, personOperator, plainWords, readOperator, setOperator, splitQuery, suggestKeyAction, tokenAt } from "../src/messages/searchOperatorsModel";
 import { addTarget, FORWARD_MAX, FORWARD_TOO_LARGE_TEXT, filesToConfirm, forwardedText, forwardHint, forwardSourceLabel, forwardTargets, refusalText, removeTarget, shareFilesText } from "../src/messages/forwardModel";
