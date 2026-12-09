@@ -493,7 +493,7 @@ export function updateSecret(actor: VaultActor, vaultId: string, secretId: strin
       WHERE id = ? AND revision = ? AND deleted_at IS NULL`), input.name ?? null, input.type ?? null,
       comment ? 1 : 0, comment?.commentCt ?? null, comment ? 1 : 0, comment?.generation ?? null,
       input.tags ? JSON.stringify(input.tags) : null, actor.userId, now(), secretId, input.expectedRevision);
-    // `changes` also counts 037's byte trigger on `vaults`: zero means the revision moved.
+    // The secret's own row only (changedRows, D1723; 037's byte trigger on `vaults` is not counted): zero means the revision moved.
     if (result === 0) throw revisionChanged(row.revision);
     recordVaultEvent(vaultId, actor, "secret.update", { secretId });
   }))();

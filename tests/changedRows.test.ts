@@ -79,6 +79,12 @@ describe("bun:sqlite row counts (D1723 facts)", () => {
       })();
       expect(changedRows(db.query("DELETE FROM changed_rows_parent WHERE id = ?"), 1)).toBe(0);
       expect((db.query("SELECT COUNT(*) AS n FROM changed_rows_child").get() as { n: number }).n).toBe(0);
+      // A statement that writes nothing by kind would read the previous write's count: refused.
+      db.run("INSERT INTO changed_rows_log (id) VALUES (NULL), (NULL)");
+      expect(() => changedRows(db.query("SELECT id FROM changed_rows_log WHERE id = ?"), -1)).toThrow(/INSERT, UPDATE, DELETE/);
+      expect(() => changedRows(db.query("SAVEPOINT changed_rows_probe"))).toThrow();
+      expect(changedRows(db.query(`-- a comment first
+        WITH gone AS (SELECT -1 AS id) DELETE FROM changed_rows_log WHERE id IN (SELECT id FROM gone)`))).toBe(0);
     } finally {
       db.run("DROP TABLE changed_rows_child");
       db.run("DROP TABLE changed_rows_parent");
@@ -99,24 +105,68 @@ const CHANGES_ALLOWLIST: Record<string, string> = {
   "migrations/176_messages_webhooks.ts": "migration on its own Database; zero test only"
 };
 
+/**
+ * A read of a run result's `changes`: `.changes`, `["changes"]`, and destructuring (`const { changes } =`,
+ * `({ changes: n } = …)`).
+ */
+const READS_CHANGES = [/\.changes\b/, /\[\s*(["'`])changes\1\s*\]/, /\{[^{}]*\bchanges\b[^{}]*\}\s*=(?![=>])/];
+const readsChanges = (line: string) => READS_CHANGES.some((pattern) => pattern.test(line));
+
+/**
+ * changedRows()'s statement must be built on server/db.ts's `db` (its changes() is that connection's).
+ * Allowed first arguments: `db.query(` / `db.prepare(` inline, or a name assigned from one in the same
+ * file (`const end = db.query(...)`). Reasons are required for anything listed here.
+ */
+const CHANGED_ROWS_ARG_ALLOWLIST: Record<string, string> = {};
+
 describe("row-count guard (D1723)", () => {
   const root = join(import.meta.dir, "..", "server");
-  test("no `.changes` read in server/ outside changedRows() (server/messages excluded)", async () => {
+  test("no `changes` read in server/ outside changedRows() (server/messages excluded)", async () => {
     const offenders: string[] = [];
     for await (const path of new Glob("**/*.ts").scan({ cwd: root })) {
       if (path.startsWith("messages/") || path in CHANGES_ALLOWLIST) continue;
       const code = withoutComments(await Bun.file(join(root, path)).text());
       code.split("\n").forEach((line, index) => {
-        if (/\.changes\b/.test(line)) offenders.push(`server/${path}:${index + 1}`);
+        if (readsChanges(line)) offenders.push(`server/${path}:${index + 1}`);
       });
     }
     expect(offenders).toEqual([]);
   });
 
-  test("the allowlist names files that still read `.changes`", async () => {
+  test("the pattern catches every way of reading `changes`, and nothing else", () => {
+    for (const line of ["const n = stmt.run().changes;", "const n = result[\"changes\"];", "result['changes']", "const { changes } = stmt.run(x);", "({ changes } = stmt.run());", "let { changes: count, lastInsertRowid } = s.run()"]) expect(readsChanges(line)).toBe(true);
+    for (const line of ["const changes = 3;", "applyChanges(changes)", "return { changes };", "({ changes }) => changes", "if ({ changes }.changes2 === x) {}", "pendingChanges.length"]) expect(readsChanges(line)).toBe(false);
+  });
+
+  test("the allowlist names files that still read `changes`", async () => {
     for (const path of Object.keys(CHANGES_ALLOWLIST)) {
-      expect(/\.changes\b/.test(withoutComments(await Bun.file(join(root, path)).text()))).toBe(true);
+      expect(readsChanges(withoutComments(await Bun.file(join(root, path)).text()))).toBe(true);
     }
+  });
+
+  test("every changedRows() call runs a statement built on the shared `db`", async () => {
+    const offenders: string[] = [];
+    let calls = 0;
+    for await (const path of new Glob("**/*.ts").scan({ cwd: root })) {
+      if (path === "db.ts") continue;
+      const code = withoutComments(await Bun.file(join(root, path)).text());
+      if (!code.includes("changedRows(")) continue;
+      // `db` is the shared one: imported from server/db.ts.
+      const sharedDb = /import\s*\{[^}]*\bdb\b[^}]*\}\s*from\s*["'](?:\.\.?\/)+db["']/.test(code);
+      for (const match of code.matchAll(/\bchangedRows\(\s*([\s\S]{0,60})/g)) {
+        calls += 1;
+        const argument = match[1]!;
+        const line = code.slice(0, match.index).split("\n").length;
+        const name = /^([A-Za-z_$][\w$]*)\s*[,)]/.exec(argument)?.[1];
+        const built = /^db\.(?:query|prepare)\b/.test(argument)
+          || (name !== undefined && new RegExp(`\\b(?:const|let)\\s+${name}(?:\\s*:[^=]+)?\\s*=\\s*db\\.(?:query|prepare)\\b`).test(code));
+        if (!built || !sharedDb) {
+          if (!(`${path}:${name ?? "?"}` in CHANGED_ROWS_ARG_ALLOWLIST)) offenders.push(`server/${path}:${line} ${argument.split("\n")[0]}`);
+        }
+      }
+    }
+    expect(calls).toBeGreaterThan(80);
+    expect(offenders).toEqual([]);
   });
 });
 
