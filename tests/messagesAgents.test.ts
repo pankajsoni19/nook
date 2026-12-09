@@ -306,12 +306,13 @@ describe("T800/T801: who pays, caps, slots, cancel, delete, restart", () => {
     };
     expect((await ask(asha)).started).toBe(true);
     expect((await ask(asha)).started).toBe(true);
-    expect(await ask(asha)).toEqual({ refused: "YOUR_LIMIT", window: "minute" });
+    // MSG-F: the wait comes from the limiter: the rest of this minute and half of the next (2 a minute).
+    expect(await ask(asha)).toEqual({ refused: "YOUR_LIMIT", window: "minute", retryAfterS: 90 });
     expect((await ask(bo)).started).toBe(true);
     expect((await ask(bo)).started).toBe(true);
     expect((await ask(cy)).started).toBe(true);
     // The room's minute is full: refused with the conversation's code, and Cy's own share is given back.
-    expect(await ask(cy)).toEqual({ refused: "CONVERSATION_LIMIT", window: "minute" });
+    expect(await ask(cy)).toEqual({ refused: "CONVERSATION_LIMIT", window: "minute", retryAfterS: 72 });
     const people = [asha, bo, cy];
     const perPerson = new Map<Session, number>([[asha, 2], [bo, 2], [cy, 1]]);
     let started = 5;
@@ -331,7 +332,7 @@ describe("T800/T801: who pays, caps, slots, cancel, delete, restart", () => {
     clock += 121_000;
     // Someone with their own share left is refused by the room's hour.
     const fresh = people.find((who) => perPerson.get(who)! < MESSAGE_LIMITS.agentRunsPerPersonPerHour)!;
-    expect(await ask(fresh)).toEqual({ refused: "CONVERSATION_LIMIT", window: "hour" });
+    expect(await ask(fresh)).toEqual({ refused: "CONVERSATION_LIMIT", window: "hour", retryAfterS: expect.any(Number) });
     clock += 3_600_000 * 2;
     expect((await ask(asha)).started).toBe(true);
   }, 60_000);

@@ -88,28 +88,47 @@ function refundWindows(windows: readonly RateWindow[], chargedAtMs: number) {
  * Charges one run (D1585, MSG-E review finding 1): the person's own share first (`YOUR_LIMIT`), then the
  * conversation's cap (`CONVERSATION_LIMIT`; the person's charge is given back then). Null when admitted.
  */
-function chargeRun(channelId: string, userId: string, atMs: number): { refused: "YOUR_LIMIT" | "CONVERSATION_LIMIT"; window: AgentLimitWindow } | null {
-  if (chargeRateWindows(personWindows(channelId, userId), atMs)) return { refused: "YOUR_LIMIT", window: windowHit(personWindows(channelId, userId), atMs) };
+function chargeRun(channelId: string, userId: string, atMs: number): { refused: "YOUR_LIMIT" | "CONVERSATION_LIMIT"; window: AgentLimitWindow; retryAfterS: number } | null {
+  if (chargeRateWindows(personWindows(channelId, userId), atMs)) return { refused: "YOUR_LIMIT", ...windowHit(personWindows(channelId, userId), atMs) };
   if (chargeRateWindows(conversationWindows(channelId), atMs)) {
     refundWindows(personWindows(channelId, userId), atMs);
-    return { refused: "CONVERSATION_LIMIT", window: windowHit(conversationWindows(channelId), atMs) };
+    return { refused: "CONVERSATION_LIMIT", ...windowHit(conversationWindows(channelId), atMs) };
   }
   return null;
 }
 
 /**
- * Which of a refused charge's windows is full (MSG-E fixes B7: the refusal is worded for it): the
- * same sliding estimate as `chargeRateWindows`, read only. The minute window when both are.
+ * How long until one more run fits in a sliding window (`chargeRateWindows`' estimate: the previous
+ * window's count, weighted by how much of it still overlaps, plus this window's), with nothing else
+ * charged meanwhile. 0 when it fits now.
  */
-function windowHit(windows: readonly RateWindow[], atMs: number): AgentLimitWindow {
+export function slidingWaitMs(limit: number, windowMs: number, windowStart: number, count: number, previous: number, atMs: number): number {
+  if (previous * (1 - (atMs - windowStart) / windowMs) + count + 1 <= limit) return 0;
+  // Still in this window, once enough of the previous one has slid out.
+  if (count + 1 <= limit && previous > 0) return Math.max(0, windowStart + (1 - (limit - 1 - count) / previous) * windowMs - atMs);
+  // In the next window, where this window's count becomes the previous one.
+  const share = count > 0 ? Math.max(0, 1 - (limit - 1) / count) : 0;
+  return windowStart + windowMs + share * windowMs - atMs;
+}
+
+/**
+ * Which of a refused charge's windows is full (MSG-E fixes B7: the refusal is worded for it), the
+ * minute window when both are, and how long until every window admits a run again (MSG-F: the
+ * refusal says "about a minute" or "about 2 minutes" from this). Read only.
+ */
+function windowHit(windows: readonly RateWindow[], atMs: number): { window: AgentLimitWindow; retryAfterS: number } {
+  let window: AgentLimitWindow | null = null;
+  let waitMs = 0;
   for (const { bucket, limit, windowMs } of windows) {
     const windowStart = Math.floor(atMs / windowMs) * windowMs;
     const row = db.query("SELECT window_start, count, previous_count FROM agent_rate_limits WHERE bucket = ?").get(bucket) as { window_start: number; count: number; previous_count: number } | null;
     const count = row && row.window_start === windowStart ? row.count : 0;
     const previous = row && row.window_start === windowStart ? row.previous_count : row && row.window_start === windowStart - windowMs ? row.count : 0;
-    if (previous * (1 - (atMs - windowStart) / windowMs) + count + 1 > limit) return windowMs <= 60_000 ? "minute" : "hour";
+    const wait = slidingWaitMs(limit, windowMs, windowStart, count, previous, atMs);
+    if (wait > 0 && window === null) window = windowMs <= 60_000 ? "minute" : "hour";
+    waitMs = Math.max(waitMs, wait);
   }
-  return "hour";
+  return { window: window ?? "hour", retryAfterS: Math.max(1, Math.ceil(waitMs / 1000)) };
 }
 
 /**
@@ -254,7 +273,7 @@ export function threadContext(channel: Pick<ChannelRow, "kind" | "name">, mentio
 
 // ---------------------------------------------------------------- starting (inside the post's transaction)
 
-export type AgentDecision = { started: true; messageId: string; launch: () => void } | { refused: AgentRefusalCode; window?: AgentLimitWindow };
+export type AgentDecision = { started: true; messageId: string; launch: () => void } | { refused: AgentRefusalCode; window?: AgentLimitWindow; retryAfterS?: number };
 
 const refusalOf = (error: unknown): AgentRefusalCode | "INSIDE_RUN" => {
   if (!(error instanceof AgentError)) throw error;

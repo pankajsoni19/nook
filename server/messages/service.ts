@@ -990,7 +990,7 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
   return {
     // A key's post answer carries no previews: key tools drop them (D1587; MSG-E fixes B6).
     message: messageView(messageRow(id)!, actor.userId, { previews: !actor.keyId }), duplicate: false, notInChannel: pickablePeople(actor.userId, outcome.notInChannel), warnings: outcome.warnings,
-    ...(decided ? { agent: "launch" in decided ? { started: true as const, messageId: decided.messageId } : { refused: decided.refused, ...(decided.window ? { window: decided.window } : {}) } } : {})
+    ...(decided ? { agent: "launch" in decided ? { started: true as const, messageId: decided.messageId } : { refused: decided.refused, ...(decided.window ? { window: decided.window } : {}), ...(decided.retryAfterS ? { retryAfterS: decided.retryAfterS } : {}) } } : {})
   };
 }
 

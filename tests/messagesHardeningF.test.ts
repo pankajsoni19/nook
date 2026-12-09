@@ -5,11 +5,12 @@ import { retireUsersAfterFile } from "./support/retireUsers";
 import { settleAgentRunsAfterEach } from "./support/agentRuns";
 import { startObedientModel } from "./support/obedientModel";
 
-const { agentCapClock } = await import("../server/messages/agentRuns");
+const agentRunsModule = await import("../server/messages/agentRuns");
+const { agentCapClock } = agentRunsModule;
 const { resetMessagePostLimit } = await import("../server/messages/routes");
 const { deleteProvider } = await import("../server/agents/providers");
 const { resetAgentRateLimitsForTests } = await import("../server/agents/limits");
-const { agentMentionMarkdown } = await import("../shared/messages");
+const { AGENT_REFUSAL_TEXT, MESSAGE_LIMITS, agentMentionMarkdown, agentRefusalText } = await import("../shared/messages");
 
 /**
  * Messages MSG-F (docs/plan/MESSAGES.md §11): polish and hardening on the server, with agents in a
@@ -128,5 +129,70 @@ describe("D1595: a late agent answer counts as unread", () => {
     expect(await threadUnread(bo, second.body.message.id)).toBe(0);
     expect(await waitSettled(held.body.agent.messageId)).toBe("done");
     expect(await threadUnread(bo, second.body.message.id)).toBe(1);
+  }, 30_000);
+});
+
+describe("limit wording: the wait from the limiter's own state", () => {
+  const { slidingWaitMs } = agentRunsModule;
+  /** chargeRateWindows' estimate at `t` for a window last written at `windowStart` with these counts (no charges since). */
+  const estimateAt = (windowMs: number, windowStart: number, count: number, previous: number, t: number) => {
+    const start = Math.floor(t / windowMs) * windowMs;
+    const [c, p] = start === windowStart ? [count, previous] : start === windowStart + windowMs ? [0, count] : [0, 0];
+    return p * (1 - (t - start) / windowMs) + c;
+  };
+
+  test("slidingWaitMs is the first moment one more run fits (random states, minute and hour windows)", () => {
+    let seed = 7;
+    const random = () => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed / 2 ** 31; };
+    for (let index = 0; index < 2_000; index += 1) {
+      const windowMs = index % 2 ? 60_000 : 3_600_000;
+      const limit = 1 + Math.floor(random() * 8);
+      const windowStart = 1_000 * windowMs;
+      const count = Math.floor(random() * (limit + 1));
+      const previous = Math.floor(random() * (limit + 2));
+      const at = windowStart + Math.floor(random() * windowMs);
+      const wait = slidingWaitMs(limit, windowMs, windowStart, count, previous, at);
+      const fits = (t: number) => estimateAt(windowMs, windowStart, count, previous, t) + 1 <= limit + 1e-9;
+      expect(fits(at + wait)).toBe(true);
+      if (wait >= 1) expect(fits(at + wait - 1)).toBe(false);
+      expect(wait).toBeLessThanOrEqual(windowMs * (1 + 1 / limit) + 1);
+    }
+  });
+
+  test("the refusal says the server's wait in whole minutes, rounded up; the counts come from the settings", () => {
+    expect(agentRefusalText("YOUR_LIMIT", "minute", 30)).toBe(`You've just asked agents here ${MESSAGE_LIMITS.agentRunsPerPersonPerMinute === 2 ? "twice" : `${MESSAGE_LIMITS.agentRunsPerPersonPerMinute} times`}. Try again in about a minute.`);
+    expect(agentRefusalText("YOUR_LIMIT", "minute", 61)).toContain("Try again in about 2 minutes.");
+    expect(agentRefusalText("YOUR_LIMIT", "minute", 90)).toContain("Try again in about 2 minutes.");
+    expect(agentRefusalText("CONVERSATION_LIMIT", "minute", 72)).toBe("Agents have answered a lot here in the last minute. Try again in about 2 minutes.");
+    expect(agentRefusalText("YOUR_LIMIT", "hour", 1_500)).toBe(`You've asked agents here ${MESSAGE_LIMITS.agentRunsPerPersonPerHour} times in the last hour. Try again in about 25 minutes.`);
+    expect(agentRefusalText("CONVERSATION_LIMIT", "hour", 4_000)).toBe("Agents have answered a lot here in the last hour. Try again in about an hour.");
+    expect(agentRefusalText("CONVERSATION_LIMIT", "hour")).toBe("Agents have answered a lot here in the last hour. Try again later.");
+    expect(agentRefusalText("BUSY", "minute", 30)).toBe(AGENT_REFUSAL_TEXT.BUSY);
+  });
+
+  test("a refused mention carries retryAfterS from the limiter: early in a minute about 2 minutes, late in it about a minute", async () => {
+    const room = await newChannel(asha);
+    const ask = async () => {
+      resetMessagePostLimit();
+      const asked = await say(asha, room.id, `${helperMention()} cap`);
+      if (asked.body.agent.started) await waitSettled(asked.body.agent.messageId);
+      return asked.body.agent;
+    };
+    let clock = Date.UTC(2032, 0, 1, 10, 0, 0);
+    agentCapClock.now = () => clock;
+    expect((await ask()).started).toBe(true);
+    expect((await ask()).started).toBe(true);
+    const early = await ask();
+    expect(early).toEqual({ refused: "YOUR_LIMIT", window: "minute", retryAfterS: 90 });
+    expect(agentRefusalText(early.refused, early.window, early.retryAfterS)).toContain("Try again in about 2 minutes.");
+    clock += 45_000;
+    const late = await ask();
+    expect(late).toEqual({ refused: "YOUR_LIMIT", window: "minute", retryAfterS: 45 });
+    expect(agentRefusalText(late.refused, late.window, late.retryAfterS)).toContain("Try again in about a minute.");
+    // And it is true: just before the wait the next ask is refused, at it the run starts.
+    clock += 44_000;
+    expect((await ask()).refused).toBe("YOUR_LIMIT");
+    clock += 1_000;
+    expect((await ask()).started).toBe(true);
   }, 30_000);
 });

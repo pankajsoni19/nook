@@ -18,6 +18,7 @@ Messages: ask Nook's agents in a channel, and see previews of Nook links.
 - **Settings → Workspace:** pressing Enter or Space again right after **Switch on** no longer switches agents (or outgoing webhooks) straight back off.
 - Upgrade: migration 177 (see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades)).
 - **An agent's late answer is new to you.** If you read a thread while an agent was still "Thinking…", its answer (or the sentence saying it could not answer) now counts as unread in the thread and in Threads when it arrives, in the same place in the thread.
+- **Agent limits say how long.** When you have asked agents too often, the note under your message now says about how long to wait ("Try again in about 2 minutes."), worked out from the limit itself instead of always "a minute".
 
 ## v0.54.1 — 2026-12-08
 
