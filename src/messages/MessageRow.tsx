@@ -410,7 +410,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
       {reactError && <p className="msg-react-error" role="alert"><CircleAlert aria-hidden="true" /><span>{reactError}</span></p>}
       {reactWaiting && <p className="msg-row-note" role="status"><LoaderCircle className="msg-spin" aria-hidden="true" /><span>Adding the reaction…</span></p>}
       {note && <p className="msg-row-note" role="status"><CornerUpRight aria-hidden="true" /><span>{note.text}</span>{note.href && <button type="button" className="msg-broadcast-link" onClick={() => actions.onOpenHref?.(note.href!)}>View</button>}</p>}
-      {notice && !message.deleted && <Suspense fallback={null}><PostNoticeBar message={message} notice={notice} agentLine={notice.agent ? <Suspense fallback={null}><AgentRefusal code={notice.agent} window={notice.agentWindow ?? null} /></Suspense> : null} /></Suspense>}
+      {notice && !message.deleted && <Suspense fallback={null}><PostNoticeBar message={message} notice={notice} agentLine={notice.agent ? <Suspense fallback={null}><AgentRefusal code={notice.agent} window={notice.agentWindow ?? null} retryAfterS={notice.agentRetryAfterS ?? null} /></Suspense> : null} /></Suspense>}
       {cancelNote && !message.deleted && <p className="msg-row-note msg-cancel-note" role="status"><CircleSlash aria-hidden="true" /><span>{cancelNote}</span></p>}
       <ThreadSummary message={message} />
     </div>

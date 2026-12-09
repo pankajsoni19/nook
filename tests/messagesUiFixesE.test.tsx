@@ -128,7 +128,7 @@ describe("C: agent tokens on unsent and refused rows are text", () => {
     const row = await view.waitFor(() => rowWith("help", ".msg-thread-pane")?.querySelector(".msg-post-notice") ? rowWith("help", ".msg-thread-pane") : null);
     expect(row.querySelector(".msg-agent-chip")).toBeNull();
     expect(row.textContent).toContain("@Research Agent help");
-    // MSG-F: without the server's wait (the client does not pass `retryAfterS` yet) the minute window's longest.
+    // Without the server's wait (`retryAfterS` absent) the minute window's longest (MSG-F passes it on when sent: messagesUiF).
     expect(row.querySelector(".msg-post-notice")?.textContent).toContain("You've just asked agents here twice. Try again in about 2 minutes.");
   });
 

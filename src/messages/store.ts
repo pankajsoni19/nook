@@ -6,7 +6,7 @@ import {
   addPending, applyBootstrap, applyChannelView, applyEvent, applyIfCurrent, applyThreadPage, applyTimelinePage, channelEpoch, dropChannel, emptyCache, ensureThread,
   failPending, findPending, initialState, markThreadGone, networkFailedSends, newClientId, receiveMessage, removePending, renamePending, replaceMessage, retryPending,
   patchFound, setReactions, bumpOpened, forgetChannelExtras, setThreadFailed, trimCache, setNotice, removeFromNotice, applyThreadState, setPins, trackPin, applyMembership,
-  changePendingFor, findCachedMessage, noteCancelled, removeAgentReply, type MessagesState
+  changePendingFor, findCachedMessage, noteCancelled, removeAgentReply, postNoticeOf, type MessagesState
 } from "./storeModel";
 import { purgeOtherUsersStorage } from "./composerModel";
 import { acked } from "./perf";
@@ -318,7 +318,7 @@ export class MessagesStore {
       });
       const { message } = result;
       acked(pending.clientId);
-      this.update((state) => setNotice(receiveMessage(state, message), message.id, { notInChannel: result.notInChannel ?? [], warnings: result.warnings ?? [], agent: result.agent && "refused" in result.agent ? result.agent.refused : null, agentWindow: result.agent && "refused" in result.agent ? result.agent.window ?? null : null }));
+      this.update((state) => setNotice(receiveMessage(state, message), message.id, postNoticeOf(result)));
       // The newest page did not load before the send (offline then): load it now, so the message shows.
       if ((!pending.threadRootId || pending.broadcast) && this.state.caches[pending.channelId]?.hasMoreAfter) void this.loadLatest(pending.channelId).catch(() => undefined);
     } catch (reason) {

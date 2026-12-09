@@ -1,5 +1,5 @@
 import type { ReactionAggregate } from "../../shared/reactions";
-import type { AgentLimitWindow, AgentRefusalCode, ChannelSummary, ChannelView, MembershipState, MessageAuthor, MessageEventData, MessageView, PinsPage, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
+import type { AgentLimitWindow, AgentRefusalCode, ChannelSummary, ChannelView, MembershipState, MessageAuthor, MessageEventData, MessageView, PinsPage, PostResult, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
 import type { PendingMessage } from "./timelineModel";
 import { trackThreadBadge } from "./viewsModel";
 
@@ -87,7 +87,15 @@ const LIVE_MAX = 200;
 export type PinEntry = PinsPage["pins"][number];
 
 /** `agent` (MSG-E, D1584): why the message's agent mention started nothing, told to the poster only. */
-export type PostNotice = { notInChannel: MessageAuthor[]; warnings: PostWarning[]; agent?: AgentRefusalCode | null; agentWindow?: AgentLimitWindow | null };
+/** `agentRetryAfterS` (MSG-F): the wait the server computed from the limiter's own state, said as "Try again in about 2 minutes." */
+export type PostNotice = { notInChannel: MessageAuthor[]; warnings: PostWarning[]; agent?: AgentRefusalCode | null; agentWindow?: AgentLimitWindow | null; agentRetryAfterS?: number | null };
+
+/** The notice a post's answer leaves under your own message (D1538; MSG-E refusals with their window and wait). */
+export function postNoticeOf(result: Pick<PostResult, "notInChannel" | "warnings" | "agent">): PostNotice {
+  const refused = result.agent && "refused" in result.agent ? result.agent : null;
+  const wait = refused?.retryAfterS;
+  return { notInChannel: result.notInChannel ?? [], warnings: result.warnings ?? [], agent: refused?.refused ?? null, agentWindow: refused?.window ?? null, agentRetryAfterS: typeof wait === "number" && Number.isFinite(wait) && wait > 0 ? wait : null };
+}
 
 export const initialState = (me: string): MessagesState => ({ me, channels: [], ready: false, caches: {}, threads: {}, dropped: {}, notices: {}, threadBadges: {}, pins: {} });
 
