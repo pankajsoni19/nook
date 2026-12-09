@@ -282,7 +282,7 @@ export const DOCUMENT_TEXT: FtsTextSource = Object.freeze({ table: "document_fts
 export const DOCUMENT_FTS_TOKENIZE = SEARCH_FTS_TOKENIZE;
 
 /** The page's previews (stage 1 already sends repeated phrases once, D1714). */
-const pageTexts = (query: string, rowids: number[]) => sharedPageTexts(DOCUMENT_TEXT, query, rowids, MARKED_SNIPPETS, { shortQuery: "distinct" });
+const pageTexts = (query: string, rowids: number[]) => sharedPageTexts(db, DOCUMENT_TEXT, query, rowids, MARKED_SNIPPETS, { shortQuery: "distinct" });
 
 /** The snippets of `rowids` (index rows stage 1 returned) for the FTS5 query `query`; exported for tests. */
 export const pageSnippets = (query: string, rowids: number[]) => pageTexts(query, rowids).map((row) => row.marked);

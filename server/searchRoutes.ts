@@ -255,7 +255,7 @@ export function searchNotes(userId: string, q: string, options: { folder: "all" 
       ? queries.shared.all(params)
       : queries.folder.all({ ...params, folderId: options.folder })) as SearchRow[];
   const page = rows.slice(0, options.limit);
-  const snippets = pageSnippets(NOTE_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
+  const snippets = pageSnippets(db, NOTE_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
   const results = page.map(({ title_marked, fts_rowid, ...row }, index): NoteSearchHit => ({
     ...row,
     title: toSegments(title_marked),
@@ -322,7 +322,7 @@ export function searchPublishedNotes(userId: string, q: string, options: { folde
     limit: options.limit + 1
   }) as Array<Omit<PublishedSearchHit, "snippet"> & { fts_rowid: number }>;
   const page = rows.slice(0, options.limit);
-  const snippets = pageSnippets(NOTE_TEXT, query, page.map((row) => row.fts_rowid), PLAIN_NOTE_SNIPPETS);
+  const snippets = pageSnippets(db, NOTE_TEXT, query, page.map((row) => row.fts_rowid), PLAIN_NOTE_SNIPPETS);
   const results = page.map(({ fts_rowid, ...row }, index): PublishedSearchHit => {
     // The columns in the order the tool has always listed them.
     const { id, title, version, ...rest } = row;

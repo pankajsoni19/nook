@@ -1,5 +1,4 @@
 import { Database, type Statement } from "bun:sqlite";
-import { db } from "./db";
 import { HIT_END, HIT_START } from "./search";
 
 /**
@@ -59,6 +58,8 @@ export const SEARCH_FTS_TOKENIZE = "unicode61 remove_diacritics 2";
 
 /** Where a search's texts are: its FTS5 table, the previewed column and its index, and the title column if any. */
 export type FtsTextSource = { readonly table: string; readonly body: string; readonly bodyIndex: number; readonly title?: string };
+/** A row's preview (marked as `style` says) and whether a phrase of the query is in its text (D1716). */
+export type PreviewText = { marked: string; inText: boolean };
 /** How a search's previews look: words per snippet, and the hit markers (empty strings for plain text). */
 export type SnippetStyle = { readonly tokens: number; readonly start: string; readonly end: string };
 /** The marked previews of Files, notes, whiteboards and collection rows (16 words; segments, D35). */
@@ -409,14 +410,17 @@ function windowSnippet(text: string, phrases: string[], words: string[], style: 
   }
 }
 
-const sourceStatements = new Map<string, Statement>();
+/** Per connection (the server's own, or a search executor's read-only one), per table. */
+const sourceStatements = new WeakMap<Database, Map<string, Statement>>();
 /** A row's title and its text's first `scanChars` + 1 characters, from the table's own content (no MATCH). */
-function textOfStatement(source: FtsTextSource) {
-  let statement = sourceStatements.get(source.table);
+function textOfStatement(reader: Database, source: FtsTextSource) {
+  let statements = sourceStatements.get(reader);
+  if (!statements) sourceStatements.set(reader, (statements = new Map()));
+  let statement = statements.get(source.table);
   if (!statement) {
     const { table, body, title } = source;
-    statement = db.query(`SELECT ${title ?? "''"} AS title, substr(${body}, 1, ${SNIPPET_LIMITS.scanChars + 1}) AS body FROM ${table} WHERE rowid = ?`);
-    sourceStatements.set(table, statement);
+    statement = reader.query(`SELECT ${title ?? "''"} AS title, substr(${body}, 1, ${SNIPPET_LIMITS.scanChars + 1}) AS body FROM ${table} WHERE rowid = ?`);
+    statements.set(table, statement);
   }
   return statement;
 }
@@ -429,13 +433,17 @@ function textOfStatement(source: FtsTextSource) {
  * index (D1721, D1725). A phrase also in the title is looked for in the text read (the first `scanChars`
  * characters: a Files text is never longer).
  *
+ * `reader`: the connection the rows are read from, the one stage 1 ran on (the server's own, or a
+ * search executor's read-only one, server/searchTask.ts). This module opens no database but its
+ * private in-memory tables (one set per process), so an executor can load it without the server's.
+ *
  * `shortQuery`: the query a short text's snippet() runs with: `"query"` (the default) is byte for
  * byte what stage 1's whole-row snippet() gave; `"distinct"` drops repeated phrases and phrases with
  * no token first (Files, whose stage 1 already sends repeated phrases once, D1714).
  */
-export function pageTexts(source: FtsTextSource, query: string, rowids: number[], style: SnippetStyle = MARKED_SNIPPETS, options: { shortQuery?: "query" | "distinct" } = {}) {
+export function pageTexts(reader: Database, source: FtsTextSource, query: string, rowids: number[], style: SnippetStyle = MARKED_SNIPPETS, options: { shortQuery?: "query" | "distinct" } = {}): PreviewText[] {
   if (rowids.length === 0) return [];
-  const textOf = textOfStatement(source);
+  const textOf = textOfStatement(reader, source);
   // A phrase with no token (only marks) matches nothing and is ignored next to others by FTS5: it is
   // in no title and no text, so it must not count as a phrase of the text.
   const distinctAll = distinctPhrases(query);
@@ -473,5 +481,5 @@ export function pageTexts(source: FtsTextSource, query: string, rowids: number[]
 }
 
 /** The previews of `rowids` for `query` (see `pageTexts`). */
-export const pageSnippets = (source: FtsTextSource, query: string, rowids: number[], style: SnippetStyle = MARKED_SNIPPETS, options: { shortQuery?: "query" | "distinct" } = {}) =>
-  pageTexts(source, query, rowids, style, options).map((row) => row.marked);
+export const pageSnippets = (reader: Database, source: FtsTextSource, query: string, rowids: number[], style: SnippetStyle = MARKED_SNIPPETS, options: { shortQuery?: "query" | "distinct" } = {}) =>
+  pageTexts(reader, source, query, rowids, style, options).map((row) => row.marked);

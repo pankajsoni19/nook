@@ -149,7 +149,7 @@ export function searchCollectionRows(userId: string, q: string, options: { colle
   const params = { userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: options.limit + 1 };
   const rows = (options.collection === "all" ? queries.all.all(params) : queries.one.all({ ...params, collectionId: options.collection })) as Array<Omit<RowSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number }>;
   const page = rows.slice(0, options.limit);
-  const snippets = pageSnippets(COLLECTION_ROW_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
+  const snippets = pageSnippets(db, COLLECTION_ROW_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
   const results = page.map(({ title_marked, fts_rowid, ...row }, index): RowSearchHit => ({
     ...row,
     title: toSegments(title_marked),

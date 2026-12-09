@@ -133,7 +133,7 @@ export const searchScope: SearchScopeDef = {
       ORDER BY rank LIMIT $limit`).all({ q: words, userId, limit: fetch }) as Array<{ id: string; name: string; short_id: string; round_date: string; fts_rowid: number; display_name: string | null; updated_at: string }>;
     const names = db.query(`SELECT c.* FROM checkins c WHERE ${readableCheckinSql("c")} AND instr(lower(c.name), lower($q)) > 0 ORDER BY c.name LIMIT 5`).all({ userId, q: q.trim() }) as CheckinRow[];
     // Previews for the rows shown only (after the standups whose name matched; D1721).
-    const snippets = pageSnippets(CHECKIN_TEXT, words, rows.slice(0, Math.max(0, limit - names.length)).map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
+    const snippets = pageSnippets(db, CHECKIN_TEXT, words, rows.slice(0, Math.max(0, limit - names.length)).map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
     const results = [
       ...names.map((row) => ({ kind: "checkin" as const, id: row.id, title: row.name, snippet: "Standup", href: checkinHref(row), updatedAt: row.updated_at })),
       ...rows.map((row, index) => ({ kind: "checkin_round" as const, id: row.id, title: `${row.name} · ${dateLabel(row.round_date)}`, snippet: `${row.display_name ?? "Former member"}: ${snippets[index] ?? ""}`, href: `${checkinHref({ name: row.name, short_id: row.short_id })}/${row.round_date}`, updatedAt: row.updated_at }))

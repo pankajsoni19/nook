@@ -72,7 +72,7 @@ export function searchWhiteboards(userId: string, q: string, limit: number, opti
   if (query === null) return { results: [] as WhiteboardSearchHit[], truncated: false };
   const rows = searchQuery.all({ userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: limit + 1, offset: options.offset ?? 0, ids: options.ids ? JSON.stringify(options.ids) : null }) as Array<Omit<WhiteboardSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number }>;
   const page = rows.slice(0, limit);
-  const snippets = pageSnippets(WHITEBOARD_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
+  const snippets = pageSnippets(db, WHITEBOARD_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
   const results = page.map(({ title_marked, fts_rowid, ...row }, index): WhiteboardSearchHit => ({
     ...row, name: whiteboardDisplayName(row.name), title: toSegments(title_marked), snippet: toSegments(snippets[index]!)
   }));

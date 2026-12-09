@@ -145,7 +145,7 @@ registerWorkspaceModule({
         WHERE goals_fts MATCH $terms AND ${readableGoalSql("g")} ORDER BY rank LIMIT $limit`).all({ terms, userId, limit: limit + 1 }) as Array<{ id: string; title: string; short_id: string; updated_at: string; fts_rowid: number }>;
       // Previews for the returned page only (D1721).
       const page = rows.slice(0, limit);
-      const snippets = pageSnippets(GOAL_TEXT, terms, page.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
+      const snippets = pageSnippets(db, GOAL_TEXT, terms, page.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
       return {
         results: page.map((row, index) => ({ kind: "goal" as const, id: row.id, title: row.title, snippet: snippets[index]!.trim() || undefined, href: goalHref(row), updatedAt: row.updated_at })),
         truncated: rows.length > limit

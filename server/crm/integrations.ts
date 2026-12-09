@@ -231,7 +231,7 @@ export const crmSearchScope: SearchScopeDef = {
       .all({ match, userId, limit: limit + 1 }) as Array<{ kind: "contact" | "company" | "deal" | "interaction"; item_id: string; title: string; fts_rowid: number; short_id: string | null; updated_at: string | null; subject: string | null }>;
     // Previews for the returned page only (D1721).
     const page = rows.slice(0, limit);
-    const snippets = pageSnippets(CRM_TEXT, match, page.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
+    const snippets = pageSnippets(db, CRM_TEXT, match, page.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
     const results = page.map((row, index) => ({ ...row, snippet: snippets[index]! })).flatMap((row) => {
       if (row.kind === "interaction") {
         const subject = row.subject ? JSON.parse(row.subject) as { kind: "contact" | "company" | "deal"; id: string } : null;
@@ -259,7 +259,7 @@ export function searchCrm(userId: string, q: string, entity: "contact" | "compan
       ORDER BY bm25(crm_fts) LIMIT $limit`)
     .all({ match, userId, limit: Math.min(limit, 50), ...(entity ? { entity } : {}), ...(keyBooks ? { books: JSON.stringify(keyBooks) } : {}) }) as Array<{ kind: string; id: string; bookId: string; title: string; fts_rowid: number }>;
   // Previews for the returned rows only (D1721).
-  const snippets = pageSnippets(CRM_TEXT, match, rows.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
+  const snippets = pageSnippets(db, CRM_TEXT, match, rows.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
   return rows.map(({ fts_rowid, ...row }, index) => ({ ...row, snippet: snippets[index]! }));
 }
 

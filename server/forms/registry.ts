@@ -183,7 +183,7 @@ export const formsSearchScope: SearchScopeDef = {
     // Previews for the returned page only, and only where one is shown (polls show their kind).
     const page = rows.slice(0, limit);
     const previewed = page.filter((row) => row.kind !== "poll" && row.kind !== "time_poll");
-    const snips = new Map(pageSnippets(FORM_TEXT, match, previewed.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS).map((snip, index) => [previewed[index]!.id, snip]));
+    const snips = new Map(pageSnippets(db, FORM_TEXT, match, previewed.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS).map((snip, index) => [previewed[index]!.id, snip]));
     return {
       results: page.map((row) => ({ kind: "form" as const, id: row.id, title: row.title, snippet: (row.kind === "poll" ? "Poll" : row.kind === "time_poll" ? "Find a time" : snips.get(row.id) || "Form").slice(0, 200), href: formPath(row.title, row.short_id), updatedAt: row.updated_at })),
       truncated: rows.length > limit
