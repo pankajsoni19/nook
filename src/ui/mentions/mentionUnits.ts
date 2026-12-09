@@ -57,6 +57,13 @@ export function showStored(stored: string): Shown {
 
 type Range = [number, number];
 
+/**
+ * Which tokens stand whole (default: mentionTokensModel's `liveTokens`, the card boxes' rule: a word glued
+ * to either end breaks one). Messages passes its own (MSG-F review, D1604: a letter next to a mention
+ * keeps it, as Slack does; only an edit into the name breaks it).
+ */
+export type LiveTokens = (text: string, tokens: readonly MentionToken[]) => Map<number, MentionToken>;
+
 /** A token and whether it stood whole before the edit (only such a token is removed as a unit). */
 type Held = { token: MentionToken; wasLive: boolean };
 
@@ -91,13 +98,13 @@ function cut(text: string, held: readonly Held[], ranges: readonly Range[], care
  * Removes `ranges`, then (D1736 again) every mention that stood whole and no longer does once they are
  * gone (a neighbour now glued to what was left), until each token that stood whole still does.
  */
-function cutUntilWhole(text: string, held: readonly Held[], ranges: readonly Range[], caret: number): Shown & { caret: number } {
+function cutUntilWhole(text: string, held: readonly Held[], ranges: readonly Range[], caret: number, live: LiveTokens = liveTokens): Shown & { caret: number } {
   let state = { text, held: [...held], caret };
   let pending = ranges;
   while (pending.length) {
     state = cut(state.text, state.held, pending, state.caret);
-    const live = liveTokens(state.text, state.held.map(({ token }) => token));
-    pending = state.held.filter(({ token, wasLive }) => wasLive && live.get(token.at) !== token).map(({ token }): Range => [token.at, token.at + token.text.length]);
+    const standing = live(state.text, state.held.map(({ token }) => token));
+    pending = state.held.filter(({ token, wasLive }) => wasLive && standing.get(token.at) !== token).map(({ token }): Range => [token.at, token.at + token.text.length]);
   }
   return { text: state.text, tokens: state.held.map(({ token }) => token), caret: state.caret };
 }
@@ -108,17 +115,17 @@ function cutUntilWhole(text: string, held: readonly Held[], ranges: readonly Ran
  * text the edit put in stays). `keepBroken` (an undo or redo of the browser's own history): the edit is
  * taken as it is and such a token only stops being a mention. `caret` is set only when text was removed.
  */
-export function settleEdit(before: string, tokens: readonly MentionToken[], after: string, caret: number | null, keepBroken = false): Shown & { caret: number | null } {
+export function settleEdit(before: string, tokens: readonly MentionToken[], after: string, caret: number | null, keepBroken = false, live: LiveTokens = liveTokens): Shown & { caret: number | null } {
   const edit = textEdit(before, after, caret);
   if (!edit) return { text: after, tokens: rebaseTokens(tokens, before, after, caret), caret: null };
   const delta = edit.newEnd - edit.oldEnd;
-  const liveBefore = liveTokens(before, tokens);
+  const liveBefore = live(before, tokens);
   const held: Held[] = [];
   const ranges: Range[] = [];
   for (const token of tokens) {
     const moved = rebaseTokens([token], before, after, caret)[0];
     const wasLive = liveBefore.get(token.at) === token;
-    if (moved && (!wasLive || liveTokens(after, [moved]).size)) { held.push({ token: moved, wasLive }); continue; }
+    if (moved && (!wasLive || live(after, [moved]).size)) { held.push({ token: moved, wasLive }); continue; }
     if (!wasLive) continue;
     if (keepBroken) { if (moved) held.push({ token: moved, wasLive: false }); continue; }
     if (moved) { ranges.push([moved.at, moved.at + moved.text.length]); continue; }
@@ -127,7 +134,7 @@ export function settleEdit(before: string, tokens: readonly MentionToken[], afte
     if (end > edit.oldEnd) ranges.push([Math.max(token.at, edit.oldEnd) + delta, end + delta]);
   }
   if (!ranges.length) return { text: after, tokens: held.map(({ token }) => token), caret: null };
-  return cutUntilWhole(after, held, ranges, caret ?? edit.newEnd);
+  return cutUntilWhole(after, held, ranges, caret ?? edit.newEnd, live);
 }
 
 /**
@@ -166,7 +173,7 @@ export function recordHistory(history: BoxHistory, shown: Shown): BoxHistory {
  * back without its token is removed (D1736: never a name that looks linked but is not); text the step
  * did not touch stays, so a name typed by hand is never removed for this.
  */
-export function settleHistory(history: BoxHistory, before: Shown, after: string, caret: number | null, direction: "undo" | "redo"): { shown: Shown & { caret: number | null }; history: BoxHistory } {
+export function settleHistory(history: BoxHistory, before: Shown, after: string, caret: number | null, direction: "undo" | "redo", live: LiveTokens = liveTokens): { shown: Shown & { caret: number | null }; history: BoxHistory } {
   const { entries, at } = history;
   const back = Array.from({ length: at }, (_, index) => at - 1 - index);
   const ahead = Array.from({ length: Math.max(0, entries.length - at - 1) }, (_, index) => at + 1 + index);
@@ -174,21 +181,21 @@ export function settleHistory(history: BoxHistory, before: Shown, after: string,
     const entry = entries[index]!;
     if (entry.text === after) return { shown: { text: after, tokens: [...entry.tokens], caret: null }, history: { ...history, at: index } };
   }
-  const kept = settleEdit(before.text, before.tokens, after, caret, true);
+  const kept = settleEdit(before.text, before.tokens, after, caret, true, live);
   const edit = textEdit(before.text, after, caret);
   if (!edit) return { shown: kept, history };
   const touches = (from: number, end: number) => edit.newEnd > edit.start ? from < edit.newEnd && end > edit.start : from <= edit.start && end >= edit.start;
-  const live = liveTokens(kept.text, kept.tokens);
+  const standing = live(kept.text, kept.tokens);
   const ranges: Range[] = [];
   for (const name of history.names) {
     for (let from = kept.text.indexOf(name); from >= 0; from = kept.text.indexOf(name, from + 1)) {
-      if (live.has(from) || !touches(from, from + name.length)) continue;
-      if (liveTokens(kept.text, [{ text: name, kind: "user", id: "", at: from }]).size) ranges.push([from, from + name.length]);
+      if (standing.has(from) || !touches(from, from + name.length)) continue;
+      if (live(kept.text, [{ text: name, kind: "user", id: "", at: from }]).size) ranges.push([from, from + name.length]);
     }
   }
   if (!ranges.length) return { shown: kept, history };
-  const held = kept.tokens.map((token) => ({ token, wasLive: live.get(token.at) === token }));
-  const shown = cutUntilWhole(kept.text, held, ranges, caret ?? edit.newEnd);
+  const held = kept.tokens.map((token) => ({ token, wasLive: standing.get(token.at) === token }));
+  const shown = cutUntilWhole(kept.text, held, ranges, caret ?? edit.newEnd, live);
   return { shown, history: recordHistory(history, shown) };
 }
 
@@ -196,9 +203,9 @@ export function settleHistory(history: BoxHistory, before: Shown, after: string,
  * The span a Backspace (caret right after a whole mention) or Delete (caret right before one) takes as
  * a unit, or null. Only with a collapsed selection.
  */
-export function unitAtCaret(text: string, tokens: readonly MentionToken[], start: number, end: number, key: string): Range | null {
+export function unitAtCaret(text: string, tokens: readonly MentionToken[], start: number, end: number, key: string, live: LiveTokens = liveTokens): Range | null {
   if (start !== end || (key !== "Backspace" && key !== "Delete")) return null;
-  for (const token of liveTokens(text, tokens).values()) {
+  for (const token of live(text, tokens).values()) {
     const tokenEnd = token.at + token.text.length;
     if (key === "Backspace" ? tokenEnd === start : token.at === start) return [token.at, tokenEnd];
   }
@@ -218,9 +225,9 @@ export function unitAtCaret(text: string, tokens: readonly MentionToken[], start
  *
  * Returns the same pair when nothing rests inside a mention.
  */
-export function snapSelection(text: string, tokens: readonly MentionToken[], start: number, end: number, previous: { start: number; end: number } | null = null): [number, number] {
-  const live = [...liveTokens(text, tokens).values()];
-  const inside = (at: number) => live.find((token) => at > token.at && at < token.at + token.text.length);
+export function snapSelection(text: string, tokens: readonly MentionToken[], start: number, end: number, previous: { start: number; end: number } | null = null, live: LiveTokens = liveTokens): [number, number] {
+  const standing = [...live(text, tokens).values()];
+  const inside = (at: number) => standing.find((token) => at > token.at && at < token.at + token.text.length);
   if (start === end) {
     const token = inside(start);
     if (!token) return [start, end];

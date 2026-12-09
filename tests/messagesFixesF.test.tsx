@@ -129,3 +129,55 @@ describe("the full reaction picker on first use (M2)", () => {
     await view.waitFor(() => search.value === "thu");
   });
 });
+
+// ---------------------------------------------------------------- the mention unit (H2, M1)
+
+const DRAFT_KEY = `nook.messages.${ME.id}.draft.${CHANNEL_ID}`;
+const PRIYA_STORED = `@[Priya Patel](user:${PRIYA.id})`;
+const posts = (server: ReturnType<typeof fakeServer>) => server.callsTo("POST", /\/channels\/[^/]+\/messages$/);
+/** The browser changed the text (typing, a deletion): value, caret, then an input event of that type. */
+async function edit(element: HTMLTextAreaElement, value: string, caret: number, inputType = "insertText") {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")!.set!.call(element, value);
+    element.setSelectionRange(caret, caret);
+    element.dispatchEvent(new InputEvent("input", { bubbles: true, inputType }));
+  });
+  await wait(0);
+}
+
+describe("a mention next to text stays a mention (H2, M1)", () => {
+  test("Backspace with the caret just before a mention takes the space only; the mention is sent", async () => {
+    localStorage.setItem(DRAFT_KEY, `Hi ${PRIYA_STORED} there`);
+    const { view, server } = await open();
+    const box = composer();
+    expect(box.value).toBe("Hi @Priya Patel there");
+    await act(async () => { box.focus(); box.setSelectionRange(3, 3); });
+    await key(box, { key: "Backspace" });
+    // Not a unit step (the caret is not after a mention): the browser deletes the space.
+    expect(box.value).toBe("Hi @Priya Patel there");
+    await edit(box, "Hi@Priya Patel there", 2, "deleteContentBackward");
+    expect(box.value).toBe("Hi@Priya Patel there");
+    await key(box, { key: "Enter" });
+    await view.waitFor(() => posts(server).length === 1);
+    expect(posts(server)[0]!.body.markdown).toBe(`Hi${PRIYA_STORED} there`);
+  });
+
+  test("a letter typed right after a mention keeps it: the mention, then the letter", async () => {
+    localStorage.setItem(DRAFT_KEY, `Hi ${PRIYA_STORED}`);
+    const { view, server } = await open();
+    const box = composer();
+    await edit(box, "Hi @Priya Patelx", 16);
+    expect(box.value).toBe("Hi @Priya Patelx");
+    await key(box, { key: "Enter" });
+    await view.waitFor(() => posts(server).length === 1);
+    expect(posts(server)[0]!.body.markdown).toBe(`Hi ${PRIYA_STORED}x`);
+  });
+
+  test("a caret put inside a mention without a select event (a click in a selected one) goes to an edge", async () => {
+    localStorage.setItem(DRAFT_KEY, `Hi ${PRIYA_STORED} there`);
+    await open();
+    const box = composer();
+    await act(async () => { box.focus(); box.setSelectionRange(12, 12); document.dispatchEvent(new Event("selectionchange")); });
+    expect([box.selectionStart, box.selectionEnd]).toEqual([15, 15]);
+  });
+});

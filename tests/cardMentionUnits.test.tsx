@@ -45,6 +45,16 @@ describe("settleEdit: an edit that breaks a mention removes it whole", () => {
     const next = settleEdit(shown.text, shown.tokens, after, caret);
     return { ...next, stored: storeShown(next.text, next.tokens) };
   };
+  test("Backspace right BEFORE a mention (MSG-F review H2): the card rule still takes it; a box passing its own rule (Messages) keeps it", () => {
+    const shown = open(`hi ${at("Ada")} there`);
+    // The caret at the mention's left edge: Backspace removed the space, gluing "hi" to it.
+    const card = settleEdit(shown.text, shown.tokens, "hi@Ada there", 2);
+    expect(card).toMatchObject({ text: "hi there", caret: 2 });
+    const exact = (text: string, tokens: readonly MentionToken[]) => new Map(tokens.filter((token) => text.startsWith(token.text, token.at)).map((token) => [token.at, token]));
+    const kept = settleEdit(shown.text, shown.tokens, "hi@Ada there", 2, false, exact);
+    expect(kept).toMatchObject({ text: "hi@Ada there", caret: null });
+    expect(kept.tokens).toEqual([{ ...shown.tokens[0]!, at: 2 }]);
+  });
   test("Backspace right after a mention", () => {
     const next = edit(`hi ${at("Ada")} there`, (text) => [text.replace("@Ada", "@Ad"), 6]);
     expect(next).toMatchObject({ text: "hi  there", caret: 3, stored: "hi  there" });

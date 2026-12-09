@@ -9,9 +9,10 @@ import { findMentionTrigger, mentionKeyAction, type MentionTrigger } from "../ui
 import { resetMentionAvatars, seedMentionAvatars } from "../ui/mentions/mentionAvatars";
 import "../ui/mentions/mentions.css";
 import { errorCode, mentionable } from "./api";
-import { agentRows, holdsAgent, withAgents, insertMentionRow, liveTokens, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, rebaseTokens, storedMentions, tokensAfterPick, type ChannelMentionRule, type MentionRow, type MentionToken } from "../ui/mentions/mentionTokensModel";
+import { agentRows, holdsAgent, withAgents, insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, rebaseTokens, textEdit, tokensAfterPick, type ChannelMentionRule, type MentionRow, type MentionToken } from "../ui/mentions/mentionTokensModel";
 import { useUncontrolledEmoji } from "./useComposerEmoji";
 import { editThroughBrowser, recordHistory, settleEdit, settleHistory, snapSelection, startHistory, unitAtCaret, type BoxHistory } from "../ui/mentions/mentionUnits";
+import { standingTokens as standing, storedStanding } from "./composerModel";
 
 /**
  * The @ list and the `:` list on Messages' UNCONTROLLED textareas (the composer, the thread composer,
@@ -126,6 +127,8 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
    * browser's history): the box's own history gives the tokens back; `write` (the emoji list, the format
    * bar, a draft): the tokens only move, as before. True when the box's text was changed here.
    */
+  /** A removal made through the browser right after the edit that broke a mention: one undo (or redo) step takes both. */
+  const paired = useRef<{ broken: string; settled: string } | null>(null);
   const syncTokens = useCallback((how: "typed" | "undo" | "redo" | "write" = "write") => {
     const element = ref.current;
     if (!element || composing.current || element.value === tokensText.current) return false;
@@ -133,18 +136,22 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     const before = { text: tokensText.current, tokens: tokens.current };
     let next: { text: string; tokens: MentionToken[]; caret: number | null };
     if (how === "undo" || how === "redo") {
-      const step = settleHistory(history.current!, before, element.value, caret, how);
+      const step = settleHistory(history.current!, before, element.value, caret, how, standing);
       history.current = step.history;
       next = step.shown;
     } else {
-      next = how === "write" ? { text: element.value, tokens: rebaseTokens(before.tokens, before.text, element.value, caret), caret: null } : settleEdit(before.text, before.tokens, element.value, caret);
+      next = how === "write" ? { text: element.value, tokens: rebaseTokens(before.tokens, before.text, element.value, caret), caret: null } : settleEdit(before.text, before.tokens, element.value, caret, false, standing);
       history.current = recordHistory(history.current!, next);
     }
     tokens.current = next.tokens;
     tokensText.current = next.text;
     if (next.text === element.value) return false;
-    // The rest of a broken mention goes (the emoji list's `:name:` conversion writes the same way).
-    element.value = next.text;
+    // The rest of a broken mention goes, through the browser's editing when it can (D1604: Ctrl/⌘+Z then
+    // brings it back, paired with the edit that broke it, see `paired`), else written here.
+    const broken = element.value;
+    const cut = textEdit(broken, next.text);
+    if (how === "typed" && cut && editThroughBrowser(element, cut.start, cut.oldEnd, next.text.slice(cut.start, cut.newEnd))) paired.current = { broken, settled: next.text };
+    else element.value = next.text;
     const at = Math.min(next.caret ?? next.text.length, next.text.length);
     element.setSelectionRange(at, at);
     return true;
@@ -177,7 +184,7 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     const found = findMentionTrigger(text, element.selectionStart);
     if (found && found.start === dismissed.current) { setTrigger(null); return; }
     // A mention already in the box ("@Priya Patel" with the caret after it) is not a new "@query" (as MentionTextarea, D1736).
-    if (found && text === tokensText.current && liveTokens(text, tokens.current).has(found.start)) { setTrigger(null); return; }
+    if (found && text === tokensText.current && standing(text, tokens.current).has(found.start)) { setTrigger(null); return; }
     if (!found) dismissed.current = null;
     // A query run on past a name (two spaces, a fourth word) closes the list at once (B4).
     if (found && mentionListCloses(found.query, null)) { dismissed.current = found.start; setTrigger(null); return; }
@@ -265,11 +272,12 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   /** First in the host's onKeyDown: true when a list took the key; the host must then do nothing. */
   const keyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (emoji.keyDown(event)) return true;
-    if (!open && !event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "Backspace" || event.key === "Delete")) {
-      // MSG-F (D1736 reused): Backspace right after a whole mention (Delete right before one) takes it as one undoable step.
+    if (!open && !event.nativeEvent.isComposing && !event.metaKey && !event.shiftKey && (event.key === "Backspace" || event.key === "Delete")) {
+      // MSG-F (D1736 reused): Backspace right after a whole mention (Delete right before one) takes it as one
+      // undoable step; so does a word deletion there (Ctrl/Alt+Backspace), not just the name's last word.
       const element = event.currentTarget;
       syncTokens();
-      const unit = unitAtCaret(element.value, tokens.current, element.selectionStart, element.selectionEnd, event.key);
+      const unit = unitAtCaret(element.value, tokens.current, element.selectionStart, element.selectionEnd, event.key, standing);
       if (unit) {
         const before = element.value;
         // Through the browser's editing (its input event settles the tokens and tells the host), else written here.
@@ -303,6 +311,30 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     return true;
   };
 
+  /** MSG-F: the caret never rests inside a mention, and a selection takes whole ones. */
+  const snap = (element: HTMLTextAreaElement) => {
+    if (!composing.current && tokens.current.length && element.value === tokensText.current) {
+      const [start, end] = snapSelection(element.value, tokens.current, element.selectionStart, element.selectionEnd, selection.current, standing);
+      if (start !== element.selectionStart || end !== element.selectionEnd) element.setSelectionRange(start, end, element.selectionDirection);
+    }
+    selection.current = { start: element.selectionStart, end: element.selectionEnd };
+  };
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
+  /** A pointer pressed in the box: the selection is snapped when it lifts, never under a drag. */
+  const pressed = useRef(false);
+  // D1604: also every selection change React does not report (a click inside a selected mention collapses
+  // the selection after the mouseup; a tap on a phone).
+  useEffect(() => {
+    const onChange = () => { const element = ref.current; if (element && !pressed.current && document.activeElement === element) snapRef.current(element); };
+    document.addEventListener("selectionchange", onChange);
+    return () => document.removeEventListener("selectionchange", onChange);
+  }, [ref]);
+  const lifted = (event: { currentTarget: HTMLTextAreaElement }) => {
+    const element = event.currentTarget;
+    pressed.current = false;
+    window.setTimeout(() => { if (document.activeElement === element) snapRef.current(element); }, 0);
+  };
   const optionId = (index: number) => `${listId}-option-${index}`;
   const shownRows = fresh ? rows : [];
   const list = open && typeof document !== "undefined" ? createPortal(
@@ -347,7 +379,7 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   /** The box's text as it is sent or saved (D1545): picked `@Name`s, a typed `@channel` you may use, and resolved full names, in the stored syntax. */
   const stored = (text: string) => {
     syncTokens();
-    return channelId === null ? text : storedMentions(text, tokens.current, { channelId, canMentionChannel, known: knownNames.get(`${userId}:${channelId}`) });
+    return channelId === null ? text : storedStanding(text, tokens.current, { channelId, canMentionChannel, known: knownNames.get(`${userId}:${channelId}`) });
   };
 
   return {
@@ -373,6 +405,13 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
         const native = event.nativeEvent as InputEvent | undefined;
         if (native?.isComposing) composing.current = true;
         const kind = native?.inputType ?? "";
+        // An undo (redo) that brought back the text between an edit and the removal it caused takes the other step too.
+        const pair = paired.current;
+        if (pair && (kind === "historyUndo" ? event.target.value === pair.broken && tokensText.current === pair.settled : kind === "historyRedo" && event.target.value === pair.broken)) {
+          tokensText.current = pair.broken;
+          try { if ((document as Document & { execCommand(command: string): boolean }).execCommand(kind === "historyUndo" ? "undo" : "redo")) return; } catch { /* settled below */ }
+          tokensText.current = pair.settled;
+        }
         syncTokens(emoji.writing.current ? "write" : kind === "historyUndo" ? "undo" : kind === "historyRedo" ? "redo" : "typed");
         if (emoji.writing.current) return;
         emoji.props.onChange(event);
@@ -386,16 +425,14 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
       },
       onSelect: (event: { currentTarget: HTMLTextAreaElement }) => {
         const element = event.currentTarget;
-        // MSG-F: the caret never rests inside a mention, and a selection takes whole ones.
-        if (!composing.current && tokens.current.length && element.value === tokensText.current) {
-          const [start, end] = snapSelection(element.value, tokens.current, element.selectionStart, element.selectionEnd, selection.current);
-          if (start !== element.selectionStart || end !== element.selectionEnd) element.setSelectionRange(start, end, element.selectionDirection);
-        }
-        selection.current = { start: element.selectionStart, end: element.selectionEnd };
+        snap(element);
         emoji.props.onSelect(event);
         read(element.value);
       },
       onBlur: () => { emoji.props.onBlur(); setTrigger(null); },
+      onPointerDown: () => { pressed.current = true; },
+      onPointerUp: lifted,
+      onTouchEnd: lifted,
       "aria-controls": emoji.open ? emoji.props["aria-controls"] : open ? listId : undefined,
       "aria-activedescendant": emoji.open ? emoji.props["aria-activedescendant"] : open && shownRows.length ? optionId(Math.min(active, shownRows.length - 1)) : undefined,
       "aria-expanded": emoji.open || open ? true : undefined
