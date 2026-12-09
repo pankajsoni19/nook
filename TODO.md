@@ -112,7 +112,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-D fix round: "How to allow it" links to OPERATIONS.md on GitHub (Nook serves no docs pages); a self-hosted docs URL setting would let operators point it at their own copy.
 - [ ] MSG-C server (LOW): agent cards indexed for search before migration 175 keep their Markdown in the index (and in snippets) until edited.
 - [ ] MSG-C server (LOW): the names of files that did not travel with a forward ("File not shared") are visible to the target conversation's readers.
-- [ ] MSG-C server (LOW): `has:pin` alone on a large instance pages through many empty windows (each page checks at most 2,000 candidates); the client keeps paging on request ("Search older messages").
+- [x] MSG-C server (LOW): `has:pin` alone on a large instance pages through many empty windows: fixed in MSG-F (a `has:pin` search starts from the pins table; same hits, no empty pages).
 - [ ] MSG-C server (LOW): an archived channel's stream frames still reach its members (harmless: it is read-only), not filtered.
 - [ ] MSG-C server (LOW): a blocked user's access to message files is checked in code, not covered by an HTTP-level test.
 - [ ] MSG-C server (LOW): no thumbnail route: image previews load the full original (up to the upload limit); server-side thumbnails would cut bytes on image-heavy channels.

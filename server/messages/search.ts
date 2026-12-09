@@ -79,6 +79,8 @@ export function searchRows(input: {
   extraSql?: string; extraParams?: Record<string, string | number | null>;
   /** Resolved search operators (operators.ts, D1560); with no words, the operators alone select (bounded windows below). */
   operators?: OperatorFilter;
+  /** Tests only: `has:pin` through the MSG-C windowed paths (the oracle for `pinnedRows`). */
+  windowedPins?: boolean;
 }): { rows: SearchRow[]; hasMore: boolean; next: number | null } {
   const ops = input.operators ?? NO_FILTER;
   if (ops.nothing) return { rows: [], hasMore: false, next: null };
@@ -96,6 +98,9 @@ export function searchRows(input: {
   };
   const filters = `m.deleted_at IS NULL AND m.author_kind = 'user' AND ${readableChannelSql("c")}
       AND ($channelId IS NULL OR c.id = $channelId) AND ($fromUserId IS NULL OR m.author_user_id = $fromUserId) ${operatorSql(ops)} ${input.extraSql ?? ""}`;
+  // `has:pin` (MSG-F): pins are few (at most 100 a conversation), so the candidates are the pins of
+  // readable conversations, never a window of messages: no page is an empty window.
+  if (ops.has.includes("pin") && !input.windowedPins) return pinnedRows(match, filters, params, limit);
   if (!match) return operatorRows(ops, filters, params, channelId, limit);
   // The oldest of the next SEARCH_CANDIDATES matches (null when fewer remain): this page looks no further.
   const floor = (db.query(`SELECT rowid AS seq FROM message_fts WHERE message_fts MATCH $match AND ($before IS NULL OR rowid < $before)
@@ -135,6 +140,23 @@ function operatorRows(ops: OperatorFilter, filters: string, params: Record<strin
   // A plain-text start of the message stands in for a snippet (no words were matched).
   for (const row of rows) row.snippet = snippetOf(row.snippet);
   return pageOf(rows, limit, floor);
+}
+
+/**
+ * `has:pin` (MSG-F): starts from `message_pins` (joined to the message and its conversation, read
+ * through the same filters and access predicate as every search), newest first by `seq`, keyset on
+ * `before`; with words, each pinned message is checked against the index by rowid (and the snippet is
+ * the index's, as for any word search). The hits are exactly those of the windowed paths, in the same
+ * order; a page is short only at the end.
+ */
+function pinnedRows(match: string, filters: string, params: Record<string, unknown>, limit: number) {
+  const rows = db.query(`SELECT m.id, m.seq, m.channel_id, ${match ? "snippet(message_fts, 0, '', '', '…', 12)" : "substr(m.text_fallback, 1, 400)"} AS snippet
+    FROM message_pins p CROSS JOIN messages m ON m.id = p.message_id CROSS JOIN channels c ON c.id = m.channel_id
+      ${match ? "CROSS JOIN message_fts ON message_fts.rowid = m.seq AND message_fts MATCH $match" : ""}
+    WHERE p.channel_id = m.channel_id AND ($before IS NULL OR m.seq < $before) AND ${filters}
+    ORDER BY m.seq DESC LIMIT $limit`).all({ ...params, ...(match ? { match } : {}) } as Record<string, string | number | null>) as SearchRow[];
+  if (!match) for (const row of rows) row.snippet = snippetOf(row.snippet);
+  return pageOf(rows, limit, null);
 }
 
 const snippetOf = (text: string) => {
