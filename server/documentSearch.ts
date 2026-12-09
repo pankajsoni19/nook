@@ -6,7 +6,8 @@ import { PDF_TEXT_LIMITS, PdfTextError } from "./pdfText";
 import { StorageUnavailableError } from "./objectStore";
 import { logger } from "./log";
 import { distinctFtsQuery, MARKED_SNIPPETS, pageTexts as sharedPageTexts, SEARCH_FTS_TOKENIZE, type FtsTextSource } from "./searchSnippets";
-import { runSearchTask, type SearchTask, type SearchTaskResult } from "./searchTask";
+import { type SearchTask, type SearchTaskResult } from "./searchTask";
+import { runSearch } from "./searchPool";
 
 export { distinctFtsQuery, SNIPPET_LIMITS, snippetIndexRowsForTests, snippetTestHooks, snippetWindowsForTests } from "./searchSnippets";
 
@@ -286,10 +287,10 @@ export function shapeDocumentRows(found: SearchTaskResult, options: { limit: num
   return { rows, truncated: found.rows.length > options.limit };
 }
 
-export function searchDocumentRows(userId: string, q: string, options: DocumentSearchOptions) {
+export async function searchDocumentRows(userId: string, q: string, options: DocumentSearchOptions) {
   const task = planDocumentRows(userId, q, options);
   if (task === null) return { rows: [] as DocumentSearchRow[], truncated: false };
-  return shapeDocumentRows(runSearchTask(db, task), options);
+  return shapeDocumentRows(await runSearch(task, userId), options);
 }
 
 /** Where Files search texts are (migration 060); the previews are built by server/searchSnippets.ts (D1701, D1708). */
@@ -302,8 +303,8 @@ export const DOCUMENT_FTS_TOKENIZE = SEARCH_FTS_TOKENIZE;
 export const pageSnippets = (query: string, rowids: number[]) => sharedPageTexts(db, DOCUMENT_TEXT, query, rowids, MARKED_SNIPPETS, { shortQuery: "distinct" }).map((row) => row.marked);
 
 /** `GET /api/search?scope=files`: the hits with highlighted name and snippet segments (never HTML). */
-export function searchDocuments(userId: string, q: string, limit: number, offset = 0) {
-  const { rows, truncated } = searchDocumentRows(userId, q, { limit, offset });
+export async function searchDocuments(userId: string, q: string, limit: number, offset = 0) {
+  const { rows, truncated } = await searchDocumentRows(userId, q, { limit, offset });
   const results = rows.map((row): DocumentSearchHit => ({
     id: row.id, name: row.name, title: toSegments(row.title_marked), snippet: toSegments(row.snippet_marked), folder_id: row.folder_id,
     mime_type: row.mime_type, size_bytes: row.size_bytes, owner_name: row.owner_name, is_owner: row.is_owner, updated_at: row.updated_at
@@ -324,8 +325,8 @@ const plain = (marked: string) => marked.replace(/[\u0002\u0003]/g, "");
  * the predicate in SQL before LIMIT), narrowed to the key's chosen files and folders (`keyScope`) and
  * optionally one folder. `indexing` is true until the first backfill has finished.
  */
-export function searchDocumentsForKey(userId: string, q: string, options: { folderId: string | null; limit: number; keyScope: SqlFilter }) {
-  const { rows, truncated } = searchDocumentRows(userId, q, { limit: options.limit, folderId: options.folderId, keyScope: options.keyScope });
+export async function searchDocumentsForKey(userId: string, q: string, options: { folderId: string | null; limit: number; keyScope: SqlFilter }) {
+  const { rows, truncated } = await searchDocumentRows(userId, q, { limit: options.limit, folderId: options.folderId, keyScope: options.keyScope });
   const results = rows.map((row): DocumentToolHit => ({
     id: row.id, name: row.name, snippet: plain(row.snippet_marked),
     matched_in: [...(row.title_marked.includes(HIT_START) ? ["name" as const] : []), ...(row.text_matched ? ["text" as const] : [])],

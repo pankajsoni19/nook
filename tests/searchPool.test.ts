@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { db } from "./support/harness";
+import { db, request } from "./support/harness";
 
 /**
  * T860, amendment 2026-12-10 to D1726: the search executors' lifecycle (server/searchPool.ts,
@@ -200,12 +200,14 @@ describe("search executors", () => {
       const until = Date.now() + 5_000;
       while (!searchPoolHealth().degraded && Date.now() < until) await Bun.sleep(10);
       expect(searchPoolHealth()).toEqual({ workers: 1, degraded: true });
+      expect(await (await request("/health")).json()).toEqual({ status: "ok", searchExecutors: "unavailable" });
       expect((await runSearch(ordinary(6), "a")).rows).toEqual([{ value: 6 }]);
       expect(logs.lines.some((entry) => entry.level === "error" && /could not be started/.test(entry.line))).toBe(true);
       expect(logs.text()).not.toContain("value");
       writeFileSync(marker, "");
       await searchPoolReadyForTests(5_000);
       expect(searchPoolHealth().degraded).toBe(false);
+      expect(await (await request("/health")).json()).toEqual({ status: "ok" });
       expect((await runSearch(ordinary(8), "a")).rows).toEqual([{ value: 8 }]);
       expect(searchPoolStateForTests().pids).toHaveLength(1);
     } finally {

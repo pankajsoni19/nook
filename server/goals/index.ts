@@ -17,7 +17,8 @@ import { HEALTH_LABEL } from "../../shared/tones";
 import { WORK_KIND_ICONS, type WorkSummary } from "../../shared/workRefs";
 import "../../shared/goalsActivity";
 import { PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
-import { runSearchTask, type SearchTask, type SearchTaskResult } from "../searchTask";
+import { type SearchTask, type SearchTaskResult } from "../searchTask";
+import { runSearch } from "../searchPool";
 
 /** Where goal texts are (migration 097): previews are built for the returned page only (D1721). */
 export const GOAL_TEXT: FtsTextSource = Object.freeze({ table: "goals_fts", title: "title", body: "body", bodyIndex: 2 });
@@ -159,10 +160,10 @@ registerWorkspaceModule({
   ],
   searchScopes: [{
     scope: "goals", label: "Goals", module: "goals",
-    search: ({ userId, q, limit }) => {
+    search: async ({ userId, q, limit }) => {
       const task = planGoalsScope(userId, q, limit);
       if (task === null) return { results: [], truncated: false };
-      return shapeGoalsScope(runSearchTask(db, task), limit);
+      return shapeGoalsScope(await runSearch(task, userId), limit);
     }
   }],
   datasets: [

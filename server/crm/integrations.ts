@@ -15,7 +15,8 @@ import { crmCompanyPath, crmContactPath, crmDealPath } from "../../shared/crm";
 import { bookCurrency, levelOnBook, readableBooksSql } from "./core";
 import { readDealRow } from "./deals";
 import { PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
-import { runSearchTask, type SearchTask, type SearchTaskResult } from "../searchTask";
+import { type SearchTask, type SearchTaskResult } from "../searchTask";
+import { runSearch } from "../searchPool";
 
 /**
  * What Contacts registers with the foundation (§D.5): the `deal` work kind and the `deal` /
@@ -216,10 +217,10 @@ function ftsQuery(q: string) {
 
 export const crmSearchScope: SearchScopeDef = {
   scope: "contacts", label: "Contacts", module: "crm",
-  search: ({ userId, q, limit }) => {
+  search: async ({ userId, q, limit }) => {
     const task = planContactsScope(userId, q, limit);
     if (task === null) return { results: [], truncated: false };
-    return shapeContactsScope(runSearchTask(db, task), limit);
+    return shapeContactsScope(await runSearch(task, userId), limit);
   }
 };
 
@@ -282,9 +283,9 @@ export function planCrm(userId: string, q: string, entity: CrmEntity | null, lim
 export const shapeCrm = (found: SearchTaskResult) =>
   (found.rows as Array<{ kind: string; id: string; bookId: string; title: string; fts_rowid: number }>).map(({ fts_rowid, ...row }, index) => ({ ...row, snippet: found.texts[index]!.marked }));
 
-export function searchCrm(userId: string, q: string, entity: CrmEntity | null, limit = 20, keyBooks: string[] | null = null) {
+export async function searchCrm(userId: string, q: string, entity: CrmEntity | null, limit = 20, keyBooks: string[] | null = null) {
   const task = planCrm(userId, q, entity, limit, keyBooks);
-  return task === null ? [] : shapeCrm(runSearchTask(db, task));
+  return task === null ? [] : shapeCrm(await runSearch(task, userId));
 }
 
 // ----------------------------------------------------------------------------- datasets (§B.10)

@@ -257,8 +257,8 @@ export const workTools: McpToolSpec[] = [
       const per = limit ?? 5;
       const role = userRole(key.userId) ?? "guest";
       const sections: Array<{ scope: string; results: unknown[]; truncated: boolean }> = [];
-      if (hasScope(key.scopes, "notes:read")) sections.push({ scope: "notes", ...searchPublishedNotes(key.userId, query, { folderId: null, limit: per, keyScope: keyFilter(key, "notes:read", NOTE_COLUMNS) }) });
-      if (hasScope(key.scopes, "files:read")) sections.push({ scope: "files", ...searchDocumentsForKey(key.userId, query, { folderId: null, limit: per, keyScope: keyFilter(key, "files:read", DOCUMENT_COLUMNS) }) });
+      if (hasScope(key.scopes, "notes:read")) sections.push({ scope: "notes", ...await searchPublishedNotes(key.userId, query, { folderId: null, limit: per, keyScope: keyFilter(key, "notes:read", NOTE_COLUMNS) }) });
+      if (hasScope(key.scopes, "files:read")) sections.push({ scope: "files", ...await searchDocumentsForKey(key.userId, query, { folderId: null, limit: per, keyScope: keyFilter(key, "files:read", DOCUMENT_COLUMNS) }) });
       for (const def of registeredSearchScopes()) {
         if (!scopeAllowed(def, role) || !hasScope(key.scopes, `${def.module}:read` as McpScope)) continue;
         const found = await def.search({ userId: key.userId, role, q: query, limit: per });

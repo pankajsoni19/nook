@@ -34,6 +34,8 @@ export type SearchSection = {
   results: unknown[];
   truncated: boolean;
   error?: string;
+  /** With `error`: `SEARCH_TOO_SLOW` (stopped at the deadline) or `SEARCH_BUSY` (not run: too many searches); absent for other failures. */
+  code?: string;
 };
 
 export type AllSearchResponse = { sections: SearchSection[] };

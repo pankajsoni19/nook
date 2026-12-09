@@ -96,10 +96,10 @@ export const formsMcpTools: McpToolSpec[] = [
     description: "Full-text search over form titles, descriptions, and question titles (never answers).",
     scopes: ["forms:read"], access: { mode: "list", lists: ["form"] }, write: false,
     inputSchema: z.object({ q: z.string().min(1).max(200), limit: z.number().int().min(1).max(50).default(20) }),
-    handler: ({ q, limit }, key) => {
+    handler: async ({ q, limit }, key) => {
       const reach = keyReach(key, "forms:read");
       const allowed = reach === "all" ? null : new Set(reach === null ? [] : [...(reach.kinds.get("form") ?? [])]);
-      return { items: searchForms(key.userId, q, limit).filter((item) => !allowed || allowed.has(item.id)) };
+      return { items: (await searchForms(key.userId, q, limit)).filter((item) => !allowed || allowed.has(item.id)) };
     }
   }),
   defineTool({

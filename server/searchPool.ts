@@ -43,6 +43,17 @@ export class SearchPoolError extends Error {
     this.name = "SearchPoolError";
   }
 }
+/**
+ * An HTTP answer for a stopped or refused search: `{ error, code }` with its status, and Retry-After
+ * for `SEARCH_BUSY` only. Never rows, never how long it ran.
+ */
+export function searchPoolErrorResponse(error: SearchPoolError) {
+  return {
+    status: error.status,
+    body: { error: error.message, code: error.code },
+    headers: error.retryAfterSeconds === undefined ? {} as Record<string, string> : { "Retry-After": String(error.retryAfterSeconds) }
+  };
+}
 const tooSlow = () => new SearchPoolError("SEARCH_TOO_SLOW", 503, SEARCH_TOO_SLOW_MESSAGE);
 const busy = (status: 429 | 503) => new SearchPoolError("SEARCH_BUSY", status, SEARCH_BUSY_MESSAGE, limits.retryAfterS);
 

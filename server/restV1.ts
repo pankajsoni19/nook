@@ -97,6 +97,9 @@ export const REST_STATUS: Partial<Record<McpErrorCode, number>> = {
   NO_PROVIDER: 409,
   AGENT_SECRET_INTEGRITY: 500,
   STORAGE_UNAVAILABLE: 503,
+  // T860: SEARCH_BUSY is 429 for the person's own limit, 503 when the instance is full (`scope`, below).
+  SEARCH_TOO_SLOW: 503,
+  SEARCH_BUSY: 429,
   INTERNAL: 500
 };
 
@@ -289,7 +292,7 @@ async function handle(c: Context<AppEnv>): Promise<Response> {
     const value = JSON.parse(result.content[0]!.text) as Record<string, unknown>;
     if (!result.isError) return json(200, value);
     const code = value.code as McpErrorCode;
-    const status = code === "AGENT_BUSY" && value.scope === "instance" ? 503 : REST_STATUS[code] ?? 400;
+    const status = (code === "AGENT_BUSY" || code === "SEARCH_BUSY") && value.scope === "instance" ? 503 : REST_STATUS[code] ?? 400;
     const retry = typeof value.retryAfterSeconds === "number" ? { "Retry-After": String(value.retryAfterSeconds) } : undefined;
     return json(status, value, retry);
   };

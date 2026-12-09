@@ -16,7 +16,8 @@ import { formIdOf, formRow, formRowById, levelOf, listItem, respondableSql, sync
 import { formPath } from "../../shared/forms";
 import { WORK_KIND_ICONS } from "../../shared/workRefs";
 import { PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
-import { runSearchTask, type SearchTask, type SearchTaskResult } from "../searchTask";
+import { type SearchTask, type SearchTaskResult } from "../searchTask";
+import { runSearch } from "../searchPool";
 
 const slog = logger("forms");
 
@@ -196,10 +197,10 @@ export function shapeFormsScope(found: SearchTaskResult, limit: number) {
 
 export const formsSearchScope: SearchScopeDef = {
   scope: "forms", label: "Forms", module: "forms", roles: ["admin", "member", "viewer", "guest"],
-  search: ({ userId, q, limit }) => {
+  search: async ({ userId, q, limit }) => {
     const task = planFormsScope(userId, q, limit);
     if (task === null) return { results: [], truncated: false };
-    return shapeFormsScope(runSearchTask(db, task), limit);
+    return shapeFormsScope(await runSearch(task, userId), limit);
   }
 };
 
@@ -215,9 +216,9 @@ export function planForms(userId: string, q: string, limit = 20): SearchTask | n
 
 export const shapeForms = (found: SearchTaskResult, userId: string) => (found.rows as FormRow[]).map((row) => listItem(row, userId));
 
-export function searchForms(userId: string, q: string, limit = 20) {
+export async function searchForms(userId: string, q: string, limit = 20) {
   const task = planForms(userId, q, limit);
-  return task === null ? [] : shapeForms(runSearchTask(db, task), userId);
+  return task === null ? [] : shapeForms(await runSearch(task, userId), userId);
 }
 
 // ---------------------------------------------------------------- datasets (§B.10)

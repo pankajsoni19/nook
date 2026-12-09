@@ -38,6 +38,7 @@ import { scheduleDocumentIndex } from "./documentSearch";
 import { createDraftNote, discardDraft, DraftActionError, hasDraftDelta, isBlankNote, moveNoteToBin, publishDraft, purgeBlankNote, writeDraftLocked } from "./noteDrafts";
 import { resolveNoteDraftProposals } from "./inbox/noteDraftProposals";
 import { registerSearchRoutes } from "./searchRoutes";
+import { searchPoolHealth, stopSearchPool } from "./searchPool";
 import { registerTaskRoutes } from "./tasks/routes";
 import { registerReactionRoutes } from "./reactions/routes";
 import { registerSprintRoutes } from "./tasks/sprintRoutes";
@@ -206,7 +207,9 @@ app.use("/api/*", async (c, next) => {
   } catch { /* a response with immutable headers keeps its own */ }
 });
 
-app.get("/api/health", (c) => c.json({ status: "ok" }));
+// T860: `searchExecutors: "unavailable"` while search executors cannot start (searches then run on the
+// server's own connection, with no deadline; the log says so too). Nothing else about searches.
+app.get("/api/health", (c) => c.json({ status: "ok", ...(searchPoolHealth().degraded ? { searchExecutors: "unavailable" } : {}) }));
 // Update notice: the build this server serves, for a tab coming back to focus. Public (it names a
 // build, nothing else) and never cached (the /api/* no-store above).
 app.get("/api/build", (c) => c.json({ build: currentBuildId() }));
@@ -1133,6 +1136,8 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     if (stopping) return;
     stopping = true;
     log.info("Shutting down", { signal, uptimeS: Math.round(process.uptime()) });
+    // Search executors (T860) are killed, not left to finish a statement; searches in flight fail.
+    stopSearchPool();
     if (config.storage.backend !== "s3") process.exit(0);
     void withDeadline(releaseS3Prefix(objectStore(), config.dataDir), 3_000, "marker")
       .catch((error) => storageLog.error("File storage: the prefix claim could not be released", { err: error }))

@@ -1,10 +1,11 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { readableNotePredicate, visibleNoteFolderIdExpression } from "./access";
 import type { AppEnv } from "./auth";
 import { db } from "./db";
 import { buildFtsQuery, HIT_END, HIT_START, MAX_QUERY_LENGTH, toSegments, type Segment } from "./search";
 import { MARKED_SNIPPETS, type FtsTextSource } from "./searchSnippets";
-import { runSearchTask, type SearchTask, type SearchTaskResult } from "./searchTask";
+import { type SearchTask, type SearchTaskResult } from "./searchTask";
+import { runSearch, SearchPoolError, searchPoolErrorResponse } from "./searchPool";
 import { searchCollectionRows, type RowSearchHit } from "./collections/search";
 import { searchWhiteboards, type WhiteboardSearchHit } from "./whiteboards/search";
 import { searchDocuments, type DocumentSearchHit } from "./documentSearch";
@@ -101,17 +102,23 @@ function searchChatHits(userId: string, role: Role, q: string, limit: number) {
  * own section. Each scope runs its own access predicate (nothing new is reachable through All).
  * D1341 adds cards, events, and the caller's own chats; D1342 collection names ahead of row hits.
  */
+/** A section of `scope=all` that failed: a search stopped or refused by the pool says why (its code), others the generic line. */
+function sectionError(error: unknown): { error: string; code?: string } {
+  if (error instanceof SearchPoolError) return { error: error.message, code: error.code };
+  return { error: "This section could not be searched" };
+}
+
 async function searchAll(userId: string, role: Role, q: string): Promise<{ sections: SearchSection[] }> {
   const limit = ALL_SEARCH_PER_SCOPE;
-  const builtins: Array<{ scope: string; label: string; run: () => { results: unknown[]; truncated: boolean } }> = [
-    { scope: "notes", label: "Notes", run: () => refs(searchNotes(userId, q, { folder: "all", limit }), noteRef) },
+  const builtins: Array<{ scope: string; label: string; run: () => { results: unknown[]; truncated: boolean } | Promise<{ results: unknown[]; truncated: boolean }> }> = [
+    { scope: "notes", label: "Notes", run: async () => refs(await searchNotes(userId, q, { folder: "all", limit }), noteRef) },
     { scope: "cards", label: "Tasks", run: () => searchCardHits(userId, q, limit) },
     { scope: "events", label: "Calendar", run: () => searchEventHits(userId, q, limit) },
-    { scope: "files", label: "Files", run: () => refs(searchDocuments(userId, q, limit), fileRef) },
-    { scope: "whiteboards", label: "Whiteboards", run: () => refs(searchWhiteboards(userId, q, limit), whiteboardRef) },
-    { scope: "collections", label: "Collections", run: () => {
+    { scope: "files", label: "Files", run: async () => refs(await searchDocuments(userId, q, limit), fileRef) },
+    { scope: "whiteboards", label: "Whiteboards", run: async () => refs(await searchWhiteboards(userId, q, limit), whiteboardRef) },
+    { scope: "collections", label: "Collections", run: async () => {
       const named = searchCollectionNames(userId, q, limit);
-      const rows = refs(searchCollectionRows(userId, q, { collection: "all", limit }), rowRef);
+      const rows = refs(await searchCollectionRows(userId, q, { collection: "all", limit }), rowRef);
       return { results: [...named, ...rows.results].slice(0, limit), truncated: rows.truncated || named.length + rows.results.length > limit };
     } },
     ...(role === "guest" ? [] : [
@@ -123,18 +130,18 @@ async function searchAll(userId: string, role: Role, q: string): Promise<{ secti
   const sections: SearchSection[] = [];
   for (const builtin of builtins) {
     try {
-      const { results, truncated } = builtin.run();
+      const { results, truncated } = await builtin.run();
       sections.push({ scope: builtin.scope, label: builtin.label, results, truncated });
-    } catch {
-      sections.push({ scope: builtin.scope, label: builtin.label, results: [], truncated: false, error: "This section could not be searched" });
+    } catch (error) {
+      sections.push({ scope: builtin.scope, label: builtin.label, results: [], truncated: false, ...sectionError(error) });
     }
   }
   for (const def of modules) {
     try {
       const { results, truncated } = await def.search({ userId, role, q, limit });
       sections.push({ scope: def.scope, label: def.label, results: results.slice(0, limit), truncated: truncated || results.length > limit });
-    } catch {
-      sections.push({ scope: def.scope, label: def.label, results: [], truncated: false, error: "This section could not be searched" });
+    } catch (error) {
+      sections.push({ scope: def.scope, label: def.label, results: [], truncated: false, ...sectionError(error) });
     }
   }
   return { sections };
@@ -263,10 +270,10 @@ export function shapeNotes(found: SearchTaskResult, options: NoteSearchOptions) 
   return { results, truncated: rows.length > options.limit };
 }
 
-export function searchNotes(userId: string, q: string, options: NoteSearchOptions) {
+export async function searchNotes(userId: string, q: string, options: NoteSearchOptions) {
   const task = planNotes(userId, q, options);
   if (task === null) return { results: [] as NoteSearchHit[], truncated: false };
-  return shapeNotes(runSearchTask(db, task), options);
+  return shapeNotes(await runSearch(task, userId), options);
 }
 
 /** An MCP search hit (D32): published text only, plain strings, no scores. */
@@ -338,16 +345,30 @@ export function shapePublishedNotes(found: SearchTaskResult, options: { limit: n
   return { results, truncated: rows.length > options.limit };
 }
 
-export function searchPublishedNotes(userId: string, q: string, options: PublishedSearchOptions) {
+export async function searchPublishedNotes(userId: string, q: string, options: PublishedSearchOptions) {
   const task = planPublishedNotes(userId, q, options);
   if (task === null) return { results: [] as PublishedSearchHit[], truncated: false };
-  return shapePublishedNotes(runSearchTask(db, task), options);
+  return shapePublishedNotes(await runSearch(task, userId), options);
 }
 
 const invalid = (detail: string) => ({ error: "Invalid request", details: [detail] });
 
 export function registerSearchRoutes(app: Hono<AppEnv>) {
   app.get("/api/search", async (c) => {
+    try {
+      return await searchRoute(c);
+    } catch (error) {
+      // T860: a search stopped at its deadline (503 SEARCH_TOO_SLOW) or refused (SEARCH_BUSY, Retry-After).
+      if (!(error instanceof SearchPoolError)) throw error;
+      const { status, body, headers } = searchPoolErrorResponse(error);
+      for (const [name, value] of Object.entries(headers)) c.header(name, value);
+      return c.json(body, status);
+    }
+  });
+}
+
+async function searchRoute(c: Context<AppEnv>) {
+  {
     const userId = c.get("user").id;
     const retryAfter = searchRateLimited(userId);
     if (retryAfter) {
@@ -386,18 +407,18 @@ export function registerSearchRoutes(app: Hono<AppEnv>) {
     // Chats (D1341): the caller's own only; guests and roles that may not chat get nothing.
     if (scope === "chats") return c.json(role === "guest" ? { results: [], truncated: false } : searchChatHits(userId, role, q, limit));
     // Whiteboards (Wave 23, D204): names and text elements of boards the caller can read (T171).
-    if (scope === "whiteboards") return c.json(refs(searchWhiteboards(userId, q, limit), whiteboardRef));
+    if (scope === "whiteboards") return c.json(refs(await searchWhiteboards(userId, q, limit), whiteboardRef));
     // Files (lane FTS, 060): names and text of Files documents the caller can list, as read_document_text allows.
-    if (scope === "files") return c.json(refs(searchDocuments(userId, q, limit, offset), fileRef));
+    if (scope === "files") return c.json(refs(await searchDocuments(userId, q, limit, offset), fileRef));
     // Analytics reports (Wave 45, D418): titles only, the caller's own; guests have no Reports module.
     if (scope === "reports") return c.get("user").role === "guest" ? c.json({ results: [], truncated: false }) : c.json(refs(searchReports(userId, q, limit), reportRef));
     if (scope === "collections") {
       // Collection rows (Wave 11): `collection` is all or one collection id; the ACL is in the query.
       const collection = (c.req.query("collection") ?? "all").toLowerCase();
       if (collection !== "all" && !uuid.safeParse(collection).success) return c.json(invalid("collection must be all or a collection id"), 400);
-      return c.json(refs(searchCollectionRows(userId, q, { collection, limit }), rowRef));
+      return c.json(refs(await searchCollectionRows(userId, q, { collection, limit }), rowRef));
     }
     if (folder !== "all" && folder !== "shared" && !uuid.safeParse(folder).success) return c.json(invalid("folder must be all, shared, or a folder id"), 400);
-    return c.json(refs(searchNotes(userId, q, { folder, limit }), noteRef));
-  });
+    return c.json(refs(await searchNotes(userId, q, { folder, limit }), noteRef));
+  }
 }

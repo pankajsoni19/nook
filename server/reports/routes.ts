@@ -1,4 +1,5 @@
 import type { Context, Hono } from "hono";
+import { SearchPoolError, searchPoolErrorResponse } from "../searchPool";
 import { z, ZodError } from "zod";
 import type { AppEnv } from "../auth";
 import { parseJson, uuid } from "../validation";
@@ -102,6 +103,11 @@ export function id(c: Context<AppEnv>, name: string) {
 }
 
 function fail(c: Context<AppEnv>, error: unknown) {
+  if (error instanceof SearchPoolError) {
+    const { status, body, headers } = searchPoolErrorResponse(error);
+    for (const [name, value] of Object.entries(headers)) c.header(name, value);
+    return c.json(body, status);
+  }
   if (error instanceof ZodError) return c.json({ error: "Invalid request", code: "INVALID", details: error.issues.map((issue) => `${issue.path.join(".") || "body"}: ${issue.message}`) }, 400);
   if (error instanceof SyntaxError) return c.json({ error: "Invalid JSON", code: "INVALID" }, 400);
   if (error instanceof Error && error.name === "AgentSecretError") return c.json({ error: "Set AGENT_SECRETS_KEY on the server to store data source passwords", code: "NOT_CONFIGURED" }, 503);

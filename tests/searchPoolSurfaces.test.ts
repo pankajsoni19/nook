@@ -1,0 +1,142 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createUser, db, request, type Session } from "./support/harness";
+import { contactBook, KINDS, pool, searchCrm, searchDocumentsForKey, searchNotes, searchPublishedNotes, searchWhiteboards, type Json } from "./support/searchKinds";
+import { seedFile, seedInteraction, seedNote, seedWhiteboard } from "./support/searchRows";
+
+/**
+ * T860, amendment 2026-12-10 to D1726: every search moved to the executors answers byte for byte as
+ * it does inline (SEARCH_WORKERS=0), on the same data: the same items in the same order (ties
+ * included: equal texts rank equal, and SQLite breaks the tie the same way on the same file), the
+ * same previews and `truncated`, the same access (another person's private items, their shared ones,
+ * binned items, an API key's chosen items, one folder, Files' offset pages), through the functions,
+ * the REST search (⌘K's scope=all too) and the MCP tools.
+ */
+const { searchDocuments } = await import("../server/documentSearch");
+const { createApiKey } = await import("../server/apiKeys");
+const { invokeMcpToolForTests } = await import("../server/mcpTools");
+const { resetMcpLimits } = await import("../server/mcpRateLimit");
+const { resetSearchRateLimit } = await import("../server/searchRoutes");
+
+const before = pool.searchPoolSettingsForTests();
+afterAll(() => pool.configureSearchPoolForTests(before));
+
+/** `work` inline, then through one executor: both answers, as JSON. */
+async function bothWays(work: () => Promise<unknown>) {
+  pool.configureSearchPoolForTests({ workers: 0 });
+  const inline = JSON.stringify(await work());
+  pool.configureSearchPoolForTests({ workers: 1, deadlineMs: 10_000 });
+  await pool.searchPoolReadyForTests();
+  const started = pool.searchPoolStateForTests().started.length;
+  const executed = JSON.stringify(await work());
+  // It did run in an executor (a search with nothing to run never reaches one: those have no rows).
+  return { inline, executed, ranInExecutor: pool.searchPoolStateForTests().pids.length === 1 && pool.searchPoolStateForTests().started.length === started };
+}
+
+const word = (prefix: string) => `${prefix}${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+let me: Session;
+let them: Session;
+beforeAll(async () => {
+  me = await createUser("Pool equal me");
+  them = await createUser("Pool equal them");
+});
+
+describe("inline and executor answers are identical", () => {
+  for (const kind of KINDS) {
+    test(`${kind.name}: order (ties too), previews, truncated; others' private and binned items stay out`, async () => {
+      const term = word("eq");
+      // Six equal texts (a tie), then texts with the word 1-4 times, long and short, another person's, binned ones.
+      for (let at = 0; at < 6; at += 1) kind.seed(me.userId, `Tie ${at}`, `${term} and the same words in every one`);
+      for (let count = 1; count <= 4; count += 1) kind.seed(me.userId, `Count ${count}`, `${`${term} `.repeat(count)}${"filler words here. ".repeat(200)}`);
+      kind.seed(them.userId, "Theirs", `${term} private to them`);
+      kind.seed(me.userId, "Binned", `${term} in the bin`, { binned: true });
+      for (const limit of [3, 6, 50]) {
+        const { inline, executed, ranInExecutor } = await bothWays(() => Promise.resolve(kind.search(me.userId, term, limit)));
+        expect(ranInExecutor).toBe(true);
+        expect(executed).toBe(inline);
+        expect((JSON.parse(executed) as Json).ids.length).toBe(Math.min(limit, 10));
+      }
+      // Another person's view: nothing of mine.
+      const theirs = await bothWays(() => Promise.resolve(kind.search(them.userId, term, 50)));
+      expect(theirs.executed).toBe(theirs.inline);
+      expect((JSON.parse(theirs.executed) as Json).ids).toHaveLength(1);
+    }, 30_000);
+  }
+
+  test("notes: one folder, shared notes, another person's notes shared with everyone, an API key's chosen notes", async () => {
+    const term = word("nf");
+    const folder = (db.query("SELECT id FROM folders WHERE owner_id = ? LIMIT 1").get(me.userId) as { id: string } | null)?.id ?? null;
+    const notes = Array.from({ length: 5 }, (_, at) => seedNote(me.userId, `Folder note ${at}`, `${term} note ${at}`));
+    if (folder) db.query("UPDATE notes SET folder_id = ? WHERE id IN (?, ?)").run(folder, notes[0]!.id, notes[1]!.id);
+    const shared = seedNote(them.userId, "Shared with all", `${term} shared`);
+    db.query("UPDATE notes SET visibility = 'all_users' WHERE id = ?").run(shared.id);
+    for (const options of [{ folder: "all", limit: 20 }, { folder: "shared", limit: 20 }, { folder: folder ?? "all", limit: 20 }, { folder: "all", limit: 2 }]) {
+      const { inline, executed } = await bothWays(() => searchNotes(me.userId, term, options));
+      expect(executed).toBe(inline);
+    }
+    const keyScope = { sql: "n.id IN ($a, $b)", params: { a: notes[2]!.id, b: shared.id } };
+    for (const folderId of [null, folder]) {
+      const { inline, executed } = await bothWays(() => searchPublishedNotes(me.userId, term, { folderId, limit: 10, keyScope }));
+      expect(executed).toBe(inline);
+    }
+  });
+
+  test("Files: offset pages, an API key's chosen files, another person's file shared with everyone", async () => {
+    const term = word("fo");
+    const files = Array.from({ length: 9 }, (_, at) => seedFile(me.userId, `Page ${at}`, `${term} ${"page words ".repeat(at + 1)}`));
+    const sharedFile = seedFile(them.userId, "Theirs for all", `${term} shared file`);
+    db.query("UPDATE documents SET visibility = 'all_users' WHERE id = ?").run(sharedFile.id);
+    for (const offset of [0, 3, 6, 9, 12]) {
+      const { inline, executed } = await bothWays(() => searchDocuments(me.userId, term, 3, offset));
+      expect(executed).toBe(inline);
+    }
+    const keyScope = { sql: "d.id IN ($a, $b)", params: { a: files[4]!.id, b: files[7]!.id } };
+    const { inline, executed } = await bothWays(() => searchDocumentsForKey(me.userId, term, { folderId: null, limit: 1, keyScope }));
+    expect(executed).toBe(inline);
+    expect(JSON.parse(executed).truncated).toBe(true);
+  });
+
+  test("whiteboards (chosen boards, offset) and contacts (a key's books)", async () => {
+    const term = word("wb");
+    const boards = Array.from({ length: 4 }, (_, at) => seedWhiteboard(me.userId, `Board ${at}`, `${term} board ${at}`));
+    for (const options of [{}, { offset: 2 }, { ids: [boards[1]!.id, boards[3]!.id] }]) {
+      const { inline, executed } = await bothWays(() => searchWhiteboards(me.userId, term, 2, options));
+      expect(executed).toBe(inline);
+    }
+    const crmTerm = word("cr");
+    const seeded = seedInteraction(me.userId, "Call", `${crmTerm} call notes`);
+    expect(contactBook(me.userId)).toBe(seeded.book);
+    for (const books of [null, [seeded.book], [crypto.randomUUID()]]) {
+      const { inline, executed } = await bothWays(() => searchCrm(me.userId, crmTerm, null, 20, books));
+      expect(executed).toBe(inline);
+    }
+  });
+
+  test("REST: every scope and ⌘K's scope=all; MCP: search_notes, search_documents, search_workspace, search_crm, search_forms, list_whiteboards", async () => {
+    const term = word("rs");
+    for (const kind of KINDS) kind.seed(me.userId, `Rest ${kind.name}`, `${term} through rest`);
+    const scopes = ["all", "notes", "files", "whiteboards", "collections", "forms", "goals", "standups", "contacts"];
+    for (const scope of scopes) {
+      const { inline, executed } = await bothWays(async () => {
+        resetSearchRateLimit();
+        const response = await request(`/search?${new URLSearchParams({ q: term, scope })}`, {}, me);
+        return { status: response.status, body: await response.json() };
+      });
+      expect({ scope, executed }).toEqual({ scope, executed: inline });
+      expect(JSON.parse(executed).status).toBe(200);
+    }
+    const key = createApiKey(me.userId, { name: "Equal", surfaces: "both", grants: ["notes", "files", "whiteboards", "crm", "forms"].map((module) => ({ module, permission: "read", resourceKind: null, resourceId: null })), expiresInDays: 30 } as Parameters<typeof createApiKey>[1]);
+    const tools: Array<[string, Json]> = [
+      ["search_notes", { query: term }], ["search_documents", { query: term }], ["search_workspace", { query: term }],
+      ["search_crm", { q: term }], ["search_forms", { q: term }], ["list_whiteboards", { query: term }]
+    ];
+    for (const [name, args] of tools) {
+      const { inline, executed } = await bothWays(async () => {
+        resetMcpLimits();
+        const result = await invokeMcpToolForTests(name, args, key.id);
+        return result.content[0]!.text;
+      });
+      expect({ name, executed }).toEqual({ name, executed: inline });
+      expect({ name, error: (JSON.parse(JSON.parse(executed)) as Json).error }).toEqual({ name, error: undefined });
+    }
+  }, 30_000);
+});

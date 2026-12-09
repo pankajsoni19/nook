@@ -2,7 +2,8 @@ import { changedRows, db, now } from "../db";
 import { buildFtsQuery, cleanIndexText, HIT_END, HIT_START, toSegments, type Segment } from "../search";
 import { readableCollectionPredicate } from "./access";
 import { MARKED_SNIPPETS, type FtsTextSource } from "../searchSnippets";
-import { runSearchTask, type SearchTask, type SearchTaskResult } from "../searchTask";
+import { type SearchTask, type SearchTaskResult } from "../searchTask";
+import { runSearch } from "../searchPool";
 import { parseStoredSchema, readValues, type CollectionSchema, type FieldDefinition, type RowValues } from "./schema";
 import { logger } from "../log";
 
@@ -164,8 +165,8 @@ export function shapeCollectionRows(found: SearchTaskResult, options: { limit: n
   return { results, truncated: rows.length > options.limit };
 }
 
-export function searchCollectionRows(userId: string, q: string, options: RowSearchOptions) {
+export async function searchCollectionRows(userId: string, q: string, options: RowSearchOptions) {
   const task = planCollectionRows(userId, q, options);
   if (task === null) return { results: [] as RowSearchHit[], truncated: false };
-  return shapeCollectionRows(runSearchTask(db, task), options);
+  return shapeCollectionRows(await runSearch(task, userId), options);
 }

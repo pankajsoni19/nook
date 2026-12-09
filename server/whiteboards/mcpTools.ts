@@ -122,13 +122,13 @@ export const whiteboardTools: McpToolSpec[] = [
       limit: z.number().int().min(1).max(50).optional().describe("Page size, default 20"),
       cursor: z.string().max(256).optional().describe("nextCursor from the previous page")
     }),
-    handler: ({ folderId, query, limit, cursor }, key) => {
+    handler: async ({ folderId, query, limit, cursor }, key) => {
       const pageSize = limit ?? 20;
       // A key over chosen boards is narrowed in SQL, before any page cut (T203, review L7).
       const ids = chosenBoards(key) ?? undefined;
       if (query) {
         const offset = searchOffsetOf(cursor);
-        const { results, truncated } = searchWhiteboards(key.userId, query, pageSize, { offset, ids });
+        const { results, truncated } = await searchWhiteboards(key.userId, query, pageSize, { offset, ids });
         const boards = results.map((hit) => readableWhiteboard(hit.id, key.userId)).filter((board): board is WhiteboardSummary => Boolean(board))
           .filter((board) => !folderId || board.folder_id === folderId.toLowerCase());
         return { whiteboards: boards.map(listItem), ...(truncated ? { nextCursor: searchCursorOf(offset + pageSize) } : {}) };

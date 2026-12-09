@@ -2,7 +2,8 @@ import { db, now } from "../db";
 import { buildFtsQuery, cleanIndexText, HIT_END, HIT_START, toSegments, type Segment } from "../search";
 import { readableDocumentPredicate } from "../documentAccess";
 import { MARKED_SNIPPETS, type FtsTextSource } from "../searchSnippets";
-import { runSearchTask, type SearchTask, type SearchTaskResult } from "../searchTask";
+import { type SearchTask, type SearchTaskResult } from "../searchTask";
+import { runSearch } from "../searchPool";
 import { sceneTexts, whiteboardDisplayName, type CanonicalScene } from "../../shared/whiteboardScene";
 
 /**
@@ -88,9 +89,9 @@ export function shapeWhiteboards(found: SearchTaskResult, limit: number) {
   return { results, truncated: rows.length > limit };
 }
 
-export function searchWhiteboards(userId: string, q: string, limit: number, options: WhiteboardSearchOptions = {}) {
+export async function searchWhiteboards(userId: string, q: string, limit: number, options: WhiteboardSearchOptions = {}) {
   const task = planWhiteboards(userId, q, limit, options);
   if (task === null) return { results: [] as WhiteboardSearchHit[], truncated: false };
-  return shapeWhiteboards(runSearchTask(db, task), limit);
+  return shapeWhiteboards(await runSearch(task, userId), limit);
 }
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { createUser, db, type Session } from "./support/harness";
 import { seedFile, seedInteraction, seedNote, seedWhiteboard, type Found } from "./support/searchRows";
-import { contactBook, KINDS, searchCrm, searchDocumentsForKey, searchPublishedNotes, searchWhiteboards, shared, wholeRowPreview, type Json } from "./support/searchKinds";
+import { contactBook, KINDS, pool, privateRows, searchCpuMs, searchCrm, searchDocumentsForKey, searchPublishedNotes, searchWhiteboards, shared, wholeRowPreview, type Json } from "./support/searchKinds";
 
 /**
  * Every full-text search but Messages builds its previews after ranking (D1721): stage 1 is the
@@ -12,7 +12,7 @@ import { contactBook, KINDS, searchCrm, searchDocumentsForKey, searchPublishedNo
  * (another person's item, a binned one, one outside a key's scope) on the long-text path.
  */
 
-const { cpuMs, HEAVY_TEST_TIMEOUT_MS } = await import("./support/cpuTime");
+const { HEAVY_TEST_TIMEOUT_MS } = await import("./support/cpuTime");
 
 const word = (prefix: string) => `${prefix}${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 const fill = (unit: string, size: number) => unit.repeat(Math.max(1, Math.floor(size / unit.length)));
@@ -57,7 +57,7 @@ describe("previews after ranking, for every search but Messages (D1721)", () => 
             expect({ q, at: rows.indexOf(row), preview: found.previews[at] }).toEqual({ q, at: rows.indexOf(row), preview: wholeRowPreview(kind, row.rowid, q) });
           }
         }
-        expect(shared.snippetIndexRowsForTests()).toBe(0);
+        expect(await privateRows()).toBe(0);
       });
 
       test("texts with thousands of hits each: a page of 50 stays within a CPU budget; the private tables are left empty", async () => {
@@ -68,15 +68,18 @@ describe("previews after ranking, for every search but Messages (D1721)", () => 
         for (let at = 0; at < 10; at += 1) kind.seed(them.userId, `Theirs ${at}`, fill(`${term} C upload ${at}\n`, size));
         await kind.search(person.userId, term, 50); // warm
         let found: Found = { ids: [], previews: [], titles: [], truncated: false };
-        const cpu = cpuMs(() => { found = kind.search(person.userId, term, 50) as Found; });
+        const cpu = await searchCpuMs(async () => { found = await kind.search(person.userId, term, 50); });
         // Before D1721: whole-text snippet() for every matching row, quadratic in its hits (2.3 s for one 256 KiB note).
         expect({ kind: kind.name, over: cpu > 2000 }).toEqual({ kind: kind.name, over: false });
         expect([...found.ids].sort()).toEqual([...mine].sort());
         for (const preview of found.previews) expect(preview.toLowerCase()).toContain(term);
-        expect(shared.snippetIndexRowsForTests()).toBe(0);
+        expect(await privateRows()).toBe(0);
       }, HEAVY_TEST_TIMEOUT_MS);
 
       test("an error while building previews leaves the private tables empty", async () => {
+        // The hook is this process's: the search runs inline here (an executor's errors: tests/searchPool.test.ts).
+        const settings = pool.searchPoolSettingsForTests();
+        pool.configureSearchPoolForTests({ workers: 0 });
         const term = word("er");
         kind.seed(me.userId, "Errors", fill(`${term} line\n`, 4000));
         shared.snippetTestHooks.afterWindows = () => { throw new Error("stopped for the test"); };
@@ -84,7 +87,8 @@ describe("previews after ranking, for every search but Messages (D1721)", () => 
         try { await kind.search(me.userId, term, 10); } catch (error) { failed = error; }
         expect((failed as Error | null)?.message).toBe("stopped for the test");
         shared.snippetTestHooks.afterWindows = savedHook;
-        expect(shared.snippetIndexRowsForTests()).toBe(0);
+        expect(await privateRows()).toBe(0);
+        pool.configureSearchPoolForTests(settings);
       });
 
       test("long texts: another person's item and a binned one are never found, nor their text shown", async () => {
@@ -109,28 +113,28 @@ describe("previews after ranking, for every search but Messages (D1721)", () => 
     const long = (extra: string) => fill(`${term} ${extra} line\n`, 20_000);
     const noteIn = seedNote(me.userId, "In", long("inside"));
     seedNote(me.userId, "Out", long(outside));
-    const notes = searchPublishedNotes(me.userId, term, { folderId: null, limit: 10, keyScope: { sql: "n.id = $keyNote", params: { keyNote: noteIn.id } } });
+    const notes = await searchPublishedNotes(me.userId, term, { folderId: null, limit: 10, keyScope: { sql: "n.id = $keyNote", params: { keyNote: noteIn.id } } });
     expect(notes.results.map((hit) => hit.id)).toEqual([noteIn.id]);
     expect(notes.truncated).toBe(false);
     expect(JSON.stringify(notes)).not.toContain(outside);
     const fileIn = seedFile(me.userId, "In", long("inside"));
     seedFile(me.userId, "Out", long(outside));
-    const files = searchDocumentsForKey(me.userId, term, { folderId: null, limit: 10, keyScope: { sql: "d.id = $keyFile", params: { keyFile: fileIn.id } } });
+    const files = await searchDocumentsForKey(me.userId, term, { folderId: null, limit: 10, keyScope: { sql: "d.id = $keyFile", params: { keyFile: fileIn.id } } });
     expect(files.results.map((hit) => hit.id)).toEqual([fileIn.id]);
     expect(JSON.stringify(files)).not.toContain(outside);
     const boardIn = seedWhiteboard(me.userId, "In", long("inside"));
     seedWhiteboard(me.userId, "Out", long(outside));
-    const boards = searchWhiteboards(me.userId, term, 10, { ids: [boardIn.id] });
+    const boards = await searchWhiteboards(me.userId, term, 10, { ids: [boardIn.id] });
     expect(boards.results.map((hit) => hit.id)).toEqual([boardIn.id]);
     expect(JSON.stringify(boards)).not.toContain(outside);
     // Contacts: a key limited to other books finds nothing of this one.
     const inBook = seedInteraction(me.userId, "In", long(outside));
     expect(contactBook(me.userId)).toBe(inBook.book);
-    const crm = searchCrm(me.userId, term, "interaction", 10, [crypto.randomUUID()]) as Json[];
+    const crm = await searchCrm(me.userId, term, "interaction", 10, [crypto.randomUUID()]) as Json[];
     expect(crm).toEqual([]);
-    const crmIn = searchCrm(me.userId, term, "interaction", 10, [inBook.book]) as Json[];
+    const crmIn = await searchCrm(me.userId, term, "interaction", 10, [inBook.book]) as Json[];
     expect(crmIn.map((hit) => hit.id)).toEqual([inBook.interaction]);
-    expect(shared.snippetIndexRowsForTests()).toBe(0);
+    expect(await privateRows()).toBe(0);
   });
 
   for (const kind of KINDS.filter((each) => ["notes (search page, ⌘K)", "files", "forms"].includes(each.name))) {
@@ -143,7 +147,7 @@ describe("previews after ranking, for every search but Messages (D1721)", () => 
       })();
       const mine = Array.from({ length: 20 }, (_, at) => kind.seed(person.userId, `Short ${at}`, `a short text with ${stem}x in it ${at}`).id);
       let found: { ids: string[] } = { ids: [] };
-      const cpu = cpuMs(() => { found = kind.search(person.userId, stem, 20) as typeof found; });
+      const cpu = await searchCpuMs(async () => { found = await kind.search(person.userId, stem, 20); });
       expect([...found.ids].sort()).toEqual([...mine].sort());
       // With a main-index snippet() per row: about 0.13 s a row, 2.6 s for the page.
       expect({ kind: kind.name, over: cpu > 1000 }).toEqual({ kind: kind.name, over: false });

@@ -27,7 +27,8 @@ import { dateLabel, roundSummaryLine, answerableRound } from "./rounds";
 import { dueRounds, roundView } from "./views";
 import { answerTool } from "./mcp";
 import { PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
-import { runSearchTask, type SearchTask, type SearchTaskResult } from "../searchTask";
+import { type SearchTask, type SearchTaskResult } from "../searchTask";
+import { runSearch } from "../searchPool";
 
 /** Where standup answers are (migration 100): previews are built for the returned rows only (D1721). */
 export const CHECKIN_TEXT: FtsTextSource = Object.freeze({ table: "checkins_fts", body: "body", bodyIndex: 1 });
@@ -123,10 +124,10 @@ export const todayProvider: TodayProvider = {
 
 export const searchScope: SearchScopeDef = {
   scope: "standups", label: "Standups", module: "checkins", roles: ["admin", "member", "viewer", "guest"],
-  search: ({ userId, q, limit }) => {
+  search: async ({ userId, q, limit }) => {
     const plan = planStandupsScope(userId, q, limit);
     if (plan === null) return { results: [], truncated: false };
-    return shapeStandupsScope(runSearchTask(db, plan.task), plan, limit);
+    return shapeStandupsScope(await runSearch(plan.task, userId), plan, limit);
   }
 };
 

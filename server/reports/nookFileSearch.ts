@@ -139,9 +139,9 @@ export async function searchNookFiles(userId: string, query: string, cursorValue
 }
 
 /** The indexed answer: one ranked query, text files and PDFs `read_document_text` can read, `hits` per page. */
-function searchIndexed(userId: string, query: string, offset: number): NookFileSearch {
+async function searchIndexed(userId: string, query: string, offset: number): Promise<NookFileSearch> {
   const started = performance.now();
-  const { rows, truncated } = searchDocumentRows(userId, query.slice(0, NOOK_FILE_SEARCH_LIMITS.queryChars), { limit: NOOK_FILE_SEARCH_LIMITS.hits, offset, readable: true });
+  const { rows, truncated } = await searchDocumentRows(userId, query.slice(0, NOOK_FILE_SEARCH_LIMITS.queryChars), { limit: NOOK_FILE_SEARCH_LIMITS.hits, offset, readable: true });
   const results = rows.map((row): NookFileHit => {
     const segments = toSegments(row.snippet_marked);
     // Every word is in the name or the text; a snippet without a hit means the name alone matched.
