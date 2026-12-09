@@ -190,6 +190,52 @@ describe("3: a thread URL under the wrong conversation (D1596)", () => {
   });
 });
 
+describe("4: the formatting row in the inline edit", () => {
+  const editOwn = async () => {
+    const fake = data({}, [message(1, { markdown: "Root question" }), message(2, { author: ME, markdown: "make this bold" })]);
+    const { view, server } = await open(fake);
+    await view.waitFor(() => rowWith("make this bold"));
+    await key(composer(), { key: "ArrowUp" });
+    const edit = await view.waitFor(() => q(".msg-edit-input") as HTMLTextAreaElement | null);
+    return { view, server, edit };
+  };
+
+  test("the row comes with the edit box, its buttons write Markdown, and Save and Cancel stay on their own line", async () => {
+    const { view, server, edit } = await editOwn();
+    const bar = await view.waitFor(() => q(".msg-edit [role='toolbar'][aria-label='Formatting']"));
+    expect(qa(".msg-edit .msg-format-button").map((button) => button.getAttribute("aria-label"))).toContain("Bold");
+    // The row is not inside the actions line.
+    expect(bar.closest(".msg-edit-actions")).toBeNull();
+    expect(q(".msg-edit-actions")!.textContent).toContain("Cancel");
+    expect(q(".msg-edit-actions")!.textContent).toContain("Save");
+    edit.setSelectionRange(10, 14);
+    await view.click(q(".msg-edit .msg-format-button[aria-label='Bold']")!);
+    await view.waitFor(() => edit.value === "make this **bold**" ? true : null);
+    await key(edit, { key: "Enter" });
+    await view.waitFor(() => server.callsTo("PATCH", /\/messages\/messages\//).length ? true : null);
+    expect(server.callsTo("PATCH", /\/messages\/messages\//)[0]!.body).toEqual({ markdown: "make this **bold**" });
+  });
+
+  test("shortcuts: Ctrl+I over a selection; Ctrl+Shift+U asks for a link without one; Escape in the link box goes back to the text, not out of the edit", async () => {
+    const { view, edit } = await editOwn();
+    edit.setSelectionRange(0, 4);
+    await key(edit, { key: "i", code: "KeyI", ctrlKey: true });
+    await view.waitFor(() => edit.value === "_make_ this bold" ? true : null);
+    edit.setSelectionRange(edit.value.length, edit.value.length);
+    await key(edit, { key: "U", code: "KeyU", ctrlKey: true, shiftKey: true });
+    const input = await view.waitFor(() => q(".msg-edit .msg-link-prompt input") as HTMLInputElement | null);
+    await key(input, { key: "Escape" });
+    await view.waitFor(() => q(".msg-link-prompt") ? null : true);
+    expect(q(".msg-edit")).not.toBeNull();
+    // Ctrl+K with nothing selected is not a link here either (it stays the app's search).
+    await key(edit, { key: "k", code: "KeyK", ctrlKey: true });
+    await wait(50);
+    expect(q(".msg-link-prompt")).toBeNull();
+    await key(edit, { key: "Escape" });
+    expect(q(".msg-edit")).toBeNull();
+  });
+});
+
 describe("1a: the limit note says the server's wait", () => {
   const cases: Array<[string, Record<string, unknown>, string]> = [
     ["the minute window, 30 s left", { refused: "YOUR_LIMIT", window: "minute", retryAfterS: 30 }, "You've just asked agents here twice. Try again in about a minute."],

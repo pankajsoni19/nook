@@ -6,6 +6,8 @@ import { EMOJI_LOAD_FAILED, emojiCatalogIfLoaded, loadEmojiCatalog } from "../ui
 import { LazyEmojiPickerPanel } from "../ui/emojiPickerLazy";
 import { failureText } from "./api";
 import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
+import { FormatBar, formatTextarea } from "./FormatBar";
+import { formatShortcut, isMac } from "./formatKeys";
 import { useComposerSuggest } from "./useComposerMentions";
 import { authorActivity, displayMentions, notInChannelText } from "./messageMentionsModel";
 import { MessageFiles } from "./MessageFiles";
@@ -50,10 +52,23 @@ export function EditBox({ message }: { message: MessageView }) {
   };
   const emoji = useComposerSuggest({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); }, channelId: message.channelId, userId: actions.me,
     canMentionChannel: actions.canMentionChannel, initialTokens: opened.tokens, activity: () => authorActivity(actions.store.state.caches[message.channelId]?.messages ?? []) });
+  // MSG-F: the formatting row and its shortcuts, as in the composer (Ctrl/⌘+Shift+U asks for a link with or
+  // without a selection; Ctrl/⌘+K only over one). The row arrives with this part (one lazy load).
+  const [linkRequest, setLinkRequest] = useState(0);
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     // The `@` and `:shortcode` lists first: Enter or Tab picks (never saves), Escape closes the list (not the edit).
     if (emoji.keyDown(event)) return;
     if (emoji.open && event.key === "Enter") { event.preventDefault(); return; }
+    if (!emoji.open && !event.nativeEvent.isComposing) {
+      const format = formatShortcut({ key: event.key, code: event.nativeEvent.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey }, isMac());
+      const element = ref.current;
+      if (format && element && (format !== "link" || event.shiftKey || element.selectionStart !== element.selectionEnd)) {
+        event.preventDefault();
+        if (format === "link") setLinkRequest((count) => count + 1);
+        else formatTextarea(element, format, emoji.write);
+        return;
+      }
+    }
     const action = editKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch: isTouchDevice() });
     if (action === "cancel") { event.preventDefault(); event.stopPropagation(); actions.onCancelEdit(); }
     if (action === "save") { event.preventDefault(); save(); }
@@ -62,6 +77,7 @@ export function EditBox({ message }: { message: MessageView }) {
     {/* Uncontrolled (see Composer): a stable defaultValue, so typing never rewrites the textarea's child text. */}
     <textarea ref={ref} className="msg-edit-input" defaultValue={initial.current} rows={1} aria-label="Edit message" {...emoji.props} onKeyDown={onKeyDown} />
     {emoji.list}
+    <FormatBar textRef={ref} write={emoji.write} linkRequest={linkRequest} />
     {own && files.length > 0 && <MessageFiles files={files} removing={removing} onRemove={(file) => setRemoving((current) => {
       const next = new Set(current);
       if (next.has(file.id)) next.delete(file.id); else next.add(file.id);

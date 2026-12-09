@@ -234,6 +234,9 @@
 .msg-edit { display: grid; gap: 6px; margin: 2px 0 4px; }
 .msg-edit-input { width: 100%; min-height: 44px; border: 1px solid #6b582f; border-radius: 10px; padding: 9px 12px; background: #0b0b0d; color: #ededee; font: inherit; font-size: .93rem; line-height: 1.5; resize: none; outline: 0; box-shadow: var(--field-ring); }
 .msg-edit-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+/* MSG-F: the formatting row in the inline edit, on its own line above Save and Cancel (it scrolls sideways at 390). */
+.msg-edit .msg-format-wrap { border: 0; padding: 0; }
+.msg-edit .msg-link-prompt { padding: 0; }
 .msg-edit-hint { margin-right: auto; color: #77777e; font-size: .74rem; }
 .msg-edit-error { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: #fda4af; font-size: .82rem; line-height: 1.45; overflow-wrap: anywhere; }
 .msg-edit-error > svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
