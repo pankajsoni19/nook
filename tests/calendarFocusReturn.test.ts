@@ -34,5 +34,8 @@ test("the Calendars sheet, reminder sheet, and the layers that replace the Calen
   expect(source).toContain("useReturnFocus(feeds !== null);");
   const hooks = readFileSync(new URL("../src/calendar/hooks.ts", import.meta.url), "utf8");
   // After the layer (and any sheet under it) has mounted and taken its first focus.
-  expect(hooks).toMatch(/window\.requestAnimationFrame\(\(\) => \{\s+openerTarget\(opener,/);
+  expect(hooks).toMatch(/window\.requestAnimationFrame\(\(\) => \{\s+const target = openerTarget\(opener,/);
+  // A dialog that opened as this one closed (the drawer's Search opens the palette) keeps its focus.
+  expect(hooks).toContain("if (holder && !(target && holder.contains(target))) return;");
+  expect(hooks).toContain("target?.focus();");
 });
