@@ -835,7 +835,7 @@ export type PostInput = {
 
 /** What the agent hook gets (inside the write) and gives back (agentRuns.ts `decideAgentRun`). */
 export type AgentHook = (context: { channel: ChannelRow; level: ChannelLevel; userId: string; message: MessageRow; events: EventInput[] }) =>
-  ({ started: true; messageId: string; launch: () => void } | { refused: AgentRefusalCode; window?: AgentLimitWindow }) | null;
+  ({ started: true; messageId: string; launch: () => void } | { refused: AgentRefusalCode; window?: AgentLimitWindow; retryAfterS?: number }) | null;
 
 /** Whether the text holds a web link (`has:link`, D1560). */
 export const hasLink = (...texts: string[]) => texts.some((text) => /https?:\/\//i.test(text));
