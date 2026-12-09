@@ -85,7 +85,9 @@ describe("has:pin starts from the pins", () => {
     // Bob cannot read the private conversation: none of its pins.
     const secretIds = new Set((db.query("SELECT message_id FROM message_pins WHERE channel_id = ?").all(secret.id) as Array<{ message_id: string }>).map((row) => row.message_id));
     const bobs = pageThrough((before) => searchRows({ userId: bob.userId, q: "", limit: 50, before, operators: resolveOperators(bob.userId, parseSearch("has:pin")) }));
-    expect(bobs.hits.length).toBe(200);
+    // Other files' public channels may hold pins too (one database per run): count this file's.
+    const ours = new Set((db.query("SELECT message_id FROM message_pins WHERE channel_id IN (?, ?)").all(big.id, other.id) as Array<{ message_id: string }>).map((row) => row.message_id));
+    expect(bobs.hits.filter((hit) => ours.has(hit.id)).length).toBe(200);
     expect(bobs.hits.some((hit) => secretIds.has(hit.id))).toBe(false);
   }, HEAVY_TEST_TIMEOUT_MS);
 

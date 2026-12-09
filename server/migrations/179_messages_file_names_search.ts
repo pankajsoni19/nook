@@ -35,7 +35,20 @@ export const messagesFileNamesSearchMigration: Migration = {
   name: "messages_file_names_search",
   up(db) {
     const columns = (db.query("SELECT name FROM pragma_table_info('message_fts')").all() as Array<{ name: string }>).map((column) => column.name);
-    if (!columns.includes("files")) {
+    // The names need 046's links and the documents table (always there in a real database; some
+    // migration tests run the list with 046 skipped, as 175 allows): without them names start empty.
+    const has = (table: string) => db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== null;
+    const links = has("attachment_links") && has("documents");
+    if (!columns.includes("files") && !links) {
+      db.exec(`
+        DROP TRIGGER IF EXISTS message_fts_purge;
+        DROP TABLE IF EXISTS message_fts_179;
+        CREATE VIRTUAL TABLE message_fts_179 USING fts5(body, files, tokenize='unicode61 remove_diacritics 2', prefix='2 3');
+        INSERT INTO message_fts_179 (rowid, body, files) SELECT rowid, body, '' FROM message_fts;
+        DROP TABLE message_fts;
+        ALTER TABLE message_fts_179 RENAME TO message_fts;
+      `);
+    } else if (!columns.includes("files")) {
       db.exec(`
         DROP TRIGGER IF EXISTS message_fts_purge;
         DROP TABLE IF EXISTS message_fts_179;
@@ -55,6 +68,9 @@ export const messagesFileNamesSearchMigration: Migration = {
       BEGIN
         DELETE FROM message_fts WHERE rowid = OLD.seq;
       END;
+    `);
+    if (!links) return;
+    db.exec(`
       CREATE TRIGGER IF NOT EXISTS message_fts_files_linked AFTER INSERT ON attachment_links WHEN NEW.host_kind = 'message'
       BEGIN ${REFRESH("NEW.host_id")}
       END;
