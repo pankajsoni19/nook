@@ -7,7 +7,7 @@ import { MentionList, mentionOptionId } from "./Mentions";
 import { caretRect, popoverPlace } from "../caretPopover";
 import { useEmojiTextarea } from "../emojiTextarea";
 import { liveTokens, tokensAfterPick, type MentionToken } from "../../messages/messageMentionsModel";
-import { editThroughBrowser, settleEdit, showStored as showStoredText, storeShown, unitAtCaret } from "./mentionUnits";
+import { editThroughBrowser, recordHistory, settleEdit, settleHistory, showStored as showStoredText, startHistory, storeShown, unitAtCaret, type BoxHistory } from "./mentionUnits";
 
 /**
  * A `<textarea>` with the @mention picker (docs/plan/MENTIONS.md §3, D1321): typing "@" after a space
@@ -28,8 +28,10 @@ import { editThroughBrowser, settleEdit, showStored as showStoredText, storeShow
  * exactly is shown in its stored form there, so an unedited comment saves exactly as it was.
  *
  * A pick (and a Backspace/Delete of a whole mention) goes through the browser's own editing where it
- * can, so Ctrl/⌘+Z undoes it as one step. While an IME composes, the box only follows the text; the
- * edit is settled at compositionend.
+ * can, so Ctrl/⌘+Z undoes it as one step. The browser's undo and redo bring text back, never tokens, so
+ * the box keeps its own history of what it showed (D1741): a step back to text it showed before gets
+ * that text's mentions back, and a picked name the step brings back without one is removed (D1736).
+ * While an IME composes, the box only follows the text; the edit is settled at compositionend.
  */
 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> & {
@@ -53,10 +55,14 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   // D1733: a friendly box keeps what it shows apart from the stored value; a new stored value from
   // the host (cleared after posting, a draft restored, another comment opened) is shown afresh.
   const [shownState, setShown] = useState<Shown>(() => showStored(storedValue));
+  // D1741: what the box showed after each settled change, for the browser's undo and redo.
+  const history = useRef<BoxHistory | null>(null);
+  history.current ??= startHistory(shownState);
   let shown = shownState;
   if (friendlyMentions && storedValue !== shownState.stored) {
     shown = showStored(storedValue);
     setShown(shown);
+    history.current = startHistory(shown, history.current.names);
   }
   const value = friendlyMentions ? shown.text : storedValue;
   // A pick written through the browser's editing: its text and tokens, for the input event it fires.
@@ -65,11 +71,12 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   const composeBase = useRef<{ text: string; tokens: MentionToken[] } | null>(null);
   // Where the caret goes after a mention was removed as a unit (set once React wrote the text).
   const caretAfter = useRef<number | null>(null);
-  /** Shows a settled box and tells the host. */
-  const settled = (next: { text: string; tokens: MentionToken[]; caret?: number | null }) => {
+  /** Shows a settled box, records it in the box's history (unless it came from there), and tells the host. */
+  const settled = (next: { text: string; tokens: MentionToken[]; caret?: number | null }, record = true) => {
     const stored = storeShown(next.text, next.tokens);
     if (next.caret !== undefined && next.caret !== null) caretAfter.current = next.caret;
     setShown({ text: next.text, tokens: next.tokens, stored });
+    if (record) history.current = recordHistory(history.current!, next);
     onStoredChange(stored);
   };
   const caretIn = (text: string) => {
@@ -78,7 +85,7 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   };
   const onValueChange = (text: string, event?: ChangeEvent<HTMLTextAreaElement>) => {
     if (!friendlyMentions) { onStoredChange(text); return; }
-    // This change's own input type (an undo or redo of the browser's history keeps a broken mention's text) and IME state.
+    // This change's own input type (an undo or redo of the browser's history) and IME state.
     const native = event?.nativeEvent as InputEvent | undefined;
     const kind = native?.inputType ?? "";
     if (native?.isComposing) {
@@ -91,7 +98,14 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     const picked = pendingPick.current;
     pendingPick.current = null;
     if (picked && picked.text === text) { settled(picked); return; }
-    settled(settleEdit(base.text, base.tokens, text, caretIn(text), kind.startsWith("history")));
+    const caret = caretIn(text);
+    if (kind === "historyUndo" || kind === "historyRedo") {
+      const step = settleHistory(history.current!, base, text, caret, kind === "historyUndo" ? "undo" : "redo");
+      history.current = step.history;
+      settled(step.shown, false);
+      return;
+    }
+    settled(settleEdit(base.text, base.tokens, text, caret));
   };
   /** An IME composition ended: settled as one edit, from what the box showed when it began. */
   const compositionEnd = (event: CompositionEvent<HTMLTextAreaElement>) => {

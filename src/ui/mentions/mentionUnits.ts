@@ -131,6 +131,68 @@ export function settleEdit(before: string, tokens: readonly MentionToken[], afte
 }
 
 /**
+ * The box's own undo history (D1741): what it showed after each settled change, text and tokens, so an
+ * undo or redo of the browser's history (which brings text back, never tokens) gets its mentions back.
+ * `at` is the entry the box shows now; `names` is every "@Name" picked or opened in this box, kept when
+ * the host replaces the value (the browser may still undo into the text from before).
+ */
+export type BoxHistory = { entries: Shown[]; at: number; names: ReadonlySet<string> };
+
+/** The most entries a box keeps. */
+export const HISTORY_LIMIT = 100;
+
+const withNames = (names: ReadonlySet<string>, tokens: readonly MentionToken[]) => tokens.every((token) => names.has(token.text)) ? names : new Set([...names, ...tokens.map((token) => token.text)]);
+
+/** A fresh history for a box showing `shown` (opened, or replaced by the host), keeping the names seen before. */
+export function startHistory(shown: Shown, names: ReadonlySet<string> = new Set()): BoxHistory {
+  return { entries: [{ text: shown.text, tokens: [...shown.tokens] }], at: 0, names: withNames(names, shown.tokens) };
+}
+
+const sameTokens = (left: readonly MentionToken[], right: readonly MentionToken[]) => left.length === right.length
+  && left.every((token, index) => token.at === right[index]!.at && token.text === right[index]!.text && token.id === right[index]!.id && token.kind === right[index]!.kind);
+
+/** The history after a settled change to `shown`: entries after the current one go (as the browser's redo does); at most HISTORY_LIMIT. */
+export function recordHistory(history: BoxHistory, shown: Shown): BoxHistory {
+  const current = history.entries[history.at];
+  if (current && current.text === shown.text && sameTokens(current.tokens, shown.tokens)) return history;
+  const entries = [...history.entries.slice(0, history.at + 1), { text: shown.text, tokens: [...shown.tokens] }].slice(-HISTORY_LIMIT);
+  return { entries, at: entries.length - 1, names: withNames(history.names, shown.tokens) };
+}
+
+/**
+ * An undo or redo of the browser's history brought `after` back (caret after it when known). An entry
+ * with that exact text gives its tokens back (the nearest one in the direction of travel first). With
+ * none, the text is taken as it is, and a whole "@Name" of someone picked in this box that the step put
+ * back without its token is removed (D1736: never a name that looks linked but is not); text the step
+ * did not touch stays, so a name typed by hand is never removed for this.
+ */
+export function settleHistory(history: BoxHistory, before: Shown, after: string, caret: number | null, direction: "undo" | "redo"): { shown: Shown & { caret: number | null }; history: BoxHistory } {
+  const { entries, at } = history;
+  const back = Array.from({ length: at }, (_, index) => at - 1 - index);
+  const ahead = Array.from({ length: Math.max(0, entries.length - at - 1) }, (_, index) => at + 1 + index);
+  for (const index of direction === "undo" ? [...back, ...ahead] : [...ahead, ...back]) {
+    const entry = entries[index]!;
+    if (entry.text === after) return { shown: { text: after, tokens: [...entry.tokens], caret: null }, history: { ...history, at: index } };
+  }
+  const kept = settleEdit(before.text, before.tokens, after, caret, true);
+  const edit = textEdit(before.text, after, caret);
+  if (!edit) return { shown: kept, history };
+  const touches = (from: number, end: number) => edit.newEnd > edit.start ? from < edit.newEnd && end > edit.start : from <= edit.start && end >= edit.start;
+  const live = liveTokens(kept.text, kept.tokens);
+  const ranges: Range[] = [];
+  for (const name of history.names) {
+    for (let from = kept.text.indexOf(name); from >= 0; from = kept.text.indexOf(name, from + 1)) {
+      if (live.has(from) || !touches(from, from + name.length)) continue;
+      if (liveTokens(kept.text, [{ text: name, kind: "user", id: "", at: from }]).size) ranges.push([from, from + name.length]);
+    }
+  }
+  if (!ranges.length) return { shown: kept, history };
+  const held = kept.tokens.map((token) => ({ token, wasLive: live.get(token.at) === token }));
+  const shown = cutUntilWhole(kept.text, held, ranges, caret ?? edit.newEnd);
+  return { shown, history: recordHistory(history, shown) };
+}
+
+/**
  * The span a Backspace (caret right after a whole mention) or Delete (caret right before one) takes as
  * a unit, or null. Only with a collapsed selection.
  */

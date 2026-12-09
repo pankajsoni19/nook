@@ -227,7 +227,7 @@ test("D1736: a mention glued to what is left after a removal goes too, never a t
   expect(next).toEqual({ text: "Ada", tokens: [], caret: 3 });
 });
 
-// ---- The browser's own editing ----
+// ---- Undo and redo (D1741) ----
 
 /**
  * A stand-in for the browser's own editing and its undo stack: execCommand edits as a keystroke does;
@@ -263,6 +263,126 @@ function standInBrowser(change: (insert: string, element: HTMLTextAreaElement) =
     redo: (element: HTMLTextAreaElement) => step(element, "historyRedo")
   };
 }
+const backspace = (element: HTMLTextAreaElement) => act(async () => { element.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true })); });
+let replaceValue: (value: string) => void = () => undefined;
+function ResettableHost() {
+  const [value, setValue] = useState("");
+  stored = value;
+  replaceValue = setValue;
+  return <MentionTextarea target={{ kind: "card", id: "k1" }} noun="card" friendlyMentions value={value} onValueChange={setValue} aria-label="Write a comment" />;
+}
+
+test("pick, Ctrl+Z, Ctrl+Shift+Z: the redone name is the live mention again, with its id", async () => {
+  mockApi(people());
+  const browser = standInBrowser();
+  await render(<Host />);
+  const element = box();
+  browser.mark(element);
+  await type(element, "Hi @ad");
+  await pick(element);
+  expect(stored).toBe(`Hi ${at("Ada")} `);
+  await browser.undo(element);
+  expect(element.value).toBe("Hi @ad");
+  expect(stored).toBe("Hi @ad");
+  await browser.redo(element);
+  expect(element.value).toBe("Hi @Ada ");
+  expect(stored).toBe(`Hi ${at("Ada")} `);
+  // Back to the empty box and forward again.
+  await browser.undo(element);
+  await browser.undo(element);
+  expect(stored).toBe("");
+  await browser.redo(element);
+  await browser.redo(element);
+  expect(stored).toBe(`Hi ${at("Ada")} `);
+});
+
+test("Backspace takes the mention whole; Ctrl+Z brings it back live, Ctrl+Shift+Z takes it again", async () => {
+  mockApi(people());
+  const browser = standInBrowser();
+  await render(<Host />);
+  const element = box();
+  await type(element, "Hi @ad");
+  await pick(element);
+  browser.mark(element);
+  await act(async () => { setNative(element, "Hi @Ada", 7, "deleteContentBackward"); });
+  await backspace(element);
+  expect(element.value).toBe("Hi ");
+  expect(stored).toBe("Hi ");
+  await browser.undo(element);
+  expect(element.value).toBe("Hi @Ada");
+  expect(stored).toBe(`Hi ${at("Ada")}`);
+  await browser.redo(element);
+  expect(element.value).toBe("Hi ");
+  expect(stored).toBe("Hi ");
+});
+
+test("several undo and redo steps over two mentions keep each one's id", async () => {
+  mockApi(people());
+  const browser = standInBrowser();
+  await render(<Host />);
+  const element = box();
+  browser.mark(element);
+  await type(element, "@ad");
+  await pick(element);
+  browser.mark(element);
+  await type(element, "and @le");
+  await pick(element);
+  const both = `${at("Ada")} and ${at("Lena Fisch", lena)} `;
+  expect(stored).toBe(both);
+  await browser.undo(element);
+  expect(stored).toBe(`${at("Ada")} and @le`);
+  await browser.undo(element);
+  expect(element.value).toBe("@Ada ");
+  expect(stored).toBe(`${at("Ada")} `);
+  await browser.undo(element);
+  expect(stored).toBe("@ad");
+  await browser.redo(element);
+  expect(stored).toBe(`${at("Ada")} `);
+  await browser.redo(element);
+  await browser.redo(element);
+  expect(element.value).toBe("@Ada and @Lena Fisch ");
+  expect(stored).toBe(both);
+  // Backspace takes Lena whole, then Ada; two undos bring both back.
+  await act(async () => { setNative(element, "@Ada and @Lena Fisch", 20, "deleteContentBackward"); });
+  await backspace(element);
+  await act(async () => { element.setSelectionRange(4, 4); });
+  await backspace(element);
+  expect(element.value).toBe(" and ");
+  await browser.undo(element);
+  await browser.undo(element);
+  expect(element.value).toBe("@Ada and @Lena Fisch");
+  expect(stored).toBe(`${at("Ada")} and ${at("Lena Fisch", lena)}`);
+});
+
+test("after the host replaces the value, an undo into the old text never shows a name that looks linked", async () => {
+  mockApi(people());
+  const browser = standInBrowser();
+  await render(<ResettableHost />);
+  const element = box();
+  browser.mark(element);
+  await type(element, "Hi @ad");
+  await pick(element);
+  expect(stored).toBe(`Hi ${at("Ada")} `);
+  // Posted: the host clears the box; the browser may keep its own undo stack.
+  await act(async () => { replaceValue(""); });
+  expect(element.value).toBe("");
+  await browser.undo(element);
+  expect(element.value).toBe("Hi @ad");
+  expect(stored).toBe("Hi @ad");
+  // A browser step that brings the picked text back: the box has no entry for it, so "@Ada" goes.
+  await act(async () => { setNative(element, "Hi @Ada ", 8, "historyRedo"); });
+  expect(element.value).toBe("Hi  ");
+  expect(stored).toBe("Hi  ");
+  await act(async () => { replaceValue(""); });
+  await act(async () => { setNative(element, "Hi @Ada there", 13, "historyUndo"); });
+  expect(element.value).toBe("Hi  there");
+  expect(stored).toBe("Hi  there");
+  // A name typed by hand stays as typed.
+  await act(async () => { replaceValue(""); });
+  await type(element, "@Ada x");
+  expect(element.value).toBe("@Ada x");
+});
+
 test("a beforeinput of an undo with no input after it does not make the next keystroke an undo", async () => {
   mockApi(people());
   await render(<Host initial={`a ${at("Ada")} b`} />);
