@@ -24,7 +24,7 @@ import {
   canManage as ownsDocument,
   deleteConfirmMessage,
   DOCUMENT_DRAG_TYPE,
-  fileCountLabel,
+  fileCountParts,
   fileSortOptions,
   filesEmptyState,
   filterDocuments,
@@ -93,6 +93,14 @@ const errorCode = (reason: unknown) => reason instanceof ApiError && reason.payl
   ? (reason.payload as { code?: unknown }).code
   : undefined;
 const errorMessage = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : fallback;
+
+const TABBABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+/** The Tab stop that follows `from` in the page, leaving out `skip` and anything not drawn (D1739). */
+export function nextTabStop(from: Element, skip: Element | null): HTMLElement | null {
+  const all = [...from.ownerDocument.querySelectorAll<HTMLElement>(TABBABLE)].filter((element) => element !== skip && !element.hidden && element.getClientRects().length > 0);
+  const after = all.filter((element) => element !== from && (from.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING));
+  return after[0] ?? null;
+}
 
 type FilesDialog = { kind: "actions" | "rename" | "move" | "share" | "delete"; documentId: string } | { kind: "newFolder" };
 
@@ -302,6 +310,18 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
     const hits = textSearch.results.filter((hit) => matchedText(hit) && !shown.has(hit.id));
     return { textHits: hits.slice(0, FILE_SEARCH_WANT), textTruncated: textSearch.truncated || hits.length > FILE_SEARCH_WANT };
   }, [textSearch.results, textSearch.truncated, visible]);
+  // D1739: "N in text" in the count jumps to the "In file text" list (and is the next Tab stop after
+  // the filter box), so its hits are not 40 rows of Tabs away.
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const textJumpRef = useRef<HTMLButtonElement | null>(null);
+  const textHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const jumpToText = () => {
+    const heading = textHeadingRef.current;
+    if (!heading) return;
+    heading.scrollIntoView?.({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    heading.focus({ preventScroll: true });
+  };
+  const textCount = fileCountParts(visible.length, inFolder.length, textHits.length, textTruncated);
   const folderTitle = folder === "all" ? "All files" : folder === "shared" ? "Shared with me" : currentFolder?.name ?? "Folder";
   const pendingUploads = queue.items.filter((item) => item.status === "queued" || item.status === "uploading").length;
   const { ask: askLeave, confirmElement: leaveConfirm } = useConfirm();
@@ -951,7 +971,15 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
         <div className="mobile-header"><button className="icon-button" onClick={() => back("folders")} aria-label="Back to folders"><ChevronLeft /></button><strong>{folderTitle}</strong></div>
         <div className="note-heading"><span className="eyebrow">{folder === "shared" || currentFolder?.is_owner === 0 ? "Shared" : "Library"}</span><h1 title={folderTitle}>{folderTitle}</h1></div>
         <div className="file-header-row">
-          <span className="file-count" aria-live="polite">{fileCountLabel(visible.length, inFolder.length, textHits.length, textTruncated)}</span>
+          <span className="file-count" aria-live="polite">{textCount.names}{textCount.text && <>{textCount.names ? " · " : ""}<button ref={textJumpRef} type="button" className="file-count-text" onClick={jumpToText}
+            onKeyDown={(event) => {
+              if (event.key !== "Tab") return;
+              // Reached from the filter box (D1739): Shift+Tab goes back to it, Tab on to what follows it.
+              const input = searchInputRef.current;
+              const next = event.shiftKey ? input : input && nextTabStop(input, event.currentTarget);
+              if (next) { event.preventDefault(); next.focus(); }
+            }}
+            aria-label={`${textCount.text}: show the files whose text matches`}>{textCount.text}</button></>}</span>
           <div className="file-view-toggle" role="group" aria-label="View">
             <button className="icon-button" onClick={() => chooseView("list")} aria-pressed={view === "list"} aria-label="List view" title="List view"><ListIcon /></button>
             <button className="icon-button" onClick={() => chooseView("grid")} aria-pressed={view === "grid"} aria-label="Grid view" title="Grid view"><LayoutGrid /></button>
@@ -968,7 +996,11 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
           <input ref={fileInputRef} type="file" multiple hidden onChange={(event) => { chooseFiles(event.currentTarget.files); event.currentTarget.value = ""; }} />
         </div>
         <ReadOnlyBanner />
-        <label className="search-box file-search"><Search aria-hidden="true" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape" && query) { event.preventDefault(); setQuery(""); } }} placeholder="Filter files" aria-label="Filter files by name" /></label>
+        <label className="search-box file-search"><Search aria-hidden="true" /><input ref={searchInputRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
+          if (event.key === "Escape" && query) { event.preventDefault(); setQuery(""); }
+          // D1739: the next Tab stop is "N in text" while there are text hits.
+          if (event.key === "Tab" && !event.shiftKey && textJumpRef.current) { event.preventDefault(); textJumpRef.current.focus(); }
+        }} placeholder="Filter files" aria-label="Filter files by name" /></label>
       </header>
       <p id="file-list-keys" className="sr-only">{view === "grid" ? "Use the arrow keys to move between files." : "Use the up and down arrow keys to move between files."} On your own files, F2 renames and Delete moves the file to the Bin.</p>
       <div id="file-list" tabIndex={-1} className={`note-list file-list${view === "grid" ? " file-grid" : ""}`} data-view={view} role="list" aria-label={folderTitle} aria-describedby="file-list-keys" aria-busy={!data && !loadError ? true : undefined} onKeyDown={onListKeyDown}>
@@ -998,10 +1030,19 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
           </div>;
         })}
         {textSearch.active && textSearch.status === "ready" && textHits.length > 0 && <div role="listitem" className="file-text-hits">
-          <h2 className="file-text-hits-title">In file text</h2>
+          <h2 ref={textHeadingRef} tabIndex={-1} className="file-text-hits-title">In file text</h2>
           <FileSearchResults results={textHits} truncated={textTruncated} relativeTime={relativeTime} onOpen={openTextHit} label="Files whose text matches" />
         </div>}
-        {data && inFolder.length > 0 && !visible.length && !textHits.length && <div className="empty-state"><div><Search /></div><h2>No matches</h2><p>No file names here match “{query.trim()}”.</p><button onClick={() => setQuery("")}>Clear filter</button></div>}
+        {/* D1739: while the text search runs, a quiet line where its list will be; a failed one says so (never "No matches"). */}
+        {data && inFolder.length > 0 && textSearch.active && textSearch.status === "loading" && <div role="listitem" className="file-text-hits file-text-status">
+          <p className="file-text-hits-title" role="status">Searching file text…</p>
+        </div>}
+        {data && inFolder.length > 0 && textSearch.active && textSearch.status === "error" && <div role="listitem" className="file-text-hits file-text-status file-text-error">
+          <p className="file-text-hits-title" role="alert">Couldn’t search file text.</p>
+          <button type="button" className="secondary-button" onClick={textSearch.retry}><RotateCcw aria-hidden="true" />Try again</button>
+        </div>}
+        {data && inFolder.length > 0 && !visible.length && !textHits.length && (textSearch.status === "idle" || textSearch.status === "ready") && <div className="empty-state"><div><Search /></div><h2>No matches</h2>
+          <p>{textSearch.status === "ready" ? <>No file names or file text here match “{query.trim()}”.</> : <>No file names here match “{query.trim()}”.</>}</p><button onClick={() => setQuery("")}>Clear filter</button></div>}
         {data && !inFolder.length && <div className="empty-state"><div><Files /></div><h2>{emptyCopy.title}</h2><p>{emptyCopy.body}</p>{canUpload && <button onClick={() => fileInputRef.current?.click()}>Upload files</button>}</div>}
         {!data && loadError && <div className="empty-state file-load-error" role="alert"><div><TriangleAlert /></div><h2>Could not load your files</h2><p>{loadError}</p><button onClick={() => setLoadAttempt((attempt) => attempt + 1)}><RotateCcw />Try again</button></div>}
         {!data && !loadError && <p className="file-preview-note" role="status">Loading files…</p>}

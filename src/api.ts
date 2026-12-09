@@ -11,7 +11,8 @@ export function getCsrfToken() {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number, public payload?: unknown) {
+  /** `retryAfter`: the response's Retry-After in seconds, when it sent one (a 429). */
+  constructor(message: string, public status: number, public payload?: unknown, public retryAfter?: number) {
     super(message);
   }
 }
@@ -89,7 +90,8 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = typeof payload?.error === "string" ? payload.error : `Request failed (${response.status})`;
-    throw new ApiError(message, response.status, payload);
+    const retryAfter = Number(response.headers?.get("Retry-After") ?? NaN);
+    throw new ApiError(message, response.status, payload, Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter : undefined);
   }
   return payload as T;
 }

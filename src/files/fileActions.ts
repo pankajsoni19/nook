@@ -160,6 +160,18 @@ export function fileCountLabel(shown: number, total: number, textHits = 0, moreT
   return hits ? `${shown} of ${noun(total)} · ${hits} in text` : `${shown} of ${noun(total)}`;
 }
 
+/**
+ * fileCountLabel in two parts (D1739): the names part, and the text part ("2 in text", "2 in file
+ * text"; null without text hits), which the page draws as a button to the "In file text" list.
+ * `names + (names && text ? " · " : "") + text` is always fileCountLabel's text.
+ */
+export function fileCountParts(shown: number, total: number, textHits = 0, moreText = false): { names: string; text: string | null } {
+  if (textHits <= 0) return { names: fileCountLabel(shown, total), text: null };
+  const hits = `${textHits}${moreText ? "+" : ""}`;
+  if (shown === 0) return { names: "", text: `${hits} in file text` };
+  return { names: fileCountLabel(shown, total), text: `${hits} in text` };
+}
+
 export type FolderNameCheck = { ok: true; name: string; changed: boolean } | { ok: false; error: string };
 
 /** Mirrors the server's folder rules: 1 to 120 characters after trimming, and not "Default". */

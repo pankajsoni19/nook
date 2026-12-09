@@ -33,7 +33,7 @@ test("a hit counts as text-only when its text matched and the name filter does n
 test("later pages are read until 20 text-only hits, at most three requests; without a count, one page", async () => {
   const asked: Array<[number, number]> = [];
   const fetchPage = async (limit: number, offset: number) => { asked.push([limit, offset]); return server(limit, offset); };
-  const paged = await fileSearchPages(fetchPage, (found) => textOnlyHit(found, "review"));
+  const paged = await fileSearchPages(fetchPage, (found) => textOnlyHit(found, "review"), undefined, { delayMs: 0 });
   expect(asked).toEqual([[20, 0], [50, 20]]);
   expect(paged.results.map((found) => found.name).slice(-2)).toEqual(["meeting-notes.md", "budget.csv"]);
   expect(paged.truncated).toBe(false);
@@ -44,7 +44,7 @@ test("later pages are read until 20 text-only hits, at most three requests; with
   // Never more than FILE_SEARCH_PAGES requests, even when nothing counts.
   asked.length = 0;
   const many = Array.from({ length: 500 }, (_, index) => hit(`review-${index}.txt`, true));
-  await fileSearchPages(async (limit, offset) => { asked.push([limit, offset]); return { results: many.slice(offset, offset + limit), truncated: true }; }, () => false);
+  await fileSearchPages(async (limit, offset) => { asked.push([limit, offset]); return { results: many.slice(offset, offset + limit), truncated: true }; }, () => false, undefined, { delayMs: 0 });
   expect(asked).toHaveLength(FILE_SEARCH_PAGES);
   expect(asked.at(-1)![1]).toBeLessThanOrEqual(200);
 });
