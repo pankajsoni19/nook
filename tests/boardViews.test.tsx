@@ -93,6 +93,22 @@ test("at 390 px the first view holds the title, the column and the whole assigne
   expect(title).toBeGreaterThanOrEqual(170);
 });
 
+test("at 390 px a table row's title cell is the key over a two-line title in one open button; ⋯ and the copy-key button are left to the card (D1738)", () => {
+  const keyed = boardData({ columns: [column(todo, "To do", 1)], tags: [], cards: [card("k1", { title: "Prepare the public launch announcement", key: "LAP-1" })] });
+  const markup = renderToStaticMarkup(<BoardTable board={keyed} cards={keyed.cards} sort={null} today={context.today} filtered={false} onSort={noop} onOpenCard={noop} onCardMenu={noop} />);
+  expect(markup).toContain('data-open-card="k1"><span class="task-table-open-key">LAP-1 </span><span class="task-table-open-title">Prepare the public launch announcement</span></button>');
+  // Wider screens keep the copy-key button and ⋯.
+  expect(markup).toContain('aria-label="LAP-1: copy a link to this card"');
+  expect(markup).toContain("task-table-more");
+  const css = readFileSync(new URL("../src/tasks/boardViews.css", import.meta.url), "utf8");
+  expect(css).toContain("\n.task-table-open-key { display: none; }");
+  const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
+  expect(phone).toContain(".task-table-title-cell > .task-table-key, .task-table-title-cell > .task-table-more { display: none; }");
+  expect(phone).toContain(".task-table-open { min-height: 44px; display: grid;");
+  expect(phone).toMatch(/\.task-table-open-key \{ display: block;/);
+  expect(phone).toMatch(/\.task-table-open-title \{ display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2;/);
+});
+
 test("an empty table says whether filters hide the cards", () => {
   expect(renderToStaticMarkup(<BoardTable board={board} cards={[]} sort={null} today={context.today} filtered onSort={noop} onOpenCard={noop} onCardMenu={noop} />)).toContain("No cards match these filters.");
 });
