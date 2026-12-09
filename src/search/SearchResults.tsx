@@ -1,16 +1,11 @@
 import { Users } from "lucide-react";
 import type { Folder } from "../types";
-import type { NoteSearchHit, SearchSegment } from "./searchApi";
+import type { NoteSearchHit } from "./searchApi";
+import { Marked } from "./Marked";
 import "./search.css";
 
 export const searchListId = "note-search-results";
 export const searchOptionId = (noteId: string) => `note-search-option-${noteId}`;
-
-// Hits are plain text segments; React escapes them, and only `hit` segments get a <mark>.
-function Marked({ segments, fallback }: { segments: SearchSegment[]; fallback?: string }) {
-  if (!segments.length) return <>{fallback ?? ""}</>;
-  return <>{segments.map((segment, index) => segment.hit ? <mark key={index}>{segment.text}</mark> : <span key={index}>{segment.text}</span>)}</>;
-}
 
 type Props = {
   results: NoteSearchHit[];

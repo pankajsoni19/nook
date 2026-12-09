@@ -21,7 +21,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (lane BACKLOG; decisions in docs/plan/BACKLOG_DECISIONS.md)
 
-- [ ] ⌘K's Files rows show the preview line as plain text, without the highlighted word the Files page shows. Reproduce: with any text file holding "review", type "review" in ⌘K: the Files row's second line has no highlight, while the Files page marks the word in the same line (`src/shell/paletteSearch.ts` turns the hit's segments into a plain string hint).
 
 - [ ] For lane MESSAGES: Messages search (`server/messages/search.ts`) still selects FTS5's `snippet()` in the ranked query, so it runs for every readable match before LIMIT and costs time quadratic in a message's hits (every other search builds previews after ranking since D1721). `server/searchSnippets.ts` (`pageSnippets` with an `FtsTextSource`) is written to be reused.
 - [ ] For lane MESSAGES: the 16 `.changes` reads under `server/messages/` (and `server/migrations/176_messages_webhooks.ts`, allowlisted in `tests/changedRows.test.ts`) still use bun:sqlite's count, which also counts trigger and cascade rows (D1723). None is wrong today (their tables have no such rows, or the check is zero / non-zero), but `webhookDispatch.ts` 285 compares to 1 and `webhooks.ts` 473, `events.ts` 114, `webhookDispatch.ts` 198 / 332 and `notifications.ts` 132 return counts. Move them to `changedRows()` and drop `messages/` from the guard's exclusion.
