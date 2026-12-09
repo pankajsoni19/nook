@@ -32,8 +32,8 @@ import { authorActivity, channelMentionRule, plainMentions } from "./messageMent
 import { agentsHint } from "./messageMentionsModel";
 import { mentionsRowCount, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
-import { firstUnreadSeq, repliesLabel } from "./timelineModel";
-import { channelKeysAllowed, lastChannelKey, navigationKeyAction, type ComposerAction } from "./composerModel";
+import { firstUnreadSeq, repliesLabel, type PendingMessage } from "./timelineModel";
+import { channelKeysAllowed, lastChannelKey, navigationKeyAction, sendableText, type ComposerAction } from "./composerModel";
 import { useMessageStream, type StreamState } from "./useMessageStream";
 import { beginSwitch, endSwitch } from "./perf";
 import { cardBlockedReason } from "./cardActionsModel";
@@ -43,7 +43,7 @@ import { keepPane, prunePanes, type KeptPane } from "./layoutModel";
 import type { MessagesState } from "./storeModel";
 import { unreadCountsOf } from "./badgeModel";
 import { forgetLiveUnread, publishLiveUnread } from "./sidebarBadge";
-import { claimMentionCaches } from "./useComposerMentions";
+import { claimMentionCaches, useComposerSuggest } from "./useComposerMentions";
 import { claimLocalPreviews, dropRefusal } from "./attachModel";
 import { lazyPart, preloadPart } from "./lazyPart";
 import "../files/files.css";
@@ -54,6 +54,8 @@ import "./messages.css";
 const ForwardDialog = lazyPart("channeldialogs", () => import("./ChannelDialogs").then((module) => module.ForwardDialog), true);
 const ConvertDialog = lazyPart("channeldialogs", () => import("./ChannelDialogs").then((module) => module.ConvertDialog), true);
 // MSG-D: a conversation's details and the "New message" picker load when first opened (the main chunk keeps its 60 KB budget).
+/** MSG-F: a Threads card with nothing on its way (one stable empty list). */
+const NO_PENDING: readonly PendingMessage[] = [];
 const loadDetails = () => import("./DetailsSheet");
 const DetailsSheet = lazyPart("detailssheet", () => loadDetails().then((module) => module.DetailsSheet), true);
 const DmPeopleSheet = lazyPart("detailssheet", () => loadDetails().then((module) => module.DmPeopleSheet), true);
@@ -359,6 +361,15 @@ export default function MessagesApp(props: WorkspaceAppProps) {
     useThreadLive: (rootId: string) => {
       const key = useMessagesState(store, (state) => threadLiveKey(state.live, rootId));
       return useMemo(() => key ? key.split(" ").flatMap((id) => store.state.live?.[id] ?? []) : [], [key]);
+    },
+    // MSG-F: quick reply on a Threads card, with the store's pending rows and the composer's lists.
+    quickReply: {
+      useSuggest: useComposerSuggest,
+      prepare: (text, stored) => { const typed = sendableText(text); return typed === null ? null : sendableText(stored(typed)); },
+      send: (thread, markdown) => store.replyFromCard(thread.channel.id, thread.root.id, markdown).clientId,
+      retry: (clientId) => store.retry(clientId),
+      discard: (clientId) => store.discard(clientId),
+      usePending: (rootId) => useMessagesState(store, (state) => state.threads[rootId]?.pending ?? NO_PENDING)
     }
   }), [me.id, phone, context, channels, openHref, go, store, confirm.ask]);
   const listView: ListView = route.view === "threads" || route.view === "mentions" || route.view === "search" ? route.view : null;

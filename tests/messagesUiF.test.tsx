@@ -236,6 +236,78 @@ describe("4: the formatting row in the inline edit", () => {
   });
 });
 
+describe("5: quick reply on a Threads card", () => {
+  const brief = { id: CHANNEL_ID, shortId: SHORT_ID, kind: "public", name: "engineering", title: "engineering", people: [], href: `/messages/${SEGMENT}` } as never;
+  const threadsData = (listed = true) => {
+    const root = message(1, { markdown: "Root question", following: true, threadUnread: 2, replyCount: 2 });
+    const replies = [message(2, { threadRootId: ROOT, markdown: "First answer" }), message(3, { threadRootId: ROOT, markdown: "Second answer" })];
+    const fake = data({}, [root], { b: { mentionable: [{ ...PRIYA, member: true }], threads: [{ root, latestReplies: replies, unread: 2, channel: brief }] } });
+    fake.threads[ROOT] = replies;
+    if (!listed) fake.channels = [];
+    return fake;
+  };
+  const card = () => q(".msg-thread-card");
+  const box = () => card()?.querySelector<HTMLTextAreaElement>(".msg-quick-reply-input") ?? null;
+
+  test("Enter sends (an optimistic row, then the reply; the card's new count clears); Shift+Enter is a new line; Escape leaves the box; View thread stays", async () => {
+    const fake = threadsData();
+    const { view, server } = await open(fake, { path: ["threads"] });
+    const input = await view.waitFor(() => box());
+    expect(card()!.querySelector(".msg-new-badge")?.textContent).toBe("2 new");
+    expect(view.button("View thread")).toBeTruthy();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    server.override("POST", /\/messages\/channels\/[^/]+\/messages$/, async (_m, call) => {
+      await held;
+      return { message: message(4, { threadRootId: ROOT, author: ME, markdown: String(call.body.markdown), clientId: String(call.body.clientId) }) };
+    });
+    await typeInto(input, "Looks good");
+    await key(input, { key: "Enter", shiftKey: true });
+    expect(server.callsTo("POST", /\/messages\/channels\/[^/]+\/messages$/).length).toBe(0);
+    await key(input, { key: "Enter" });
+    expect(server.callsTo("POST", /\/messages\/channels\/[^/]+\/messages$/)[0]!.body).toMatchObject({ markdown: "Looks good", threadRootId: ROOT });
+    // At once: the row on its way, the box empty.
+    await view.waitFor(() => card()!.querySelector(".msg-card-pending")?.textContent?.includes("Looks good") ? true : null);
+    expect(input.value).toBe("");
+    release();
+    await view.waitFor(() => card()!.querySelector(".msg-card-pending") ? null : true);
+    await view.waitFor(() => card()!.querySelector(".msg-thread-card-replies")?.textContent?.includes("Looks good") ? true : null);
+    expect(card()!.querySelector(".msg-new-badge")).toBeNull();
+    // Escape leaves the box (the view stays).
+    input.focus();
+    await key(input, { key: "Escape" });
+    expect(document.activeElement).not.toBe(input);
+    expect(card()).not.toBeNull();
+  });
+
+  test("a refused reply (left the conversation meanwhile, T812) shows the timeline's Not sent line with Retry and Delete", async () => {
+    const fake = threadsData();
+    const { view, server } = await open(fake, { path: ["threads"] });
+    const input = await view.waitFor(() => box());
+    server.override("POST", /\/messages\/channels\/[^/]+\/messages$/, () => answer(403, { error: "You are not in this conversation.", code: "FORBIDDEN" }));
+    await typeInto(input, "Still here?");
+    await key(input, { key: "Enter" });
+    const alert = await view.waitFor(() => card()!.querySelector(".msg-card-pending .msg-failed-bar[role='alert']"));
+    expect(alert.textContent).toContain("Not sent: You are not in this conversation.");
+    expect(card()!.querySelector(".msg-new-badge")?.textContent).toBe("2 new");
+    // Retry goes again (the same clientId); Delete takes the row away.
+    const first = server.callsTo("POST", /\/messages\/channels\/[^/]+\/messages$/)[0]!.body.clientId;
+    await view.click([...alert.querySelectorAll("button")].find((button) => button.textContent?.includes("Retry"))!);
+    await view.waitFor(() => server.callsTo("POST", /\/messages\/channels\/[^/]+\/messages$/).length === 2 ? true : null);
+    expect(server.callsTo("POST", /\/messages\/channels\/[^/]+\/messages$/)[1]!.body.clientId).toBe(first);
+    const again = await view.waitFor(() => card()!.querySelector(".msg-card-pending .msg-failed-bar"));
+    await view.click([...again.querySelectorAll("button")].find((button) => button.textContent?.includes("Delete"))!);
+    await view.waitFor(() => card()!.querySelector(".msg-card-pending") ? null : true);
+  });
+
+  test("no box in a conversation you are not in (not in your list): only View thread", async () => {
+    const { view } = await open(threadsData(false), { path: ["threads"] });
+    await view.waitFor(() => card());
+    expect(box()).toBeNull();
+    expect(view.button("View thread")).toBeTruthy();
+  });
+});
+
 describe("1a: the limit note says the server's wait", () => {
   const cases: Array<[string, Record<string, unknown>, string]> = [
     ["the minute window, 30 s left", { refused: "YOUR_LIMIT", window: "minute", retryAfterS: 30 }, "You've just asked agents here twice. Try again in about a minute."],

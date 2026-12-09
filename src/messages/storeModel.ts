@@ -511,6 +511,13 @@ export function removeAgentReply(state: MessagesState, reply: Pick<MessageView, 
   return forgetLive(forgetAgentReply(removeMessage(state, reply.channelId, reply.id), reply.id), reply.id);
 }
 
+/**
+ * MSG-F: your own reply as the server stored it (the post's answer): kept as a live copy too, so a Threads
+ * card shows it even when its frame comes later (or the stream is polling).
+ */
+export const receiveOwnReply = (state: MessagesState, message: MessageView): MessagesState =>
+  message.threadRootId ? keepLive(receiveMessage(state, message), message) : receiveMessage(state, message);
+
 /** MSG-E (D1588): the newest copy of a message a frame changed, for copies outside the caches (the Threads view). */
 function keepLive(state: MessagesState, message: MessageView): MessagesState {
   const live = { ...(state.live ?? {}) };

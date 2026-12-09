@@ -120,3 +120,25 @@ export function pinClamp(measured: { scrollHeight: number; clientHeight: number 
   const long = expanded || measured === null ? wasLong : measured.scrollHeight > measured.clientHeight + 1;
   return { long, clamped: long && !expanded };
 }
+
+/**
+ * MSG-F (T812): a Threads card offers a reply box only in a conversation of yours (your list holds the ones
+ * you are in and that are not archived: you may post there). Otherwise only "View thread"; and a reply sent
+ * after you left meanwhile is refused by the server, shown as the card's "Not sent" line.
+ */
+export const quickReplyOpen = (channel: { id: string }, listed: readonly { id: string }[]) => listed.some((item) => item.id === channel.id);
+
+/** A quick reply's keys: Enter sends (not while composing, not with Shift: a new line), Escape leaves the box. */
+export function quickReplyKey(event: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean; isComposing: boolean }): "send" | "blur" | null {
+  if (event.isComposing) return null;
+  if (event.key === "Escape") return "blur";
+  if (event.key === "Enter" && !event.shiftKey && !event.altKey) return "send";
+  return null;
+}
+
+/**
+ * The card's "N new" after a quick reply: replying reads the thread (the server moves your read position to
+ * your reply), so once one of the card's own sends is back, nothing on it is new.
+ */
+export const cardUnread = (unread: number, replies: readonly { clientId?: string | null }[], sent: ReadonlySet<string>) =>
+  replies.some((reply) => reply.clientId && sent.has(reply.clientId)) ? 0 : unread;

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { agentRefusalText, type ChannelBrief, type FollowedThread } from "../shared/messages";
-import { applyEvent, applyThreadState, applyThreadsUnread, forgetChannelExtras, initialState, postNoticeOf, trackThreadsPage, type MessagesState } from "../src/messages/storeModel";
+import { applyEvent, applyThreadState, applyThreadsUnread, forgetChannelExtras, initialState, postNoticeOf, receiveOwnReply, trackThreadsPage, type MessagesState } from "../src/messages/storeModel";
 import { threadsUnreadCount } from "../src/messages/viewsModel";
 import { mentionablesReloadMs } from "../src/messages/useMessageStream";
-import { pinClamp } from "../src/messages/viewsPageModel";
+import { cardUnread, pinClamp, quickReplyKey, quickReplyOpen } from "../src/messages/viewsPageModel";
 import { threadPathIn, threadPlace } from "../src/messages/routeModel";
 import { CHANNEL_ID, channelView, ME, message, messageId, summary } from "./support/messagesFixtures";
 
@@ -136,5 +136,35 @@ describe("3: where a thread opened under a conversation belongs (D1596)", () => 
   test("the replacing address is the thread under its own conversation's segment", () => {
     expect(threadPathIn({ name: "design", shortId: "4b8dkz2qra" }, messageId(5))).toEqual(["design-4b8dkz2qra", "t", messageId(5)]);
     expect(threadPathIn({ name: "", shortId: "4b8dkz2qra" }, messageId(5))).toEqual(["dm-4b8dkz2qra", "t", messageId(5)]);
+  });
+});
+
+describe("5: quick reply on a Threads card", () => {
+  const key = (over: Partial<Parameters<typeof quickReplyKey>[0]>) => quickReplyKey({ key: "a", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, ...over });
+  test("Enter sends; Shift+Enter and Alt+Enter are new lines; nothing while an IME composes; Escape leaves the box", () => {
+    expect(key({ key: "Enter" })).toBe("send");
+    expect(key({ key: "Enter", ctrlKey: true })).toBe("send");
+    expect(key({ key: "Enter", shiftKey: true })).toBeNull();
+    expect(key({ key: "Enter", altKey: true })).toBeNull();
+    expect(key({ key: "Enter", isComposing: true })).toBeNull();
+    expect(key({ key: "Escape" })).toBe("blur");
+    expect(key({ key: "x" })).toBeNull();
+  });
+  test("the box only in a conversation of yours (T812)", () => {
+    expect(quickReplyOpen({ id: "a" }, [{ id: "a" }, { id: "b" }])).toBe(true);
+    expect(quickReplyOpen({ id: "c" }, [{ id: "a" }])).toBe(false);
+    expect(quickReplyOpen({ id: "c" }, [])).toBe(false);
+  });
+  test("the card's new count clears once one of its own replies is back, not before and not for someone else's", () => {
+    const sent = new Set(["c1"]);
+    expect(cardUnread(3, [], sent)).toBe(3);
+    expect(cardUnread(3, [{ clientId: "other" }, { clientId: null }], sent)).toBe(3);
+    expect(cardUnread(3, [{ clientId: "c1" }], sent)).toBe(0);
+    expect(cardUnread(3, [{ clientId: "c1" }], new Set())).toBe(3);
+  });
+  test("your own reply as the post answered is a live copy (the card shows it before or without its frame); a channel message is not", () => {
+    const reply = message(9, { threadRootId: messageId(1), author: ME, clientId: "c1" });
+    expect(receiveOwnReply(initialState(ME.id), reply).live?.[reply.id]?.clientId).toBe("c1");
+    expect(receiveOwnReply(initialState(ME.id), message(10, { author: ME })).live?.[messageId(10)]).toBeUndefined();
   });
 });

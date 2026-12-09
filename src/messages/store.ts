@@ -6,7 +6,7 @@ import {
   addPending, applyBootstrap, applyChannelView, applyEvent, applyIfCurrent, applyThreadPage, applyTimelinePage, channelEpoch, dropChannel, emptyCache, ensureThread,
   failPending, findPending, initialState, markThreadGone, networkFailedSends, newClientId, receiveMessage, removePending, renamePending, replaceMessage, retryPending,
   patchFound, setReactions, bumpOpened, forgetChannelExtras, setThreadFailed, trimCache, setNotice, removeFromNotice, applyThreadState, setPins, trackPin, applyMembership,
-  changePendingFor, findCachedMessage, noteCancelled, removeAgentReply, postNoticeOf, applyThreadsUnread, trackThreadsPage, type MessagesState
+  changePendingFor, findCachedMessage, noteCancelled, removeAgentReply, postNoticeOf, receiveOwnReply, applyThreadsUnread, trackThreadsPage, type MessagesState
 } from "./storeModel";
 import { purgeOtherUsersStorage } from "./composerModel";
 import { acked } from "./perf";
@@ -225,6 +225,12 @@ export class MessagesStore {
    * any other failure shows "Could not load" with Retry (B4), never an endless skeleton.
    */
   /** MSG-F (D1596): a thread whose own conversation could not be opened shows "not available" (T810), also when that refusal dropped its cache. */
+  /** MSG-F: a quick reply from a Threads card: the thread gets a place for its pending row (it may not be open), then the usual send. */
+  replyFromCard(channelId: string, rootId: string, markdown: string): PendingMessage {
+    this.update((state) => ensureThread(state, rootId, channelId));
+    return this.send(channelId, markdown, { threadRootId: rootId });
+  }
+
   threadGone(rootId: string) {
     this.update((state) => markThreadGone(ensureThread(state, rootId, null), rootId));
   }
@@ -324,7 +330,7 @@ export class MessagesStore {
       });
       const { message } = result;
       acked(pending.clientId);
-      this.update((state) => setNotice(receiveMessage(state, message), message.id, postNoticeOf(result)));
+      this.update((state) => setNotice(receiveOwnReply(state, message), message.id, postNoticeOf(result)));
       // The newest page did not load before the send (offline then): load it now, so the message shows.
       if ((!pending.threadRootId || pending.broadcast) && this.state.caches[pending.channelId]?.hasMoreAfter) void this.loadLatest(pending.channelId).catch(() => undefined);
     } catch (reason) {

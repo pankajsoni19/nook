@@ -612,6 +612,14 @@
 .msg-thread-card-foot { display: flex; align-items: center; gap: 10px; border-top: 1px solid #1d1d20; padding: 10px 14px; }
 .msg-reply-box { min-width: 0; flex: 1 1 auto; height: 34px; border: 1px solid #2c2c31; border-radius: 8px; padding: 0 12px; background: #0b0b0d; color: #7c7c83; font-size: .84rem; text-align: left; cursor: text; }
 .msg-reply-box:hover { border-color: #3a3a3f; color: #a1a1a8; }
+/* MSG-F: quick reply on a Threads card (the box grows with its lines; Send shows once something is typed). */
+.msg-quick-reply { position: relative; min-width: 0; flex: 1 1 auto; display: flex; align-items: flex-end; gap: 6px; }
+.msg-quick-reply-input { display: block; width: 100%; height: 34px; min-height: 34px; max-height: 160px; padding: 7px 12px; color: #ededee; font: inherit; font-size: .84rem; line-height: 1.4; resize: none; outline: 0; overflow-y: auto; }
+.msg-quick-reply-input::placeholder { color: #7c7c83; }
+.msg-quick-reply-input:focus { border-color: var(--field-focus); box-shadow: var(--field-ring); }
+.msg-quick-reply-send { flex: none; color: var(--yellow); }
+.msg-card-pending .msg-sending { color: #77777e; font-size: .74rem; }
+.msg-card-pending .msg-failed-bar { margin-top: 6px; }
 .msg-reply-box:focus-visible, .msg-thread-card-more:focus-visible, .msg-hit:focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
 
 .msg-brief { min-width: 0; display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px; border-radius: 8px; }
@@ -704,6 +712,8 @@
   .msg-thread-card-replies { margin-left: 14px; }
   .msg-thread-card-more { margin-left: 14px; min-height: 44px; }
   .msg-reply-box { height: 44px; }
+  .msg-quick-reply-input { min-height: 44px; padding: 11px 12px; font-size: 1rem; }
+  .msg-quick-reply-send { width: 44px; height: 44px; }
   .msg-hit-list { padding: 4px 4px; }
   .msg-search-bar { padding: 8px 10px; }
   .msg-search-field { min-width: 0; flex-basis: 100%; max-width: none; height: 46px; }
