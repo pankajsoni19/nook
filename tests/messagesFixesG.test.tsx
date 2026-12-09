@@ -8,7 +8,7 @@ import { CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "
 import { resetLazyParts } from "../src/messages/lazyPart";
 import { setMentionListImportForTests } from "../src/messages/useComposerMentions";
 import { setAttachEngineImportForTests } from "../src/messages/ComposerFiles";
-import { searchToTake, typesIntoSearch } from "../src/messages/pickerSearch";
+import { routeTypedKey, searchToTake, typesIntoSearch } from "../src/messages/pickerSearch";
 import { messageUploads } from "../src/messages/attachQueueModel";
 
 /**
@@ -119,6 +119,52 @@ describe("the phone emoji picker takes typed keys into its search (D1608)", () =
       expect(searchToTake(document.getElementById("g-outside"))).toBeNull();
       expect(searchToTake(null)).toBeNull();
     } finally { for (const id of ["g-sheet", "g-outside"]) document.getElementById(id)?.remove(); }
+  });
+
+  test("routeTypedKey: the open sheet's search from outside it; wait while no sheet search exists; never the search itself", () => {
+    document.body.insertAdjacentHTML("beforeend", `<button id="g-outside"></button>`);
+    const outside = document.getElementById("g-outside");
+    try {
+      expect(routeTypedKey(outside, document)).toBe("wait");
+      expect(routeTypedKey(null, document)).toBe("wait");
+      document.body.insertAdjacentHTML("beforeend", `<div class="ui-sheet" id="g-sheet"><div class="emoji-picker-head"><input id="g-search"></div><button id="g-cell"></button></div>`);
+      const search = document.getElementById("g-search");
+      expect(routeTypedKey(outside, document)).toBe(search as HTMLInputElement);
+      expect(routeTypedKey(document.body, document)).toBe(search as HTMLInputElement);
+      expect(routeTypedKey(document.getElementById("g-cell"), document)).toBe(search as HTMLInputElement);
+      expect(routeTypedKey(search, document)).toBeNull();
+      search!.remove();
+      expect(routeTypedKey(document.getElementById("g-cell"), document)).toBeNull();
+    } finally { for (const id of ["g-sheet", "g-outside"]) document.getElementById(id)?.remove(); }
+  });
+
+  test("letters typed before the sheet's search exists (focus still in the composer) are held and typed in, in order (QA: a key at 100 ms was lost)", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { useTypeToSearch } = await import("../src/messages/pickerSearch");
+    function Opening() { useTypeToSearch(true); return null; }
+    document.body.insertAdjacentHTML("beforeend", `<textarea id="g-composer"></textarea><div id="g-root"></div>`);
+    const field = document.getElementById("g-composer") as HTMLTextAreaElement;
+    const root = createRoot(document.getElementById("g-root")!);
+    try {
+      await act(async () => { root.render(<Opening />); });
+      field.focus();
+      await key(field, { key: "s" });
+      await key(field, { key: "m" });
+      document.body.insertAdjacentHTML("beforeend", `<div class="ui-sheet" id="g-sheet"><div class="emoji-picker-head"><input id="g-search"></div><button id="g-cell"></button></div>`);
+      (document.getElementById("g-cell") as HTMLElement).focus();
+      await wait(60);
+      const search = document.getElementById("g-search") as HTMLInputElement;
+      expect(search.value).toBe("sm");
+      expect(document.activeElement).toBe(search);
+      expect(field.value).toBe("");
+      // The sheet is up: a key from the composer (focus moved back) goes straight in too.
+      field.focus();
+      await key(field, { key: "i" });
+      expect(search.value).toBe("smi");
+    } finally {
+      await act(async () => { root.unmount(); });
+      for (const id of ["g-sheet", "g-composer", "g-root"]) document.getElementById(id)?.remove();
+    }
   });
 });
 

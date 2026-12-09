@@ -32,18 +32,50 @@ export function typeIntoSearch(search: HTMLInputElement, text: string) {
   search.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-/** While `on` (a picker sheet is open): a typed character in the sheet goes to its search field. */
+/**
+ * Where a typed character goes while a picker sheet is open or opening: the sheet's search when focus is
+ * on another place in the sheet, or outside any sheet (the composer kept focus, or nothing has it in
+ * the frame before the sheet focuses an emoji); `"wait"` while no sheet search exists yet (the picker's
+ * code still loading: the key is held, then typed in); null to leave the key alone (focus in the
+ * search itself, or in a sheet without one).
+ */
+export function routeTypedKey(active: Element | null, root: ParentNode): HTMLInputElement | "wait" | null {
+  const inSheet = searchToTake(active);
+  if (inSheet) return inSheet;
+  if (active?.closest(".ui-sheet")) return null;
+  const open = root.querySelector<HTMLInputElement>(`.ui-sheet ${SEARCH}`);
+  if (open) return open === active ? null : open;
+  return "wait";
+}
+
+/** How long keys typed before the sheet's search exists are held for it (a failed load drops them). */
+export const HOLD_FOR_SEARCH_MS = 3_000;
+
+/** While `on` (a picker sheet is open or opening): a typed character goes to its search field. */
 export function useTypeToSearch(on: boolean) {
   useEffect(() => {
     if (!on) return undefined;
+    let held = "";
+    let frame = 0;
+    let since = 0;
+    const flush = () => {
+      frame = 0;
+      const route = routeTypedKey(document.activeElement, document);
+      if (route instanceof HTMLInputElement) { typeIntoSearch(route, held); held = ""; return; }
+      if (route === "wait" && performance.now() - since < HOLD_FOR_SEARCH_MS) { frame = requestAnimationFrame(flush); return; }
+      held = "";
+    };
     const onKey = (event: KeyboardEvent) => {
       if (!typesIntoSearch(event)) return;
-      const search = searchToTake(document.activeElement);
-      if (!search) return;
+      const route = routeTypedKey(document.activeElement, document);
+      if (route === null) return;
       event.preventDefault();
-      typeIntoSearch(search, event.key);
+      if (route !== "wait" && !held) { typeIntoSearch(route, event.key); return; }
+      if (!held) since = performance.now();
+      held += event.key;
+      if (!frame) frame = requestAnimationFrame(flush);
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); if (frame) cancelAnimationFrame(frame); };
   }, [on]);
 }
