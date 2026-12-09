@@ -31,7 +31,7 @@ import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChanne
 import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmBot, dmIntroText, isSelfDm } from "./dmModel";
 import { authorActivity, channelMentionRule, plainMentions } from "../ui/mentions/mentionTokensModel";
 import { agentsHint } from "../ui/mentions/mentionTokensModel";
-import { mentionsRowCount, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
+import { mentionsRowCount, threadActivityMark, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel, type PendingMessage } from "./timelineModel";
 import { channelKeysAllowed, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
@@ -1126,7 +1126,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   const mentionCount = useMessagesState(store, (state) => state.channels.find((item) => item.id === channel.id)?.mentionCount ?? 0);
   const lastSeq = thread?.replies.at(-1)?.seq ?? null;
   const due = threadReadDue({ following: root?.following ?? null, threadUnread: root?.threadUnread ?? null, mentionCount, lastSeq, marked: store.markedThreads.get(rootId) ?? null });
-  useThreadRead(store, rootId, active && !away && Boolean(thread?.loaded) && due, lastSeq);
+  useThreadRead(store, rootId, active && !away && Boolean(thread?.loaded) && due, lastSeq, threadActivityMark(away ? [] : thread?.replies ?? []));
 
   const dm = isDmKind(channel.kind);
   const where = dm ? conversationTitle(channel, shared.me) : `#${channel.name}`;
@@ -1183,7 +1183,7 @@ export const THREAD_READ_AFTER_MS = 1000;
  * Marks a thread read after it has been shown THREAD_READ_AFTER_MS while the tab is visible; a hidden
  * tab waits until it is visible again (and the second starts then).
  */
-function useThreadRead(store: MessagesStore, rootId: string, due: boolean, seq: number | null) {
+function useThreadRead(store: MessagesStore, rootId: string, due: boolean, seq: number | null, activity: number | null = null) {
   useEffect(() => {
     if (!due || seq === null) return undefined;
     let timer: number | null = null;
@@ -1191,12 +1191,12 @@ function useThreadRead(store: MessagesStore, rootId: string, due: boolean, seq: 
       if (timer !== null) window.clearTimeout(timer);
       timer = null;
       if (document.visibilityState !== "visible") return;
-      timer = window.setTimeout(() => { timer = null; void store.markThreadRead(rootId, seq).catch(() => undefined); }, THREAD_READ_AFTER_MS);
+      timer = window.setTimeout(() => { timer = null; void store.markThreadRead(rootId, seq, activity).catch(() => undefined); }, THREAD_READ_AFTER_MS);
     };
     start();
     document.addEventListener("visibilitychange", start);
     return () => { if (timer !== null) window.clearTimeout(timer); document.removeEventListener("visibilitychange", start); };
-  }, [store, rootId, due, seq]);
+  }, [store, rootId, due, seq, activity]);
 }
 
 function ThreadHead({ root, editing, picking }: { root: MessageView; editing: boolean; picking: boolean }) {

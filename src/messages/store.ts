@@ -631,9 +631,10 @@ export class MessagesStore {
     return result;
   }
 
-  markThreadRead(rootId: string, seq: number) {
-    return this.once(`thread-read:${rootId}:${seq}`, async () => {
-      const result = await messagesApi.markThreadRead(rootId, seq);
+  /** `activity` (MSG-G, review L2): the highest activity mark drawn in the thread; the server stores no more. */
+  markThreadRead(rootId: string, seq: number, activity: number | null = null) {
+    return this.once(`thread-read:${rootId}:${seq}:${activity ?? ""}`, async () => {
+      const result = await messagesApi.markThreadRead(rootId, seq, activity);
       this.markedThreads.set(rootId, Math.max(seq, this.markedThreads.get(rootId) ?? 0));
       this.update((state) => applyThreadState(state, result.threadRootId, { following: result.following, threadUnread: result.threadUnread }));
       return result;

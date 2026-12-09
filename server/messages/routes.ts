@@ -123,6 +123,8 @@ const webhookPatchSchema = z.object({
 const reauthSchema = z.object(reauthFields).strict();
 const seqSchema = z.object({ seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict();
 const empty = z.object({}).strict();
+/** MSG-G (L2, T813): a thread read may say the highest activity mark the reader has rendered in it (`activity`); without it, as before. */
+const threadReadSchema = z.object({ seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), activity: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() }).strict();
 
 /**
  * Posts, and separately edits, a minute per person in the web app (T770); keys have their own per-key
@@ -391,7 +393,7 @@ export function registerMessagesRoutes(router: ModuleRouter) {
   }));
   router.delete("/api/messages/messages/:id/follow", handle((c) => setFollow(c.req.param("id") ?? "", userId(c), false)));
   router.post("/api/messages/messages/:id/thread/read", handle(async (c) => {
-    const body = await parseJson(c.req.raw, seqSchema);
-    return markThreadRead(c.req.param("id") ?? "", userId(c), body.seq);
+    const body = await parseJson(c.req.raw, threadReadSchema);
+    return markThreadRead(c.req.param("id") ?? "", userId(c), body.seq, body.activity);
   }));
 }

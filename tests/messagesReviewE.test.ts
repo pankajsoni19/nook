@@ -306,7 +306,7 @@ describe("finding 6: a change of access mid-run stops the run", () => {
       expect(removed.body.agent.started).toBe(true);
       expect((await api(asha, "DELETE", `/messages/channels/${room.id}/members/${bo.userId}`)).status).toBe(200);
       expect(await waitDone(removed.body.agent.messageId)).toMatchObject({ agent_state: "failed", agent_error: "NO_LONGER_ALLOWED" });
-      expect((await api(asha, "GET", `/messages/messages/${removed.body.agent.messageId}`)).body.message.agent).toEqual({ state: "failed", error: "NO_LONGER_ALLOWED", canCancel: false });
+      expect((await api(asha, "GET", `/messages/messages/${removed.body.agent.messageId}`)).body.message.agent).toEqual({ state: "failed", error: "NO_LONGER_ALLOWED", canCancel: false, activitySeq: expect.any(Number) });
 
       const archived = await newChannel(asha);
       const inArchive = await mentionAgent(asha, archived.id, `${helperMention()} INJECT slow`);

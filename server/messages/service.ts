@@ -64,6 +64,8 @@ export type MessageRow = {
   /** MSG-E (migration 177): an agent's reply (D1586): the agent and its snapshot, who ran it, the run, and its state. */
   agent_id?: string | null; agent_name?: string | null; agent_icon?: string | null; agent_color?: string | null; run_by_user_id?: string | null;
   agent_run_id?: string | null; agent_state?: "running" | "done" | "failed" | "cancelled" | null; agent_error?: string | null;
+  /** Migration 177: an agent reply's activity mark once its answer finished (REPLY_ACTIVITY_SQL). */
+  activity_seq?: number | null;
 };
 
 type StoredSystem = { type: SystemEventType; actorId?: string | null; userIds?: string[]; from?: string; to?: string; messageId?: string };

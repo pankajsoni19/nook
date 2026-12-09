@@ -276,7 +276,7 @@ describe("B3: a thread you do not follow is marked read when it holds your menti
     await view.waitFor(() => q(`${ACTIVE} .msg-thread-pane .msg-rows .msg-row`));
     await wait(1400);
     expect(server.callsTo("POST", /\/thread\/read$/)).toHaveLength(1);
-    expect(server.callsTo("POST", /\/thread\/read$/)[0]!.body).toEqual({ seq: 4 });
+    expect(server.callsTo("POST", /\/thread\/read$/)[0]!.body).toEqual({ seq: 4, activity: 4 });
     await wait(1200);
     expect(server.callsTo("POST", /\/thread\/read$/)).toHaveLength(1);
   });

@@ -92,3 +92,17 @@ export function threadReadDue(input: { following: boolean | null; threadUnread: 
   if (input.following) return (input.threadUnread ?? 0) > 0;
   return input.mentionCount > 0 && input.lastSeq > (input.marked ?? 0);
 }
+
+/**
+ * MSG-G (review L2): the highest activity mark drawn in a thread's replies (an agent's answer carries its
+ * own, `agent.activitySeq`; any other reply its `seq`), sent with a thread read so the server stores no
+ * more than what was on screen: an answer that finished inside the read timer stays unread. Null: none.
+ */
+export function threadActivityMark(replies: readonly Pick<MessageView, "seq" | "agent">[]): number | null {
+  let mark: number | null = null;
+  for (const reply of replies) {
+    const value = Math.max(reply.seq, reply.agent?.activitySeq ?? 0);
+    if (mark === null || value > mark) mark = value;
+  }
+  return mark;
+}

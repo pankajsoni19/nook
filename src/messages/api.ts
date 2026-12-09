@@ -60,7 +60,7 @@ export const dmCandidates = (q: string, signal?: AbortSignal) => api<{ people: M
 export const hideConversation = (channel: string) => api<{ hidden: true }>(`${base}/channels/${ref(channel)}/hide`, json("POST"));
 export const mentionable = (channel: string, q: string, signal?: AbortSignal) => api<MentionableResponse>(`${base}/channels/${ref(channel)}/mentionable?${new URLSearchParams(q ? { q } : {})}`, { signal });
 export const setFollow = (messageId: string, on: boolean) => api<ThreadState>(`${base}/messages/${ref(messageId)}/follow`, on ? json("PUT") : { method: "DELETE" });
-export const markThreadRead = (messageId: string, seq: number) => api<ThreadState>(`${base}/messages/${ref(messageId)}/thread/read`, json("POST", { seq }));
+export const markThreadRead = (messageId: string, seq: number, activity?: number | null) => api<ThreadState>(`${base}/messages/${ref(messageId)}/thread/read`, json("POST", activity === undefined || activity === null ? { seq } : { seq, activity }));
 export const loadThreads = (cursor: string | null = null) => api<ThreadsPage>(`${base}/threads${cursor ? `?${new URLSearchParams({ cursor })}` : ""}`);
 export const loadMentions = (cursor: string | null = null) => api<MentionsPage>(`${base}/mentions${cursor ? `?${new URLSearchParams({ cursor })}` : ""}`);
 export const searchMessages = (query: { q: string; channel?: string; from?: string; cursor?: string | null; limit?: number }, signal?: AbortSignal) => {

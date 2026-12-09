@@ -288,7 +288,11 @@ export function agentErrorText(code: string | null | undefined, runBy: string | 
  * the conversation's managers while it runs; `owner` (on `MODEL_ERROR` only): the agent's owner's name
  * when the reader may open the agent, else null.
  */
-export type AgentReplyState = { state: AgentReplyStateName; error?: AgentFailureCode | null; owner?: string | null; canCancel: boolean };
+/**
+ * `activitySeq` (MSG-G, review L2): the reply's activity mark (its `seq` until its answer finished or
+ * failed, then the mark of that); a thread read sends the highest one the reader has drawn (T813).
+ */
+export type AgentReplyState = { state: AgentReplyStateName; error?: AgentFailureCode | null; owner?: string | null; canCancel: boolean; activitySeq?: number };
 
 /**
  * MSG-E (D1584, D1585): why a mention of an agent did not start a run, told to the person who posted

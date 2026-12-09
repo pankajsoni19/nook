@@ -3,6 +3,7 @@ import { act } from "react";
 import { installDom } from "./support/dom";
 import { browser, emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
 import { draftOnClose, editIsBackTarget } from "../src/messages/editDraftModel";
+import { threadActivityMark } from "../src/messages/viewsModel";
 import { CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import { resetLazyParts } from "../src/messages/lazyPart";
 import { setMentionListImportForTests } from "../src/messages/useComposerMentions";
@@ -188,6 +189,34 @@ describe("an open edit is a Back target at phone width (D1607)", () => {
     await browser(view, "back");
     await view.waitFor(() => q(".msg-app")?.getAttribute("data-pane") === "list");
     expect(window.location.pathname).toBe("/messages");
+  });
+});
+
+describe("a thread read says the activity mark drawn (review L2)", () => {
+  test("threadActivityMark: the highest of each reply's seq and its agent's activitySeq; null without replies", () => {
+    expect(threadActivityMark([])).toBeNull();
+    expect(threadActivityMark([{ seq: 4, agent: null }, { seq: 7 }])).toBe(7);
+    expect(threadActivityMark([{ seq: 4, agent: { state: "done", canCancel: false, activitySeq: 12 } }, { seq: 7 }])).toBe(12);
+    expect(threadActivityMark([{ seq: 9, agent: { state: "running", canCancel: false, activitySeq: 9 } }])).toBe(9);
+    // An older server sends no activitySeq: the reply's seq.
+    expect(threadActivityMark([{ seq: 9, agent: { state: "done", canCancel: false } }])).toBe(9);
+  });
+
+  test("the thread pane's read sends the last reply's seq and the highest mark on screen", async () => {
+    emulate();
+    const fake = data();
+    fake.channels = [summary({ mentionCount: 1 })];
+    const root = message(3, { markdown: "Root", replyCount: 2, following: false, threadUnread: 0 });
+    fake.messages[CHANNEL_ID] = [root];
+    fake.threads[root.id] = [
+      message(4, { threadRootId: root.id, markdown: `@[Ada](user:${ME.id}) can you?`, mentions: { users: { [ME.id]: ME.name }, channel: false, me: true } }),
+      message(5, { threadRootId: root.id, markdown: "An answer", agent: { state: "done", canCancel: false, activitySeq: 11 } })
+    ];
+    const server = fakeServer(fake);
+    const view = await mountMessages({ role: "admin", path: [SEGMENT, "t", root.id] });
+    await view.waitFor(() => q(`.msg-thread-pane`)?.textContent?.includes("can you?") ? true : null);
+    await wait(1400);
+    expect(server.callsTo("POST", /\/thread\/read$/).map((call) => call.body)).toEqual([{ seq: 5, activity: 11 }]);
   });
 });
 

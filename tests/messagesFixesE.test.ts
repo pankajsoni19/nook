@@ -264,7 +264,7 @@ describe("B7: failure codes say what happened", () => {
     const asked = await mentionAgent(bo, room.id, `${helperMention()} INJECT fail`);
     expect(await waitDone(asked.body.agent.messageId)).toMatchObject({ agent_state: "failed", agent_error: "MODEL_ERROR" });
     const asCy = (await api(cy, "GET", `/messages/messages/${asked.body.agent.messageId}`)).body.message.agent;
-    expect(asCy).toEqual({ state: "failed", error: "MODEL_ERROR", owner: expect.stringContaining("Fxe Asha"), canCancel: false });
+    expect(asCy).toEqual({ state: "failed", error: "MODEL_ERROR", owner: expect.stringContaining("Fxe Asha"), canCancel: false, activitySeq: expect.any(Number) });
     expect(agentErrorText("MODEL_ERROR", null, "Asha")).toBe("the AI model returned an error. Ask again; if it keeps failing, tell the agent's owner (Asha).");
     // Bo's private agent: Cy cannot open it, so its owner is not named to her.
     const own = await mentionAgent(bo, room.id, `${agentMentionMarkdown("Bo's own", privateId)} INJECT fail`);

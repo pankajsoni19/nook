@@ -169,11 +169,22 @@ function threadRoot(messageId: string, userId: string) {
  * has read its latest activity too (an agent's answer that finished after it got its place); a reader
  * who stopped earlier keeps exactly what they read. Never above the thread's latest activity.
  */
-function threadReadValue(rootId: string, rootSeq: number, seq: number) {
+function threadReadValue(rootId: string, rootSeq: number, seq: number, rendered?: number) {
   const row = db.query(`SELECT MAX(seq) AS last, MAX(${REPLY_ACTIVITY_SQL("m")}) AS activity FROM messages m WHERE m.thread_root_id = ?`).get(rootId) as { last: number | null; activity: number | null };
   const last = row.last ?? rootSeq;
   const activity = Math.max(row.activity ?? rootSeq, last);
-  return seq >= last ? activity : seq;
+  return readValueWithin(seq >= last ? activity : seq, seq, rendered);
+}
+
+/**
+ * MSG-G (review L2, T813): the position a thread read stores when the reader says the highest activity
+ * mark it rendered (`rendered`): at most that, so an answer that finished after the reader's screen
+ * drew the thread (inside its one-second read timer) stays unread. Clamped: never above what the rule
+ * without it gives (`value`: at most the thread's real latest activity), never below the `seq` read.
+ * Without `rendered` (an older client, a key): `value`, as before.
+ */
+export function readValueWithin(value: number, seq: number, rendered?: number) {
+  return rendered === undefined ? value : Math.min(value, Math.max(seq, rendered));
 }
 
 export type ThreadState = { threadRootId: string; following: boolean; threadUnread: number; lastReadSeq: number };
@@ -204,10 +215,10 @@ export function setFollow(messageId: string, userId: string, on: boolean): Threa
  * holding the position, so a mention in a reply (an @channel, or an edit adding them) stops counting
  * and its mail resolves to skipped once they read the thread.
  */
-export function markThreadRead(messageId: string, userId: string, seq: number): ThreadState {
+export function markThreadRead(messageId: string, userId: string, seq: number, rendered?: number): ThreadState {
   const { root, channel, level } = threadRoot(messageId, userId);
   write((events) => {
-    const value = threadReadValue(root.id, root.seq, seq);
+    const value = threadReadValue(root.id, root.seq, seq, rendered);
     const changed = changedRows(db.query(`INSERT INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 0, ?)
       ON CONFLICT (root_id, user_id) DO UPDATE SET last_read_seq = excluded.last_read_seq WHERE last_read_seq < excluded.last_read_seq`), root.id, userId, value);
     clearBell(userId, [`messages:t:${root.id}`]);
