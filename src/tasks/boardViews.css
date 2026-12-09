@@ -107,7 +107,7 @@
   .task-table { min-width: 760px; }
   /* D1730: the first view at 390 px shows the title, the column and the whole assignee stack (up to
      three faces and "+N", 73 px at 22 px each); the names follow when the table is scrolled. */
-  .task-table .task-table-title { width: 178px; max-width: 178px; }
+  .task-table .task-table-title { width: 178px; min-width: 178px; max-width: 178px; }
   .task-table-people .task-avatar { width: 22px; height: 22px; margin-left: -5px; font-size: .56rem; }
   .task-table-people .task-avatar:first-child { margin-left: 0; }
   .task-table-more, .task-group-more { width: 44px; height: 44px; opacity: 1; }

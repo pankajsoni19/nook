@@ -105,6 +105,8 @@ test("at 390 px a table row's title cell is the key over a two-line title in one
   const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
   expect(phone).toContain(".task-table-title-cell > .task-table-key, .task-table-title-cell > .task-table-more { display: none; }");
   expect(phone).toContain(".task-table-open { min-height: 44px; display: grid;");
+  // A wrapping title would let the table squeeze the sticky column to its longest word: it keeps its width.
+  expect(phone).toContain(".task-table .task-table-title { width: 178px; min-width: 178px; max-width: 178px; }");
   expect(phone).toMatch(/\.task-table-open-key \{ display: block;/);
   expect(phone).toMatch(/\.task-table-open-title \{ display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2;/);
 });
