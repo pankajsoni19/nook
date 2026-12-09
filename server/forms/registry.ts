@@ -16,7 +16,7 @@ import { formIdOf, formRow, formRowById, levelOf, listItem, respondableSql, sync
 import { formPath } from "../../shared/forms";
 import { WORK_KIND_ICONS } from "../../shared/workRefs";
 import { PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
-import { type SearchTask, type SearchTaskResult } from "../searchTask";
+import { rankedMatches, type SearchTask, type SearchTaskResult } from "../searchTask";
 import { runSearch } from "../searchPool";
 
 const slog = logger("forms");
@@ -180,8 +180,8 @@ export function planFormsScope(userId: string, q: string, limit: number): Search
   const match = ftsQuery(q);
   if (!match) return null;
   return {
-    sql: `SELECT f.*, forms_fts.rowid AS fts_rowid FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id
-      WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank, forms_fts.rowid LIMIT $limit`,
+    sql: `SELECT f.*, m.fts_rowid FROM ${rankedMatches("forms_fts", "$match")} CROSS JOIN forms_fts x ON x.rowid = m.fts_rowid JOIN forms f ON f.id = x.form_id
+      WHERE (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY m.fts_rank, m.fts_rowid LIMIT $limit`,
     params: { match, userId, limit: limit + 1 },
     page: { limit, source: FORM_TEXT, query: match, style: PLAIN_MODULE_SNIPPETS, skip: { column: "kind", values: ["poll", "time_poll"] } }
   };
@@ -209,7 +209,8 @@ export function planForms(userId: string, q: string, limit = 20): SearchTask | n
   const match = ftsQuery(q);
   if (!match) return null;
   return {
-    sql: `SELECT f.* FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank, forms_fts.rowid LIMIT $limit`,
+    sql: `SELECT f.* FROM ${rankedMatches("forms_fts", "$match")} CROSS JOIN forms_fts x ON x.rowid = m.fts_rowid JOIN forms f ON f.id = x.form_id
+      WHERE (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY m.fts_rank, m.fts_rowid LIMIT $limit`,
     params: { match, userId, limit }
   };
 }

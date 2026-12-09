@@ -17,7 +17,7 @@ import { HEALTH_LABEL } from "../../shared/tones";
 import { WORK_KIND_ICONS, type WorkSummary } from "../../shared/workRefs";
 import "../../shared/goalsActivity";
 import { PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
-import { type SearchTask, type SearchTaskResult } from "../searchTask";
+import { rankedMatches, type SearchTask, type SearchTaskResult } from "../searchTask";
 import { runSearch } from "../searchPool";
 
 /** Where goal texts are (migration 097): previews are built for the returned page only (D1721). */
@@ -28,8 +28,8 @@ export function planGoalsScope(userId: string, q: string, limit: number): Search
   const terms = q.trim().split(/\s+/).filter(Boolean).slice(0, 8).map((term) => `"${term.replace(/"/g, "")}"*`).join(" ");
   if (!terms) return null;
   return {
-    sql: `SELECT g.id, g.title, g.short_id, g.updated_at, f.rowid AS fts_rowid FROM goals_fts f JOIN goals g ON g.id = f.goal_id
-        WHERE goals_fts MATCH $terms AND ${readableGoalSql("g")} ORDER BY rank, f.rowid LIMIT $limit`,
+    sql: `SELECT g.id, g.title, g.short_id, g.updated_at, m.fts_rowid FROM ${rankedMatches("goals_fts", "$terms")} CROSS JOIN goals_fts f ON f.rowid = m.fts_rowid JOIN goals g ON g.id = f.goal_id
+        WHERE ${readableGoalSql("g")} ORDER BY m.fts_rank, m.fts_rowid LIMIT $limit`,
     params: { terms, userId, limit: limit + 1 },
     page: { limit, source: GOAL_TEXT, query: terms, style: PLAIN_MODULE_SNIPPETS }
   };

@@ -27,7 +27,7 @@ import { dateLabel, roundSummaryLine, answerableRound } from "./rounds";
 import { dueRounds, roundView } from "./views";
 import { answerTool } from "./mcp";
 import { PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
-import { type SearchTask, type SearchTaskResult } from "../searchTask";
+import { rankedMatches, type SearchTask, type SearchTaskResult } from "../searchTask";
 import { runSearch } from "../searchPool";
 
 /** Where standup answers are (migration 100): previews are built for the returned rows only (D1721). */
@@ -142,11 +142,11 @@ export function planStandupsScope(userId: string, q: string, limit: number) {
   const fetch = Math.min(limit, 50) + 1;
   const names = db.query(`SELECT c.* FROM checkins c WHERE ${readableCheckinSql("c")} AND instr(lower(c.name), lower($q)) > 0 ORDER BY c.name LIMIT 5`).all({ userId, q: q.trim() }) as CheckinRow[];
   const task: SearchTask = {
-    sql: `SELECT r.id, c.name, c.short_id, rd.round_date, f.rowid AS fts_rowid, u.display_name, r.updated_at
-      FROM checkins_fts f JOIN responses r ON r.id = f.response_id JOIN checkin_rounds rd ON rd.id = r.subject_id JOIN checkins c ON c.id = r.host_id LEFT JOIN users u ON u.id = r.respondent_user_id
-      WHERE checkins_fts MATCH $q AND c.anonymous = 0 AND ${readableCheckinSql("c")}
+    sql: `SELECT r.id, c.name, c.short_id, rd.round_date, m.fts_rowid, u.display_name, r.updated_at
+      FROM ${rankedMatches("checkins_fts", "$q")} CROSS JOIN checkins_fts f ON f.rowid = m.fts_rowid JOIN responses r ON r.id = f.response_id JOIN checkin_rounds rd ON rd.id = r.subject_id JOIN checkins c ON c.id = r.host_id LEFT JOIN users u ON u.id = r.respondent_user_id
+      WHERE c.anonymous = 0 AND ${readableCheckinSql("c")}
         AND (c.private_answers = 0 OR r.respondent_user_id = $userId OR ${readableContainerSql("checkin", "c", { minLevel: "manage" })})
-      ORDER BY rank, f.rowid LIMIT $limit`,
+      ORDER BY m.fts_rank, m.fts_rowid LIMIT $limit`,
     params: { q: words, userId, limit: fetch },
     page: { limit: Math.max(0, limit - names.length), source: CHECKIN_TEXT, query: words, style: PLAIN_MODULE_SNIPPETS }
   };

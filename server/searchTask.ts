@@ -44,6 +44,20 @@ export function refusedSearchSql(sql: string): string | null {
   return null;
 }
 
+/**
+ * The matches of `table` (an FTS5 table) for the MATCH parameter `match`, as `<alias>(fts_rowid,
+ * fts_rank)` in rank order, ties by rowid: a total order, the same on every connection. Join the
+ * table again by rowid (`CROSS JOIN <table> x ON x.rowid = <alias>.fts_rowid`) for its columns, then
+ * the item and its access predicate, and end with `ORDER BY <alias>.fts_rank, <alias>.fts_rowid LIMIT`.
+ * Only rank and rowid are read for every match (sorted once); a match's own columns and its access
+ * predicate are read in that order until the page is full, as FTS5's own rank order did before the
+ * tie key (`ORDER BY rank, rowid` on the join reads both for every match, then sorts). `LIMIT -1`
+ * keeps the subquery a subquery (it would be merged into the join otherwise) and CROSS JOIN keeps it
+ * first, so the final ORDER BY needs no second sort.
+ */
+export const rankedMatches = (table: string, match: string, alias = "m") =>
+  `(SELECT rowid AS fts_rowid, rank AS fts_rank FROM ${table} WHERE ${table} MATCH ${match} ORDER BY rank, rowid LIMIT -1) ${alias}`;
+
 /** Runs `task` on `conn`: the server's own connection (inline), or an executor's read-only one. */
 export function runSearchTask(conn: Database, task: SearchTask): SearchTaskResult {
   const rows = conn.query(task.sql).all(task.params) as SearchRow[];
