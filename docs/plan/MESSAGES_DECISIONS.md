@@ -1084,3 +1084,21 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Decision detail:** the next Messages feature starts, again, by moving a part out (candidates recorded in TODO: the mention-unit glue, the stand-ins' shared form, the composer's file handling). Closing QA findings not fixed in this wave are recorded in TODO, none HIGH: the edit box is not a Back target at 390; the phone picker's focus goes to a cell; a mention has no visual token in the box. Feel budgets met (cached switch p95 30 ms, cold p75 121 ms, send→echo 4.6 ms, echo→ack 25 ms, prepend drift within 0.4 px); layout shift is 0 inside Messages on load, 0.0005 from the shell's sidebar foot as before.
 - **Fit:** D1594 (room first), D1604 (the fixes), the 60 KB budget from MSG-A.
 - **Status:** reversible.
+
+## D1606: MSG-G is a small wave; chunk room comes first and the keystroke rule is kept
+
+- **Date:** 2026-12-10. **Decided by:** feature director, on the root director's brief.
+- **Context:** MSG-F ended with 0.27 KB of headroom in the Messages chunk (D1605). Weekly usage is at 39% of an operator stop at 60%, shared with the backlog lane.
+- **Alternatives:** (a) a full wave with separate code, security and UX reviews: thorough, and too expensive for six small items; (b) one implementer, one combined review (code, access and a browser pass), one QA pass, commits at every clean point (chosen); (c) only the chunk work: leaves known rough edges on phones.
+- **Reasoning:** the items are small, none opens a boundary, and the one server change (the read mark) is narrow enough for a combined review. Chunk room is first because every other item adds client code. Target about 57 KB; a part a keypress opens must still be fetched ahead and hold typed keys.
+- **Fit:** D1594, D1605.
+- **Status:** reversible.
+
+## D1607: At phone width an open edit takes one Back, and its text is kept as a draft
+
+- **Date:** 2026-12-10. **Decided by:** feature director.
+- **Context:** at 390 the action sheet and the `@channel` dialog close on Back, but Back with the edit box open left the conversation (the text survived only because the pane was kept alive).
+- **Alternatives:** (a) leave it: consistent with wide screens, surprising on a phone where Back is the way out of everything; (b) Back closes the edit and discards the text: simple, loses work on a reflex gesture; (c) Back closes the edit and keeps the text as that message's edit draft for the session, shown again when Edit is opened on it; Save and Cancel clear it (chosen); (d) ask "Discard changes?": a dialog on Back is the heavier habit.
+- **Reasoning:** Back should close the top-most thing; losing typed text to it should not happen. Forward does not reopen the edit (as with dialogs, through the existing history guard). Wide screens are unchanged: there the edit is not a history entry and Escape is the way out.
+- **Fit:** the mobile history rule (every wave: Back/Forward parity at 390); `useHistoryDialogGuard`.
+- **Status:** reversible.
