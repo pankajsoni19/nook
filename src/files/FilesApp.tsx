@@ -14,7 +14,7 @@ import { canRenameFolder, InlineRenameField, useFolderRename } from "../shell/fo
 import { ReportOverflowMenu } from "../reports/reportCommands";
 import { countByFolder } from "../shell/folderTree";
 import { readFilesHistorySnapshot, type FilesNavigationSnapshot, type FilesPanel } from "../filesNavigation";
-import { FileSearchResults, matchedText, useFileSearch, type FileSearchHit } from "../search/FileSearchResults";
+import { FILE_SEARCH_WANT, FileSearchResults, matchedText, useFileSearch, type FileSearchHit } from "../search/FileSearchResults";
 import { closedPreviewTarget, documentInFolder, filesRoute, resolveFilesPanel, resolveFilesRoute, type FilesRoute } from "../filesRoute";
 import { isMobileViewport } from "../mobileNavigation";
 import { formatRoute, parseRoute, type Route } from "../router";
@@ -28,6 +28,7 @@ import {
   fileSortOptions,
   filesEmptyState,
   filterDocuments,
+  textOnlyHit,
   isDocumentDrag,
   isSystemFolder,
   isOsFileDrag,
@@ -293,11 +294,14 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
   const selected = documents.find((item) => item.id === documentId) ?? (extraDocument?.id === documentId ? extraDocument : null);
   // Lane FTS: the filter matches names here; the Files full-text index adds files whose text matches
   // ("In file text"), best first, leaving out the files the name filter already shows.
-  const textSearch = useFileSearch(query, data !== null);
-  const textHits = useMemo(() => {
+  // D1727: when the best hits are all files the name filter shows, later pages are read until 20
+  // files match in their text alone (a file the name filter matches is never counted).
+  const textSearch = useFileSearch(query, data !== null, (hit) => textOnlyHit(hit, query));
+  const { textHits, textTruncated } = useMemo(() => {
     const shown = new Set(visible.map((item) => item.id));
-    return textSearch.results.filter((hit) => matchedText(hit) && !shown.has(hit.id));
-  }, [textSearch.results, visible]);
+    const hits = textSearch.results.filter((hit) => matchedText(hit) && !shown.has(hit.id));
+    return { textHits: hits.slice(0, FILE_SEARCH_WANT), textTruncated: textSearch.truncated || hits.length > FILE_SEARCH_WANT };
+  }, [textSearch.results, textSearch.truncated, visible]);
   const folderTitle = folder === "all" ? "All files" : folder === "shared" ? "Shared with me" : currentFolder?.name ?? "Folder";
   const pendingUploads = queue.items.filter((item) => item.status === "queued" || item.status === "uploading").length;
   const { ask: askLeave, confirmElement: leaveConfirm } = useConfirm();
@@ -947,7 +951,7 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
         <div className="mobile-header"><button className="icon-button" onClick={() => back("folders")} aria-label="Back to folders"><ChevronLeft /></button><strong>{folderTitle}</strong></div>
         <div className="note-heading"><span className="eyebrow">{folder === "shared" || currentFolder?.is_owner === 0 ? "Shared" : "Library"}</span><h1 title={folderTitle}>{folderTitle}</h1></div>
         <div className="file-header-row">
-          <span className="file-count" aria-live="polite">{fileCountLabel(visible.length, inFolder.length, textHits.length, textSearch.truncated)}</span>
+          <span className="file-count" aria-live="polite">{fileCountLabel(visible.length, inFolder.length, textHits.length, textTruncated)}</span>
           <div className="file-view-toggle" role="group" aria-label="View">
             <button className="icon-button" onClick={() => chooseView("list")} aria-pressed={view === "list"} aria-label="List view" title="List view"><ListIcon /></button>
             <button className="icon-button" onClick={() => chooseView("grid")} aria-pressed={view === "grid"} aria-label="Grid view" title="Grid view"><LayoutGrid /></button>
@@ -995,7 +999,7 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
         })}
         {textSearch.active && textSearch.status === "ready" && textHits.length > 0 && <div role="listitem" className="file-text-hits">
           <h2 className="file-text-hits-title">In file text</h2>
-          <FileSearchResults results={textHits} truncated={textSearch.truncated} relativeTime={relativeTime} onOpen={openTextHit} label="Files whose text matches" />
+          <FileSearchResults results={textHits} truncated={textTruncated} relativeTime={relativeTime} onOpen={openTextHit} label="Files whose text matches" />
         </div>}
         {data && inFolder.length > 0 && !visible.length && !textHits.length && <div className="empty-state"><div><Search /></div><h2>No matches</h2><p>No file names here match “{query.trim()}”.</p><button onClick={() => setQuery("")}>Clear filter</button></div>}
         {data && !inFolder.length && <div className="empty-state"><div><Files /></div><h2>{emptyCopy.title}</h2><p>{emptyCopy.body}</p>{canUpload && <button onClick={() => fileInputRef.current?.click()}>Upload files</button>}</div>}

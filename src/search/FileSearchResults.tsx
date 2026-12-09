@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileText, Users } from "lucide-react";
 import { api } from "../api";
 import { isSearchable, searchErrorMessage, SEARCH_DEBOUNCE_MS, SEARCH_MAX_CHARS, type SearchSegment } from "./searchApi";
+import { Marked } from "./Marked";
 import "./search.css";
 
 /**
@@ -17,19 +18,48 @@ export type FileSearchHit = {
 };
 type State = { key: string; status: "ready" | "error"; results: FileSearchHit[]; truncated: boolean; error: string };
 
-export const fileSearchPath = (query: string, limit = 20) =>
-  `/search?${new URLSearchParams({ q: query.slice(0, SEARCH_MAX_CHARS), scope: "files", limit: String(limit) })}`;
+export const fileSearchPath = (query: string, limit = 20, offset = 0) =>
+  `/search?${new URLSearchParams({ q: query.slice(0, SEARCH_MAX_CHARS), scope: "files", limit: String(limit), ...(offset ? { offset: String(offset) } : {}) })}`;
 
-/** File search once typing pauses, while `enabled`. */
-export function useFileSearch(query: string, enabled: boolean) {
+/** How many hits a page shows; later pages (D1727) are this big, at most FILE_SEARCH_PAGES requests in all. */
+export const FILE_SEARCH_WANT = 20;
+const LATER_PAGE = 50;
+export const FILE_SEARCH_PAGES = 3;
+
+type Page = { results: FileSearchHit[]; truncated: boolean };
+/**
+ * D1727: the ranked hits until `want` of them `count` (or the hits run out, or FILE_SEARCH_PAGES pages
+ * were read). Without `count` this is the first page alone. The Files page counts the files its name
+ * filter does not already show: when the best hits are all name matches (40 files called
+ * review-upload-NN.txt), the files that match only in their text are on a later page.
+ */
+export async function fileSearchPages(fetchPage: (limit: number, offset: number) => Promise<Page>, count?: (hit: FileSearchHit) => boolean, want = FILE_SEARCH_WANT): Promise<Page> {
+  let page = await fetchPage(want, 0);
+  const results = [...page.results];
+  for (let pages = 1; count && page.truncated && pages < FILE_SEARCH_PAGES && results.filter(count).length < want; pages += 1) {
+    page = await fetchPage(LATER_PAGE, results.length);
+    const seen = new Set(results.map((hit) => hit.id));
+    results.push(...page.results.filter((hit) => !seen.has(hit.id)));
+  }
+  return { results, truncated: page.truncated };
+}
+
+/**
+ * File search once typing pauses, while `enabled`. With `count` (D1727), later pages are read until
+ * FILE_SEARCH_WANT hits pass it; it is read when the search runs, so it may change between renders.
+ */
+export function useFileSearch(query: string, enabled: boolean, count?: (hit: FileSearchHit) => boolean) {
   const active = enabled && isSearchable(query);
   const key = active ? query : "";
   const [loaded, setLoaded] = useState<State | null>(null);
+  const countRef = useRef(count);
+  countRef.current = count;
   useEffect(() => {
     if (!active) { setLoaded(null); return; }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      api<{ results: FileSearchHit[]; truncated: boolean }>(fileSearchPath(query), { signal: controller.signal })
+      const fetchPage = (limit: number, offset: number) => api<Page>(fileSearchPath(query, limit, offset), { signal: controller.signal });
+      fileSearchPages(fetchPage, countRef.current)
         .then((response) => setLoaded({ key, status: "ready", results: response.results, truncated: response.truncated, error: "" }))
         .catch((reason: unknown) => { if (!controller.signal.aborted) setLoaded({ key, status: "error", results: [], truncated: false, error: searchErrorMessage(reason) }); });
     }, SEARCH_DEBOUNCE_MS);
@@ -37,11 +67,6 @@ export function useFileSearch(query: string, enabled: boolean) {
   }, [active, key]);
   const current = loaded && loaded.key === key ? loaded : null;
   return { active, status: !active ? "idle" as const : current?.status ?? "loading" as const, results: current?.results ?? [], truncated: current?.truncated ?? false, error: current?.error ?? "" };
-}
-
-function Marked({ segments, fallback }: { segments: SearchSegment[]; fallback: string }) {
-  if (!segments.length) return <>{fallback}</>;
-  return <>{segments.map((segment, index) => segment.hit ? <mark key={index}>{segment.text}</mark> : <span key={index}>{segment.text}</span>)}</>;
 }
 
 /** Whether the text matched (a snippet with a highlighted word), not only the name. */

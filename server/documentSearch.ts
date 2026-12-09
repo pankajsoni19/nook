@@ -288,8 +288,8 @@ const pageTexts = (query: string, rowids: number[]) => sharedPageTexts(DOCUMENT_
 export const pageSnippets = (query: string, rowids: number[]) => pageTexts(query, rowids).map((row) => row.marked);
 
 /** `GET /api/search?scope=files`: the hits with highlighted name and snippet segments (never HTML). */
-export function searchDocuments(userId: string, q: string, limit: number) {
-  const { rows, truncated } = searchDocumentRows(userId, q, { limit });
+export function searchDocuments(userId: string, q: string, limit: number, offset = 0) {
+  const { rows, truncated } = searchDocumentRows(userId, q, { limit, offset });
   const results = rows.map((row): DocumentSearchHit => ({
     id: row.id, name: row.name, title: toSegments(row.title_marked), snippet: toSegments(row.snippet_marked), folder_id: row.folder_id,
     mime_type: row.mime_type, size_bytes: row.size_bytes, owner_name: row.owner_name, is_owner: row.is_owner, updated_at: row.updated_at
