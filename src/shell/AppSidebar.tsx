@@ -74,20 +74,30 @@ export const FLYOUT_OPEN_MS = 150;
 export const FLYOUT_CLOSE_MS = 250;
 /** A pointer that hovers precisely (a mouse or trackpad): the expanded sidebar's hover flyout is for it alone. */
 export const FINE_POINTER_QUERY = "(hover: hover) and (pointer: fine)";
-/** Focus that came from the keyboard (a click focuses the link too, which must not open a flyout). */
 /**
- * Where the phone drawer's list opens (D1747). Positions are from the top of the visible list at
- * `scrollTop`. At the top while the current app's row shows there in full; otherwise just far enough
- * down that the row and up to two of its sections show at the bottom (never past the row's top).
- * Search and Home sit above the list, so they stay in view either way.
+ * Where the phone drawer's list opens (D1747, amended 2026-12-09). Positions are from the top of the
+ * visible list at `scrollTop`; `item` is the highlighted current item under the app (a board, a note),
+ * when there is one. At the top while the current app's row and that item both show there in full;
+ * otherwise just far enough down that the item shows at the bottom with the app's row still in view,
+ * and when both do not fit, the item wins. With no current item: the row and up to two of its
+ * sections. Search and Home sit above the list, so they stay in view either way.
  */
-export function drawerScrollTop(scrollTop: number, viewHeight: number, appTop: number, rowBottom: number, groupBottom: number) {
+export function drawerScrollTop(scrollTop: number, viewHeight: number, appTop: number, rowBottom: number, groupBottom: number, item: { top: number; bottom: number } | null = null) {
+  const top = appTop + scrollTop;
   const row = rowBottom + scrollTop;
+  if (item) {
+    const itemBottom = item.bottom + scrollTop;
+    if (row <= viewHeight && itemBottom <= viewHeight) return 0;
+    // Just far enough that the item shows at the bottom: the row stays above it when the two fit in
+    // the list's height, and scrolls off the top when they do not.
+    return Math.max(0, itemBottom - viewHeight + 4);
+  }
   if (row <= viewHeight) return 0;
   const want = Math.min(groupBottom + scrollTop, row + 2 * 44);
-  return Math.max(0, Math.min(want - viewHeight + 4, appTop + scrollTop));
+  return Math.max(0, Math.min(want - viewHeight + 4, top));
 }
 
+/** Focus that came from the keyboard (a click focuses the link too, which must not open a flyout). */
 const keyboardFocus = (element: Element) => { try { return element.matches(":focus-visible"); } catch { return false; } };
 const finePointer = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(FINE_POINTER_QUERY).matches;
 /** The rail's open flyout: an app's sections beside its icon (D1281). */
@@ -315,18 +325,30 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
 
   // Keep the app on screen and its sections in view (D1281), on every page change.
   const scrollRef = useRef<HTMLDivElement>(null);
+  // The phone drawer's list is scrolled down: a shade under its pinned Search and Home (D1747).
+  const [listScrolled, setListScrolled] = useState(false);
   const currentKey = navItems(tree).filter((item) => item.current).map((item) => item.id).join(",");
   useEffect(() => {
     const box = scrollRef.current;
     if (!box) return;
+    // The phone drawer: once the person scrolls or touches the list, it is theirs; no later reveal
+    // moves it (the list used to snap back while being scrolled).
+    let touched = false;
+    let placed: number | null = null;
     const reveal = () => {
+      if (touched) return;
       // On a phone an app without sections (Messages) is brought into view too.
       const element = box.querySelector<HTMLElement>(".app-sidebar-app.is-current") ?? (mode === "drawer" ? box.querySelector<HTMLElement>(".app-sidebar-link.active")?.closest("li") ?? null : null);
       if (!element || typeof element.getBoundingClientRect !== "function") return;
       const outer = box.getBoundingClientRect();
       const inner = element.getBoundingClientRect();
       if (mode === "drawer") {
-        box.scrollTop = drawerScrollTop(box.scrollTop, box.clientHeight, inner.top - outer.top, (element.querySelector(".app-sidebar-row") ?? element).getBoundingClientRect().bottom - outer.top, inner.bottom - outer.top);
+        // The highlighted current item under the app (a board under Recent, the app's own tree).
+        const current = element.querySelector<HTMLElement>(".app-sidebar-sections :is(.active, [aria-current='page'], [aria-current='true'])");
+        const itemBox = current?.getBoundingClientRect();
+        const item = itemBox && itemBox.height > 0 ? { top: itemBox.top - outer.top, bottom: itemBox.bottom - outer.top } : null;
+        const next = drawerScrollTop(box.scrollTop, box.clientHeight, inner.top - outer.top, (element.querySelector(".app-sidebar-row") ?? element).getBoundingClientRect().bottom - outer.top, inner.bottom - outer.top, item);
+        if (next !== box.scrollTop) { box.scrollTop = next; placed = box.scrollTop; }
         return;
       }
       if (inner.top < outer.top) box.scrollTop -= outer.top - inner.top + 4;
@@ -339,7 +361,20 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
     const observer = new ResizeObserver(reveal);
     observer.observe(box);
     const stop = setTimeout(() => observer.disconnect(), 1500);
-    return () => { clearTimeout(stop); observer.disconnect(); };
+    const mine = () => { touched = true; observer.disconnect(); };
+    // A scroll the reveal did not make (momentum, a scrollbar drag, the keyboard) counts as the person's.
+    const onScroll = () => { if (placed === null || Math.abs(box.scrollTop - placed) > 1) mine(); };
+    const inputs = ["pointerdown", "touchstart", "wheel", "keydown"] as const;
+    if (mode === "drawer") {
+      for (const type of inputs) box.addEventListener(type, mine, { passive: true });
+      box.addEventListener("scroll", onScroll, { passive: true });
+    }
+    return () => {
+      clearTimeout(stop);
+      observer.disconnect();
+      for (const type of inputs) box.removeEventListener(type, mine);
+      box.removeEventListener("scroll", onScroll);
+    };
   }, [currentKey, mode]);
 
   const tipHandlers = (label: string) => rail ? {
@@ -472,7 +507,7 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
   const expandLabel = mode === "expanded" ? "Collapse sidebar" : "Expand sidebar";
   const toggleHint = railForced ? "The sidebar stays narrow while a card is open full-page" : `${expandLabel} (${toggleShortcutLabel()})`;
 
-  return <nav className="app-sidebar" aria-label="Workspace" data-mode={mode} id={mode === "drawer" ? undefined : "app-sidebar"}>
+  return <nav className="app-sidebar" aria-label="Workspace" data-mode={mode} data-scrolled={drawerPins && listScrolled ? "" : undefined} id={mode === "drawer" ? undefined : "app-sidebar"}>
     <div className="app-sidebar-head">
       <a className="app-sidebar-brand" href="/" onClick={(event) => { if (!isPlainClick(event)) return; event.preventDefault(); onNavigate(tree.primary[0]!); }} {...tipHandlers(appName())}>
         <span className="brand-dot" aria-hidden="true"><Sparkles /></span><span className="app-sidebar-label app-sidebar-brand-name">{appName()}</span>
@@ -487,7 +522,7 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
     </div>
     {/* The phone drawer keeps Search and Home above the list, so they stay in view however far it scrolls. */}
     {drawerPins && <ul className="app-sidebar-list app-sidebar-pins">{searchRow}{homeItem && branch(homeItem, () => onNavigate(homeItem))}</ul>}
-    <div ref={scrollRef} className="app-sidebar-scroll" onScroll={() => { hideTip(); closeFlyout(); scrollingUntil.current = Date.now() + 200; }}>
+    <div ref={scrollRef} className="app-sidebar-scroll" onScroll={(event) => { hideTip(); closeFlyout(); scrollingUntil.current = Date.now() + 200; setListScrolled(event.currentTarget.scrollTop > 0); }}>
       {settingsView ? <>
         <ul className="app-sidebar-list">
           <li><button type="button" className="app-sidebar-link app-sidebar-back" onClick={() => { hideTip(); setAppsOverSettings(true); }} {...tipHandlers("Back to apps")}>

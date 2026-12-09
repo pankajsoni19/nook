@@ -184,3 +184,58 @@ test("the drawer opens at the top while the current app's row shows there; other
   // A very short list: never past the row's top.
   expect(drawerScrollTop(0, 30, 821, 865, 1300)).toBe(821);
 });
+
+test("the drawer shows the highlighted current item too: at the top when it and its app row show there, else just far enough", () => {
+  // Tasks' row at 300, "Launch plan" under Recent at 560–604 in a 520 px list: below the fold.
+  expect(drawerScrollTop(0, 520, 300, 344, 900, { top: 560, bottom: 604 })).toBe(604 - 520 + 4);
+  // Both in view at the top: the top.
+  expect(drawerScrollTop(0, 700, 300, 344, 900, { top: 560, bottom: 604 })).toBe(0);
+  // Scrolled before: positions are from the visible top, the answer from the list's top.
+  expect(drawerScrollTop(100, 520, 200, 244, 800, { top: 460, bottom: 504 })).toBe(604 - 520 + 4);
+  // Row and item do not fit together (360 × 640's short list): the item wins, the row goes above.
+  const short = drawerScrollTop(0, 200, 300, 344, 900, { top: 560, bottom: 604 });
+  expect(short).toBe(604 - 200 + 4);
+  expect(short).toBeGreaterThan(300);
+});
+
+/** A ResizeObserver whose ticks the test runs itself. */
+function fakeResizeObserver() {
+  const callbacks: Array<() => void> = [];
+  const saved = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+  (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
+    constructor(callback: () => void) { callbacks.push(callback); }
+    observe() { /* ticks come from tick() */ }
+    disconnect() { const index = callbacks.length - 1; if (index >= 0) callbacks.splice(index, 1); }
+  };
+  return { tick: () => { for (const callback of [...callbacks]) callback(); }, restore: () => { (globalThis as { ResizeObserver?: unknown }).ResizeObserver = saved; } };
+}
+
+test("the drawer's list is the person's once they touch or scroll it: a later resize never moves it back", async () => {
+  quietApi();
+  const width = window.innerWidth;
+  (window as unknown as { innerWidth: number }).innerWidth = 390;
+  const observer = fakeResizeObserver();
+  try {
+    startOnBoard();
+    const view = await render(<AppFrame tree={tree()} displayName="Ada" onNavigate={noop} onAccount={noop} onSignOut={noop}><Page routes={[]} /></AppFrame>);
+    await view.click(view.container.querySelector<HTMLButtonElement>(".shell-menu-button")!);
+    const box = document.querySelector<HTMLElement>("#app-drawer .app-sidebar-scroll")!;
+    Object.defineProperty(box, "clientHeight", { configurable: true, value: 500 });
+    // The person scrolls the list down…
+    await act(async () => {
+      box.dispatchEvent(new Event("touchstart"));
+      box.scrollTop = 300;
+      box.dispatchEvent(new Event("scroll"));
+    });
+    expect(box.scrollTop).toBe(300);
+    expect(document.querySelector("#app-drawer .app-sidebar")!.hasAttribute("data-scrolled")).toBe(true);
+    // …and the footer settles: the list stays where they put it.
+    await act(async () => { observer.tick(); });
+    expect(box.scrollTop).toBe(300);
+    await act(async () => { box.scrollTop = 0; box.dispatchEvent(new Event("scroll")); });
+    expect(document.querySelector("#app-drawer .app-sidebar")!.hasAttribute("data-scrolled")).toBe(false);
+  } finally {
+    observer.restore();
+    (window as unknown as { innerWidth: number }).innerWidth = width;
+  }
+});
