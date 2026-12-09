@@ -21,7 +21,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (lane BACKLOG; decisions in docs/plan/BACKLOG_DECISIONS.md)
 
-
 - [ ] For lane MESSAGES: Messages search (`server/messages/search.ts`) still selects FTS5's `snippet()` in the ranked query, so it runs for every readable match before LIMIT and costs time quadratic in a message's hits (every other search builds previews after ranking since D1721). `server/searchSnippets.ts` (`pageSnippets` with an `FtsTextSource`) is written to be reused.
 - [ ] For lane MESSAGES: the 17 `.changes` reads under `server/messages/` (17 after the merge: `agentRuns.ts` about line 464 is the new one) (and `server/migrations/176_messages_webhooks.ts`, allowlisted in `tests/changedRows.test.ts`) still use bun:sqlite's count, which also counts trigger and cascade rows (D1723). None is wrong today (their tables have no such rows, or the check is zero / non-zero), but `webhookDispatch.ts` 285 compares to 1 and `webhooks.ts` 473, `events.ts` 114, `webhookDispatch.ts` 198 / 332 and `notifications.ts` 132 return counts. Move them to `changedRows()` and drop `messages/` from the guard's exclusion.
 - [ ] D1723's `changedRows()` assumes the statement runs on `server/db.ts`'s `db`; a migration (its own Database) cannot use it. A second helper taking the Database would be needed if a migration ever compares a row count to 1.
@@ -53,6 +52,10 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] For lane MESSAGES: the pure mention model (`src/messages/messageMentionsModel.ts`) would be better in a neutral module (`src/ui/mentions/` or `shared/`) with Messages re-exporting it: shared UI (`src/ui/mentions/MentionTextarea.tsx`, `mentionUnits.ts`) now imports a Messages file.
 - [ ] Card comment boxes (D1736): names of picked people get the browser's spell-check underline; a textarea's `spellcheck` is per element, so it cannot be turned off for the names alone (a rich editor would be needed).
 - [ ] D1736: after Ctrl+Z takes back a pick, the "@query" it restores does not reopen the @ list until a new "@" is typed (the query is remembered as closed).
+- [ ] For lane MESSAGES: typing "@[" before a picked name when a raw `](user:<uuid>)` follows later in the text can make the Messages model read one stored mention spanning the name (the model's `findMentions`), so the card box can store that span as a mention.
+- [ ] Card comment boxes: a person's display name with "[" or "]" shows as written while typing, but is stored without the brackets (the stored syntax drops them), so the comment reopens with a different name.
+- [ ] D1741: a pick that would run past a box's `maxlength` is written whole (as before D1736), so the box then holds more than its limit and the host refuses it on send; a notice at pick time, as the emoji list gives, would be clearer.
+- [ ] D1741: Chrome selects the text an undo or redo brings back, so typing right after Ctrl+Z replaces a restored mention (as it would any restored text).
 - [ ] D1737: the card dialog's column name is clamped at two lines with the browser's line clamp, which may cut the second line's last word with "…" rather than ending at a word (needs a column name of about 70 characters at 390).
 - [ ] The button lint cannot tell a by-design child ellipsis from real overflow (both are "overflow"), so D1735's entries are per seeded label; a rule flag for "the button does not scroll, a child ends in …" would let one entry per selector be safe.
 - [ ] Boards at 390: a board name longer than about 15 characters ends in "…" beside the three row icons ("Customer onbo…"); it could wrap to two lines.
