@@ -217,6 +217,12 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-F UX review (D1604): at 390 px the full emoji picker opens as a sheet with focus on a cell, so keys typed after it is up do not reach its search (held keys typed while it loads do).
 - [ ] MSG-F UX review (D1604): opening the full emoji picker costs one long task (98–110 ms measured) on first use, most likely the shared `EmojiPickerPanel` grid render in `src/ui` (not profiled); profile it and render the grid in slices there.
 - [ ] MSG-F UX review (D1604): the Messages main chunk is 59.72 KB gzip of 60; the next Messages feature needs room again.
+- [ ] MSG-F closing QA: at 390 px the inline edit box is not a Back target: after action sheet → Edit, Back leaves the conversation (Forward returns with the edit box and its text intact); the `@channel` dialog does close on Back. Decide whether an open edit should take one Back at phone width.
+- [ ] MSG-F closing QA: a mention in a message box is one unit in behaviour only; it looks like plain text (with the browser's spell-check underline on the name), since the boxes are plain textareas. A visual token needs an overlay or a rich box.
+- [ ] MSG-F closing QA: the agent limit note said "about a minute" in one run and "about 2 minutes" in two others a few seconds apart (the sliding estimate near a minute boundary); and at 390 the Threads row dropped by 2 (43 → 41) after leaving an agent thread where the wider runs dropped by 1, back to 42 when the answer landed. Neither explained.
+- [ ] MSG-F closing QA: a wrong-conversation thread link leaves a hidden second thread pane mounted (the kept pane of the conversation first named in the address); not visible, Back/Forward unaffected.
+- [ ] MSG-F closing QA: scrolling up through `#perf-5000` gave one long task of 74–92 ms per loaded page in one run of two (none in the other); first edit-box open at 390 through the action sheet counted a layout shift of 0.0015.
+- [ ] MSG-F closing QA: the QA instance's bot key was printed in a worker's own tool output (never in a file or report); it lives only in the lane's scratch folder and is replaced by the next reseed.
 
 ## Leftovers (update notice, v0.49.0)
 

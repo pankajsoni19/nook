@@ -1074,3 +1074,13 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** H1: preloading without rendering directly (still 300 ms), or bundling the edit box into the main chunk (over the 60 KB budget). H2/M1: keep the card rule and only special-case Backspace (a letter after a mention would still remove it). Undo: rebuilding the textarea's history in our own stack (a second undo model beside the browser's).
 - **Fit:** D1602, D1603; the main chunk stays under 60 KB gzip (59.72 KB).
 - **Status:** reversible, each one; no migration.
+
+## D1605: MSG-F closes with the edit box and picker loaded ahead, and thin chunk headroom again
+
+- **Date:** 2026-12-10. **Decided by:** feature director, after the closing QA.
+- **Context:** the wave's first step moved parts out of the Messages chunk (59.89 → 56.75 KB gzip). The UX review then found the price: the first use of the edit box and the full picker lost keystrokes while their code loaded. The fixes (parts fetched at idle and on intent, rendered without a Suspense reveal delay, stand-ins that hold typed keys) and the mention-unit hook brought the chunk back to 59.72 KB of the 60 KB budget.
+- **Alternatives:** (a) revert the split and keep the edit box in the main chunk: no stand-in needed, but over budget with the wave's other additions; (b) keep the split and accept lost first keys: under budget with room, and wrong where people type fastest; (c) keep the split, hold the keys, and accept 0.28 KB of headroom (chosen); (d) raise the budget: not ours to raise.
+- **Reasoning:** a lost or misdirected keystroke is a correctness bug in the most used box of the most used feature; a kilobyte is not. Measured after: the edit box appears in 11–24 ms on first use and every character typed at 0/50/100/250 ms arrives in it; the picker in 39–86 ms.
+- **Decision detail:** the next Messages feature starts, again, by moving a part out (candidates recorded in TODO: the mention-unit glue, the stand-ins' shared form, the composer's file handling). Closing QA findings not fixed in this wave are recorded in TODO, none HIGH: the edit box is not a Back target at 390; the phone picker's focus goes to a cell; a mention has no visual token in the box. Feel budgets met (cached switch p95 30 ms, cold p75 121 ms, send→echo 4.6 ms, echo→ack 25 ms, prepend drift within 0.4 px); layout shift is 0 inside Messages on load, 0.0005 from the shell's sidebar foot as before.
+- **Fit:** D1594 (room first), D1604 (the fixes), the 60 KB budget from MSG-A.
+- **Status:** reversible.
