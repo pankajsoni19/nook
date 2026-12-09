@@ -238,16 +238,21 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, loadAttempt]);
 
+  // D1743: registered once per user and dispatching to the newest applyRoute (as App's own handler, Wave 38
+  // M1): App's navigate is a new function each render, so a listener re-registered with it was removed
+  // mid-dispatch when App's earlier popstate listener rendered, and Back left the preview open.
+  const applyRouteRef = useRef(applyRoute);
+  applyRouteRef.current = applyRoute;
   useEffect(() => {
     const onPopState = (event: PopStateEvent) => {
       if (popStateClosedDialog(event)) return;
       const route = parseRoute(window.location.pathname);
       if (route.app !== "files" || !dataRef.current) return;
-      void applyRoute(route, readFilesHistorySnapshot(event.state, userId), dataRef.current);
+      void applyRouteRef.current(route, readFilesHistorySnapshot(event.state, userId), dataRef.current);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [applyRoute, userId]);
+  }, [userId]);
 
   // D18: browser Back (or Forward) while a dialog or sheet is open only closes it. Dialogs have no
   // history entry of their own, so the browser's move is undone with history.go() and the panel stays.
