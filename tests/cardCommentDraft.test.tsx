@@ -1,0 +1,86 @@
+import { expect, test } from "bun:test";
+import { installDom, mockApi, render } from "./support/dom";
+import { MENTIONABLE_LIMIT_DEFAULT, mentionMarkdown } from "../shared/itemActivity";
+import { clearCommentDrafts, readCommentDraft, writeCommentDraft } from "../src/tasks/commentDrafts";
+import type { BoardColumn, CardDetail, CardView, UploadedAttachment } from "../src/tasks/tasksApi";
+
+/**
+ * D1745: a comment typed on a card but not posted is kept for that card (this tab, this person) and
+ * is back, its mentions live, when the card opens again; posting or emptying the box forgets it, and
+ * so do signing out and another person signing in.
+ */
+installDom("http://nook.test/tasks");
+const { act } = await import("react");
+
+const priya = "9596990f-f752-46a2-a66a-e41305b37ea8";
+const file = { id: "f1", name: "plan.txt", mime_type: "text/plain", preview_kind: "text", size_bytes: 4 } as unknown as UploadedAttachment;
+
+test("drafts are kept per person and card, forgotten when emptied, on sign-out, and when someone else signs in", () => {
+  clearCommentDrafts();
+  writeCommentDraft("u1", "k1", `Hi ${mentionMarkdown("Priya", priya)}`, []);
+  writeCommentDraft("u1", "k2", "", [file]);
+  expect(readCommentDraft("u1", "k1")).toEqual({ text: `Hi ${mentionMarkdown("Priya", priya)}`, files: [] });
+  expect(readCommentDraft("u1", "k2")).toEqual({ text: "", files: [file] });
+  expect(readCommentDraft("u1", "k3")).toBeNull();
+  // Emptied (spaces only, no files): forgotten.
+  writeCommentDraft("u1", "k1", "  ", []);
+  expect(readCommentDraft("u1", "k1")).toBeNull();
+  // Another person on the same tab never sees them, and they are gone for the first one too.
+  expect(readCommentDraft("u2", "k2")).toBeNull();
+  expect(readCommentDraft("u1", "k2")).toBeNull();
+  writeCommentDraft("u1", "k1", "later", []);
+  clearCommentDrafts();
+  expect(readCommentDraft("u1", "k1")).toBeNull();
+});
+
+const stamp = "2026-01-01T00:00:00Z";
+const columns: BoardColumn[] = [{ id: "c1", board_id: "b1", name: "To do", position: 1024, is_done: 0, created_at: stamp, updated_at: stamp } as BoardColumn];
+const card = { id: "k2", board_id: "b1", column_id: "c1", position: 1024, title: "Launch", has_description: 0, revision: 1, created_by: "u1", creator_name: "Ann",
+  due_on: null, comment_count: 0, attachment_count: 0, created_at: stamp, updated_at: stamp, description: "", assignees: [], tag_ids: [], flags: [], key: "LAP-1" } as unknown as CardDetail;
+const view: CardView = { card, comments: [], hasMoreComments: false, attachments: [], relations: [] };
+const peoplePath = (q: string) => `/people/mentionable?${new URLSearchParams({ kind: "card", id: "k2", limit: String(MENTIONABLE_LIMIT_DEFAULT), q })}`;
+
+const setNative = (element: HTMLTextAreaElement, text: string, caret: number) => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(element, text);
+  element.setSelectionRange(caret, caret);
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+};
+async function type(element: HTMLTextAreaElement, text: string) {
+  for (const char of text) await act(async () => { element.focus(); const at = element.selectionStart; setNative(element, element.value.slice(0, at) + char + element.value.slice(element.selectionEnd), at + 1); });
+}
+const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+
+test("a comment typed but not posted is back, its mention live, when the card opens again; posting forgets it", async () => {
+  clearCommentDrafts();
+  const posted: unknown[] = [];
+  mockApi({
+    [`GET ${peoplePath("pri")}`]: () => ({ people: [{ id: priya, displayName: "Priya Patel", avatarUrl: null, canRead: true }] }),
+    "GET /tasks/cards/k2": () => view,
+    "POST /tasks/cards/k2/comments": (call) => { posted.push(call.body); return { comment: { id: "m1", card_id: "k2", author_id: "u1", author_name: "Ann", body: (call.body as { body: string }).body, created_at: stamp, updated_at: stamp } }; }
+  });
+  const { CardDialog } = await import("../src/tasks/CardDialog");
+  const dialog = () => <CardDialog userId="u1" cardId="k2" boardId="b1" columns={columns} boardOwner onClose={() => undefined} onMissing={() => undefined} onElsewhere={() => undefined}
+    onChanged={() => undefined} onMove={() => undefined} onDelete={async () => undefined} notify={() => undefined} tags={[]} />;
+  const box = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Write a comment"]');
+  const first = await render(dialog());
+  let element = await first.waitFor(box);
+  await type(element, "@pri");
+  await wait(200);
+  await act(async () => { element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+  await wait(30);
+  await type(element, "please check");
+  expect(element.value).toBe("@Priya Patel please check");
+  // Closed (Back, Escape, ×: the dialog unmounts) without posting.
+  await first.unmount();
+  const second = await render(dialog());
+  element = await second.waitFor(box);
+  expect(element.value).toBe("@Priya Patel please check");
+  await act(async () => { element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true })); });
+  await second.waitFor(() => posted.length === 1);
+  // The mention went out live, with its id.
+  expect(posted[0]).toMatchObject({ body: `${mentionMarkdown("Priya Patel", priya)} please check` });
+  await second.waitFor(() => element.value === "");
+  await second.unmount();
+  const third = await render(dialog());
+  expect((await third.waitFor(box)).value).toBe("");
+});

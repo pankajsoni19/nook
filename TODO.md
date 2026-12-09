@@ -44,7 +44,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] Files search: the largest allowed query (4 phrases of 8 words plus 8 terms) over a page of 50 hostile 256 KiB files costs about 1 s of CPU for previews (about 19 ms a row); bounded and linear, but above the 500 ms aimed for.
 - [ ] docs/ARCHITECTURE.md: the viewer and guest Settings views and the per-route gates under /api/team were checked against code only.
 - [ ] "@Name" in the comment box (D1733) is on for card comments only; Notes' comment boxes and the other `MentionTextarea` hosts still show `@[Name](user:…)` after a pick. Opt each in with `friendlyMentions` after its own QA.
-- [ ] Card comment drafts are not kept when the card dialog closes (no draft store), so a half-written comment with mentions is lost; D1733 had nothing to restore.
 - [ ] The Files page reads at most three pages (20 + 50 + 50 hits, D1727) for text-only matches; with more than 120 better-ranked name matches the "In file text" list can still be empty.
 - [ ] The phone drawer's footer is 12 px taller with the labelled timer chip (D1728), so one less row shows before the drawer scrolls.
 - [ ] For lane MESSAGES: Messages' composer shares the mention model, so there a mention edited after picking still turns into plain text without a sign (the card boxes remove it whole since D1736).
@@ -58,7 +57,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] D1737: the card dialog's column name is clamped at two lines with the browser's line clamp, which may cut the second line's last word with "…" rather than ending at a word (needs a column name of about 70 characters at 390).
 - [ ] The button lint cannot tell a by-design child ellipsis from real overflow (both are "overflow"), so D1735's entries are per seeded label; a rule flag for "the button does not scroll, a child ends in …" would let one entry per selector be safe.
 - [ ] Boards at 390: a board name longer than about 15 characters ends in "…" beside the three row icons ("Customer onbo…"); it could wrap to two lines.
-- [ ] Pre-existing (UX review): type a comment in a card, close the card with Back or Escape, reopen it: the typed draft is gone.
 - [ ] Pre-existing (UX review), at 390: start a timer, stop it from the drawer: the "Logged 0m" toast covers Settings.
 - [ ] Pre-existing (UX review): avatar tooltips (D1731) are native `title`s only: nothing on touch or for keyboard focus.
 - [ ] Pre-existing (UX review): in ⌘K a file whose title matches the query has no highlight in its title (only the preview line is marked, D1734).

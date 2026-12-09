@@ -63,6 +63,7 @@ import { commentPlaceholderHere } from "../ui/activity/commentPlaceholder";
 import { EmojiInsertButton } from "../ui/EmojiInsertButton";
 import { MentionText } from "../ui/mentions/Mentions";
 import { activityRefreshKey, buildTimeline } from "./cardActivityModel";
+import { readCommentDraft, writeCommentDraft } from "./commentDrafts";
 
 type CardDialogProps = {
   userId: string;
@@ -152,7 +153,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<CardDetail | null>(null);
-  const [composer, setComposer] = useState("");
+  // D1745: a comment typed but not posted comes back when the card opens again (this tab, this person).
+  const [composer, setComposer] = useState(() => readCommentDraft(userId, cardId)?.text ?? "");
   // D1711: the comment boxes' one placeholder (send keys by platform, none on a touch screen).
   const [composerPlaceholder] = useState(commentPlaceholderHere);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -165,7 +167,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const [relations, setRelations] = useState<CardRelation[]>(initialView?.relations ?? []);
-  const [pendingFiles, setPendingFiles] = useState<UploadedAttachment[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<UploadedAttachment[]>(() => readCommentDraft(userId, cardId)?.files ?? []);
+  useEffect(() => { writeCommentDraft(userId, cardId, composer, pendingFiles); }, [userId, cardId, composer, pendingFiles]);
   // Files to add to the comment being edited (U2), staged like the composer's.
   const [editFiles, setEditFiles] = useState<UploadedAttachment[]>([]);
   // The attach sheet (uploads everywhere D398): for the card, the new comment, or the comment being edited.

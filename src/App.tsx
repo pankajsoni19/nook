@@ -98,6 +98,7 @@ import { resolveFilesPanel } from "./filesRoute";
 import { NoteEditor, type NoteUploadControl } from "./editor/NoteEditor";
 import { LEAVE_UPLOADS_CONFIRM } from "./editor/uploadSlots";
 import { clearCardSummaries, OPEN_PATH_EVENT } from "./editor/whiteboardEmbed";
+import { clearCommentDrafts } from "./tasks/commentDrafts";
 import { createHistoryState, isMobileViewport, readHistorySnapshot, sameSnapshot, type FolderSelection, type MobileNavigationSnapshot, type MobilePanel } from "./mobileNavigation";
 import { createAppHistoryState, readHistoryDepth, resolveAppHistorySection, startupRouteState, withHistoryDepth, type AppSection } from "./appShellNavigation";
 // Settings → API keys (Wave 31) replaced the MCP server section; the section id stays "mcp".
@@ -2213,6 +2214,7 @@ export function App() {
     await api("/auth/logout", { method: "POST", body: "{}" });
     if (signedOutUserId) await clearPendingForUser(signedOutUserId);
     clearCardSummaries();
+    clearCommentDrafts();
     sessionUserRef.current = null;
     noteLoadGenerationRef.current += 1;
     setCsrfToken("");
@@ -2243,7 +2245,7 @@ export function App() {
 
   if (checking) return <main className="loading-page"><div className="brand-mark"><Sparkles /></div><span>Opening {appName()}…</span></main>;
   const acceptSession = (result: SessionResponse) => {
-    if (sessionUserRef.current !== result.user.id) { clearCardSummaries(); clearRouteNames(); }
+    if (sessionUserRef.current !== result.user.id) { clearCardSummaries(); clearCommentDrafts(); clearRouteNames(); }
     sessionUserRef.current = result.user.id;
     noteLoadGenerationRef.current += 1;
     cancelPendingAutosave();
