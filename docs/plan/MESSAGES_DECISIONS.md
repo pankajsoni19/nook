@@ -944,3 +944,75 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives / reasoning:** each is the safer or the more familiar of two obvious options; the review findings behind them are in the wave report.
 - **Fit:** details under D1581–D1588; T798–T805.
 - **Status:** reversible, each one.
+
+## D1594: MSG-F is a polish and hardening wave; order and cuts
+
+- **Date:** 2026-12-09. **Decided by:** feature director, on the root director's brief (no operator decision needed).
+- **Context:** MSG-E shipped; the operator's standing instruction is to keep building. The root director suggested five groups from this lane's leftovers (daily-visible, cost, trust, bundle, the scrolled-up measurement) and left cutting and ordering to this lane.
+- **Alternatives:** (a) the suggested order as given: simple, but the client items would be written into a main chunk with 0.17 KB of room; (b) bundle room first, then server, then client (chosen): every later client change has room, and the client writer builds on finished server answers; (c) split into two waves: smaller reports, but the items are small and share one QA pass.
+- **Reasoning:** value to daily users decides what is in; dependency decides the order. Cut: server thumbnails (D1599), persisted rate windows (D1600). Everything else in the brief is taken.
+- **Fit:** D1588 took leftovers the same way inside MSG-E; plan §11.
+- **Status:** reversible.
+
+## D1595: A late agent answer is unread through the thread's activity, not a new position
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** an agent's row gets its `seq` when "Thinking…" appears; a follower who reads the thread meanwhile has read past it, so the finished answer is never counted for them.
+- **Alternatives:** (a) give the answer a fresh `seq` when it finishes: unread works by itself, but the row moves below replies written meanwhile, the search index key changes and outgoing webhooks would see a reorder; (b) keep the place and compare unread against a thread activity mark that the finished answer advances (chosen); (c) leave it and rely on the notification: the bell tells, but the thread and the Threads row stay quiet, which reads as a bug.
+- **Reasoning:** order is what people saw while it was thinking; unread is about news. The implementer picks the smallest storage that expresses it and reports it.
+- **Fit:** amends D1593 ("a Thinking… row does not count as unread" stays true); D1586.
+- **Status:** reversible.
+
+## D1596: A thread URL under the wrong conversation goes to the right one
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** `/messages/<A>/t/<message of B>` showed B's thread under A's header. Links the app writes are always consistent; hand-made or stale ones are not. The wave first proves whether the thread read used B's access rule (label problem) or A's (access problem); the wave report says which.
+- **Alternatives:** (a) show "not found" in A: honest, but a pasted link to a real, readable thread dies; (b) replace the address with the message's own conversation when the viewer can read it, and "not found" otherwise, identical to a made-up id (chosen); (c) only fix the header's name: the list selection, the composer and the URL would still disagree.
+- **Reasoning:** a permalink should lead to its message, as Slack's do; the replace adds no history entry, so Back is unchanged. No difference between "exists elsewhere but unreadable" and "does not exist" (T810).
+- **Fit:** routes from Wave 2b; D73 404 parity.
+- **Status:** reversible.
+
+## D1597: `@channel` in a large conversation asks before sending
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** MSG-C shows a one-line note under the box. The root director listed the missing blocking confirm among things people see daily; Slack asks.
+- **Alternatives:** (a) keep the note: no interruption, easy to miss; (b) confirm above the note's own size threshold, Enter confirms, Escape returns with the text intact (chosen); (c) confirm always: noise in a five-person channel.
+- **Reasoning:** Slack parity; one accidental `@channel` in a room of 35 costs more than one keypress. The server's rules (member limit, managers) are unchanged, so the confirm is a courtesy, not a control (T811). The note stays as the earlier hint.
+- **Fit:** Slack parity table §3; D1558.
+- **Status:** reversible.
+
+## D1598: Public channels show the outgoing-webhook notice too
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** private channels show a line when messages leave Nook through an outgoing webhook; public ones showed it only in details, on the reasoning that public text is already widely readable.
+- **Alternatives:** (a) keep details only; (b) the same line everywhere (chosen); (c) a header icon for public channels: quieter, but a second pattern for one fact.
+- **Reasoning:** "readable by the team" is not "sent to another company's server"; one rule is easier to trust and to explain than two.
+- **Fit:** D1574 (the notice), prefer-ease-of-use does not apply (nothing is restricted).
+- **Status:** reversible.
+
+## D1599: Server thumbnails stay deferred
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** image previews load the original. A thumbnail route needs an image decoder and scaler on the server; the repo has none (whiteboard thumbnails come from the browser).
+- **Alternatives:** (a) add a native image package: best output, but a native dependency in every install and the Docker image, with its own security updates and licences, which is a dependency choice for the operator rather than polish; (b) a pure-JS/WASM codec: no native build, slow and memory-hungry on large photos, another attack surface for crafted images; (c) thumbnails made in the browser at upload, as whiteboards do: no server codec, but the server would store bytes it cannot check match the original; (d) defer and keep the measured cost visible in TODO (chosen).
+- **Reasoning:** MSG-F takes nothing that needs an operator decision; (a) and (c) each open one. The item stays in TODO with these options written down.
+- **Fit:** prefer-packages rule (when it is built, with a maintained package).
+- **Status:** deferred; raised in the wave report as a possible operator question.
+
+## D1600: In-memory rate windows are accepted
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** the per-minute and per-hour windows (incoming posts, outgoing per webhook, Send again, card clicks, re-auth failures at webhook routes, agent runs per conversation and person) live in memory and reset on restart.
+- **Alternatives:** (a) persist every window: exact across restarts, a write per counted request on the hottest paths; (b) persist only the hourly ones; (c) accept (chosen).
+- **Reasoning:** a restart gives each caller at most one extra window. What costs money is bounded elsewhere by persisted limits: daily token budgets and run slots for agents, the daily `message_post` bucket for keys, the outbox and pause rule for outgoing. Re-auth failures restart at zero, but each attempt still pays the password hash and the account lockout is persisted. A restart is an admin action; someone who can restart the server needs no rate-limit bypass. One instance, one process, so there is no multi-node drift either.
+- **Fit:** the same choice the instance's other in-memory limiters make.
+- **Status:** reversible; the two TODO lines are closed with a pointer here.
+
+## D1601: The scrolled-up reader is settled by measurement before any change
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** MSG-E's perf script read 114 → −208 px for a reader scrolled up while an answer landed; the UX reviewer measured 114 → 114 by hand. The thread used was short.
+- **Alternatives:** fix blind (add anchoring to the thread pane); close as a script artefact; measure on a 160-reply thread with a real parked position at two widths, ten runs, then decide (chosen).
+- **Reasoning:** a fix for a script artefact costs main-chunk bytes we do not have; a real jump while reading is exactly the kind of thing the feel budget forbids.
+- **Fit:** feel budgets (prepend drift 0, layout shift 0).
+- **Status:** open until measured; the result is logged in a later entry.

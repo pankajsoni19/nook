@@ -344,3 +344,49 @@ The Threads view's copy of a card follows the bot's update live; a failed lazy-c
 ### 10.4 Threat rows added
 
 T798 prompt injection through thread text (what it can and cannot do, proven by tests with a scripted model that follows injected instructions); T799 an agent answer leaking what readers may not see (no tools; knowledge only by the owner's explicit switch; context limited to the thread); T800 budget and slot abuse (who pays, caps, bots and edits never trigger, cancel); T801 agent loops and bot triggers; T802 impersonation of an agent or of "run by" (server-derived badge and names; a person named like an agent gets no badge; forged `agent:` links render as text); T803 the switch and role rules bypassed (keys, guests, DMs); T804 a preview revealing a title or the existence of something the viewer cannot open (per-viewer resolution, identical responses, no cache across people, not in stream payloads meant for others, not in snapshots, search or webhooks); T805 preview resolution as a cost or enumeration tool (3 per message, batch resolution, no difference in timing worth measuring between unreadable and missing).
+
+## 11. MSG-F design: polish and hardening (2026-12-09)
+
+MSG-E shipped in v0.55.0. MSG-F adds no product surface and nothing that needs an operator decision (outside-link previews, agents in DMs and agent tools in conversations stay unbuilt). It works through this lane's own leftovers, by value to daily users first, then cost, then trust. Decisions D1594–D1602. Threat rows from T806. Migrations from 178.
+
+### 11.1 Order of work (D1594)
+
+1. **Room in the main chunk first** (59.83 KB of 60 KB gzip). Nothing is added to the main chunk before a part is moved out or trimmed; the budget is not raised. Candidates, by measured size: the inline edit box, the formatting row, the reaction strip's picker glue, the details header's tools. The new number is reported.
+2. **Server**, one writer: the unread rule for late agent answers, the limit wording, the Threads count, the mention count query, `has:pin`, file names in search, removed chips' uploads, conversation runs in the Audit log, the `@` list refresh frame, the SQLITE_LOCKED flake.
+3. **Client**, one writer: Pins fade, the thread URL, the formatting row in the inline edit, quick reply on Threads cards, the `@channel` confirm, the public channel's outgoing notice, and the scrolled-up-reader measurement.
+4. Reviews (code and access, then UX), fixes, closing QA, gates.
+
+### 11.2 What people see every day
+
+- **A late agent answer counts as unread (D1595).** A follower who read the thread while the agent was "Thinking…" must see the finished answer as new. The answer keeps its place in the thread (its `seq` is its order and its search key); what moves is the thread's activity mark that unread counts compare against, set when the answer is written. The "Thinking…" row still never counts, and the person who asked is not shown their own answer as unread while they have the thread open.
+- **Limit wording.** The refusal after `YOUR_LIMIT` says how long from the limiter's own state ("Try again in about a minute" / "in about 2 minutes"), and the number in the sentence comes from the setting, not from a written "twice".
+- **Pins pane.** A long pinned message ends in a fade over the last line and a "Show more" that opens it in place; nothing is cut through a control.
+- **Thread URL of another conversation (D1596).** `/messages/<A>/t/<message of B>` is checked first: the thread is read through B's access rule, so it is a label problem unless the check finds otherwise (the report says which). The route then replaces itself with the message's own conversation (`/messages/<B>/t/<id>`), without adding a history entry; if the viewer cannot read B the answer is the same "not found" as for a made-up id.
+- **Formatting row in the inline edit.** The same row and shortcuts as the message box, loaded with the edit box's lazy part.
+- **Quick reply on Threads cards.** A one-line reply box on each card that posts into that thread from the list, with the same optimistic row and failure line as the thread pane; Enter sends, Shift+Enter breaks the line, Escape leaves. Lives in the views' chunk.
+- **Threads row count.** The bootstrap carries a server count of followed threads with unread replies, so the number is exact beyond the first page; frames keep it live as before.
+- **`@channel` confirm (D1597).** In a conversation above the size where the note shows today, sending a message with `@channel` asks once, in a blocking dialog that names the number of people; Enter confirms, Escape returns to the text with nothing lost. The dialog lives in a lazy part.
+- **Outgoing notice in public channels (D1598).** A public channel with an outgoing webhook shows the same one-line notice a private one does.
+
+### 11.3 Cost and scale
+
+- **Mention count.** One pass over the person's unread mention rows instead of one walk per channel; an index or column on `message_mentions` only if the query plan needs it (migration 178).
+- **`has:pin`.** A search with `has:pin` starts from the pins table, so pages are never empty windows.
+- **File names in search.** A message's file names are indexed with its text (new writes at once; existing messages by a migration that re-indexes messages with files). A file name never reaches a reader who cannot read the message: the index is only ever queried through the readable-channel rule, as today.
+- **Removed chips.** Removing a chip of a file uploaded for this draft deletes that upload at once (only the uploader's own, only while no message holds it); a file picked "From Files" is never deleted. The sweeper stays as the backstop.
+- **Thumbnails: deferred (D1599).** Nook has no image codec on the server; adding one is a native dependency for every install.
+- **In-memory rate windows: accepted as they are (D1600).**
+
+### 11.4 Trust
+
+- **Conversation runs in the agents' Audit log.** Listed as metadata-only rows marked "in Messages" (who ran it, which agent, when, tokens, outcome; no conversation text and no link a reader of the log could not open anyway). Additive change in the Chat module's audit list and page (listed as shared files in the report).
+- **Live `@` list.** A change to an agent's sharing, Chat's roles or the providers sends open streams a content-free frame; a client that has a channel open asks again whether it may mention agents and which. The POST's refusal stays the source of truth.
+- **The SQLITE_LOCKED flake.** Find the handle or statement left open between `tests/messagesOperators.test.ts` and `tests/agentsSecrets.test.ts` and fix the cause, not the order.
+
+### 11.5 The reader who scrolled up (D1601)
+
+Measured on the 160-reply thread with a reader parked mid-thread while an answer lands, at 1585 and 390: the first visible row's offset before and after, over 10 runs. If it moves, the thread pane gets the same anchoring the timeline has and a model test.
+
+### 11.6 Threat rows added
+
+T806 a file name found through search by someone who cannot read the message; T807 deleting another person's upload, or one a message holds, through the chip-removal path; T808 the Audit log row for a conversation run revealing conversation content or existence to an auditor who is not in it; T809 the refresh frame as a signal of who shares what with whom (content-free, sent to all); T810 the thread URL redirect confirming that a message exists in a conversation the viewer cannot read; T811 the `@channel` confirm bypassed (it is a courtesy: the server's member limit and manager rule are unchanged); T812 quick reply posting into a thread whose conversation the person has since left.
