@@ -6,6 +6,7 @@ import { CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "
 import { resetLazyParts } from "../src/messages/lazyPart";
 import { setMentionListImportForTests } from "../src/messages/useComposerMentions";
 import { setAttachEngineImportForTests } from "../src/messages/ComposerFiles";
+import { searchToTake, typesIntoSearch } from "../src/messages/pickerSearch";
 
 /**
  * MSG-G (D1608): the parts moved out of the Messages chunk keep the keystroke rule: the @ list's rows
@@ -35,8 +36,8 @@ function data(): FakeData {
   };
 }
 
-async function open() {
-  emulate();
+async function open(options: { phone?: boolean } = {}) {
+  emulate(options);
   const server = fakeServer(data());
   const view = await mountMessages({ role: "admin", path: [SEGMENT] });
   await view.waitFor(() => rowWith("My own words"));
@@ -68,6 +69,53 @@ describe("the @ list's rows load on first use (D1608)", () => {
     expect(q(".msg-mention-popover [role='option']")?.textContent).toContain(PRIYA.name);
     await key(box, { key: "Enter" });
     expect(box.value).toBe(`@${PRIYA.name} `);
+  });
+});
+
+describe("the phone emoji picker takes typed keys into its search (D1608)", () => {
+  test("typesIntoSearch: one character without Ctrl/⌘/Alt; not Space, arrows, Enter, Escape, or mid-IME", () => {
+    const k = (key: string, extra: Partial<KeyboardEvent> = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, isComposing: false, defaultPrevented: false, ...extra });
+    expect(typesIntoSearch(k("s"))).toBe(true);
+    expect(typesIntoSearch(k("S"))).toBe(true);
+    expect(typesIntoSearch(k("é"))).toBe(true);
+    expect(typesIntoSearch(k("1"))).toBe(true);
+    for (const key of [" ", "ArrowDown", "Enter", "Escape", "Tab", "Backspace", "Dead"]) expect(typesIntoSearch(k(key))).toBe(false);
+    expect(typesIntoSearch(k("s", { ctrlKey: true }))).toBe(false);
+    expect(typesIntoSearch(k("s", { metaKey: true }))).toBe(false);
+    expect(typesIntoSearch(k("s", { altKey: true }))).toBe(false);
+    expect(typesIntoSearch(k("s", { isComposing: true }))).toBe(false);
+    expect(typesIntoSearch(k("s", { defaultPrevented: true }))).toBe(false);
+  });
+
+  test("at 390 the sheet opens on an emoji (no keyboard); typed letters go to the search; arrows still move in the grid", async () => {
+    const { view } = await open({ phone: true });
+    await view.click(q(`${ACTIVE} button[aria-label='Insert emoji']`)!);
+    const search = await view.waitFor(() => q(".ui-sheet .emoji-picker-head input") as HTMLInputElement | null, 4000);
+    const cell = await view.waitFor(() => document.activeElement?.classList.contains("emoji-picker-cell") ? document.activeElement as HTMLElement : null, 4000);
+    expect(document.activeElement).not.toBe(search);
+    await key(cell, { key: "ArrowRight" });
+    const moved = document.activeElement as HTMLElement;
+    expect(moved.classList.contains("emoji-picker-cell")).toBe(true);
+    expect(moved).not.toBe(cell);
+    await key(document.activeElement!, { key: "s" });
+    expect(search.value).toBe("s");
+    expect(document.activeElement).toBe(search);
+    // From here the field itself takes the keys (the browser types them; nothing of ours runs).
+    await key(search, { key: "m" });
+    expect(search.value).toBe("s");
+    await typeInto(search, "smi");
+    expect(search.value).toBe("smi");
+    expect(composer().value).toBe("");
+  });
+
+  test("searchToTake: only inside a picker sheet, never the search field itself", () => {
+    document.body.insertAdjacentHTML("beforeend", `<div class="ui-sheet" id="g-sheet"><div class="emoji-picker-head"><input id="g-search"></div><button id="g-cell"></button></div><button id="g-outside"></button>`);
+    try {
+      expect(searchToTake(document.getElementById("g-cell"))?.id).toBe("g-search");
+      expect(searchToTake(document.getElementById("g-search"))).toBeNull();
+      expect(searchToTake(document.getElementById("g-outside"))).toBeNull();
+      expect(searchToTake(null)).toBeNull();
+    } finally { for (const id of ["g-sheet", "g-outside"]) document.getElementById(id)?.remove(); }
   });
 });
 

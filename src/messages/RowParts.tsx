@@ -7,6 +7,7 @@ import { EmojiPickerPanel } from "../ui/EmojiPicker";
 import { failureText } from "./api";
 import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
 import { FormatBar, formatTextarea } from "./FormatBar";
+import { useTypeToSearch } from "./pickerSearch";
 import { formatShortcut, isMac } from "./formatKeys";
 import { useComposerSuggest } from "./useComposerMentions";
 import { authorActivity, channelMentionAsks, displayMentions, notInChannelText, rebaseTokens } from "../ui/mentions/mentionTokensModel";
@@ -134,6 +135,8 @@ export function FullReactionPicker({ anchorRef, containerRef, onPick, onFail, on
     }
     return undefined;
   }, [ready]);
+  // MSG-G: on a phone sheet (focus starts on an emoji), a key typed after it is up goes to its search too.
+  useTypeToSearch(sheet && ready);
   if (!ready) return emojiLoading(sheet);
   return <EmojiPickerPanel insert sheet={sheet} anchorRef={anchorRef} containerRef={containerRef} title="Add reaction" history={history}
     onPick={(glyph) => { onClose(); reactionKeyWhenReady(glyph, onPick, onFail, onWaiting); }} onClose={onClose} returnFocus={() => anchorRef.current?.focus({ preventScroll: true })} />;
