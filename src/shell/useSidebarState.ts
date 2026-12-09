@@ -134,7 +134,9 @@ export function useSidebarState(locked = false): SidebarState {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggle]);
 
-  const openDrawer = useCallback(() => setDrawerOpen(true), []);
+  // Only the phone layout has a drawer: Forward onto the drawer's entry after the window widened
+  // must not leave it open, hidden, to pop up once the window narrows again.
+  const openDrawer = useCallback(() => { if (sidebarMode(windowWidth(), null) === "drawer") setDrawerOpen(true); }, []);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   return { mode, preference, drawerOpen, toggle, openDrawer, closeDrawer };
 }

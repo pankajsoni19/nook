@@ -239,3 +239,25 @@ test("the drawer's list is the person's once they touch or scroll it: a later re
     (window as unknown as { innerWidth: number }).innerWidth = width;
   }
 });
+
+test("Forward onto the drawer's entry after the window widened does not open it, hidden, for later", async () => {
+  quietApi();
+  const width = window.innerWidth;
+  (window as unknown as { innerWidth: number }).innerWidth = 390;
+  try {
+    startOnBoard();
+    const view = await render(<AppFrame tree={tree()} displayName="Ada" onNavigate={noop} onAccount={noop} onSignOut={noop}><Page routes={[]} /></AppFrame>);
+    await view.click(view.container.querySelector<HTMLButtonElement>(".shell-menu-button")!);
+    await browser(view, "back");
+    expect(document.getElementById("app-drawer")).toBeNull();
+    // Widened to a computer, then Forward: nothing opens, and the browser steps back off the entry.
+    (window as unknown as { innerWidth: number }).innerWidth = 1280;
+    await browser(view, "forward");
+    await act(async () => { await Bun.sleep(400); });
+    expect(document.getElementById("app-drawer")).toBeNull();
+    expect(isDialogSentinelState(window.history.state)).toBe(false);
+    expect(window.location.pathname).toBe("/tasks/LAP");
+  } finally {
+    (window as unknown as { innerWidth: number }).innerWidth = width;
+  }
+});
