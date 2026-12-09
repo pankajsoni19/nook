@@ -31,12 +31,14 @@ const slog = logger("search");
  *   (10 minutes) with none. Refusals are `SEARCH_BUSY` (429 for the person's own limit or cooldown,
  *   with Retry-After the cooldown's remaining seconds; 503 for a full or slow pool, `retryAfterS`).
  * - **Fairness** (T861): depends only on load and on the person's own history. A person who used
- *   more than `heavyMs` of executor time in the last `budgetWindowMs` (a search still running
- *   counts) is *heavy*. Searches that are not heavy go first, and heavy people together may hold at
- *   most `SEARCH_WORKERS - 1` executors (at least one), so with two or more one is kept for the
- *   others. When a search that is not heavy waits with no executor free or starting and a running
- *   search's person is (or becomes) heavy, the heavy search that started last is stopped early:
- *   `SEARCH_TOO_SLOW` with the usual cooldown. With `SEARCH_WORKERS=1` nothing is kept back.
+ *   more than `heavyMs` (5 s) of executor time in the last `budgetWindowMs` (a minute; a search
+ *   still running counts) is *heavy*. Searches that are not heavy go first, and heavy people
+ *   together may hold at most `SEARCH_WORKERS - 1` executors (at least one), so with two or more
+ *   one is kept for the others. When a search that is not heavy waits with no executor free or
+ *   starting, a heavy person's search that has itself run at least `preemptAfterMs` (1 s) is
+ *   stopped early (the one that started last): `SEARCH_BUSY` (503, Retry-After `retryAfterS`), not
+ *   too slow: no strike, no cooldown, and that person's waiting searches stay in line. Only a
+ *   deadline or an executor's death is a strike. With `SEARCH_WORKERS=1` nothing is kept back.
  * - **Gone callers.** A search whose request was aborted (or whose agent run was stopped) is
  *   dropped while it waits. While it runs it is answered at once but runs on to its end or deadline
  *   (its result discarded): it keeps its person's running search, its time counts, and its deadline
@@ -54,7 +56,7 @@ const slog = logger("search");
  *   it before it hears its answer, `SEARCH_BUSY` and `SEARCH_TOO_SLOW` included.
  * - **Logs** never hold a query or its words: counts and codes only.
  */
-export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, idleMarginMs: 5_000, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2, heavyMs: 2_000, budgetWindowMs: 60_000, strikeResetMs: 600_000, busyDeaths: 3, respawnBackoffMs: 1_000, respawnBackoffMaxMs: 30_000 });
+export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, idleMarginMs: 5_000, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2, heavyMs: 5_000, budgetWindowMs: 60_000, preemptAfterMs: 1_000, strikeResetMs: 600_000, busyDeaths: 3, respawnBackoffMs: 1_000, respawnBackoffMaxMs: 30_000 });
 
 const QUEUE_WAIT_MS = 3_000;
 
@@ -293,6 +295,19 @@ function stopped(job: Job, message: string) {
   pump();
 }
 
+/**
+ * `job` (a heavy person's) was stopped early for a waiting search: `SEARCH_BUSY` 503, try again
+ * shortly. Its time counts; no strike, no cooldown, the person's waiting searches stay in line.
+ */
+function preempted(job: Job) {
+  if (job.timer) { clearTimeout(job.timer); job.timer = null; }
+  finished(job);
+  withLogContext({ user: shortId(job.owner) }, () => slog.info("A heavy search was stopped early for a waiting one"));
+  job.reject(busy(503));
+  fill();
+  pump();
+}
+
 /** `job` no longer runs: its person's running count, and the executor time it used. */
 function finished(job: Job) {
   const owner = job.owner;
@@ -369,9 +384,9 @@ function pump() {
 }
 
 /**
- * A search that is not heavy waits and no executor is free or starting: the heavy search that
- * started last is stopped (SEARCH_TOO_SLOW, the usual cooldown). When none is heavy yet, this looks
- * again when the first running one would become heavy.
+ * A search that is not heavy waits and no executor is free or starting: of the running searches whose
+ * person is heavy and that have run `preemptAfterMs` themselves, the one that started last is stopped
+ * early (`preempted`). When none qualifies yet, this looks again when the first one would.
  */
 function preempt() {
   if (preemptTimer) { clearTimeout(preemptTimer); preemptTimer = null; }
@@ -385,14 +400,15 @@ function preempt() {
   for (const slot of slots) {
     const job = slot.job;
     if (!job || job.startedAt === null) continue;
-    const left = limits.heavyMs - usedMs(job.owner, at);
-    if (left < 0) { if (!last || job.startedAt >= last.job!.startedAt!) last = slot; }
-    else soonest = Math.min(soonest, left + 1);
+    // Until its person is heavy (its own run counts) and until it has run long enough itself.
+    const left = Math.max(limits.heavyMs - usedMs(job.owner, at) + 1, job.startedAt + limits.preemptAfterMs - at, 0);
+    if (left === 0) { if (!last || job.startedAt >= last.job!.startedAt!) last = slot; }
+    else soonest = Math.min(soonest, left);
   }
   if (last) {
     const job = last.job!;
     kill(last);
-    stopped(job, "A heavy search was stopped early for a waiting one");
+    preempted(job);
     return;
   }
   if (Number.isFinite(soonest)) {
