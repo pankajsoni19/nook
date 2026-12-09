@@ -70,10 +70,10 @@ describe("a search that ranks too slowly", () => {
     expect(longest).toBeLessThan(50);
     await pool.searchPoolReadyForTests();
     expect(pool.searchPoolStateForTests().pids.filter((pid) => pids.includes(pid))).toHaveLength(1);
-    // That person waits (429 SEARCH_BUSY, Retry-After 2); the neighbour does not.
+    // That person waits (429 SEARCH_BUSY, Retry-After the cooldown left: 60 s); the neighbour does not.
     const refused = await request(`/search?${new URLSearchParams({ q: "quarterly", scope: "files" })}`, {}, hostile);
     expect(refused.status).toBe(429);
-    expect(refused.headers.get("Retry-After")).toBe("2");
+    expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThanOrEqual(59);
     expect(await refused.json()).toEqual({ error: "Too many searches are running. Try again in a moment.", code: "SEARCH_BUSY" });
     expect((await request(`/search?${new URLSearchParams({ q: "quarterly", scope: "files" })}`, {}, neighbour)).status).toBe(200);
   }, 30_000);
@@ -101,7 +101,7 @@ describe("a search that ranks too slowly", () => {
     // In the cooldown: SEARCH_BUSY, the person's own limit.
     resetMcpLimits();
     const busy = await invokeMcpToolForTests("search_documents", { query: "quarterly" }, key.id);
-    expect(JSON.parse(busy.content[0]!.text)).toEqual({ error: "Too many searches are running. Try again in a moment.", code: "SEARCH_BUSY", retryAfterSeconds: 2, scope: "person" });
+    expect(JSON.parse(busy.content[0]!.text)).toEqual({ error: "Too many searches are running. Try again in a moment.", code: "SEARCH_BUSY", retryAfterSeconds: 60, scope: "person" });
     fresh();
     const rest = await fetch(`${new URL("/api/v1/tools/search_documents", (await import("./support/harness")).origin)}`, {
       method: "POST", headers: { Authorization: `Bearer ${key.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ query: HOSTILE_Q })
@@ -113,7 +113,8 @@ describe("a search that ranks too slowly", () => {
       method: "POST", headers: { Authorization: `Bearer ${key.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ query: "quarterly" })
     });
     expect(restBusy.status).toBe(429);
-    expect(restBusy.headers.get("Retry-After")).toBe("2");
+    expect(Number(restBusy.headers.get("Retry-After"))).toBeGreaterThanOrEqual(55);
+    expect(Number(restBusy.headers.get("Retry-After"))).toBeLessThanOrEqual(60);
   }, 30_000);
 
   test("Reports' Pick from Nook (file search): 503 SEARCH_TOO_SLOW in the same words", async () => {

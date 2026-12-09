@@ -114,14 +114,14 @@ export function ftsQuery(query: string): string | null {
  * The `limit` best chunks of the bases by BM25 (the heading weighs twice the text), ranked in a search
  * executor for `owner` (T860, server/searchPool.ts): the bases are ones the caller may read, checked before.
  */
-export async function keywordTop(kbIds: readonly string[], query: string, limit: number, owner: string): Promise<number[]> {
+export async function keywordTop(kbIds: readonly string[], query: string, limit: number, owner: string, signal?: AbortSignal): Promise<number[]> {
   const match = ftsQuery(query);
   if (!match || kbIds.length === 0) return [];
   const { rows } = await runSearch({
     sql: `SELECT f.rowid AS id FROM kb_chunk_fts f JOIN kb_chunks c ON c.id = f.rowid
     WHERE kb_chunk_fts MATCH $match AND c.kb_id IN (SELECT value FROM json_each($kbs)) ORDER BY bm25(kb_chunk_fts, 2.0, 1.0), f.rowid LIMIT $limit`,
     params: { match, kbs: JSON.stringify(kbIds), limit }
-  }, owner);
+  }, owner, signal ? { signal } : {});
   return (rows as Array<{ id: number }>).map((row) => row.id);
 }
 
@@ -212,7 +212,7 @@ export async function searchBases(all: readonly KbRow[], query: string, k: numbe
   }
   vectorHits.sort((left, right) => right.score - left.score || left.id - right.id);
   const vectorIds = vectorHits.slice(0, CANDIDATES).map((hit) => hit.id);
-  const keywordIds = await keywordTop(kbs.map((kb) => kb.id), text, CANDIDATES, payer.userId);
+  const keywordIds = await keywordTop(kbs.map((kb) => kb.id), text, CANDIDATES, payer.userId, signal);
   const fused = fuse([vectorIds, keywordIds]);
   const notice = providerRemoved ? PROVIDER_REMOVED_NOTICE : changingModel ? MODEL_CHANGING_NOTICE : null;
   // D541: every base searched is keyword-only (none had vectors to use): keyword mode, flagged as by design.

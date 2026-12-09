@@ -35,7 +35,8 @@ type IdleServer = { timeout(request: Request, seconds: number): void };
 let bunServer: IdleServer | null = null;
 
 /** The request being served (the original one Bun passed in), its server, and the idle limit it has now. */
-type Served = { request: Request; server: IdleServer | null; seconds: number };
+/** `answered` once the handler has returned its response: work it started and left running is on its own. */
+type Served = { request: Request; server: IdleServer | null; seconds: number; answered: boolean };
 const servedStore = new AsyncLocalStorage<Served>();
 
 /** server/index.ts's fetch hands Bun's server here on every request (the second argument of fetch). */
@@ -45,12 +46,29 @@ export function noteServer(server: unknown) {
 
 /**
  * Serves `request` with `handle` (server/index.ts's fetch): notes Bun's server and remembers the
- * request for `allowRequestIdle` in everything the handler runs.
+ * request for `allowRequestIdle` and `currentRequestSignal` in everything the handler runs, until it
+ * has answered.
  */
 export function serveRequest<T>(request: Request, server: unknown, handle: () => T, idleSeconds = SERVER_IDLE_TIMEOUT_SECONDS): T {
   noteServer(server);
   const idle = server && typeof (server as IdleServer).timeout === "function" ? server as IdleServer : null;
-  return servedStore.run({ request, server: idle, seconds: idleSeconds }, handle);
+  const served: Served = { request, server: idle, seconds: idleSeconds, answered: false };
+  return servedStore.run(served, () => {
+    const answer = handle();
+    const done = () => { served.answered = true; };
+    if (answer instanceof Promise) answer.then(done, done);
+    else done();
+    return answer;
+  });
+}
+
+/**
+ * The signal of the request being served (it aborts when the client goes away), or null outside a
+ * request and in work a request started and left running after it answered.
+ */
+export function currentRequestSignal(): AbortSignal | null {
+  const served = servedStore.getStore();
+  return served && !served.answered ? served.request.signal : null;
 }
 
 /** No idle timeout for this request (Bun's `server.timeout(request, 0)`). `request` must be the original one Bun passed in. */
@@ -71,7 +89,7 @@ export function keepRequestOpen(request: Request) {
  */
 export function allowRequestIdle(ms: number) {
   const served = servedStore.getStore();
-  if (!served?.server || served.seconds === 0 || served.request.signal.aborted) return;
+  if (!served?.server || served.answered || served.seconds === 0 || served.request.signal.aborted) return;
   const seconds = Math.min(255, Math.max(served.seconds, Math.ceil(ms / 1000)));
   try {
     served.server.timeout(served.request, seconds);

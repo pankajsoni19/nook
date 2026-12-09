@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { config } from "./config";
 import { db } from "./db";
 import { logger } from "./log";
-import { allowRequestIdle } from "./longRequests";
+import { allowRequestIdle, currentRequestSignal } from "./longRequests";
 import { runSearchTask, type SearchTask, type SearchTaskResult } from "./searchTask";
 
 const slog = logger("search");
@@ -26,8 +26,20 @@ const slog = logger("search");
  *   `queuedTotal` wait in all; a waiting search is dropped after 3 s (the deadline when shorter;
  *   `queueWaitMs` when set), so a refused search hears so quickly; people take turns
  *   (the one served longest ago goes first). After a `SEARCH_TOO_SLOW` that person's waiting
- *   searches are dropped and new ones refused for `cooldownMs`. Refusals are `SEARCH_BUSY` (429 for
- *   the person's own limit or cooldown, 503 for a full or slow pool; retry in `retryAfterS`).
+ *   searches are dropped and new ones refused for `cooldownMs`, three times that after a second one
+ *   and nine times after a third (20 s, 60 s, 180 s), counted again from one after `strikeResetMs`
+ *   (10 minutes) with none. Refusals are `SEARCH_BUSY` (429 for the person's own limit or cooldown,
+ *   with Retry-After the cooldown's remaining seconds; 503 for a full or slow pool, `retryAfterS`).
+ * - **Fairness** (T861): depends only on load and on the person's own history. A person who used
+ *   more than `heavyMs` of executor time in the last `budgetWindowMs` (a search still running
+ *   counts) is *heavy*. Searches that are not heavy go first, and heavy people together may hold at
+ *   most `SEARCH_WORKERS - 1` executors (at least one), so with two or more one is kept for the
+ *   others. When a search that is not heavy waits with no executor free or starting and a running
+ *   search's person is (or becomes) heavy, the heavy search that started last is stopped early:
+ *   `SEARCH_TOO_SLOW` with the usual cooldown. With `SEARCH_WORKERS=1` nothing is kept back.
+ * - **Gone callers.** A search whose request was aborted (or whose agent run was stopped) is
+ *   dropped while it waits and its executor stopped while it runs (no cooldown; the time it used
+ *   counts).
  * - **An executor that dies during a search** (a crash, out of memory) counts as that search being
  *   too slow: `SEARCH_TOO_SLOW`, the person's cooldown, their waiting searches dropped. After
  *   `busyDeaths` such deaths in a row (no search answered in between) the next executor starts only
@@ -40,7 +52,7 @@ const slog = logger("search");
  *   it before it hears its answer, `SEARCH_BUSY` and `SEARCH_TOO_SLOW` included.
  * - **Logs** never hold a query or its words: counts and codes only.
  */
-export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, idleMarginMs: 5_000, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2, busyDeaths: 3, respawnBackoffMs: 1_000, respawnBackoffMaxMs: 30_000 });
+export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, idleMarginMs: 5_000, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2, heavyMs: 2_000, budgetWindowMs: 60_000, strikeResetMs: 600_000, busyDeaths: 3, respawnBackoffMs: 1_000, respawnBackoffMaxMs: 30_000 });
 
 const QUEUE_WAIT_MS = 3_000;
 
@@ -66,15 +78,19 @@ export function searchPoolErrorResponse(error: SearchPoolError) {
   };
 }
 const tooSlow = () => new SearchPoolError("SEARCH_TOO_SLOW", 503, SEARCH_TOO_SLOW_MESSAGE);
-const busy = (status: 429 | 503) => new SearchPoolError("SEARCH_BUSY", status, SEARCH_BUSY_MESSAGE, limits.retryAfterS);
+const busy = (status: 429 | 503, retryAfterSeconds = limits.retryAfterS) => new SearchPoolError("SEARCH_BUSY", status, SEARCH_BUSY_MESSAGE, retryAfterSeconds);
 
 const settings = { workers: config.search.workers, deadlineMs: config.search.deadlineMs, forceInline: false };
+/** The clock for cooldowns, strikes and executor time (tests move it). */
+let now = () => Date.now();
 const limits: { -readonly [K in keyof typeof SEARCH_POOL_LIMITS]: number } = { ...SEARCH_POOL_LIMITS };
 
 type Job = {
   id: number; owner: string; task: SearchTask;
   resolve: (value: SearchTaskResult) => void; reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout> | null;
+  /** When it was sent to an executor (`now()`), while it runs. */
+  startedAt: number | null;
 };
 type Slot = {
   proc: Subprocess; state: "starting" | "ready" | "busy";
@@ -92,6 +108,11 @@ const running = new Map<string, number>();
 const served = new Map<string, number>();
 let serveSeq = 0;
 const cooldowns = new Map<string, number>();
+/** Searches stopped as too slow per person (for the escalating cooldown) and when the last was. */
+const strikes = new Map<string, { count: number; at: number }>();
+/** Executor time each person used, as [start, end] spans within the last `budgetWindowMs`. */
+const usage = new Map<string, Array<[number, number]>>();
+let preemptTimer: ReturnType<typeof setTimeout> | null = null;
 let nextId = 0;
 let startFailures = 0;
 let degraded = false;
@@ -181,7 +202,7 @@ function onMessage(slot: Slot, message: Outbound) {
   slot.state = "ready";
   busyDeaths = 0;
   respawnAt = 0;
-  finished(job.owner);
+  finished(job);
   if (message.ok) job.resolve(message.value as SearchTaskResult);
   else {
     const error = new Error(message.error ?? "Search failed");
@@ -247,8 +268,13 @@ function fill() {
  */
 function stopped(job: Job, message: string) {
   if (job.timer) { clearTimeout(job.timer); job.timer = null; }
-  finished(job.owner);
-  cooldowns.set(job.owner, Date.now() + limits.cooldownMs);
+  finished(job);
+  const at = now();
+  const last = strikes.get(job.owner);
+  const count = last && at - last.at < limits.strikeResetMs ? last.count + 1 : 1;
+  strikes.set(job.owner, { count, at });
+  if (strikes.size > 1000) for (const [owner, each] of strikes) if (at - each.at >= limits.strikeResetMs) strikes.delete(owner);
+  cooldowns.set(job.owner, at + limits.cooldownMs * 3 ** (Math.min(count, 3) - 1));
   for (const waiting of [...(queues.get(job.owner) ?? [])]) {
     dequeue(waiting);
     if (waiting.timer) clearTimeout(waiting.timer);
@@ -260,11 +286,31 @@ function stopped(job: Job, message: string) {
   pump();
 }
 
-function finished(owner: string) {
+/** `job` no longer runs: its person's running count, and the executor time it used. */
+function finished(job: Job) {
+  const owner = job.owner;
   const count = (running.get(owner) ?? 1) - 1;
   if (count <= 0) running.delete(owner);
   else running.set(owner, count);
+  if (job.startedAt === null) return;
+  const at = now();
+  const from = at - limits.budgetWindowMs;
+  const spans = (usage.get(owner) ?? []).filter(([, end]) => end > from);
+  spans.push([job.startedAt, at]);
+  usage.set(owner, spans);
+  job.startedAt = null;
+  if (usage.size > 1000) for (const [each, list] of usage) if (list.every(([, end]) => end <= from) && !running.has(each)) usage.delete(each);
 }
+
+/** Executor time `owner` used in the last `budgetWindowMs`, a search still running included. */
+function usedMs(owner: string, at: number) {
+  const from = at - limits.budgetWindowMs;
+  let total = 0;
+  for (const [start, end] of usage.get(owner) ?? []) if (end > from) total += end - Math.max(start, from);
+  for (const slot of slots) if (slot.job?.owner === owner && slot.job.startedAt !== null) total += at - Math.max(slot.job.startedAt, from);
+  return total;
+}
+const heavy = (owner: string, at: number) => usedMs(owner, at) > limits.heavyMs;
 
 function dequeue(job: Job) {
   const queue = queues.get(job.owner);
@@ -276,12 +322,25 @@ function dequeue(job: Job) {
   return true;
 }
 
-/** The next waiting search: of the people with none running, the one served longest ago. */
+/**
+ * The next waiting search: of the people with none running, those who are not heavy first, then the
+ * one served longest ago; a heavy person only while heavy people hold fewer than `SEARCH_WORKERS - 1`
+ * executors (at least one).
+ */
 function nextJob() {
+  const at = now();
+  const heavyRunning = slots.filter((slot) => slot.job && heavy(slot.job.owner, at)).length;
+  const heavyRoom = heavyRunning < Math.max(1, settings.workers - 1);
   let best: string | null = null;
+  let bestHeavy = true;
   for (const owner of queues.keys()) {
     if ((running.get(owner) ?? 0) >= 1) continue;
-    if (best === null || (served.get(owner) ?? 0) < (served.get(best) ?? 0)) best = owner;
+    const isHeavy = heavy(owner, at);
+    if (isHeavy && !heavyRoom) continue;
+    if (best === null || (bestHeavy && !isHeavy) || (bestHeavy === isHeavy && (served.get(owner) ?? 0) < (served.get(best) ?? 0))) {
+      best = owner;
+      bestHeavy = isHeavy;
+    }
   }
   if (best === null) return null;
   const job = queues.get(best)![0]!;
@@ -296,8 +355,42 @@ function pump() {
   for (const slot of slots) {
     if (slot.state !== "ready") continue;
     const job = nextJob();
-    if (!job) return;
+    if (!job) break;
     dispatch(slot, job);
+  }
+  preempt();
+}
+
+/**
+ * A search that is not heavy waits and no executor is free or starting: the heavy search that
+ * started last is stopped (SEARCH_TOO_SLOW, the usual cooldown). When none is heavy yet, this looks
+ * again when the first running one would become heavy.
+ */
+function preempt() {
+  if (preemptTimer) { clearTimeout(preemptTimer); preemptTimer = null; }
+  if (degraded || queued === 0) return;
+  const at = now();
+  let lightWaits = false;
+  for (const owner of queues.keys()) if ((running.get(owner) ?? 0) === 0 && !heavy(owner, at)) { lightWaits = true; break; }
+  if (!lightWaits || slots.some((slot) => slot.state !== "busy") || slots.length < settings.workers) return;
+  let last: Slot | null = null;
+  let soonest = Number.POSITIVE_INFINITY;
+  for (const slot of slots) {
+    const job = slot.job;
+    if (!job || job.startedAt === null) continue;
+    const left = limits.heavyMs - usedMs(job.owner, at);
+    if (left < 0) { if (!last || job.startedAt >= last.job!.startedAt!) last = slot; }
+    else soonest = Math.min(soonest, left + 1);
+  }
+  if (last) {
+    const job = last.job!;
+    kill(last);
+    stopped(job, "A heavy search was stopped early for a waiting one");
+    return;
+  }
+  if (Number.isFinite(soonest)) {
+    preemptTimer = setTimeout(() => { preemptTimer = null; preempt(); }, Math.max(1, soonest));
+    preemptTimer.unref?.();
   }
 }
 
@@ -305,6 +398,7 @@ function dispatch(slot: Slot, job: Job) {
   if (job.timer) clearTimeout(job.timer);
   slot.state = "busy";
   slot.job = job;
+  job.startedAt = now();
   running.set(job.owner, (running.get(job.owner) ?? 0) + 1);
   // The deadline starts here; a waiting search had its own in the queue.
   job.timer = setTimeout(() => {
@@ -319,7 +413,8 @@ function dispatch(slot: Slot, job: Job) {
   clearTimeout(job.timer);
   job.timer = null;
   slot.job = null;
-  finished(job.owner);
+  job.startedAt = null;
+  finished(job);
   kill(slot);
   requeue(job);
   fill();
@@ -343,17 +438,21 @@ function drainInline() {
 }
 
 /**
- * Runs `task` for `owner` (the person searching, whose turn and limits it counts against): in an
- * executor with the deadline, or inline (see above). Rejects with `SearchPoolError` when the search
- * was stopped or refused; other errors are the search's own.
+ * Runs `task` for `owner` (the person searching, whose turn, limits and executor time it counts
+ * against): in an executor with the deadline, or inline (see above). Rejects with `SearchPoolError`
+ * when the search was stopped or refused; other errors are the search's own. `signal` (by default the
+ * signal of the request being served) drops or stops the search when it aborts.
  */
-export function runSearch(task: SearchTask, owner: string): Promise<SearchTaskResult> {
+export function runSearch(task: SearchTask, owner: string, options: { signal?: AbortSignal | null } = {}): Promise<SearchTaskResult> {
   if (inlineNow()) {
     try { return Promise.resolve(runSearchTask(db, task)); } catch (error) { return Promise.reject(error); }
   }
+  const signal = options.signal === undefined ? currentRequestSignal() : options.signal;
+  if (signal?.aborted) return Promise.reject(busy(503));
   const until = cooldowns.get(owner);
   if (until !== undefined) {
-    if (until > Date.now()) return Promise.reject(busy(429));
+    const left = until - now();
+    if (left > 0) return Promise.reject(busy(429, Math.ceil(left / 1000)));
     cooldowns.delete(owner);
   }
   if ((queues.get(owner)?.length ?? 0) >= limits.perPerson) return Promise.reject(busy(429));
@@ -362,20 +461,41 @@ export function runSearch(task: SearchTask, owner: string): Promise<SearchTaskRe
   allowRequestIdle(queueWaitMs() + settings.deadlineMs + limits.idleMarginMs);
   fill();
   return new Promise<SearchTaskResult>((resolve, reject) => {
-    const job: Job = { id: ++nextId, owner, task, resolve, reject, timer: null };
+    const onAbort = () => abandon(job);
+    const settle = () => signal?.removeEventListener("abort", onAbort);
+    const job: Job = {
+      id: ++nextId, owner, task, timer: null, startedAt: null,
+      resolve: (value) => { settle(); resolve(value); },
+      reject: (error) => { settle(); reject(error); }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     const queue = queues.get(owner);
     if (queue) queue.push(job);
     else queues.set(owner, [job]);
     queued += 1;
-    job.timer = setTimeout(() => { job.timer = null; if (dequeue(job)) reject(busy(503)); }, queueWaitMs());
+    job.timer = setTimeout(() => { job.timer = null; if (dequeue(job)) { job.reject(busy(503)); preempt(); } }, queueWaitMs());
     pump();
   });
+}
+
+/** The caller went away: a waiting search is dropped, a running one's executor stopped (no cooldown). */
+function abandon(job: Job) {
+  if (job.timer) { clearTimeout(job.timer); job.timer = null; }
+  if (dequeue(job)) { job.reject(busy(503)); pump(); return; }
+  const slot = slots.find((each) => each.job === job);
+  if (!slot) return;
+  kill(slot);
+  finished(job);
+  job.reject(busy(503));
+  fill();
+  pump();
 }
 
 /** Stops every executor and fails every search in flight or waiting (shutdown, tests). The next search starts executors again. */
 export function stopSearchPool() {
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
   if (respawnTimer) { clearTimeout(respawnTimer); respawnTimer = null; }
+  if (preemptTimer) { clearTimeout(preemptTimer); preemptTimer = null; }
   busyDeaths = 0;
   respawnAt = 0;
   for (const slot of [...slots]) {
@@ -383,7 +503,7 @@ export function stopSearchPool() {
     kill(slot);
     if (job) {
       if (job.timer) clearTimeout(job.timer);
-      finished(job.owner);
+      finished(job);
       job.reject(new Error("Search stopped"));
     }
   }
@@ -408,6 +528,8 @@ export function configureSearchPoolForTests(next: TestSettings) {
   settings.forceInline = next.forceInline ?? settings.forceInline;
   Object.assign(limits, next.limits ?? {});
   cooldowns.clear();
+  strikes.clear();
+  usage.clear();
   running.clear();
   served.clear();
   startFailures = 0;
@@ -416,6 +538,11 @@ export function configureSearchPoolForTests(next: TestSettings) {
 
 /** Test hook: the settings now, for a test to put back (`limits` back to the defaults). */
 export const searchPoolSettingsForTests = (): TestSettings => ({ ...settings, limits: { ...SEARCH_POOL_LIMITS } });
+
+/** Test hook: the clock for cooldowns, strikes and executor time; null for the real one. */
+export function setSearchPoolClockForTests(clock: (() => number) | null) {
+  now = clock ?? (() => Date.now());
+}
 
 /** Test hook: start a different executor script; null for the real one. */
 export function setSearchExecutorForTests(path: string | null) {
@@ -426,7 +553,8 @@ export function setSearchExecutorForTests(path: string | null) {
 /** Test hook: the live executors, every one started so far, the waiting and running searches. */
 export const searchPoolStateForTests = () => ({
   pids: slots.map((slot) => slot.proc.pid), states: slots.map((slot) => slot.state), started: [...started], queued, degraded,
-  running: [...running.values()].reduce((sum, count) => sum + count, 0), cooldowns: cooldowns.size
+  running: [...running.values()].reduce((sum, count) => sum + count, 0), cooldowns: cooldowns.size,
+  heavy: [...new Set([...usage.keys(), ...slots.flatMap((slot) => slot.job ? [slot.job.owner] : [])])].filter((owner) => heavy(owner, now())).sort()
 });
 
 /** Test hook: each idle executor's CPU time and the rows left in its private tables. */
