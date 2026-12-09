@@ -773,15 +773,16 @@ svg.task-column-status.done { color: #6fbf85; }
 .task-card-key { display: inline-flex; align-items: center; min-height: 24px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: inherit;
   font: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .02em; text-transform: none; cursor: copy; white-space: nowrap; }
 .task-card-key:hover, .task-card-key:focus-visible { background: rgba(255, 255, 255, .08); color: #ededee; }
-/* Phones: the eyebrow shares the top row with the header's actions and the title gets the full width
-   underneath, instead of a narrow column squeezed beside five icons. */
+/* Phones: the header's actions have the top row to themselves (at the right, the close button last);
+   the key · column line and then the title each get the full width underneath, instead of a narrow
+   column squeezed beside six icons (D1737: a long column name or a 10-letter board code was cut). */
 @media (max-width: 760px) {
-  .task-card-view-header { flex-wrap: wrap; align-items: center; row-gap: 0; gap: 0; }
+  .task-card-view-header { flex-wrap: wrap; align-items: center; justify-content: flex-end; row-gap: 0; gap: 0; }
   .task-card-view-header .task-card-dialog-heading { display: contents; }
   .task-card-view-header .task-card-dialog-heading > * { order: 1; flex: 1 0 100%; min-width: 0; }
-  .task-card-view-header .task-card-dialog-heading > .task-card-eyebrow { order: 0; flex: 1 1 0; display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+  .task-card-view-header .task-card-dialog-heading > .task-card-eyebrow { order: 1; flex: 1 0 100%; display: flex; align-items: center; min-width: 0; white-space: nowrap; }
   /* D1729: the key first and whole, then the column name, which wraps at a word onto a second line
-     (the row is as tall as the icon buttons) and only then ends in "…". */
+     and only then ends in "…". */
   .task-card-eyebrow-text { order: 2; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; line-height: 1.3; overflow-wrap: normal; }
   .task-card-view-header .task-card-key-eyebrow { flex: none; order: 0; }
   .task-card-eyebrow-sep { flex: none; order: 1; white-space: pre; }

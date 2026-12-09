@@ -685,9 +685,9 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
       {drop.dragging && <div className="task-card-drop" aria-hidden="true"><Paperclip />Drop files to attach them</div>}
       <header className="task-card-dialog-header task-card-view-header">
         <div className="task-card-dialog-heading">
-          {/* On phones the eyebrow sits beside the actions with the key first and whole, and the column
-              name after it wraps at a word onto a second line (D1729); the title takes the full width
-              below them: tasks.css, .task-card-view-header. */}
+          {/* On phones the actions have the top row; the eyebrow (key first and whole, the column name
+              wrapping at a word, D1729) and the title each take the full width below them (D1737):
+              tasks.css, .task-card-view-header. */}
           <span className="eyebrow task-card-eyebrow"><span className="task-card-eyebrow-text">{card && hierarchy && levelEyebrow(hierarchy.structure, levelOf(card)) ? `${levelEyebrow(hierarchy.structure, levelOf(card))} · ` : null}{column ? <ColumnEyebrow name={column.name} /> : "Card"}</span>
             {card?.key && <span className="task-card-eyebrow-sep"> · </span>}
             {/* The card's key (D713), click to copy: "IN DOING · MYT-12". */}

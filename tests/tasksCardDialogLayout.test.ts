@@ -67,15 +67,16 @@ test("phone touch targets: New tag, Manage tags…, Add time, and Remove time ar
   expect(phone).toBeGreaterThan(base);
 });
 
-test("on phones the card header keeps the eyebrow on one line beside the actions and gives the title the full width", () => {
+test("on phones the card header gives the actions the top row, then the key · column line and the title the full width (D1737)", () => {
   const start = css.indexOf("@media (max-width: 760px) {\n  .task-card-view-header");
   expect(start).toBeGreaterThanOrEqual(0);
   const phone = css.slice(start, css.indexOf("\n}", start));
-  expect(phone).toContain(".task-card-view-header { flex-wrap: wrap;");
+  expect(phone).toContain(".task-card-view-header { flex-wrap: wrap; align-items: center; justify-content: flex-end;");
   expect(phone).toContain(".task-card-view-header .task-card-dialog-heading { display: contents; }");
-  // Everything in the heading but the eyebrow takes a full row under the actions.
+  // Everything in the heading takes a full row under the actions, the eyebrow too (D1737: beside six
+  // icons it had 104 px, "LAP-6 · WAITIN / FOR…" cut mid-letter, the column gone with a 10-letter code).
   expect(phone).toContain(".task-card-view-header .task-card-dialog-heading > * { order: 1; flex: 1 0 100%; min-width: 0; }");
-  expect(phone).toContain("> .task-card-eyebrow { order: 0; flex: 1 1 0; display: flex;");
+  expect(phone).toContain("> .task-card-eyebrow { order: 1; flex: 1 0 100%; display: flex;");
   // D1729: the key comes first and never shrinks; the column name after it wraps at a word onto a
   // second line (never cut mid-word on the first, "IN TO D…LAP-1"), and only a longer one ends in "…".
   expect(phone).toContain(".task-card-view-header .task-card-key-eyebrow { flex: none; order: 0; }");
