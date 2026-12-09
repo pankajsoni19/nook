@@ -1,7 +1,8 @@
 import { db, now } from "../db";
 import { buildFtsQuery, cleanIndexText, HIT_END, HIT_START, toSegments, type Segment } from "../search";
 import { readableDocumentPredicate } from "../documentAccess";
-import { MARKED_SNIPPETS, pageSnippets, type FtsTextSource } from "../searchSnippets";
+import { MARKED_SNIPPETS, type FtsTextSource } from "../searchSnippets";
+import { runSearchTask, type SearchTask, type SearchTaskResult } from "../searchTask";
 import { sceneTexts, whiteboardDisplayName, type CanonicalScene } from "../../shared/whiteboardScene";
 
 /**
@@ -48,7 +49,7 @@ export type WhiteboardSearchHit = { id: string; name: string; title: Segment[]; 
 
 /** Where board texts are (migration 030): previews are built for the returned page only (D1721). */
 export const WHITEBOARD_TEXT: FtsTextSource = Object.freeze({ table: "whiteboard_fts", title: "title", body: "body", bodyIndex: 1 });
-const searchQuery = db.query(`
+const searchSqlText = `
   SELECT d.id, d.name, u.display_name AS owner_name, CASE WHEN d.owner_id = $userId THEN 1 ELSE 0 END AS is_owner, d.updated_at,
          highlight(whiteboard_fts, 0, $hitStart, $hitEnd) AS title_marked,
          whiteboard_fts.rowid AS fts_rowid
@@ -61,21 +62,35 @@ const searchQuery = db.query(`
     AND ($ids IS NULL OR d.id IN (SELECT value FROM json_each($ids)))
   ORDER BY bm25(whiteboard_fts, 8.0, 1.0), d.updated_at DESC
   LIMIT $limit OFFSET $offset
-`);
+`;
+
+type WhiteboardSearchOptions = { offset?: number; ids?: readonly string[] };
 
 /**
  * Boards the caller can read that match `q`. The ACL is part of the query, before LIMIT (T171); the
  * page's previews are built afterwards from the rows it returned (server/searchSnippets.ts).
  */
-export function searchWhiteboards(userId: string, q: string, limit: number, options: { offset?: number; ids?: readonly string[] } = {}) {
+export function planWhiteboards(userId: string, q: string, limit: number, options: WhiteboardSearchOptions = {}): SearchTask | null {
   const query = buildFtsQuery(q);
-  if (query === null) return { results: [] as WhiteboardSearchHit[], truncated: false };
-  const rows = searchQuery.all({ userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: limit + 1, offset: options.offset ?? 0, ids: options.ids ? JSON.stringify(options.ids) : null }) as Array<Omit<WhiteboardSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number }>;
-  const page = rows.slice(0, limit);
-  const snippets = pageSnippets(db, WHITEBOARD_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
-  const results = page.map(({ title_marked, fts_rowid, ...row }, index): WhiteboardSearchHit => ({
-    ...row, name: whiteboardDisplayName(row.name), title: toSegments(title_marked), snippet: toSegments(snippets[index]!)
+  if (query === null) return null;
+  return {
+    sql: searchSqlText,
+    params: { userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: limit + 1, offset: options.offset ?? 0, ids: options.ids ? JSON.stringify(options.ids) : null },
+    page: { limit, source: WHITEBOARD_TEXT, query, style: MARKED_SNIPPETS }
+  };
+}
+
+export function shapeWhiteboards(found: SearchTaskResult, limit: number) {
+  const rows = found.rows as Array<Omit<WhiteboardSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number }>;
+  const results = rows.slice(0, limit).map(({ title_marked, fts_rowid, ...row }, index): WhiteboardSearchHit => ({
+    ...row, name: whiteboardDisplayName(row.name), title: toSegments(title_marked), snippet: toSegments(found.texts[index]!.marked)
   }));
   return { results, truncated: rows.length > limit };
+}
+
+export function searchWhiteboards(userId: string, q: string, limit: number, options: WhiteboardSearchOptions = {}) {
+  const task = planWhiteboards(userId, q, limit, options);
+  if (task === null) return { results: [] as WhiteboardSearchHit[], truncated: false };
+  return shapeWhiteboards(runSearchTask(db, task), limit);
 }
 

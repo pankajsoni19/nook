@@ -6,6 +6,7 @@ import { PDF_TEXT_LIMITS, PdfTextError } from "./pdfText";
 import { StorageUnavailableError } from "./objectStore";
 import { logger } from "./log";
 import { distinctFtsQuery, MARKED_SNIPPETS, pageTexts as sharedPageTexts, SEARCH_FTS_TOKENIZE, type FtsTextSource } from "./searchSnippets";
+import { runSearchTask, type SearchTask, type SearchTaskResult } from "./searchTask";
 
 export { distinctFtsQuery, SNIPPET_LIMITS, snippetIndexRowsForTests, snippetTestHooks, snippetWindowsForTests } from "./searchSnippets";
 
@@ -251,28 +252,44 @@ const searchSql = (readable: boolean, keyCondition = "1") => `
     AND ($folderId IS NULL OR d.folder_id = $folderId) AND ${keyCondition}
   ORDER BY bm25(document_fts, 8.0, 1.0), d.updated_at DESC, d.id DESC
   LIMIT $limit OFFSET $offset`;
-const searchQueries = { all: db.query(searchSql(false)), readable: db.query(searchSql(true)) };
+const searchQueries = { all: searchSql(false), readable: searchSql(true) };
+
+export type DocumentSearchOptions = { limit: number; offset?: number; readable?: boolean; folderId?: string | null; keyScope?: SqlFilter };
 
 /**
  * Files the caller can list in Files (the `read_document_text` access: ownership or Files sharing,
  * never a card, row, or other host link) whose name or text matches `q`, best first. The ACL is
  * part of the query, before LIMIT. `readable` keeps the files `read_document_text` can read (text files and PDFs with text).
+ * Null when the query has nothing searchable.
  */
-export function searchDocumentRows(userId: string, q: string, options: { limit: number; offset?: number; readable?: boolean; folderId?: string | null; keyScope?: SqlFilter }) {
+export function planDocumentRows(userId: string, q: string, options: DocumentSearchOptions): SearchTask | null {
   const built = buildFtsQuery(q);
-  if (built === null) return { rows: [] as DocumentSearchRow[], truncated: false };
+  if (built === null) return null;
   const query = distinctFtsQuery(built);
   const scope = options.keyScope ?? NO_FILTER;
-  const statement = scope.sql === "1" ? (options.readable ? searchQueries.readable : searchQueries.all) : db.query(searchSql(!!options.readable, scope.sql));
-  const found = statement.all({
-    ...scope.params,
-    userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: options.limit + 1, offset: options.offset ?? 0, folderId: options.folderId ?? null,
-    ...(options.readable ? { maxBytes: DOCUMENT_INDEX_LIMITS.textMaxBytes, maxPdfBytes: PDF_TEXT_LIMITS.maxBytes } : {})
-  }) as Array<Omit<DocumentSearchRow, "snippet_marked" | "text_matched"> & { fts_rowid: number }>;
-  const page = found.slice(0, options.limit);
-  const texts = pageTexts(query, page.map((row) => row.fts_rowid));
-  const rows = page.map(({ fts_rowid, ...row }, index): DocumentSearchRow => ({ ...row, snippet_marked: texts[index]!.marked, text_matched: texts[index]!.inText }));
-  return { rows, truncated: found.length > options.limit };
+  return {
+    sql: scope.sql === "1" ? (options.readable ? searchQueries.readable : searchQueries.all) : searchSql(!!options.readable, scope.sql),
+    params: {
+      ...scope.params,
+      userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: options.limit + 1, offset: options.offset ?? 0, folderId: options.folderId ?? null,
+      ...(options.readable ? { maxBytes: DOCUMENT_INDEX_LIMITS.textMaxBytes, maxPdfBytes: PDF_TEXT_LIMITS.maxBytes } : {})
+    },
+    // The page's previews (stage 1 already sends repeated phrases once, D1714).
+    page: { limit: options.limit, source: DOCUMENT_TEXT, query, style: MARKED_SNIPPETS, shortQuery: "distinct" }
+  };
+}
+
+/** The rows of a run of `planDocumentRows`, each with its preview. */
+export function shapeDocumentRows(found: SearchTaskResult, options: { limit: number }) {
+  const page = (found.rows as Array<Omit<DocumentSearchRow, "snippet_marked" | "text_matched"> & { fts_rowid: number }>).slice(0, options.limit);
+  const rows = page.map(({ fts_rowid, ...row }, index): DocumentSearchRow => ({ ...row, snippet_marked: found.texts[index]!.marked, text_matched: found.texts[index]!.inText }));
+  return { rows, truncated: found.rows.length > options.limit };
+}
+
+export function searchDocumentRows(userId: string, q: string, options: DocumentSearchOptions) {
+  const task = planDocumentRows(userId, q, options);
+  if (task === null) return { rows: [] as DocumentSearchRow[], truncated: false };
+  return shapeDocumentRows(runSearchTask(db, task), options);
 }
 
 /** Where Files search texts are (migration 060); the previews are built by server/searchSnippets.ts (D1701, D1708). */
@@ -281,11 +298,8 @@ export const DOCUMENT_TEXT: FtsTextSource = Object.freeze({ table: "document_fts
 /** The tokenizer of `document_fts` (migration 060); the private tables use the same one. */
 export const DOCUMENT_FTS_TOKENIZE = SEARCH_FTS_TOKENIZE;
 
-/** The page's previews (stage 1 already sends repeated phrases once, D1714). */
-const pageTexts = (query: string, rowids: number[]) => sharedPageTexts(db, DOCUMENT_TEXT, query, rowids, MARKED_SNIPPETS, { shortQuery: "distinct" });
-
-/** The snippets of `rowids` (index rows stage 1 returned) for the FTS5 query `query`; exported for tests. */
-export const pageSnippets = (query: string, rowids: number[]) => pageTexts(query, rowids).map((row) => row.marked);
+/** The snippets of `rowids` (index rows stage 1 returned) for the FTS5 query `query`, as a search builds them; for tests. */
+export const pageSnippets = (query: string, rowids: number[]) => sharedPageTexts(db, DOCUMENT_TEXT, query, rowids, MARKED_SNIPPETS, { shortQuery: "distinct" }).map((row) => row.marked);
 
 /** `GET /api/search?scope=files`: the hits with highlighted name and snippet segments (never HTML). */
 export function searchDocuments(userId: string, q: string, limit: number, offset = 0) {
