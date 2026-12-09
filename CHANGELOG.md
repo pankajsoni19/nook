@@ -25,6 +25,13 @@ Messages: ask Nook's agents in a channel, and see previews of Nook links.
 - **Sign-out counts are right.** Changing your password ("N other sessions were signed out"), an admin blocking someone or signing them out everywhere, and unlinking Google could count one session too many when that session had started a Google sign-in or link in the last hour.
 - Every write the server checks by how many rows it changed now counts only that write's own rows, so a check can no longer misreport when a search index or a related item changes along with it.
 - Two more tests that could fail on a busy machine (a migration test's time limit, and a report review test that could meet the background check for out-of-date proposals) now pass under load.
+- **The Files page shows files that match only in their text.** When the best matches were all files whose names hold the word, the "In file text" list stayed empty; it now reads further down the results until it has them.
+- **⌘K highlights the matched word** in the preview line of notes, files, whiteboards and collection rows, as the search pages do; rows keep their height.
+- **Tasks on phones:** the menu's timer says **Start timer** (or shows the running card) instead of an icon alone, and its rows and buttons are easier to tap; the card dialog's header keeps the card's key whole and no longer cuts the column's name mid-word; the table view shows the whole stack of assignees before you scroll.
+- **Tasks:** hovering a face on a card or in the table shows the person's name, and "+N" lists the others; the Boards page's subtitle is no longer cut short on wide screens.
+- **@mentions in card comments read as "@Name"** while you write or edit a comment, instead of the raw link text; the comment is saved, shown and notified exactly as before.
+- Chat and the vault's export now notice a new version of Nook from their own requests too, as the rest of the app does.
+- An agents test that failed when certain other tests had run before it now passes in any order.
 
 ## v0.54.1 — 2026-12-08
 

@@ -44,6 +44,11 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] Files search previews: a run of 80 or more combining marks that the tokenizer folds away still cuts a word before the marks, which can leave a short prefix as its own token at a window's end (the documented long-run-of-marks corner).
 - [ ] Files search: the largest allowed query (4 phrases of 8 words plus 8 terms) over a page of 50 hostile 256 KiB files costs about 1 s of CPU for previews (about 19 ms a row); bounded and linear, but above the 500 ms aimed for.
 - [ ] docs/ARCHITECTURE.md: the viewer and guest Settings views and the per-route gates under /api/team were checked against code only.
+- [ ] At 390, Back while ⌘K is open changes the page under it and leaves ⌘K open (the same at 42d62910; ⌘K is not a history entry). Either it closes on Back or it gets its own entry.
+- [ ] "@Name" in the comment box (D1733) is on for card comments only; Notes' comment boxes and the other `MentionTextarea` hosts still show `@[Name](user:…)` after a pick. Opt each in with `friendlyMentions` after its own QA.
+- [ ] Card comment drafts are not kept when the card dialog closes (no draft store), so a half-written comment with mentions is lost; D1733 had nothing to restore.
+- [ ] The Files page reads at most three pages (20 + 50 + 50 hits, D1727) for text-only matches; with more than 120 better-ranked name matches the "In file text" list can still be empty.
+- [ ] The phone drawer's footer is 12 px taller with the labelled timer chip (D1728), so one less row shows before the drawer scrolls.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 

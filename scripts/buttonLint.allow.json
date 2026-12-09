@@ -53,6 +53,8 @@
   {"screen":"tasks-my","selector":"button.active.task-home-state","rule":"narrow","reason":"pre-reports screen, accepted as built"},
   {"screen":"tasks-my","selector":"button.task-group-open","rule":"padding","reason":"My tasks: a card row is a two-line list item (title over its board), left-aligned with 10 px sides like the Boards rows, not a centred text button; seen once a card is assigned to the person (D1710)"},
   {"screen":"tasks-my","selector":"button.task-group-open","rule":"wrap","reason":"My tasks: a card row is a two-line list item by design, the card title over its board name, as the Boards and Reports rows (D1710)"},
+  {"screen":"tasks-my","selector":"button.task-group-open","rule":"overflow","reason":"My tasks: a card title longer than the row ends in an ellipsis by design (the whole title is in the card dialog it opens); seen with a long seeded title (D1735)"},
+  {"screen":"files","selector":"button.file-row","rule":"wrap","reason":"Files list: a file row is a two-line list item by design, the name over its size and time, as the Boards and My tasks rows; seen once files are uploaded (D1735)"},
   {"screen":"tasks-my","selector":"button.task-group-toggle","rule":"padding","reason":"My tasks: a group heading (chevron, the group name, its count) spanning the list, 6 px sides keep its chevron in the rows' column; seen once a card is assigned to the person (D1710)"},
   {"screen":"tasks-my","selector":"button.task-filter-add.ui-select.ui-select-chip","rule":"padding","reason":"pre-reports screen, accepted as built"},
   {"screen":"tasks-my","selector":"button.task-home-state","rule":"narrow","reason":"pre-reports screen, accepted as built"},

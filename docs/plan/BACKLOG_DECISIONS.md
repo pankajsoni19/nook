@@ -432,3 +432,79 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Decision:** none of them in this wave. The residual is recorded as open in the threat model (T860) and the pool is proposed as its own wave (TODO.md).
 - **Reversibility:** nothing to reverse.
 - **Status:** final for this wave.
+
+## D1727: the Files page pages through text hits with a files-only `offset` until it has 20 that match only in their text
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** the Files page asked `/api/search?scope=files` for 20 hits and then dropped those its name filter already lists. When the 20 best hits were all name matches (40 files named `review-upload-NN.txt` full of "review"), the "In file text" list was empty although `budget.csv` and `meeting-notes.md` hold the word.
+- **Decision:** `/api/search` takes `offset` for `scope=files` only (an integer 0–200; any other scope, or a bad value, is a 400 that says so). The page keeps asking (20 first, then pages of 50, at most three requests) while the server says there are more and it has fewer than 20 hits that match only in their text (a hit with a highlighted word that the name filter does not show, `textOnlyHit`). A typed query still costs one request in the common case.
+- **Alternatives:**
+  - *Exclude title matches in the FTS query* (`NOT title:…`). Pros: one request. Cons: a file whose name matches but which is in another folder, or matches only after the client's NFKC/diacritic folding, is lost from both lists.
+  - *Ask for 50 once.* Pros: no new parameter. Cons: still empty with 50 name matches; every search pays for 50 previews.
+  - *A server parameter "exclude these ids".* Pros: exact. Cons: a long id list in the URL and a second shape of the same search.
+- **Fit:** the ranked query and its ACL check are unchanged (D1725/D1726); offset is capped so paging cannot be used to walk the whole index cheaply; the rate limit (T30) still applies per request.
+- **Status:** final.
+
+## D1728: the phone drawer's targets are 44 px and its timer chip shows its label
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** in the phone drawer the timer chip was icon-only (44×32) and tree rows (Reports, Files, Notes folders, sublinks) were 40 px tall.
+- **Decision:** the drawer's rows, tree toggles, "new" and "…" buttons are 44 px (`src/shell/sidebar.css`, under `.app-drawer` only, so the desktop sidebar is unchanged). `TimerTopBar` always renders the full chip ("Start timer", or the running card and time) and the drawer shows its label with 44 px buttons; on phones Start still opens the drawer's own flow rather than the desktop sheet. The rail (collapsed desktop sidebar) still shrinks the chip with CSS as before.
+- **Alternatives:** *a phone-only compact chip with a label* (a second component to keep in step); *leave the rows at 40 px* (below the 44 px target the rest of the phone UI uses).
+- **Fit:** Messages' drawer screen was compared before and after at 390: only the timer chip changed (icon → "Start timer").
+- **Status:** final.
+
+## D1729: at 390 the card dialog's eyebrow keeps the key whole and wraps the column at a word
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** at 390 the eyebrow read "IN TO D…LAP-1": one line, cut mid-word, and the key was cut too.
+- **Decision:** on phones the key comes first and is never cut, then " · ", then the column, which wraps at a word onto a second line (as tall as the icon buttons) before it ends in "…". The "In " before a column name is its own element and is hidden on phones, so "LAP-1 · TO DO" fits on one line. Desktop is unchanged ("IN TO DO · LAP-1").
+- **Alternatives:** *drop the column on phones* (the column is the eyebrow's information); *a smaller font* (already 11.5 px).
+- **Status:** final.
+
+## D1730: at 390 the table view's assignee stack fits in the first screen
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** the table scrolls sideways at 390; its first view cut the assignee stack at the right edge.
+- **Decision:** on phones the title column is 174 px (was 190) and the stack's avatars are 22 px with a 5 px overlap, so three faces and "+N" (73 px) show before the names, which follow when the table is scrolled.
+- **Alternatives:** *hide names on phones* (the names are what the column is for once scrolled); *a narrower column header* (the stack is the widest part).
+- **Status:** final.
+
+## D1731: board and table avatars name the person; "+N" names the rest
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Decision:** `Avatar` takes an optional `title`; card faces and the table's stacks set it to the person's name ("Name (no access)" when they cannot read the board), and "+N" lists the remaining names, separated by commas. A native tooltip, so touch and screen readers are unchanged (the names are already in the card's accessible text).
+- **Alternatives:** *a custom hover card* (heavier, and nothing else on the board has one).
+- **Status:** final.
+
+## D1732: the Boards page subtitle is not cut at wide widths
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Decision:** the compact Tasks intro's paragraph has no `max-width` (it was cut with "…" at about 560 px at 1585 although the row had room); it still ends in "…" when the row is really too narrow.
+- **Status:** final.
+
+## D1733: card comment boxes show "@Name" and store `@[Name](user:id)`, with Messages' mention model
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** picking a person in a card's comment box (new comment or editing one) wrote the stored syntax `@[Priya Patel](user:…)` into the textarea.
+- **Decision:** `MentionTextarea` gets an opt-in `friendlyMentions`: the box shows "@Name" and keeps a token per picked mention (text, id, place); the text the host gets is the stored syntax, built by Messages' pure model (`src/messages/messageMentionsModel.ts`: `displayMentions`, `storedMentions`, `rebaseTokens`, `tokensAfterPick`, `liveTokens`), imported, not copied or changed. Tokens move with edits before them; an edit inside one (Backspace, typing in the name) turns it into plain text, as in Messages; two people with the same name keep their own ids by place; an existing comment opens with names and saves with the same ids; pasted stored syntax stays as written. The stored text is byte-for-byte what a pick wrote before (`mentionMarkdown`, also for names with brackets and parentheses), so notifications, rendering and the API are unchanged. `EmojiInsertButton` gets `throughInput` so an emoji goes through the box's input path and keeps the tokens. Only the two card boxes opt in; Notes' comment boxes and others are unchanged. Card comment drafts are not kept between openings (there is no draft store), so there is nothing to restore.
+- **Alternatives:**
+  - *A wrapper inside Tasks* around the textarea. Cons: duplicates the caret and @-list handling `MentionTextarea` already owns.
+  - *Turn it on for every `MentionTextarea`.* Cons: changes Notes and other boxes in a Tasks fix; each host should opt in after its own QA.
+  - *Copy the model into `src/ui/mentions`.* Cons: two models of the same syntax drifting apart; Messages files are not to be edited, and importing them is allowed.
+- **Status:** final.
+
+## D1734: ⌘K rows highlight the matched words in their preview
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Decision:** ⌘K's notes, files, whiteboards and collection rows keep the hit's segments (`hintSegments`) and draw them with the search pages' renderer, now shared as `src/search/Marked.tsx` (text nodes and `<mark>`, no HTML). A row without a highlighted word keeps its plain hint. Row height and the one-line "…" are unchanged.
+- **Alternatives:** *render the hint as Markdown/HTML* (an injection surface for nothing); *a second renderer in the palette* (the two would drift).
+- **Status:** final.
+
+## D1735: two button lint findings of a seeded instance are allowed, as designed list rows
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** with the BACKLOG QA seed (42 files, a card with a long title assigned to the signed-in person) the lint found `button.file-row` wrapping on Files (×42) and `button.task-group-open` overflowing on My tasks at 390 (×1), on 42d62910 and after this wave alike; a fresh instance has neither.
+- **Decision:** both are allowed in `scripts/buttonLint.allow.json` for that screen, selector and rule only: a file row is a two-line list item (name over size and time) like the Boards and My tasks rows, and a card title longer than its row ends in "…" with the whole title in the dialog it opens.
+- **Alternatives:** *a one-line file row* (loses the size and time, or cuts the name sooner); *wrapping long card titles* (rows of uneven height in a list meant to be scanned).
+- **Status:** final.
