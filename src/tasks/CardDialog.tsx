@@ -63,7 +63,7 @@ import { commentPlaceholderHere } from "../ui/activity/commentPlaceholder";
 import { EmojiInsertButton } from "../ui/EmojiInsertButton";
 import { MentionText } from "../ui/mentions/Mentions";
 import { activityRefreshKey, buildTimeline } from "./cardActivityModel";
-import { readCommentDraft, writeCommentDraft } from "./commentDrafts";
+import { forgetCommentDraft, readCommentDraft, writeCommentDraft } from "./commentDrafts";
 
 type CardDialogProps = {
   userId: string;
@@ -411,6 +411,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
       const files = pendingFiles;
       // No text with files posts a files-only comment (D397): the server writes "📎 name".
       const { comment } = await createCommentWithFiles(cardId, composer.trim() ? composer : "", files.map((file) => file.id), { confirmed: files.some((file) => file.confirmed) });
+      // Forgotten now, not when the box empties: the card may have closed while the post was in flight.
+      forgetCommentDraft(userId, cardId);
       setComments((current) => [...current, comment]);
       setComposer("");
       setPendingFiles([]);

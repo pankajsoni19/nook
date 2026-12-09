@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { installDom, mockApi, render } from "./support/dom";
+import { installDom, mockApi, render, reply } from "./support/dom";
 import { MENTIONABLE_LIMIT_DEFAULT, mentionMarkdown } from "../shared/itemActivity";
 import { clearCommentDrafts, readCommentDraft, writeCommentDraft } from "../src/tasks/commentDrafts";
 import type { BoardColumn, CardDetail, CardView, UploadedAttachment } from "../src/tasks/tasksApi";
@@ -83,4 +83,41 @@ test("a comment typed but not posted is back, its mention live, when the card op
   await second.unmount();
   const third = await render(dialog());
   expect((await third.waitFor(box)).value).toBe("");
+});
+
+const notifier = Object.assign(() => undefined, { success: () => undefined, info: () => undefined, warning: () => undefined, error: () => undefined });
+
+test("a comment posted while the card closes is forgotten when the post succeeds; a failed post keeps it", async () => {
+  clearCommentDrafts();
+  let release: (answer: unknown) => void = () => undefined;
+  mockApi({
+    "GET /tasks/cards/k2": () => view,
+    "POST /tasks/cards/k2/comments": () => new Promise((resolve) => { release = resolve; })
+  });
+  const { CardDialog } = await import("../src/tasks/CardDialog");
+  const dialog = () => <CardDialog userId="u1" cardId="k2" boardId="b1" columns={columns} boardOwner onClose={() => undefined} onMissing={() => undefined} onElsewhere={() => undefined}
+    onChanged={() => undefined} onMove={() => undefined} onDelete={async () => undefined} notify={notifier as never} tags={[]} />;
+  const box = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Write a comment"]');
+  const send = () => act(async () => { box()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true })); });
+
+  // Posted, and the card closed (Back) before the server answered.
+  const first = await render(dialog());
+  await type(await first.waitFor(box), "shipped");
+  await send();
+  await first.unmount();
+  await act(async () => { release({ comment: { id: "m1", card_id: "k2", author_id: "u1", author_name: "Ann", body: "shipped", created_at: stamp, updated_at: stamp } }); });
+  await wait(20);
+  expect(readCommentDraft("u1", "k2")).toBeNull();
+  const second = await render(dialog());
+  expect((await second.waitFor(box)).value).toBe("");
+
+  // The post fails after the card closed: the text is still there to send again.
+  await type(box()!, "retry me");
+  await send();
+  await second.unmount();
+  await act(async () => { release(reply(500, { error: "Server error" })); });
+  await wait(20);
+  const third = await render(dialog());
+  expect((await third.waitFor(box)).value).toBe("retry me");
+  await third.unmount();
 });

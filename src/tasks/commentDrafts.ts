@@ -24,6 +24,15 @@ export function readCommentDraft(userId: string, cardId: string): CommentDraft |
   return drafts.get(cardId) ?? null;
 }
 
+/**
+ * A posted comment's draft is forgotten as soon as the post succeeds, even when the card closed
+ * while it was in flight (the closed dialog never empties its box).
+ */
+export function forgetCommentDraft(userId: string, cardId: string) {
+  useFor(userId);
+  drafts.delete(cardId);
+}
+
 /** Keeps (or, when the box and its files are empty, forgets) the draft for `cardId`. */
 export function writeCommentDraft(userId: string, cardId: string, text: string, files: readonly UploadedAttachment[]) {
   useFor(userId);
