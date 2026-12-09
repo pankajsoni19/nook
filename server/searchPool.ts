@@ -114,6 +114,16 @@ const inlineNow = () => settings.workers === 0 || settings.forceInline || degrad
 /** How searches run: `degraded` while executors cannot be started (searches then run inline). */
 export const searchPoolHealth = () => ({ workers: settings.workers, degraded });
 
+/** Sends `message` to the executor; false when it cannot be sent (it died: ERR_IPC_CHANNEL_CLOSED). */
+function send(slot: Slot, message: unknown) {
+  try {
+    slot.proc.send(message);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function removeSlot(slot: Slot) {
   slots = slots.filter((each) => each !== slot);
   if (slot.readyTimer) { clearTimeout(slot.readyTimer); slot.readyTimer = null; }
@@ -147,7 +157,8 @@ type Outbound = { kind: string; ok?: boolean; id?: number; value?: unknown; erro
 
 function onMessage(slot: Slot, message: Outbound) {
   if (message.kind === "ready") {
-    slot.proc.send({ kind: "open", path: db.filename });
+    // It may have died since it said so (the channel is closed): a start failure.
+    if (!send(slot, { kind: "open", path: db.filename })) startFailed(slot);
     return;
   }
   if (message.kind === "opened") {
@@ -302,7 +313,25 @@ function dispatch(slot: Slot, job: Job) {
     kill(slot);
     stopped(job, "A search passed its deadline and was stopped");
   }, settings.deadlineMs);
-  slot.proc.send({ kind: "run", id: job.id, task: job.task });
+  if (send(slot, { kind: "run", id: job.id, task: job.task })) return;
+  // The executor died before it got the search: the search goes back to the head of its person's
+  // line (with a new wait), the executor is replaced, and the next ready one may take it.
+  clearTimeout(job.timer);
+  job.timer = null;
+  slot.job = null;
+  finished(job.owner);
+  kill(slot);
+  requeue(job);
+  fill();
+}
+
+/** Puts `job` back first in its person's line, waiting again (at most `queueWaitMs`). */
+function requeue(job: Job) {
+  const queue = queues.get(job.owner);
+  if (queue) queue.unshift(job);
+  else queues.set(job.owner, [job]);
+  queued += 1;
+  job.timer = setTimeout(() => { job.timer = null; if (dequeue(job)) job.reject(busy(503)); }, queueWaitMs());
 }
 
 /** While executors cannot start, waiting searches run inline (with no deadline), in turn. */
@@ -405,7 +434,7 @@ export async function probeSearchExecutorsForTests() {
   const answers = slots.filter((slot) => slot.state === "ready").map((slot) => new Promise<{ cpuMs: number; snippetRows: number; envKeys: string[] }>((resolve) => {
     const id = ++nextId;
     slot.probes.set(id, (value) => resolve(value as { cpuMs: number; snippetRows: number; envKeys: string[] }));
-    slot.proc.send({ kind: "probe", id });
+    if (!send(slot, { kind: "probe", id })) resolve({ cpuMs: -1, snippetRows: -1, envKeys: [] });
   }));
   return Promise.all(answers);
 }

@@ -205,6 +205,25 @@ describe("search executors", () => {
     expect(searchPoolHealth().degraded).toBe(false);
   });
 
+  test("a search sent to an executor whose channel just closed goes back in line and runs on the next one; nothing is left stranded", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nook-executor-"));
+    const marker = join(dir, "second");
+    const script = join(dir, "closing.ts");
+    const real = fileURLToPath(new URL("../server/searchExecutor.ts", import.meta.url));
+    // The first executor opens, then closes its channel while it lives on; the next ones are real.
+    writeFileSync(script, `import { existsSync, writeFileSync } from "node:fs";\nif (existsSync(${JSON.stringify(marker)})) await import(${JSON.stringify(real)});\nelse {\n  writeFileSync(${JSON.stringify(marker)}, "");\n  process.on("message", (m) => { if (m.kind === "open") { process.send({ kind: "opened", ok: true }); setTimeout(() => process.disconnect(), 10); } });\n  setInterval(() => {}, 1000);\n  process.send({ kind: "ready" });\n}\n`);
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000 });
+    setSearchExecutorForTests(script);
+    await searchPoolReadyForTests();
+    const [first] = searchPoolStateForTests().pids;
+    await Bun.sleep(150);
+    expect(await codeOf(runSearch(ordinary(1), "a"))).toBe("ok");
+    expect(await waitGone([first!])).toEqual([]);
+    const state = searchPoolStateForTests();
+    expect([state.queued, state.running, state.states]).toEqual([0, 0, ["ready"]]);
+    expect((await runSearch(ordinary(2), "b")).rows).toEqual([{ value: 2 }]);
+  });
+
   test("executors that cannot start: three failures run searches inline and say so; starting is retried and recovers", async () => {
     const dir = mkdtempSync(join(tmpdir(), "nook-executor-"));
     const marker = join(dir, "start");
