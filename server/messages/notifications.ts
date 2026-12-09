@@ -166,7 +166,7 @@ const REASONS = new Set<MessagesNotifyReason>(["mention", "channel", "dm", "thre
 /** Re-reads the message as the recipient at send time: gone, unreadable, or already read sends nothing (T773). */
 function resolveUnread(payload: Record<string, unknown>, recipient: { id: string }) {
   const messageId = typeof payload.messageId === "string" ? payload.messageId : "";
-  const row = db.query("SELECT id, seq, channel_id, thread_root_id, broadcast, deleted_at FROM messages WHERE id = ?").get(messageId) as (PostedRow & { deleted_at: string | null }) | null;
+  const row = db.query("SELECT id, seq, channel_id, thread_root_id, broadcast, deleted_at, activity_seq FROM messages WHERE id = ?").get(messageId) as (PostedRow & { deleted_at: string | null; activity_seq: number | null }) | null;
   if (!row || row.deleted_at !== null) return { skip: "empty" as const };
   const channel = db.query("SELECT * FROM channels WHERE id = ?").get(row.channel_id) as ChannelRow | null;
   if (!channel || channelLevel(channel, recipient.id) === "none") return { skip: "access_lost" as const };
@@ -176,7 +176,8 @@ function resolveUnread(payload: Record<string, unknown>, recipient: { id: string
   if (member && !levelAllows({ level: effectiveNotifyLevel(channel.kind, member.notify), muted: member.muted === 1 }, queuedReason)) return { skip: "empty" as const };
   const follow = row.thread_root_id ? db.query("SELECT last_read_seq FROM thread_follows WHERE root_id = ? AND user_id = ?").get(row.thread_root_id, recipient.id) as { last_read_seq: number } | null : null;
   const readUpTo = isThreadReply(row) ? Math.max(follow?.last_read_seq ?? 0, 0) : member?.last_read_seq ?? 0;
-  if (readUpTo >= row.seq) return { skip: "empty" as const };
+  // A late agent answer is news from its activity mark, not its place (D1595).
+  if (readUpTo >= (isThreadReply(row) ? row.activity_seq ?? row.seq : row.seq)) return { skip: "empty" as const };
   // A webhook's message (D1574) names its webhook.
   // MSG-E: an agent's answer names its agent.
   const named = db.query("SELECT webhook_name, agent_name FROM messages WHERE id = ?").get(row.id) as { webhook_name: string | null; agent_name: string | null } | null;

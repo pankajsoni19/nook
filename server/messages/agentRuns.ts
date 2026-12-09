@@ -400,17 +400,22 @@ export function finishReply(replyId: string, outcome: ConversationOutcome): Fini
       if (!failure && (!row.agent_id || !row.run_by_user_id || !liveRunner(row.agent_id, row.run_by_user_id))) failure = { state: "failed", code: "REFUSED" };
       if (!failure && !outcome.text.trim()) failure = { state: "failed", code: "EMPTY_ANSWER" };
       if (failure) {
-        db.query("UPDATE messages SET agent_state = ?, agent_error = ? WHERE id = ? AND agent_state = 'running'").run(failure.state, failure.code, replyId);
+        // The failure sentence is news for the people waiting (D1595): it gets the thread's activity mark too.
+        db.query("UPDATE messages SET agent_state = ?, agent_error = ?, activity_seq = ? WHERE id = ? AND agent_state = 'running'").run(failure.state, failure.code, nextSeq(), replyId);
         events.push({ channelId: row.channel_id, type: "message.updated", messageId: replyId, actorId: null });
-        if (row.thread_root_id) events.push({ channelId: row.channel_id, type: "thread.updated", messageId: row.thread_root_id, actorId: null });
+        if (row.thread_root_id) {
+          db.query("UPDATE messages SET last_reply_at = ? WHERE id = ?").run(now(), row.thread_root_id);
+          events.push({ channelId: row.channel_id, type: "thread.updated", messageId: row.thread_root_id, actorId: null });
+        }
         audit(row.run_by_user_id ?? null, null, "messages.agent_run_failed", { ...ids, ...(failure.code ? { code: failure.code } : {}) });
         return "failed";
       }
       const text = outcome.text.trim();
       const body = `${text}${outcome.truncated ? TRUNCATED_NOTE : ""}`;
       const fallback = fallbackText(body, null);
-      db.query("UPDATE messages SET body_md = ?, text_fallback = ?, has_link = ?, agent_state = 'done', agent_error = NULL WHERE id = ? AND agent_state = 'running'")
-        .run(body, fallback, hasLink(body, fallback) ? 1 : 0, replyId);
+      // The answer keeps its place (`seq`); its activity mark makes it unread for followers who read the thread meanwhile (D1595).
+      db.query("UPDATE messages SET body_md = ?, text_fallback = ?, has_link = ?, agent_state = 'done', agent_error = NULL, activity_seq = ? WHERE id = ? AND agent_state = 'running'")
+        .run(body, fallback, hasLink(body, fallback) ? 1 : 0, nextSeq(), replyId);
       indexMessage(row.seq, fallback);
       events.push({ channelId: row.channel_id, type: "message.updated", messageId: replyId, actorId: null });
       if (row.thread_root_id) {
@@ -456,14 +461,16 @@ export function cancelAgentReply(messageId: string, userId: string) {
  * `INTERRUPTED`, so nothing waits forever. Runs when the module loads and every few minutes.
  */
 export function sweepOrphanedAgentReplies(): number {
-  const rows = db.query("SELECT id, channel_id, agent_run_id FROM messages WHERE agent_state = 'running'").all() as Array<{ id: string; channel_id: string; agent_run_id: string | null }>;
+  const rows = db.query("SELECT id, channel_id, thread_root_id, agent_run_id FROM messages WHERE agent_state = 'running'").all() as Array<{ id: string; channel_id: string; thread_root_id: string | null; agent_run_id: string | null }>;
   const orphans = rows.filter((row) => !row.agent_run_id || !conversationRunLive(row.agent_run_id));
   if (!orphans.length) return 0;
   write((events) => {
     for (const row of orphans) {
-      if (!db.query("UPDATE messages SET agent_state = 'failed', agent_error = 'INTERRUPTED' WHERE id = ? AND agent_state = 'running'").run(row.id).changes) continue;
+      // The failure sentence counts as unread like any failure (D1595).
+      if (!db.query("UPDATE messages SET agent_state = 'failed', agent_error = 'INTERRUPTED', activity_seq = ? WHERE id = ? AND agent_state = 'running'").run(nextSeq(), row.id).changes) continue;
       if (row.agent_run_id) db.query("UPDATE agent_runs SET status = 'interrupted', finished_at = ? WHERE id = ? AND status IN ('queued','running','awaiting_confirmation')").run(now(), row.agent_run_id);
       events.push({ channelId: row.channel_id, type: "message.updated", messageId: row.id, actorId: null });
+      if (row.thread_root_id) events.push({ channelId: row.channel_id, type: "thread.updated", messageId: row.thread_root_id, actorId: null });
     }
   });
   return orphans.length;

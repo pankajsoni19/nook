@@ -1244,6 +1244,15 @@ Server: `bun --no-env-file test tests/messagesAgents.test.ts tests/messagesPrevi
 - [x] History at 390 (`msge/history-trace-390.txt`): channel → @ agent → send → thread → Back ×2 → Forward ×2; a preview card → the task → Back to the same place; Settings → Workspace → switch on → confirm → Back.
 - [x] Feel budgets (`pptr/perf-b2.ts`, three runs) and `pptr/msge-perf.ts` (layout shift for previews on first paint and on the ack, the placeholder and its answer in an open thread, a reader scrolled up, typing with agents listed); chunk sizes; `scripts/buttonMetrics.ts` diff outside Messages and lint on the MSG-E screens.
 
+### Messages wave MSG-F, server (D1594–D1601, T806–T809)
+
+Server: `bun --no-env-file test tests/messagesHardeningF.test.ts tests/messagesMigration178.test.ts tests/messagesExplainLeak.test.ts` and the files named below.
+
+| File | Covers |
+| --- | --- |
+| `tests/messagesExplainLeak.test.ts` | The SQLITE_LOCKED flake: an EXPLAIN kept in `db.query`'s cache locks the next checkpoint after a write, the finalized `tests/support/queryPlan.ts` helper does not; no test caches an EXPLAIN on the shared database. |
+| `tests/messagesHardeningF.test.ts` ("D1595…"), `tests/messagesMigration178.test.ts` | A follower who read the thread while it was "Thinking…" gets the finished answer as unread (the thread, the Threads list, the root row), the answer keeps its `seq` and place; reading to an earlier reply leaves it unread, reading to the last row reads it (the asker's pane); a failure sentence counts; a running row never does. Migration 178 upgrades a 177-shaped database, keeps rows, re-runs to the same schema. |
+
 ### Backlog lane: Files search snippets (D1701, D1708, D1714–D1716, T860)
 
 `bun --no-env-file test tests/documentSearch.test.ts`

@@ -298,12 +298,21 @@ function namedMentions(rows: readonly MessageRow[], written: ReadonlyMap<string,
   return new Map(rows.map((row) => [row.id, (written.get(row.id) ?? []).filter((id) => recorded.has(`${row.id} ${id}`) || members.has(`${row.channel_id} ${id}`))]));
 }
 
+/**
+ * A thread reply's activity mark (D1595, migration 178): its `seq`, or the counter value taken when an
+ * agent's answer (or its failure sentence) was written. Thread unread counts compare this with a
+ * reader's thread read position; the reply keeps its place by `seq`.
+ */
+export const REPLY_ACTIVITY_SQL = (alias: string) => `COALESCE(${alias}.activity_seq, ${alias}.seq)`;
+/** Replies that count as unread: a "Thinking…" (running) agent row never does; an answer or a failure sentence does. */
+export const REPLY_COUNTS_SQL = (alias: string) => `(${alias}.agent_state IS NULL OR ${alias}.agent_state IN ('done','failed'))`;
+
 /** The reader's follow and unread count for each of these thread roots (their own rows only, T768). */
 export function threadStates(userId: string, rootIds: readonly string[]): Map<string, { following: boolean; unread: number; lastReadSeq: number }> {
   if (!rootIds.length) return new Map();
   const rows = db.query(`SELECT tf.root_id, tf.following, tf.last_read_seq,
-      CASE WHEN tf.following = 1 THEN (SELECT COUNT(*) FROM messages r WHERE r.thread_root_id = tf.root_id AND r.seq > tf.last_read_seq AND r.deleted_at IS NULL
-        AND r.author_kind = 'user' AND r.author_user_id IS NOT tf.user_id AND (r.agent_state IS NULL OR r.agent_state = 'done')) ELSE 0 END AS unread
+      CASE WHEN tf.following = 1 THEN (SELECT COUNT(*) FROM messages r WHERE r.thread_root_id = tf.root_id AND ${REPLY_ACTIVITY_SQL("r")} > tf.last_read_seq AND r.deleted_at IS NULL
+        AND r.author_kind = 'user' AND r.author_user_id IS NOT tf.user_id AND ${REPLY_COUNTS_SQL("r")}) ELSE 0 END AS unread
     FROM thread_follows tf WHERE tf.user_id = ? AND tf.root_id IN (SELECT value FROM json_each(?))`).all(userId, JSON.stringify(rootIds)) as Array<{ root_id: string; following: number; last_read_seq: number; unread: number }>;
   return new Map(rows.map((row) => [row.root_id, { following: row.following === 1, unread: row.unread, lastReadSeq: row.last_read_seq }]));
 }

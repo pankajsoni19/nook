@@ -17,6 +17,7 @@ Messages: ask Nook's agents in a channel, and see previews of Nook links.
 - **Previews, after review.** The three cards are the first three links you can open (of the first ten), message cards say who wrote what, a deleted message's card goes at once, and a pasted Nook address stays an in-app link. When the cards' code cannot load the links simply show; other parts say so once per screen, sheets in a small centred panel.
 - **Settings → Workspace:** pressing Enter or Space again right after **Switch on** no longer switches agents (or outgoing webhooks) straight back off.
 - Upgrade: migration 177 (see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades)).
+- **An agent's late answer is new to you.** If you read a thread while an agent was still "Thinking…", its answer (or the sentence saying it could not answer) now counts as unread in the thread and in Threads when it arrives, in the same place in the thread.
 
 ## v0.54.1 — 2026-12-08
 
