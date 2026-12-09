@@ -1275,6 +1275,20 @@ Server: `bun --no-env-file test tests/messagesHardeningF.test.ts tests/messagesM
 | `tests/messagesMentionUnits.test.tsx` (8 tests, D1602) | Happy-dom, the composer: Backspace after a mention and Delete before one take it whole (the send carries no mention); a click or arrow never leaves the caret inside a name, a selection grows to the whole name; Ctrl+Backspace's partial cut removes the rest and keeps what was typed; undo brings the mention back and the send carries `@[Priya Patel](user:…)`, redo takes it again; a picked mention behaves the same. The thread box (Backspace) and the inline edit (Delete, undo, the save keeps the id). |
 | `tests/messagesModelB.test.ts`, `tests/messagesModelFixesB.test.ts`, `tests/messagesModelFixesC.test.ts`, `tests/messagesModelFixesE.test.ts`, `tests/messagesModelE.test.ts`, `tests/messagesModelF.test.ts`, `tests/cardMentionUnits.test.tsx`, `tests/cardMentionUnitsProperty.test.ts` (imports only) | The mention token model moved to `src/ui/mentions/mentionTokensModel.ts`; the tests import it from there, unchanged. |
 
+### Messages wave MSG-F, review fixes (D1603, T775, T807–T809, T812)
+
+`bun --no-env-file test tests/messagesAuditIndexes.test.ts tests/messagesMigration180.test.ts tests/messagesPinSearchBound.test.ts tests/messagesMentionablesCoalesce.test.ts tests/messagesMentionablesFrame.test.ts tests/messagesDraftUploads.test.ts tests/messagesModelF.test.ts tests/messagesUiF.test.tsx`
+
+| File | Covers |
+| --- | --- |
+| `tests/messagesAuditIndexes.test.ts` (4 tests, new) | H1: on a fixture of Chat-shaped runs, API runs and Messages runs (some in the same second across kinds), every Audit log reader gives the answers of the single `via <> 'chat' OR (Messages run)` filter, row for row: a member's list paged to the end and their export, an admin's list (first page, to the end, by agent, owner, key, status and day), detail, facets, the nav gate. Plan guard: the statements the readers really run (captured), planned on a fresh schema, read `agent_runs` only through an index, the Messages branch through migration 180's three. |
+| `tests/messagesMigration180.test.ts` (3 tests, new) | Registered after 179; a 179-shaped database gains the three partial indexes with every other schema object unchanged; a re-run changes nothing; only Messages runs are in them. |
+| `tests/messagesPinSearchBound.test.ts` (3 tests, new) | M1: with 200 pins in a conversation the reader cannot read and 2 in one they can (100:1), `has:pin` (with and without words, with and without `in:`) finds exactly the readable pins; without `in:` the plan materializes the readable conversations first and joins pins by conversation (never `SCAN p`); with `in:` it starts from that conversation's pins by index. |
+| `tests/messagesMentionablesCoalesce.test.ts` (5 tests, new) | M2: the window is 5 s and changes inside it ride on one trailing bump (none lost); a share write that changes nothing sends no frame; 50 share writes in a burst give each of two streams one or two frames, the last after the last write; L3: rename, restore from the Bin, a provider's chat switch, a role change, a block and an unblock each send a frame, a prompt edit and a provider rename none; the wake runs no event-log query; a closed stream stops listening. |
+| `tests/messagesMentionablesFrame.test.ts` (updated) | Runs with the window at 0 (one frame per change, as before). |
+| `tests/messagesDraftUploads.test.ts` (+1 test) | L1: a fresh unlinked upload made for a note, event, card, row, chat, comment or whiteboard answers the same 404 and stays live. |
+| `tests/messagesModelF.test.ts` (extended), `tests/messagesUiF.test.tsx` (+1 test, 21) | L4: `quickReplyOpen` follows the can-post rule (no box in an archived conversation even while listed); the Threads card shows only View thread there. |
+
 ### Backlog lane: Files search snippets (D1701, D1708, D1714–D1716, T860)
 
 `bun --no-env-file test tests/documentSearch.test.ts`
