@@ -16,6 +16,10 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - Widening the window after closing the phone menu with Back no longer makes the menu pop open by itself later.
 - In a card comment, typing right after Ctrl+Z (or Ctrl+Shift+Z) now adds to the text it brought back, a restored @mention included, instead of replacing it.
 
+**Search**
+
+- **One slow search no longer slows down everyone.** Searches now run in separate helper processes with a time limit (10 seconds by default), so a search over very large or repetitive texts can no longer hold up the rest of Nook for other people. If a search runs past the limit it is stopped and you see "This search took too long and was stopped. Try more specific words." instead of an empty list; in ⌘K the other apps' results still show. Results and their order are unchanged. Two new settings, `SEARCH_WORKERS` and `SEARCH_DEADLINE_MS`, are described in docs/OPERATIONS.md.
+
 **Files**
 
 - **Files tells you when its text search stopped looking, and can look further.** When the best matches for your filter are all files with the word in their name, the page now says how many matches it checked instead of showing nothing, and **Check more matches** looks through the next hundred, up to about a thousand. "No matches" no longer says that no file text matches when the search had not looked that far.
