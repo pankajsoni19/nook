@@ -497,4 +497,38 @@ describe("over HTTP", () => {
       server.stop(true);
     }
   }, 20_000);
+
+  test("once answered, a kept-alive connection whose idle limit a search raised has the server's own limit again", async () => {
+    const { serveRequest, allowRequestIdle } = await import("../server/longRequests");
+    // Idle limit 1 s (Bun closes within a few seconds); the search raised it to 30 s.
+    const server = Bun.serve({
+      port: 0,
+      idleTimeout: 1,
+      fetch: (request, bun) => serveRequest(request, bun, async () => {
+        if (new URL(request.url).pathname === "/raise") allowRequestIdle(30_000);
+        await Bun.sleep(5);
+        return new Response("ok");
+      }, 1)
+    });
+    // A raw keep-alive connection: one request, then silence; how long until Bun closes it.
+    const closedAfter = (path: string) => new Promise<number>((resolve) => {
+      const started = Date.now();
+      const give = setTimeout(() => resolve(99_999), 12_000);
+      void Bun.connect({ hostname: "127.0.0.1", port: server.port!, socket: {
+        open(socket) { socket.write(`GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`); },
+        data() {},
+        close() { clearTimeout(give); resolve(Date.now() - started); },
+        error() { clearTimeout(give); resolve(-1); }
+      } });
+    });
+    try {
+      const [plain, raised] = await Promise.all([closedAfter("/plain"), closedAfter("/raise")]);
+      expect(plain).toBeGreaterThan(0);
+      expect(plain).toBeLessThan(8_000);
+      expect(raised).toBeGreaterThan(0);
+      expect(raised).toBeLessThan(8_000);
+    } finally {
+      server.stop(true);
+    }
+  }, 20_000);
 });

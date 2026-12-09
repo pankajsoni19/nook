@@ -16,7 +16,9 @@
  * A request that waits for a search executor (server/searchPool.ts) may stay silent for the queue
  * wait plus the search deadline: `allowRequestIdle` raises its limit to that (never lowers it, never
  * touches a request kept open). It finds the request through `serveRequest`, which server/index.ts
- * wraps every request in, so every route that searches gets it without naming itself here.
+ * wraps every request in, so every route that searches gets it without naming itself here. Once the
+ * request is answered, `serveRequest` puts the server's own limit back, so a kept-alive connection
+ * does not keep the raised one while it idles.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -55,7 +57,15 @@ export function serveRequest<T>(request: Request, server: unknown, handle: () =>
   const served: Served = { request, server: idle, seconds: idleSeconds, answered: false };
   return servedStore.run(served, () => {
     const answer = handle();
-    const done = () => { served.answered = true; };
+    const done = () => {
+      served.answered = true;
+      // A raised limit would stay on a kept-alive connection after the answer: put the server's back
+      // (never for a request kept open: an SSE stream is still being written).
+      if (served.server && served.seconds !== idleSeconds && served.seconds !== 0) {
+        try { served.server.timeout(request, idleSeconds); } catch { /* already closed */ }
+        served.seconds = idleSeconds;
+      }
+    };
     if (answer instanceof Promise) answer.then(done, done);
     else done();
     return answer;
