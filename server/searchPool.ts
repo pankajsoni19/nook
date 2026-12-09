@@ -28,6 +28,10 @@ const slog = logger("search");
  *   (the one served longest ago goes first). After a `SEARCH_TOO_SLOW` that person's waiting
  *   searches are dropped and new ones refused for `cooldownMs`. Refusals are `SEARCH_BUSY` (429 for
  *   the person's own limit or cooldown, 503 for a full or slow pool; retry in `retryAfterS`).
+ * - **An executor that dies during a search** (a crash, out of memory) counts as that search being
+ *   too slow: `SEARCH_TOO_SLOW`, the person's cooldown, their waiting searches dropped. After
+ *   `busyDeaths` such deaths in a row (no search answered in between) the next executor starts only
+ *   after `respawnBackoffMs`, doubling each time up to `respawnBackoffMaxMs`.
  * - **Start failures.** An executor not ready within `readyMs` (or that exits first) is a start
  *   failure; after three in a row the error is logged, searches run inline, `searchPoolHealth()` says
  *   so (`GET /api/health`), and starting is tried again every `retryMs`.
@@ -36,7 +40,7 @@ const slog = logger("search");
  *   it before it hears its answer, `SEARCH_BUSY` and `SEARCH_TOO_SLOW` included.
  * - **Logs** never hold a query or its words: counts and codes only.
  */
-export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, idleMarginMs: 5_000, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2 });
+export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, idleMarginMs: 5_000, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2, busyDeaths: 3, respawnBackoffMs: 1_000, respawnBackoffMaxMs: 30_000 });
 
 const QUEUE_WAIT_MS = 3_000;
 
@@ -92,6 +96,10 @@ let nextId = 0;
 let startFailures = 0;
 let degraded = false;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+/** Executors that died during a search with no search answered since, and when the next may start. */
+let busyDeaths = 0;
+let respawnAt = 0;
+let respawnTimer: ReturnType<typeof setTimeout> | null = null;
 /** The last thousand executors started, by pid (tests: none may outlive the pool). */
 const started: number[] = [];
 /** Tests only: another executor script (one that exits or starts slowly). */
@@ -160,6 +168,8 @@ function onMessage(slot: Slot, message: Outbound) {
   if (job.timer) clearTimeout(job.timer);
   slot.job = null;
   slot.state = "ready";
+  busyDeaths = 0;
+  respawnAt = 0;
   finished(job.owner);
   if (message.ok) job.resolve(message.value as SearchTaskResult);
   else {
@@ -194,9 +204,12 @@ function spawn() {
     removeSlot(slot);
     const job = slot.job;
     if (job) {
-      if (job.timer) clearTimeout(job.timer);
-      finished(job.owner);
-      job.reject(new Error("The search executor stopped"));
+      // It died during a search (a crash, out of memory): like a search past its deadline, and its
+      // next start waits when it keeps happening.
+      busyDeaths += 1;
+      if (busyDeaths >= limits.busyDeaths) respawnAt = Date.now() + Math.min(limits.respawnBackoffMaxMs, limits.respawnBackoffMs * 2 ** (busyDeaths - limits.busyDeaths));
+      stopped(job, "A search executor stopped during a search");
+      return;
     }
     fill();
     pump();
@@ -206,7 +219,34 @@ function spawn() {
 /** Starts executors up to `SEARCH_WORKERS` (lazily: the first search starts them). */
 function fill() {
   if (degraded || settings.workers === 0) return;
+  const wait = respawnAt - Date.now();
+  if (wait > 0) {
+    if (!respawnTimer) {
+      respawnTimer = setTimeout(() => { respawnTimer = null; fill(); pump(); }, wait);
+      respawnTimer.unref?.();
+    }
+    return;
+  }
   while (slots.length < settings.workers) spawn();
+}
+
+/**
+ * `job` ended without an answer (its deadline passed, or its executor died): SEARCH_TOO_SLOW, the
+ * person's cooldown, their waiting searches refused; then the pool fills and goes on.
+ */
+function stopped(job: Job, message: string) {
+  if (job.timer) { clearTimeout(job.timer); job.timer = null; }
+  finished(job.owner);
+  cooldowns.set(job.owner, Date.now() + limits.cooldownMs);
+  for (const waiting of [...(queues.get(job.owner) ?? [])]) {
+    dequeue(waiting);
+    if (waiting.timer) clearTimeout(waiting.timer);
+    waiting.reject(busy(429));
+  }
+  slog.warn(message, { deadlineMs: settings.deadlineMs });
+  job.reject(tooSlow());
+  fill();
+  pump();
 }
 
 function finished(owner: string) {
@@ -260,17 +300,7 @@ function dispatch(slot: Slot, job: Job) {
     job.timer = null;
     if (slot.job !== job) return;
     kill(slot);
-    finished(job.owner);
-    cooldowns.set(job.owner, Date.now() + limits.cooldownMs);
-    for (const waiting of [...(queues.get(job.owner) ?? [])]) {
-      dequeue(waiting);
-      if (waiting.timer) clearTimeout(waiting.timer);
-      waiting.reject(busy(429));
-    }
-    slog.warn("A search passed its deadline and was stopped", { deadlineMs: settings.deadlineMs });
-    job.reject(tooSlow());
-    fill();
-    pump();
+    stopped(job, "A search passed its deadline and was stopped");
   }, settings.deadlineMs);
   slot.proc.send({ kind: "run", id: job.id, task: job.task });
 }
@@ -316,6 +346,9 @@ export function runSearch(task: SearchTask, owner: string): Promise<SearchTaskRe
 /** Stops every executor and fails every search in flight or waiting (shutdown, tests). The next search starts executors again. */
 export function stopSearchPool() {
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+  if (respawnTimer) { clearTimeout(respawnTimer); respawnTimer = null; }
+  busyDeaths = 0;
+  respawnAt = 0;
   for (const slot of [...slots]) {
     const job = slot.job;
     kill(slot);

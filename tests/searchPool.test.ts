@@ -184,6 +184,27 @@ describe("search executors", () => {
     expect(searchPoolStateForTests().pids).toEqual([]);
   }, 10_000);
 
+  test("an executor that dies during a search: SEARCH_TOO_SLOW, the person's cooldown, their waiting searches refused; repeated deaths hold the next start back", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nook-executor-"));
+    const crash = join(dir, "crash.ts");
+    writeFileSync(crash, `process.on("message", (m) => { if (m.kind === "open") process.send({ kind: "opened", ok: true }); if (m.kind === "run") process.exit(3); });\nprocess.on("disconnect", () => process.exit(0));\nprocess.send({ kind: "ready" });\n`);
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000, limits: { queueWaitMs: 500, respawnBackoffMs: 1_500 } });
+    setSearchExecutorForTests(crash);
+    const startedBefore = searchPoolStateForTests().started.length;
+    const first = codeOf(runSearch(ordinary(1), "a"));
+    const waiting = codeOf(runSearch(ordinary(2), "a"));
+    expect(await first).toBe("SEARCH_TOO_SLOW 503");
+    expect(await waiting).toBe("SEARCH_BUSY 429");
+    expect(await codeOf(runSearch(ordinary(3), "a"))).toBe("SEARCH_BUSY 429");
+    expect(searchPoolStateForTests().cooldowns).toBe(1);
+    expect(await codeOf(runSearch(ordinary(4), "b"))).toBe("SEARCH_TOO_SLOW 503");
+    expect(await codeOf(runSearch(ordinary(5), "c"))).toBe("SEARCH_TOO_SLOW 503");
+    // Three deaths in a row: the next executor starts 1.5 s later, so this one waits its 0.5 s and is refused.
+    expect(await codeOf(runSearch(ordinary(6), "d"))).toBe("SEARCH_BUSY 503");
+    expect(searchPoolStateForTests().started.length - startedBefore).toBe(3);
+    expect(searchPoolHealth().degraded).toBe(false);
+  });
+
   test("executors that cannot start: three failures run searches inline and say so; starting is retried and recovers", async () => {
     const dir = mkdtempSync(join(tmpdir(), "nook-executor-"));
     const marker = join(dir, "start");
