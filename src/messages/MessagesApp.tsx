@@ -33,7 +33,7 @@ import { agentsHint } from "../ui/mentions/mentionTokensModel";
 import { mentionsRowCount, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel, type PendingMessage } from "./timelineModel";
-import { channelKeysAllowed, lastChannelKey, navigationKeyAction, sendableText, type ComposerAction } from "./composerModel";
+import { channelKeysAllowed, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
 import { useMessageStream, type StreamState } from "./useMessageStream";
 import { beginSwitch, endSwitch } from "./perf";
 import { cardBlockedReason } from "./cardActionsModel";
@@ -371,7 +371,8 @@ export default function MessagesApp(props: WorkspaceAppProps) {
       send: (thread, markdown) => store.replyFromCard(thread.channel.id, thread.root.id, markdown).clientId,
       retry: (clientId) => store.retry(clientId),
       discard: (clientId) => store.discard(clientId),
-      usePending: (rootId) => useMessagesState(store, (state) => state.threads[rootId]?.pending ?? NO_PENDING)
+      usePending: (rootId) => useMessagesState(store, (state) => state.threads[rootId]?.pending ?? NO_PENDING),
+      draft: { read: (scope) => readDraft(scope), write: (scope, text) => writeDraft(scope, text) }
     }
   }), [me.id, phone, context, channels, openHref, go, store, confirm.ask]);
   const listView: ListView = route.view === "threads" || route.view === "mentions" || route.view === "search" ? route.view : null;

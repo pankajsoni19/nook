@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { act, Suspense } from "react";
 import { installDom, render } from "./support/dom";
 import { emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
-import { CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
+import { CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import { lazyPart, resetLazyParts } from "../src/messages/lazyPart";
 import { setRowPartsImportForTests } from "../src/messages/MessageRow";
 
@@ -179,5 +179,86 @@ describe("a mention next to text stays a mention (H2, M1)", () => {
     const box = composer();
     await act(async () => { box.focus(); box.setSelectionRange(12, 12); document.dispatchEvent(new Event("selectionchange")); });
     expect([box.selectionStart, box.selectionEnd]).toEqual([15, 15]);
+  });
+});
+
+// ---------------------------------------------------------------- quick reply drafts and focus (M3, M4)
+
+describe("a Threads card's quick reply (M3, M4)", () => {
+  const ROOT = messageId(1);
+  const brief = { id: CHANNEL_ID, shortId: SHORT_ID, kind: "public", name: "engineering", title: "engineering", people: [], href: `/messages/${SEGMENT}` } as never;
+  function threadsData(): FakeData {
+    const root = message(1, { markdown: "Root question", following: true, threadUnread: 0, replyCount: 1 });
+    const replies = [message(2, { threadRootId: ROOT, markdown: "First answer" })];
+    const fake = data();
+    fake.messages[CHANNEL_ID] = [root];
+    fake.threads[ROOT] = replies;
+    fake.b = { mentionable: [{ ...PRIYA, member: true }], threads: [{ root, latestReplies: replies, unread: 0, channel: brief }] } as never;
+    return fake;
+  }
+  const box = () => q(".msg-thread-card .msg-quick-reply-input") as HTMLTextAreaElement | null;
+
+  test("the draft is kept per thread: Back and Forward find it, and it is the thread box's draft too", async () => {
+    emulate();
+    fakeServer(threadsData());
+    const view = await mountMessages({ role: "admin", path: ["threads"] });
+    const input = await view.waitFor(() => box());
+    await typeInto(input, `Half a reply for @Priya Patel`);
+    await wait(350);
+    // Leave the view (another route), come back: the box holds it.
+    await view.click(q(`a[href='/messages/${SEGMENT}']`) ?? q(".msg-view-row[href*='engineering']")!);
+    await view.waitFor(() => box() ? null : true);
+    await act(async () => { window.history.back(); });
+    const again = await view.waitFor(() => box());
+    expect(again.value).toBe("Half a reply for @Priya Patel");
+    // View thread: the thread's own box shows the same draft.
+    await view.click(view.button("View thread")!);
+    const threadBox = await view.waitFor(() => q(".msg-thread-pane .msg-composer-input") as HTMLTextAreaElement | null);
+    expect(threadBox.value).toBe("Half a reply for @Priya Patel");
+  });
+
+  test("Escape leaves the box for the card's View thread (the draft stays), never the page", async () => {
+    emulate();
+    fakeServer(threadsData());
+    const view = await mountMessages({ role: "admin", path: ["threads"] });
+    const input = await view.waitFor(() => box());
+    input.focus();
+    await typeInto(input, "Not yet");
+    await key(input, { key: "Escape" });
+    expect(document.activeElement).toBe(view.button("View thread"));
+    expect(input.value).toBe("Not yet");
+  });
+});
+
+describe("removing a file chip (M4)", () => {
+  async function chips(names: string[]) {
+    const { FileChips } = await import("../src/messages/ComposerParts");
+    const { chipHelpers } = await import("../src/messages/ComposerFiles");
+    const { useState } = await import("react");
+    const item = (name: string) => ({ key: name, name, size: 10, mime: "text/plain", status: "done" as const, progress: 1, documentId: name, error: null, previewUrl: null, width: null, height: null });
+    function Host() {
+      const [queue, setQueue] = useState(() => names.map(item));
+      const files = { queue, notice: null, remove: (key: string) => setQueue((current) => current.filter((entry) => entry.key !== key)), retry: () => undefined, setNotice: () => undefined } as never;
+      return <div className="msg-composer-box"><FileChips files={files} helpers={chipHelpers} /><textarea className="msg-composer-input" /></div>;
+    }
+    return render(<Host />);
+  }
+  const remove = (name: string) => q(`button[aria-label='Remove ${name}']`) as HTMLButtonElement;
+  const click = async (button: HTMLButtonElement, detail: number) => { await act(async () => { button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail })); }); await wait(5); };
+
+  test("by keyboard with chips left: the next chip's ×, the one before for the last; then the message box", async () => {
+    await chips(["a.txt", "b.txt", "c.txt"]);
+    await click(remove("a.txt"), 0);
+    expect(document.activeElement).toBe(remove("b.txt"));
+    await click(remove("c.txt"), 0);
+    expect(document.activeElement).toBe(remove("b.txt"));
+    await click(remove("b.txt"), 0);
+    expect(document.activeElement).toBe(q(".msg-composer-input"));
+  });
+
+  test("by pointer: the message box", async () => {
+    await chips(["a.txt", "b.txt"]);
+    await click(remove("a.txt"), 1);
+    expect(document.activeElement).toBe(q(".msg-composer-input"));
   });
 });

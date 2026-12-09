@@ -10,7 +10,7 @@ import { DmAvatar } from "./ChannelList";
 import { kindIcon } from "../files/format";
 import { conversationTitle } from "./dmModel";
 import { MessageMarkdown } from "./MessageText";
-import { NO_MENTIONS, plainMentions } from "../ui/mentions/mentionTokensModel";
+import { displayMentions, NO_MENTIONS, plainMentions } from "../ui/mentions/mentionTokensModel";
 import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeModel";
 import { fullTimeLabel, hasKnownBlock, repliesLabel } from "./timelineModel";
 import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
@@ -18,6 +18,7 @@ import { viewCardBlocked } from "./cardActionsModel";
 import { appendPage, cardReplies, cardUnread, conversationOptions, fresherCopy, highlightParts, pagingStep, quickReplyKey, quickReplyOpen, searchProblem, whenLabel } from "./viewsPageModel";
 import type { PendingMessage } from "./timelineModel";
 import type { useComposerSuggest } from "./useComposerMentions";
+import type { DraftScope } from "./composerModel";
 import { AuthorAvatar, AuthorMarks } from "./authorParts";
 // MSG-E closing (the chunk budget): the Pins pane loads with these views, outside the Messages chunk.
 export { PinsPane } from "./PinsPane";
@@ -62,6 +63,8 @@ export type QuickReplyHost = {
   retry: (clientId: string) => void;
   discard: (clientId: string) => void;
   usePending: (rootId: string) => readonly PendingMessage[];
+  /** M3 (D1604): the thread's draft, the one its thread box keeps (composerModel's readDraft / writeDraft for that thread). */
+  draft: { read: (scope: DraftScope) => string; write: (scope: DraftScope, text: string) => void };
 };
 
 const noLive = () => null;
@@ -227,7 +230,7 @@ function ThreadCard({ thread, shared, openThread }: { thread: FollowedThread; sh
     <footer className="msg-thread-card-foot">
       {host && open ? <QuickReply host={host} thread={thread} shared={shared} onSent={(clientId) => setSent((current) => new Set([...current, clientId]))} />
         : null}
-      <button type="button" className="msg-button" onClick={() => openThread(thread)}>View thread</button>
+      <button type="button" className="msg-button msg-thread-card-view" onClick={() => openThread(thread)}>View thread</button>
     </footer>
   </li>;
 }
@@ -239,10 +242,25 @@ function ThreadCard({ thread, shared, openThread }: { thread: FollowedThread; sh
  */
 function QuickReply({ host, thread, shared, onSent }: { host: QuickReplyHost; thread: FollowedThread; shared: ViewShared; onSent: (clientId: string) => void }) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  const [value, setValue] = useState("");
+  // MSG-F review (M3, D1604): the thread's draft, the one its thread box keeps (same key): kept as you type,
+  // so Back and Forward (or opening the thread) find it.
+  const scope = { userId: shared.me, channelId: thread.channel.id, threadRootId: thread.root.id };
+  const [opened] = useState(() => displayMentions(host.draft.read(scope), null));
+  const [value, setValue] = useState(opened.text);
   const where = isDmKind(thread.channel.kind) ? conversationTitle(thread.channel, shared.me) : `#${thread.channel.name}`;
   const grow = (element: HTMLTextAreaElement) => { element.style.height = "auto"; element.style.height = `${Math.min(element.scrollHeight, 160)}px`; };
-  const emoji = host.useSuggest({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); }, channelId: thread.channel.id, userId: shared.me });
+  const emoji = host.useSuggest({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); }, channelId: thread.channel.id, userId: shared.me, initialTokens: opened.tokens });
+  const save = useRef(() => undefined as void);
+  save.current = () => host.draft.write(scope, emoji.stored(ref.current?.value ?? value));
+  useEffect(() => {
+    if (value === opened.text) return undefined;
+    const timer = window.setTimeout(() => save.current(), 300);
+    return () => window.clearTimeout(timer);
+  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (ref.current && opened.text) grow(ref.current);
+    return () => save.current();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const send = () => {
     const text = host.prepare(value, emoji.stored);
     if (text === null) return;
@@ -250,16 +268,18 @@ function QuickReply({ host, thread, shared, onSent }: { host: QuickReplyHost; th
     if (ref.current) { ref.current.value = ""; grow(ref.current); }
     setValue("");
     emoji.setTokens([]);
+    host.draft.write(scope, "");
   };
   return <div className="msg-quick-reply">
-    <textarea ref={ref} className="msg-reply-box msg-quick-reply-input" rows={1} placeholder="Reply…" aria-label={`Reply in the thread in ${thread.channel.title || thread.channel.name}`}
+    <textarea ref={ref} className="msg-reply-box msg-quick-reply-input" rows={1} placeholder="Reply…" defaultValue={opened.text} aria-label={`Reply in the thread in ${thread.channel.title || thread.channel.name}`}
       title={`Reply in ${where} (Enter to send, Shift+Enter for a new line)`} {...emoji.props}
       onKeyDown={(event) => {
         if (emoji.keyDown(event)) return;
         if (emoji.open && event.key === "Enter") { event.preventDefault(); return; }
         const action = quickReplyKey({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing });
         if (action === "send") { event.preventDefault(); send(); }
-        if (action === "blur") { event.preventDefault(); event.stopPropagation(); event.currentTarget.blur(); }
+        // M4 (D1604): Escape leaves the box for the card's View thread (the draft stays), never the page.
+        if (action === "blur") { event.preventDefault(); event.stopPropagation(); event.currentTarget.closest(".msg-thread-card")?.querySelector<HTMLElement>(".msg-thread-card-view")?.focus(); }
       }} />
     {emoji.list}
     {value.trim() && <button type="button" className="msg-icon-button msg-quick-reply-send" aria-label="Send reply" title="Send (Enter)" onMouseDown={(event) => event.preventDefault()} onClick={send}><SendHorizontal aria-hidden="true" /></button>}

@@ -10,6 +10,23 @@ import type { AttachQueue, ChipHelpers } from "./ComposerFiles";
  * chunk (the composer hands it the attach model's helpers), so the bundler keeps that chunk whole.
  */
 
+/**
+ * MSG-F review (M4, D1604): where focus goes once a chip's × removed it (never the page): the next
+ * chip's × (the one before when it was the last) when it was removed from the keyboard and chips remain,
+ * else the message box the chips belong to.
+ */
+function removeChip(button: HTMLElement, keyboard: boolean) {
+  const list = button.closest("ul");
+  const box = button.closest(".msg-composer-box")?.querySelector<HTMLElement>(".msg-composer-input");
+  const removes = list ? [...list.querySelectorAll<HTMLElement>("button[aria-label^='Remove']")] : [];
+  const at = removes.indexOf(button);
+  window.setTimeout(() => {
+    const left = list?.isConnected ? removes.filter((item) => item !== button && item.isConnected) : [];
+    const next = keyboard ? left[Math.min(at, left.length - 1)] : undefined;
+    (next ?? box)?.focus({ preventScroll: true });
+  }, 0);
+}
+
 /** The pending files as chips above the textarea: thumbnail or icon, name, size or progress, Retry, remove (keyboard reachable). */
 export function FileChips({ files, helpers }: { files: AttachQueue; helpers: ChipHelpers }) {
   const { isImageMime, nameParts, withoutPeriod } = helpers;
@@ -33,7 +50,7 @@ export function FileChips({ files, helpers }: { files: AttachQueue; helpers: Chi
             </span>
           </span>
           {item.status === "failed" && !item.final && <button type="button" className="msg-chip-button" aria-label={`Retry ${item.name}`} title="Retry" onClick={() => files.retry(item.key)}><RotateCcw /></button>}
-          <button type="button" className="msg-chip-button" aria-label={`Remove ${item.name}`} title="Remove" onClick={() => files.remove(item.key)}><X /></button>
+          <button type="button" className="msg-chip-button" aria-label={`Remove ${item.name}`} title="Remove" onClick={(event) => { removeChip(event.currentTarget, event.detail === 0); files.remove(item.key); }}><X /></button>
         </li>;
       })}
     </ul>}
