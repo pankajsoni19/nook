@@ -68,6 +68,8 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] Pre-existing (UX review): avatar tooltips (D1731) are native `title`s only: nothing on touch or for keyboard focus.
 - [ ] Pre-existing (UX review): in ⌘K a file whose title matches the query has no highlight in its title (only the preview line is marked, D1734).
 - [ ] Pre-existing (UX review): `bun --no-env-file test ./tests/timeClient.test.tsx ./tests/tasksCardFace.test.tsx` (with the `./`) fails 4 of 18 in one process, reported at 42d62910 and 2b8122c5 and seen again after this round (a time-badge registry leaks between the files); without the `./`, or each alone, they pass.
+- [ ] For lane MESSAGES (D1742): `tests/messagesReviewB.test.ts:323` and `tests/messagesOperators.test.ts:182` read SQLite plans with `db.query(\`EXPLAIN QUERY PLAN …\`).all()` on the shared connection; a cached EXPLAIN statement stays active after its rows, so after the next write every checkpoint failed with "database table is locked" (agentsSecrets' canary, then 17 agents/chat failures from the provider it left). The test preload now runs EXPLAIN statements one-shot, so nothing to do for the suite; if those files are touched, `db.prepare(…)` + `.finalize()` states the intent.
+- [ ] Pre-existing: the agents test files run alphabetically in one process (not the suite's directory order) fail 4 tests in tests/agentsExternal.test.ts and tests/claudeProvider.test.ts: earlier files leave agents ("Analyst") and providers behind, and claudeProvider hits the providers cap (409 LIMIT_REACHED). In the suite's order they pass.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 
