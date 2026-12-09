@@ -468,6 +468,9 @@ function useRowActionsValue(shared: Shared, channel: ChannelView | null, options
   const dm = channel ? isDmKind(channel.kind) : false;
   const segment = channel ? channelSegment(channel) : "";
   const channelId = channel?.id ?? "";
+  const rule = channel ? channelMentionRule(channel) : null;
+  const ruleKey = rule ? `${rule.allowed}:${rule.reach}` : "";
+  const name = channel ? channelWhere(channel, shared.me) : "";
   return useMemo(() => channel === null ? null : ({
     me: shared.me,
     context: shared.context,
@@ -518,9 +521,21 @@ function useRowActionsValue(shared: Shared, channel: ChannelView | null, options
     onOpenHref: (href) => shared.openHref(href),
     // MSG-D (D1570): a card's buttons follow the same access, and may ask first.
     cardBlocked,
-    confirm: shared.confirm
-  }), [channel === null, canPost, canManage, canAddPeople, canMentionChannel, canPin, member, dm, segment, channelId, options.inThread, shared, cardBlocked]); // eslint-disable-line react-hooks/exhaustive-deps
+    confirm: shared.confirm,
+    channelRule: rule ?? undefined,
+    askChannel: askChannelMention(shared, name)
+  }), [channel === null, canPost, canManage, canAddPeople, canMentionChannel, canPin, member, dm, segment, channelId, options.inThread, shared, cardBlocked, ruleKey, name]); // eslint-disable-line react-hooks/exhaustive-deps
 }
+
+/** Where `@channel` reaches, as the question names it: `#name`, or a group DM's title. */
+const channelWhere = (view: ChannelView, me: string) => isDmKind(view.kind) ? conversationTitle(view, me) : `#${view.name}`;
+
+/**
+ * MSG-F (D1597): the question before an `@channel` reaches a large conversation (the app's confirm: a
+ * history layer, so Back at 390 is Cancel; Enter confirms; focus goes back to the box).
+ */
+const askChannelMention = (shared: Pick<Shared, "confirm">, where: string) => (reach: number, opener: HTMLElement | null) =>
+  shared.confirm({ title: `Notify all ${reach} people in ${where}?`, message: `@channel sends everyone in ${where} a notification about this message.`, confirmLabel: "Send", opener });
 
 function findMessage(store: MessagesStore, id: string): MessageView | null {
   for (const cache of Object.values(store.state.caches)) { const hit = cache.messages.find((item) => item.id === id); if (hit) return hit; }
@@ -895,7 +910,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     <div ref={composerRef} className="msg-composer-slot">
       {view && !failed && (archived ? <ArchivedBar channel={view} onUnarchive={() => store.archive(view.id, false).then(() => undefined)} />
         : view.you.canPost ? <Composer scope={{ userId: shared.me, channelId: view.id }} label={composerPlaceholder(view, shared.me)} placeholder={composerPlaceholder(view, shared.me)} autoFocus={!route.threadId && !pinsOpen}
-        canMentionChannel={channelMentionRule(view).allowed} canMentionAgents={Boolean(view.you.canMentionAgents)} agentsHint={agentsHint(view.you.agentsReason)} channelRule={channelMentionRule(view)} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
+        canMentionChannel={channelMentionRule(view).allowed} canMentionAgents={Boolean(view.you.canMentionAgents)} agentsHint={agentsHint(view.you.agentsReason)} channelRule={channelMentionRule(view)} askChannel={askChannelMention(shared, channelWhere(view, shared.me))} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
         canAttach={Boolean(view.you.canAttach)} attachRef={attachRef} role={shared.role} pendingFilesRef={pendingFiles}
         onSend={(text, options) => { store.send(view.id, text, { files: options.files, confirmFiles: options.confirmFiles }); }}
         onEditLast={() => {
@@ -1136,7 +1151,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
     {!thread?.gone && !away && canCompose && <Composer scope={{ userId: shared.me, channelId: channel.id, threadRootId: rootId }} label="Reply in thread" placeholder="Reply…" broadcastTo={dm ? (channel.kind === "group_dm" ? "the conversation" : conversationTitle(channel, shared.me)) : `#${channel.name}`}
       canAttach={Boolean(channel.you.canAttach)} attachRef={attachRef} role={shared.role} pendingFilesRef={pendingFiles}
       autoFocus={!shared.phone} onSend={(text, options) => { store.send(channel.id, text, { threadRootId: rootId, broadcast: options.broadcast, files: options.files, confirmFiles: options.confirmFiles }); }}
-      canMentionChannel={channelMentionRule(channel).allowed} canMentionAgents={Boolean(channel.you.canMentionAgents)} agentsHint={agentsHint(channel.you.agentsReason)} channelRule={channelMentionRule(channel)} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
+      canMentionChannel={channelMentionRule(channel).allowed} canMentionAgents={Boolean(channel.you.canMentionAgents)} agentsHint={agentsHint(channel.you.agentsReason)} channelRule={channelMentionRule(channel)} askChannel={askChannelMention(shared, channelWhere(channel, shared.me))} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
       onEditLast={() => {
         const last = thread ? lastOwnEditable(thread.replies, shared.me) : null;
         if (!last) return false;

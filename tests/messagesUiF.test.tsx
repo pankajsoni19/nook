@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { act } from "react";
 import { installDom } from "./support/dom";
-import { answer, emulate, fakeServer, FakeEventSource, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
+import { answer, browser, emulate, fakeServer, FakeEventSource, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
 import { CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import { agentMentionMarkdown, type ChannelYou, type MentionableAgent, type MessageView } from "../shared/messages";
 
@@ -305,6 +305,98 @@ describe("5: quick reply on a Threads card", () => {
     await view.waitFor(() => card());
     expect(box()).toBeNull();
     expect(view.button("View thread")).toBeTruthy();
+  });
+});
+
+describe("6: @channel in a large conversation asks first (D1597)", () => {
+  const big = (members = 36, messages?: MessageView[]) => {
+    const fake = data({ canMentionChannel: true }, messages);
+    fake.views[0] = { ...fake.views[0]!, memberCount: members };
+    return fake;
+  };
+  const posts = (server: ReturnType<typeof fakeServer>) => server.callsTo("POST", /\/messages\/channels\/[^/]+\/messages$/);
+  const dialog = () => q(".app-confirm-layer [role='dialog']");
+
+  test("the note stays; Send asks 'Notify all 35 people in #engineering?'; Cancel returns with the text and the cursor; Enter on the dialog sends", async () => {
+    const { view, server } = await open(big());
+    const box = composer();
+    await typeInto(box, "@channel the build is green");
+    await view.waitFor(() => q(`${ACTIVE} .msg-composer`)?.textContent?.includes("@channel will notify the 35 other people here.") ? true : null);
+    box.setSelectionRange(9, 9);
+    await key(box, { key: "Enter" });
+    const asked = await view.waitFor(() => dialog());
+    expect(asked.querySelector("h2")?.textContent).toBe("Notify all 35 people in #engineering?");
+    expect(posts(server).length).toBe(0);
+    await view.click([...asked.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!);
+    await view.waitFor(() => dialog() ? null : true);
+    await view.waitFor(() => document.activeElement === box ? true : null);
+    expect(box.value).toBe("@channel the build is green");
+    expect([box.selectionStart, box.selectionEnd]).toEqual([9, 9]);
+    expect(posts(server).length).toBe(0);
+    // Again; Enter on the dialog (its Send has focus) sends.
+    await key(box, { key: "Enter" });
+    const again = await view.waitFor(() => dialog());
+    const send = [...again.querySelectorAll("button")].find((button) => button.textContent === "Send")!;
+    expect(document.activeElement).toBe(send);
+    await view.click(send);
+    await view.waitFor(() => posts(server).length === 1 ? true : null);
+    expect(String(posts(server)[0]!.body.markdown)).toContain("the build is green");
+    expect(box.value).toBe("");
+  });
+
+  test("Escape cancels; Back closes the dialog only (the conversation stays, the text too)", async () => {
+    const { view, server } = await open(big(), { phone: true });
+    const box = composer();
+    await typeInto(box, "hello @channel");
+    await view.click(q(`${ACTIVE} .msg-send`)!);
+    await view.waitFor(() => dialog());
+    await key(document.body, { key: "Escape" });
+    await view.waitFor(() => dialog() ? null : true);
+    expect(box.value).toBe("hello @channel");
+    await view.click(q(`${ACTIVE} .msg-send`)!);
+    await view.waitFor(() => dialog());
+    const path = window.location.pathname;
+    await browser(view, "back");
+    await view.waitFor(() => dialog() ? null : true);
+    expect(window.location.pathname).toBe(path);
+    expect(composer().value).toBe("hello @channel");
+    expect(posts(server).length).toBe(0);
+  });
+
+  test("below the size: no question (code, a blocked rule and edits: the model tests)", async () => {
+    const small = await open(big(30));
+    await typeInto(composer(), "Heads up @channel.");
+    await small.view.click(q(`${ACTIVE} .msg-send`)!);
+    await small.view.waitFor(() => posts(small.server).length === 1 ? true : null);
+    expect(dialog()).toBeNull();
+    await small.view.unmount();
+  });
+
+  test("an edit that adds @channel asks; one that keeps it does not", async () => {
+    const fake = big(36, [message(1, { markdown: "Root question" }), message(2, { author: ME, markdown: "plain words" }), message(3, { author: ME, markdown: `@[channel](channel:${CHANNEL_ID}) already`, mentions: { users: {}, channel: true, me: false } })]);
+    const { view, server } = await open(fake);
+    const patches = () => server.callsTo("PATCH", /\/messages\/messages\//);
+    await view.waitFor(() => rowWith("already"));
+    await key(composer(), { key: "ArrowUp" });
+    let edit = await view.waitFor(() => q(".msg-edit-input") as HTMLTextAreaElement | null);
+    expect(edit.value).toBe("@channel already");
+    await typeInto(edit, "@channel already, still");
+    await wait(300);
+    await view.click(q(".msg-edit button[type=submit]")!);
+    await view.waitFor(() => patches().length === 1 ? true : null);
+    expect(dialog()).toBeNull();
+    // The other one: adding @channel asks; Cancel keeps the edit open as typed.
+    const row = await view.waitFor(() => rowWith("plain words"));
+    await view.click(row.querySelector<HTMLElement>("button[aria-label='Edit message']") ?? [...row.querySelectorAll<HTMLElement>("button")].find((button) => button.textContent === "Edit")!);
+    edit = await view.waitFor(() => q(".msg-edit-input") as HTMLTextAreaElement | null);
+    await typeInto(edit, "plain words @channel");
+    await wait(300);
+    await view.click(q(".msg-edit button[type=submit]")!);
+    const asked = await view.waitFor(() => dialog());
+    await view.click([...asked.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!);
+    await view.waitFor(() => dialog() ? null : true);
+    expect((q(".msg-edit-input") as HTMLTextAreaElement).value).toBe("plain words @channel");
+    expect(patches().length).toBe(1);
   });
 });
 

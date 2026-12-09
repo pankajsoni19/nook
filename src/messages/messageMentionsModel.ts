@@ -228,14 +228,28 @@ export function channelMentionRule(view: { kind: ChannelKind; memberCount: numbe
  * never a blocking dialog; null when there is nothing to say.
  */
 export function channelMentionNote(text: string, rule: ChannelMentionRule): string | null {
-  if (!text.includes("@channel")) return null;
-  const blanked = blankCode(text);
-  let found = false;
-  for (let at = blanked.indexOf("@channel"); at >= 0 && !found; at = blanked.indexOf("@channel", at + 1)) found = opensMention(text, at) && closesMention(text, at + "@channel".length);
-  if (!found) return null;
+  if (!holdsChannelMention(text)) return null;
   if (rule.blocked) return `@channel won't notify anyone here: ${rule.blocked.charAt(0).toLowerCase()}${rule.blocked.slice(1)}.`;
   if (rule.allowed && rule.reach >= MESSAGE_LIMITS.channelMentionOpenMax) return `@channel will notify the ${rule.reach} other people here.`;
   return null;
+}
+
+/** The text holds an `@channel` that counts (outside code, not inside a word). */
+function holdsChannelMention(text: string): boolean {
+  if (!text.includes("@channel")) return false;
+  const blanked = blankCode(text);
+  for (let at = blanked.indexOf("@channel"); at >= 0; at = blanked.indexOf("@channel", at + 1)) if (opensMention(text, at) && closesMention(text, at + "@channel".length)) return true;
+  return false;
+}
+
+/**
+ * MSG-F (D1597): sending this asks first ("Notify all 35 people in #big-room?"): an `@channel` you may use
+ * in a conversation at or above the note's size (the note says the same number beforehand). An edit asks
+ * only when it adds one (`before`: the text it opened with; an edit notifies only mentions it adds). A
+ * courtesy, not a control: the server's member limit and manager rule are unchanged (T811).
+ */
+export function channelMentionAsks(text: string, rule: ChannelMentionRule, before: string | null = null): boolean {
+  return rule.allowed && rule.reach >= MESSAGE_LIMITS.channelMentionOpenMax && holdsChannelMention(text) && !(before !== null && holdsChannelMention(before));
 }
 
 /**

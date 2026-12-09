@@ -5,6 +5,7 @@ import { threadsUnreadCount } from "../src/messages/viewsModel";
 import { mentionablesReloadMs } from "../src/messages/useMessageStream";
 import { cardUnread, pinClamp, quickReplyKey, quickReplyOpen } from "../src/messages/viewsPageModel";
 import { threadPathIn, threadPlace } from "../src/messages/routeModel";
+import { channelMentionAsks } from "../src/messages/messageMentionsModel";
 import { CHANNEL_ID, channelView, ME, message, messageId, summary } from "./support/messagesFixtures";
 
 /** MSG-F (docs/plan/MESSAGES.md §11): the client models behind this wave's screens. */
@@ -166,5 +167,28 @@ describe("5: quick reply on a Threads card", () => {
     const reply = message(9, { threadRootId: messageId(1), author: ME, clientId: "c1" });
     expect(receiveOwnReply(initialState(ME.id), reply).live?.[reply.id]?.clientId).toBe("c1");
     expect(receiveOwnReply(initialState(ME.id), message(10, { author: ME })).live?.[messageId(10)]).toBeUndefined();
+  });
+});
+
+describe("6: @channel asks first at the note's size (D1597)", () => {
+  const allowed = (reach: number) => ({ allowed: true, blocked: null, reach });
+  test("at or above the note's 30, an @channel you may use asks; below, or where it notifies no one, it does not", () => {
+    expect(channelMentionAsks("@channel the build is green", allowed(35))).toBe(true);
+    expect(channelMentionAsks("hello @channel.", allowed(30))).toBe(true);
+    expect(channelMentionAsks("hello @channel.", allowed(29))).toBe(false);
+    // Not allowed (a member over the limit: the server ignores it, the note says why) or a DM: nothing to ask.
+    expect(channelMentionAsks("hello @channel", { allowed: false, blocked: "Only managers can use @channel in conversations over 30 people", reach: 35 })).toBe(false);
+    expect(channelMentionAsks("hello @channel", { allowed: false, blocked: null, reach: 1 })).toBe(false);
+  });
+  test("only a real mention: not in code, not inside a word, not without one", () => {
+    expect(channelMentionAsks("run `@channel` in code", allowed(35))).toBe(false);
+    expect(channelMentionAsks("```\n@channel\n```", allowed(35))).toBe(false);
+    expect(channelMentionAsks("mail team@channels.example", allowed(35))).toBe(false);
+    expect(channelMentionAsks("no mention at all", allowed(35))).toBe(false);
+  });
+  test("an edit asks only when it adds one", () => {
+    expect(channelMentionAsks("plain words @channel", allowed(35), "plain words")).toBe(true);
+    expect(channelMentionAsks("@channel already, still", allowed(35), "@channel already")).toBe(false);
+    expect(channelMentionAsks("now @channel", allowed(35), "was `@channel` in code")).toBe(true);
   });
 });

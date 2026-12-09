@@ -9,7 +9,7 @@ import { grow } from "./MessageRow";
 import { beginSend } from "./perf";
 import { useComposerPicker } from "./useComposerEmoji";
 import { useComposerSuggest } from "./useComposerMentions";
-import { channelMentionNote, displayMentions, type ChannelMentionRule } from "./messageMentionsModel";
+import { channelMentionAsks, channelMentionNote, displayMentions, type ChannelMentionRule } from "./messageMentionsModel";
 import { pendingFileView, sendGate } from "./attachModel";
 import { AttachButton, chipHelpers, useAttachQueue } from "./ComposerFiles";
 import { formatShortcut, isMac, readFormatBar, writeFormatBar } from "./formatKeys";
@@ -73,11 +73,16 @@ type ComposerProps = {
   canMentionAgents?: boolean;
   /** MSG-E fixes (C): the @ list's hint when no one matches (a DM: where agents can be asked). */
   agentsHint?: string | null;
+  /**
+   * MSG-F (D1597): asks before an `@channel` that notifies a large conversation ("Notify all 35 people in
+   * #big-room?"); true sends. Cancel (or Escape, or Back) keeps the text, files and cursor; focus returns to `opener`.
+   */
+  askChannel?: (reach: number, opener: HTMLElement | null) => Promise<boolean>;
 };
 
 const DRAFT_SAVE_MS = 250;
 
-export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef, role, channelRule, pendingFilesRef, canMentionAgents = false, agentsHint = null }: ComposerProps) {
+export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef, role, channelRule, pendingFilesRef, canMentionAgents = false, agentsHint = null, askChannel }: ComposerProps) {
   // A draft is kept in the stored syntax; the box shows its mentions as @Name (D1545).
   const [opened] = useState(() => displayMentions(readDraft(scope), null));
   const initial = opened.text;
@@ -145,7 +150,19 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const typed = sendableText(value);
   const gate = sendGate(files.queue, typed !== null);
 
+  // MSG-F (D1597): one question at a time; the answer sends what the box holds then (the latest render's send).
+  const asking = useRef(false);
+  const sendNowRef = useRef<() => void>(() => undefined);
   const send = () => {
+    if (!gate.canSend || asking.current) return;
+    if (askChannel && channelRule && typed !== null && channelMentionAsks(value, channelRule)) {
+      asking.current = true;
+      void askChannel(channelRule.reach, textRef.current).then((yes) => { asking.current = false; if (yes) sendNowRef.current(); });
+      return;
+    }
+    sendNow();
+  };
+  const sendNow = () => {
     if (!gate.canSend) return;
     const text = typed === null ? "" : sendableText(emoji.stored(typed)) ?? "";
     if (!text && !files.queue.length) return;
@@ -162,6 +179,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     writeDraft(scope, "");
     textRef.current?.focus({ preventScroll: true });
   };
+  sendNowRef.current = sendNow;
 
   const emoji = useComposerSuggest({ ref: textRef, value, onText: change, channelId: scope.channelId, userId: scope.userId, canMentionChannel, initialTokens: opened.tokens, activity, channelRule,
     agents: canMentionAgents, emptyHint: agentsHint, onAgentPicked: () => setAgentNote(true) });

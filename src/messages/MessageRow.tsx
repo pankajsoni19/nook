@@ -14,7 +14,7 @@ import { isTouchDevice } from "./composerModel";
 import { echoPainted } from "./perf";
 import { MessageMarkdown } from "./MessageText";
 import { MessageReactions } from "./MessageReactions";
-import { NO_MENTIONS } from "./messageMentionsModel";
+import { NO_MENTIONS, type ChannelMentionRule } from "./messageMentionsModel";
 import { needsCatalog, reactionCapReached, reactionGlyphOf, reactionKeyForGlyph } from "./reactionModel";
 import { useMessagesState, type MessagesStore } from "./store";
 import { summaryTiles, thinkingName } from "./storeModel";
@@ -93,6 +93,9 @@ export type RowActions = {
   where: "channel" | "conversation";
   /** You may use `@channel` here (the inline edit converts a typed one, D1545). */
   canMentionChannel: boolean;
+  /** MSG-F (D1597): an edit that adds `@channel` in a large conversation asks first (edits notify the mentions they add). */
+  channelRule?: ChannelMentionRule;
+  askChannel?: (reach: number, opener: HTMLElement | null) => Promise<boolean>;
   onAddFromNotice: (message: MessageView, people: MessageAuthor[]) => Promise<void>;
   /** Opens a Messages link (a forward's "View"). */
   onOpenHref?: (href: string) => void;

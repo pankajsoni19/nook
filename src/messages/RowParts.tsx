@@ -9,7 +9,7 @@ import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
 import { FormatBar, formatTextarea } from "./FormatBar";
 import { formatShortcut, isMac } from "./formatKeys";
 import { useComposerSuggest } from "./useComposerMentions";
-import { authorActivity, displayMentions, notInChannelText } from "./messageMentionsModel";
+import { authorActivity, channelMentionAsks, displayMentions, notInChannelText } from "./messageMentionsModel";
 import { MessageFiles } from "./MessageFiles";
 import { emojiLoading, grow, reactionKeyWhenReady, RowActionsContext, takeEditDraft } from "./MessageRow";
 import type { PostNotice } from "./storeModel";
@@ -47,9 +47,19 @@ export function EditBox({ message }: { message: MessageView }) {
     const typed = sendableText(value);
     const text = typed === null ? (keepsSomething ? "" : null) : sendableText(emoji.stored(typed));
     if (text === null) return;
-    if ((value === unchanged.current || text === message.markdown) && !removing.size) actions.onCancelEdit();
-    else actions.onSaveEdit(message, text, [...removing]);
+    if ((value === unchanged.current || text === message.markdown) && !removing.size) { actions.onCancelEdit(); return; }
+    // MSG-F (D1597): an edit that adds `@channel` here asks first; Cancel goes back to the box as it was.
+    const rule = actions.channelRule;
+    if (actions.askChannel && rule && channelMentionAsks(value, rule, initial.current)) {
+      if (asking.current) return;
+      asking.current = true;
+      const removed = [...removing];
+      void actions.askChannel(rule.reach, ref.current).then((yes) => { asking.current = false; if (yes) actions.onSaveEdit(message, text, removed); });
+      return;
+    }
+    actions.onSaveEdit(message, text, [...removing]);
   };
+  const asking = useRef(false);
   const emoji = useComposerSuggest({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); }, channelId: message.channelId, userId: actions.me,
     canMentionChannel: actions.canMentionChannel, initialTokens: opened.tokens, activity: () => authorActivity(actions.store.state.caches[message.channelId]?.messages ?? []) });
   // MSG-F: the formatting row and its shortcuts, as in the composer (Ctrl/⌘+Shift+U asks for a link with or
