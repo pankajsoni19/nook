@@ -81,16 +81,24 @@ export function finishAuditRun(runId: string, end: { status: RunStatus; errorCod
 
 // ------------------------------------------------------------------------------------- readers
 
+/**
+ * The runs the Audit log lists: API, MCP and report runs, plus (MSG-F, T808) the runs agents made in
+ * Messages (`via = 'chat'`, no chat, label `messages`), listed as via `messages` with metadata only.
+ * Chat's own runs stay out (they live in their chats).
+ */
+const AUDITED = (r: string) => `(${r}.via <> 'chat' OR (${r}.chat_id IS NULL AND ${r}.label = 'messages'))`;
+const inMessages = (row: { via: string; chat_id: string | null; label: string | null }) => row.via === "chat" && row.chat_id === null && row.label === "messages";
+
 export type AuditViewer = { userId: string; role: string };
 
 type RunRow = {
-  id: string; via: AuditVia; agent_id: string; agent_revision: number; preamble_version: number; user_id: string; key_id: string | null; model: string;
+  id: string; via: AuditVia | "chat"; chat_id: string | null; agent_id: string; agent_revision: number; preamble_version: number; user_id: string; key_id: string | null; model: string;
   status: RunStatus; error_code: string | null; steps: number; tool_calls: number; prompt_tokens: number; completion_tokens: number; tokens_estimated: number;
   client_address: string | null; label: string | null; queued_at: string; started_at: string | null; first_token_at: string | null; finished_at: string | null; purge_after: string | null;
   agent_name: string | null; key_name: string | null; key_prefix: string | null; owner_name: string | null;
 };
 
-const RUN_SELECT = `SELECT r.id, r.via, r.agent_id, r.agent_revision, r.preamble_version, r.user_id, r.key_id, r.model, r.status, r.error_code, r.steps, r.tool_calls,
+const RUN_SELECT = `SELECT r.id, r.via, r.chat_id, r.agent_id, r.agent_revision, r.preamble_version, r.user_id, r.key_id, r.model, r.status, r.error_code, r.steps, r.tool_calls,
   r.prompt_tokens, r.completion_tokens, r.tokens_estimated, r.client_address, r.label, r.queued_at, r.started_at, r.first_token_at, r.finished_at, r.purge_after,
   a.name AS agent_name, k.name AS key_name, k.key_prefix AS key_prefix, u.display_name AS owner_name
   FROM agent_runs r LEFT JOIN agents a ON a.id = r.agent_id LEFT JOIN mcp_api_keys k ON k.id = r.key_id LEFT JOIN users u ON u.id = r.user_id`;
@@ -98,10 +106,12 @@ const RUN_SELECT = `SELECT r.id, r.via, r.agent_id, r.agent_revision, r.preamble
 const isAdmin = (viewer: AuditViewer) => viewer.role === "admin";
 
 function summaryOf(row: RunRow, viewer: AuditViewer): AuditRunSummary {
-  const full = row.user_id === viewer.userId;
+  // A Messages run is metadata only for everyone, its runner too: the question and the answer stay in the conversation.
+  const messages = inMessages(row);
+  const full = row.user_id === viewer.userId && !messages;
   const durationMs = row.finished_at ? Math.max(0, Date.parse(row.finished_at) - Date.parse(row.queued_at)) : null;
   return {
-    id: row.id, via: row.via, agentId: row.agent_id, agentName: row.via === "reports" ? "Reports" : row.agent_name, key: row.key_id ? { id: row.key_id, name: row.key_name ?? "", prefix: row.key_prefix ?? "" } : null,
+    id: row.id, via: messages ? "messages" : row.via as AuditVia, agentId: row.agent_id, agentName: row.via === "reports" ? "Reports" : row.agent_name, key: row.key_id ? { id: row.key_id, name: row.key_name ?? "", prefix: row.key_prefix ?? "" } : null,
     owner: { id: row.user_id, displayName: row.owner_name }, status: row.status, errorCode: row.error_code, model: row.model,
     steps: row.steps, toolCalls: row.tool_calls, promptTokens: row.prompt_tokens, completionTokens: row.completion_tokens, estimated: row.tokens_estimated === 1,
     queuedAt: row.queued_at, startedAt: row.started_at, firstTokenAt: row.first_token_at, finishedAt: row.finished_at, durationMs,
@@ -118,7 +128,7 @@ const STATUS_GROUPS: Record<string, readonly RunStatus[]> = {
 
 /** The WHERE clause for a reader and filter; `ownOnly` keeps the reader's own runs (export, non-admins). */
 function whereFor(viewer: AuditViewer, filter: AuditFilter, ownOnly: boolean) {
-  const terms = ["r.via <> 'chat'"];
+  const terms = [AUDITED("r")];
   const params: Record<string, string> = {};
   if (ownOnly || !isAdmin(viewer)) { terms.push("r.user_id = $viewer"); params.viewer = viewer.userId; }
   else if (filter.ownerId) { terms.push("r.user_id = $owner"); params.owner = filter.ownerId; }
@@ -181,7 +191,7 @@ function detailOf(row: RunRow, viewer: AuditViewer): AuditRunDetail {
 
 /** One run for its key's owner (in full) or an admin (metadata); anyone else gets the 404. */
 export function auditRunDetail(viewer: AuditViewer, runId: string): AuditRunDetail {
-  const row = db.query(`${RUN_SELECT} WHERE r.id = ? AND r.via <> 'chat'`).get(runId) as RunRow | null;
+  const row = db.query(`${RUN_SELECT} WHERE r.id = ? AND ${AUDITED("r")}`).get(runId) as RunRow | null;
   if (!row || (row.user_id !== viewer.userId && !isAdmin(viewer))) throw new AgentError(404, "NOT_FOUND", "Not found");
   return detailOf(row, viewer);
 }
@@ -193,7 +203,7 @@ export function auditRunDetail(viewer: AuditViewer, runId: string): AuditRunDeta
 export function exportAuditRuns(viewer: AuditViewer, filter: AuditFilter & { runId?: string | null }) {
   let rows: RunRow[];
   if (filter.runId) {
-    const row = db.query(`${RUN_SELECT} WHERE r.id = ? AND r.via <> 'chat' AND r.user_id = ?`).get(filter.runId, viewer.userId) as RunRow | null;
+    const row = db.query(`${RUN_SELECT} WHERE r.id = ? AND ${AUDITED("r")} AND r.user_id = ?`).get(filter.runId, viewer.userId) as RunRow | null;
     if (!row) throw new AgentError(404, "NOT_FOUND", "Not found");
     rows = [row];
   } else {
@@ -220,14 +230,14 @@ export function auditFacets(viewer: AuditViewer): AuditFacets {
     ORDER BY k.name COLLATE NOCASE LIMIT 500`).all({ user: viewer.userId }) as Array<{ id: string; name: string; key_prefix: string }>;
   for (const key of ownKeys) keys.set(key.id, { id: key.id, name: key.name, prefix: key.key_prefix, own: true, ownerName: null });
   const ownAgents = db.query(`SELECT id, name FROM agents WHERE owner_id = $user AND deleted_at IS NULL
-    UNION SELECT r.agent_id AS id, a.name FROM agent_runs r LEFT JOIN agents a ON a.id = r.agent_id WHERE r.user_id = $user AND r.via <> 'chat'
+    UNION SELECT r.agent_id AS id, a.name FROM agent_runs r LEFT JOIN agents a ON a.id = r.agent_id WHERE r.user_id = $user AND ${AUDITED("r")}
     LIMIT 500`).all({ user: viewer.userId }) as Array<{ id: string; name: string | null }>;
   for (const agent of ownAgents) agents.set(agent.id, { id: agent.id, name: agent.name, own: true });
   if (isAdmin(viewer)) {
     const runKeys = db.query(`SELECT DISTINCT r.key_id AS id, k.name, k.key_prefix, u.display_name FROM agent_runs r JOIN mcp_api_keys k ON k.id = r.key_id LEFT JOIN users u ON u.id = r.user_id
       WHERE r.via <> 'chat' AND r.user_id <> $user LIMIT 500`).all({ user: viewer.userId }) as Array<{ id: string; name: string; key_prefix: string; display_name: string | null }>;
     for (const key of runKeys) if (!keys.has(key.id)) keys.set(key.id, { id: key.id, name: key.name, prefix: key.key_prefix, own: false, ownerName: key.display_name });
-    const runAgents = db.query(`SELECT DISTINCT r.agent_id AS id, a.name FROM agent_runs r LEFT JOIN agents a ON a.id = r.agent_id WHERE r.via <> 'chat' AND r.user_id <> $user LIMIT 500`)
+    const runAgents = db.query(`SELECT DISTINCT r.agent_id AS id, a.name FROM agent_runs r LEFT JOIN agents a ON a.id = r.agent_id WHERE ${AUDITED("r")} AND r.user_id <> $user LIMIT 500`)
       .all({ user: viewer.userId }) as Array<{ id: string; name: string | null }>;
     for (const agent of runAgents) if (!agents.has(agent.id)) agents.set(agent.id, { id: agent.id, name: agent.name, own: false });
   }
@@ -239,7 +249,7 @@ export function auditFacets(viewer: AuditViewer): AuditFacets {
 export function auditVisibleTo(viewer: AuditViewer) {
   if (isAdmin(viewer)) return true;
   return db.query(`SELECT 1 FROM api_key_grants g JOIN mcp_api_keys k ON k.id = g.key_id WHERE k.user_id = $user AND g.module = 'agents' AND g.permission = 'run'
-    UNION ALL SELECT 1 FROM agent_runs WHERE user_id = $user AND via <> 'chat' LIMIT 1`).get({ user: viewer.userId }) !== null;
+    UNION ALL SELECT 1 FROM agent_runs r WHERE r.user_id = $user AND ${AUDITED("r")} LIMIT 1`).get({ user: viewer.userId }) !== null;
 }
 
 /**

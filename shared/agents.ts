@@ -583,6 +583,11 @@ export const EXTERNAL_BOUNDS = {
 /** `reports` (Wave 46): a report generation run, the report owner's, with no key. */
 export const AUDIT_VIAS = ["api", "mcp", "reports"] as const;
 export type AuditVia = typeof AUDIT_VIAS[number];
+/**
+ * MSG-F (T808): a run an agent made in Messages lists as `messages`, a via derived from its row
+ * (`via = 'chat'`, no chat, label `messages`; the column's CHECK is unchanged). Metadata only.
+ */
+export type AuditListVia = AuditVia | "messages";
 
 /**
  * One API or MCP run in the Audit log list (D366). Metadata only, for every reader: agent, key,
@@ -590,7 +595,7 @@ export type AuditVia = typeof AUDIT_VIAS[number];
  * the key's owner only; `full` says whether this reader may open the run's content.
  */
 export type AuditRunSummary = {
-  id: string; via: AuditVia; agentId: string; agentName: string | null;
+  id: string; via: AuditListVia; agentId: string; agentName: string | null;
   key: { id: string; name: string; prefix: string } | null;
   owner: { id: string; displayName: string | null };
   status: RunStatus; errorCode: string | null; model: string;
