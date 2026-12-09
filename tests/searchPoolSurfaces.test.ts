@@ -114,7 +114,7 @@ describe("inline and executor answers are identical", () => {
   test("REST: every scope and ⌘K's scope=all; MCP: search_notes, search_documents, search_workspace, search_crm, search_forms, list_whiteboards", async () => {
     const term = word("rs");
     for (const kind of KINDS) kind.seed(me.userId, `Rest ${kind.name}`, `${term} through rest`);
-    const scopes = ["all", "notes", "files", "whiteboards", "collections", "forms", "goals", "standups", "contacts"];
+    const scopes = ["all", "notes", "files", "whiteboards", "collections", "forms", "goals", "standups", "contacts", "time", "bookings"];
     for (const scope of scopes) {
       const { inline, executed } = await bothWays(async () => {
         resetSearchRateLimit();

@@ -1,4 +1,5 @@
 import { registerWorkspaceModule } from "../workspaceModules";
+import { runSearch } from "../searchPool";
 import { db } from "../db";
 import { registerActivityKinds } from "../../shared/itemActivity";
 import { WORK_KIND_ICONS } from "../../shared/workRefs";
@@ -89,15 +90,18 @@ registerWorkspaceModule({
   },
   searchScopes: [{
     scope: "bookings", label: "Bookings", module: "bookings",
-    search: ({ userId, q, limit }) => {
+    search: async ({ userId, q, limit }) => {
       const needle = q.trim();
       if (!needle) return { results: [], truncated: false };
       const take = Math.min(20, Math.max(1, limit));
       const types = db.query(`SELECT bt.* FROM booking_types bt WHERE ${readableContainerSql("booking_type", "bt")} AND instr(lower(bt.title), lower($q)) > 0 ORDER BY bt.title LIMIT $take`)
         .all({ userId, q: needle, take }) as TypeRow[];
       const match = needle.replace(/["*^:()]/g, " ").split(/\s+/).filter(Boolean).map((word) => `"${word}"*`).join(" ");
-      const bookings = match ? db.query(`SELECT b.* FROM bookings_fts f JOIN bookings b ON b.rowid = f.rowid WHERE bookings_fts MATCH $match AND ${readableBookingSql("b")} ORDER BY b.start_utc DESC LIMIT $take`)
-        .all({ userId, match, take: take + 1 }) as BookingRow[] : [];
+      // T860: the full-text step runs in a search executor (server/searchPool.ts), its access check in the query.
+      const bookings = match ? (await runSearch({
+        sql: `SELECT b.* FROM bookings_fts f JOIN bookings b ON b.rowid = f.rowid WHERE bookings_fts MATCH $match AND ${readableBookingSql("b")} ORDER BY b.start_utc DESC LIMIT $take`,
+        params: { userId, match, take: take + 1 }
+      }, userId)).rows as BookingRow[] : [];
       const results = [
         ...types.map((type) => ({ kind: "booking_type" as const, id: type.id, title: type.title, snippet: "Booking type", href: typeHref(type) })),
         ...bookings.map((booking) => ({ kind: "booking" as const, id: booking.id, title: `${booking.type_title} with ${booking.booker_name}`, snippet: `${STATUS_LABELS[booking.status]} · ${booking.start_utc.slice(0, 10)}`, href: bookingHref(booking) }))

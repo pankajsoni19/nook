@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { runSearch } from "../searchPool";
 import { audit, changedRows, db, now } from "../db";
 import { readableContainerSql } from "../access/workspaceItems";
 import { anchorBySql } from "../keyResources";
@@ -154,13 +155,16 @@ const ftsQuery = (q: string) => q.replace(/["*^():]/g, " ").split(/\s+/).filter(
 
 export const searchScope: SearchScopeDef = {
   scope: "time", label: "Time", module: "time", roles: ["admin", "member", "viewer", "guest"],
-  search: ({ userId, q, limit }) => {
+  search: async ({ userId, q, limit }) => {
     const match = ftsQuery(q);
     const projects = db.query(`SELECT p.id, p.name, p.short_id, p.code FROM time_projects p WHERE ${readableContainerSql("time_project", "p")} AND instr(lower(p.name), lower($q)) > 0 ORDER BY p.name LIMIT $limit`)
       .all({ userId, q: q.slice(0, 120), limit: limit + 1 }) as Array<{ id: string; name: string; short_id: string; code: string | null }>;
-    const entries = match ? db.query(`SELECT e.id, e.description, e.started_at, e.duration_s FROM time_entry_fts f JOIN time_entries e ON e.id = f.entry_id LEFT JOIN time_projects p ON p.id = e.project_id
-        WHERE time_entry_fts MATCH $match AND ${visibleEntrySql()} ORDER BY e.started_at DESC LIMIT $limit`)
-      .all({ userId, match, limit: limit + 1 }) as Array<{ id: string; description: string; started_at: string; duration_s: number | null }> : [];
+    // T860: the full-text step runs in a search executor (server/searchPool.ts), its access check in the query.
+    const entries = match ? (await runSearch({
+      sql: `SELECT e.id, e.description, e.started_at, e.duration_s FROM time_entry_fts f JOIN time_entries e ON e.id = f.entry_id LEFT JOIN time_projects p ON p.id = e.project_id
+        WHERE time_entry_fts MATCH $match AND ${visibleEntrySql()} ORDER BY e.started_at DESC LIMIT $limit`,
+      params: { userId, match, limit: limit + 1 }
+    }, userId)).rows as Array<{ id: string; description: string; started_at: string; duration_s: number | null }> : [];
     const results = [
       ...projects.map((row) => ({ kind: "time_project" as const, id: row.id, title: row.name, snippet: row.code ?? "Time project", href: projectHref(row) })),
       ...entries.map((row) => ({ kind: "time_entry" as const, id: row.id, title: row.description, snippet: `${row.started_at.slice(0, 10)} · ${formatDuration(entrySeconds(row))}`, href: `/time?entry=${row.id}`, updatedAt: row.started_at }))
