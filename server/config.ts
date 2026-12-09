@@ -487,6 +487,11 @@ export const config = {
   /** Live plus binned document bytes per user; 0 means unlimited. */
   userStorageQuotaBytes: integerEnv("USER_STORAGE_QUOTA_BYTES", 10_737_418_240, 0, Number.MAX_SAFE_INTEGER),
   minFreeDiskBytes: integerEnv("MIN_FREE_DISK_BYTES", 1_073_741_824, 0, Number.MAX_SAFE_INTEGER),
+  /**
+   * Full-text searches (server/searchPool.ts): how many executor processes run them (0 = on the
+   * server's own connection, with no deadline) and how long one may run before it is stopped.
+   */
+  search: { workers: integerEnv("SEARCH_WORKERS", 2, 0, 8), deadlineMs: integerEnv("SEARCH_DEADLINE_MS", 10_000, 100, 300_000) },
   /** Where file bytes live (STORAGE_BACKEND and the S3_* settings); server/objectStore.ts. Never logged. */
   storage: storageConfig,
   /** Online backups (BACKUP_*; server/backup). Never logged: the S3 part holds credentials. Tests switch these in process. */
