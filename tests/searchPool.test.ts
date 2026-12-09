@@ -348,6 +348,25 @@ describe("statements and restarts", () => {
     expect(db.query(both).all({ ...first.params, ...other.params } as never)).toEqual([{ id: "a" }, { id: "b" }, { id: "c" }]);
   });
 
+  test("an API key's filter names: 128 bits of SHA-256, and a name taken by another value in the same filter gets a suffix (a forced collision)", async () => {
+    const { reachFilter, setReachHashForTests } = await import("../server/keyResources");
+    const reach = new Map([["note", new Set(["a", "b"])], ["folder", new Set(["f1"])]]);
+    const filter = () => reachFilter({ kinds: reach } as Parameters<typeof reachFilter>[0], { note: "n.id", folder: "n.folder_id" });
+    const names = Object.keys(filter().params);
+    expect(names).toHaveLength(2);
+    for (const name of names) expect(name).toMatch(/^keyReach_[0-9a-f]{32}$/);
+    // Every name hashes the same: each list keeps its own name and value, in the same way every time.
+    setReachHashForTests(() => "0".repeat(32));
+    try {
+      const forced = filter();
+      expect(forced).toEqual(filter());
+      expect(forced.params).toEqual({ [`keyReach_${"0".repeat(32)}`]: JSON.stringify(["a", "b"]), [`keyReach_${"0".repeat(32)}_2`]: JSON.stringify(["f1"]) });
+      expect(forced.sql).toBe(`(n.id IN (SELECT value FROM json_each($keyReach_${"0".repeat(32)})) OR n.folder_id IN (SELECT value FROM json_each($keyReach_${"0".repeat(32)}_2)))`);
+    } finally {
+      setReachHashForTests(null);
+    }
+  });
+
   test("stopping the pool while executors could not start lets the next search start them again", async () => {
     const dir = mkdtempSync(join(tmpdir(), "nook-executor-"));
     const never = join(dir, "never.ts");
