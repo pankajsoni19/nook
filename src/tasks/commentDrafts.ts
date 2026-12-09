@@ -18,10 +18,16 @@ function useFor(userId: string) {
   if (owner !== userId) { drafts.clear(); owner = userId; }
 }
 
-/** The draft kept for this person's comment on `cardId`, or null. */
+/**
+ * The draft kept for this person's comment on `cardId`, or null. A file picked from Files comes back
+ * without its "share wider" confirmation: the card's readers may have changed since, so posting
+ * asks again (Amendment 2026-12-09 to D1745).
+ */
 export function readCommentDraft(userId: string, cardId: string): CommentDraft | null {
   useFor(userId);
-  return drafts.get(cardId) ?? null;
+  const draft = drafts.get(cardId);
+  if (!draft) return null;
+  return { text: draft.text, files: draft.files.map(({ confirmed: _confirmed, ...file }) => file) };
 }
 
 /**

@@ -121,3 +121,35 @@ test("a comment posted while the card closes is forgotten when the post succeeds
   expect((await third.waitFor(box)).value).toBe("retry me");
   await third.unmount();
 });
+
+test("a restored draft's file from Files comes back unconfirmed, and posting asks again before sharing it", async () => {
+  clearCommentDrafts();
+  const picked = { ...file, id: "f9", fromFiles: true, confirmed: true } as UploadedAttachment;
+  writeCommentDraft("u1", "k2", "see this", [picked]);
+  expect(readCommentDraft("u1", "k2")!.files[0]).toEqual({ ...file, id: "f9", fromFiles: true });
+  const posted: Array<{ confirmed?: boolean }> = [];
+  mockApi({
+    "GET /tasks/cards/k2": () => view,
+    "POST /tasks/cards/k2/comments": (call) => {
+      const body = call.body as { body: string; confirmed?: boolean };
+      posted.push(body);
+      if (!body.confirmed) return reply(409, { error: "People who can open this card will be able to open plan.txt", code: "CONFIRM_REQUIRED" });
+      return { comment: { id: "m2", card_id: "k2", author_id: "u1", author_name: "Ann", body: body.body, created_at: stamp, updated_at: stamp } };
+    }
+  });
+  const { CardDialog } = await import("../src/tasks/CardDialog");
+  const shown = await render(<CardDialog userId="u1" cardId="k2" boardId="b1" columns={columns} boardOwner onClose={() => undefined} onMissing={() => undefined} onElsewhere={() => undefined}
+    onChanged={() => undefined} onMove={() => undefined} onDelete={async () => undefined} notify={notifier as never} tags={[]} />);
+  const element = await shown.waitFor(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Write a comment"]'));
+  expect(element.value).toBe("see this");
+  await act(async () => { element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true })); });
+  const confirm = await shown.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Post") ?? null);
+  expect(document.body.textContent).toContain("Share this file?");
+  expect(posted[0]!.confirmed).toBeUndefined();
+  await act(async () => { confirm.click(); });
+  await shown.waitFor(() => posted.length === 2);
+  expect(posted[1]!.confirmed).toBe(true);
+  await shown.waitFor(() => element.value === "");
+  expect(readCommentDraft("u1", "k2")).toBeNull();
+  await shown.unmount();
+});
