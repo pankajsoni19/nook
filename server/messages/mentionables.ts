@@ -42,11 +42,14 @@ export function mentionablesChanged() {
   (trailing as { unref?: () => void }).unref?.();
 }
 
-/** Tests only: the coalescing window (0 = every change bumps at once); returns a restore that also clears a pending bump. */
+/** Tests only: the coalescing window (0 = every change bumps at once); clears a pending bump now, and returns a restore that clears one too. */
 export function setMentionablesWindowForTests(ms: number) {
   const before = windowMs;
   windowMs = ms;
   lastBumpAt = Number.NEGATIVE_INFINITY;
+  // A trailing bump left pending by an earlier test file would swallow this file's first change.
+  if (trailing) clearTimeout(trailing);
+  trailing = null;
   return () => {
     if (trailing) clearTimeout(trailing);
     trailing = null;
