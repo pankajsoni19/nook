@@ -20,6 +20,8 @@ import { shortcutGroups, type ShortcutContext } from "./shortcuts";
 import { moveApp, updateAppsLayout, type AppsLayout } from "./sidebarPrefs";
 import { useSidebarState } from "./useSidebarState";
 import { onChunkLoadFailure, runBeforeReload, setGuardedReload } from "../chunkReload";
+import { afterDialogsReleased } from "../historyDialogs";
+import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
 import { buildWatch } from "../update/buildWatch";
 import { guardedReload, reloadPage } from "../update/reload";
 import { UpdateNotice, useUpdateState } from "../update/UpdateNotice";
@@ -109,12 +111,17 @@ export function AppFrame({ tree, displayName, avatarUrl, onNavigate, onAccount, 
 
   const guardRef = useRef(guard);
   guardRef.current = guard;
+  // D1744: the phone drawer is a history layer (an entry of its own, as sheets have), so a move made
+  // from it waits until that entry is gone and pushes from the page's own.
+  const frameLayerRef = useRef(false);
   /** App's guard, then the page's, then the move; the drawer closes first so a confirm is not under it. */
   const guarded = useCallback((action: () => void) => {
+    const fromLayer = frameLayerRef.current;
     closeDrawer();
     const page = () => { const pageGuard = leaveGuardRef.current; if (pageGuard) pageGuard(action); else action(); };
     const app = guardRef.current;
-    if (app) app(page); else page();
+    const run = () => { if (app) app(page); else page(); };
+    if (fromLayer) afterDialogsReleased(run); else run();
   }, [closeDrawer]);
 
   // Update notice (src/update): the signed-in frame watches for a new build, and every reload to it
@@ -153,6 +160,11 @@ export function AppFrame({ tree, displayName, avatarUrl, onNavigate, onAccount, 
   const openPalette = useCallback(() => { rememberFocus(); closeDrawer(); setSheet(null); setPaletteOpen(true); }, [closeDrawer]);
   const openSheet = useCallback((which: "shortcuts" | "customize") => { if (!returnFocusRef.current) rememberFocus(); closeDrawer(); setPaletteOpen(false); setSheet(which); }, [closeDrawer]);
   const closePalette = () => { setPaletteOpen(false); restoreFocus(); };
+  // D1744: Back closes the phone drawer only (the page stays) and Forward opens it again, as the
+  // other layers do.
+  const drawerShown = mode === "drawer" && drawerOpen;
+  frameLayerRef.current = drawerShown;
+  useHistoryDialogGuard(drawerShown, closeDrawer, { reopen: openDrawer });
   const closeSheet = () => { setSheet(null); restoreFocus(); };
 
   const toggleRef = useRef(sidebar.toggle);

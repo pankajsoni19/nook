@@ -137,6 +137,8 @@ test("on a phone the frame has no sidebar until ☰ opens the drawer: a modal th
     expect(drawer.querySelector('nav[aria-label="Workspace"]')).not.toBeNull();
     // Navigating closes the drawer.
     await view.click(drawer.querySelector<HTMLAnchorElement>('a[href="/calendar"]')!);
+    // The drawer's history entry goes first (D1744), then the move.
+    await view.waitFor(() => opened.length > 0);
     expect(opened).toEqual(["calendar"]);
     expect(view.container.querySelector('[role="dialog"]')).toBeNull();
     // Escape closes it too.
