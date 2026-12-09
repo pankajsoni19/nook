@@ -17,7 +17,11 @@ const { parseSearch, resolveOperators } = await import("../server/messages/opera
 let alice: Session;
 let bob: Session;
 let big: Json;
-const word = `sn${Math.random().toString(36).slice(2, 7)}`;
+const tag = Math.random().toString(36).slice(2, 7);
+const word = `sn${tag}`;
+// Every word is this file's own, so the shared test database's other messages never match (paging to
+// the end and the oracle's MATCH stay small however many messages other files have indexed).
+const [alpha, beta, release, plan, cafe, budget, report] = ["al", "be", "rl", "pl", "cf", "bg", "rp"].map((head) => `${head}${tag}`);
 
 beforeAll(async () => {
   alice = await person("Snippet Alice");
@@ -29,7 +33,7 @@ beforeAll(async () => {
   const top = (db.query("UPDATE message_seq SET value = value + ? WHERE id = 1 RETURNING value").get(COUNT) as { value: number }).value;
   const at = new Date().toISOString();
   // Long texts with many hits (and a phrase split across them), short ones, file names only.
-  const long = Array.from({ length: 300 }, (_, index) => `${word}${index % 3 ? "" : "x"} alpha beta café release`).join(" ");
+  const long = Array.from({ length: 300 }, (_, index) => `${word}${index % 3 ? "" : "x"} ${alpha} ${beta} ${cafe}é ${release}`).join(" ");
   db.transaction(() => {
     const insert = db.query("INSERT INTO messages (id, seq, channel_id, thread_root_id, author_kind, author_user_id, body_md, text_fallback, created_at, has_link, reply_count) VALUES (?, ?, ?, NULL, 'user', ?, ?, ?, ?, 0, 0)");
     const pin = db.query("INSERT INTO message_pins (channel_id, message_id, pinned_by, created_at) VALUES (?, ?, ?, ?)");
@@ -37,10 +41,10 @@ beforeAll(async () => {
       const id = Bun.randomUUIDv7();
       const seq = top - COUNT + 1 + n;
       const room = n % 4 === 3 ? secret.id : big.id;
-      const text = n % 40 === 0 ? long : n % 9 === 0 ? "" : n % 7 === 0 ? `note ${word} number ${n} release plan, Cafe` : `plain words ${n} release`;
+      const text = n % 40 === 0 ? long : n % 9 === 0 ? "" : n % 7 === 0 ? `note ${word} number ${n} ${release} ${plan}, ${cafe.toUpperCase()}E` : `plain words ${n} ${release}`;
       insert.run(id, seq, room, n % 2 ? alice.userId : bob.userId, text, text, at);
       indexMessage(seq, text, true);
-      if (n % 9 === 0) db.query("UPDATE message_fts SET files = ? WHERE rowid = ?").run(`${word}-report-${n}.pdf budget café.csv`, seq);
+      if (n % 9 === 0) db.query("UPDATE message_fts SET files = ? WHERE rowid = ?").run(`${word}-${report}-${n}.pdf ${budget} ${cafe}é.csv`, seq);
       if (n % 30 === 0) pin.run(room, id, alice.userId, at);
     }
   })();
@@ -65,7 +69,7 @@ function pageThrough(userId: string, q: string) {
 
 describe("snippets after ranking (D1602)", () => {
   test("every hit's snippet is the main index's, byte for byte: words, prefixes, operators, has:pin, file names", () => {
-    const queries = [word, `${word}x`, `${word} release`, "release plan", "cafe", "budget", "report", "alpha beta", `has:pin ${word}`, "has:pin budget", `in:#${big.name} ${word}`, `from:@me ${word}`];
+    const queries = [word, `${word}x`, `${word} ${release}`, `${release} ${plan}`, `${cafe}e`, budget, report, `${alpha} ${beta}`, `has:pin ${word}`, `has:pin ${budget}`, `in:#${big.name} ${word}`, `from:@me ${word}`];
     let checked = 0;
     let fileHits = 0;
     for (const session of [alice, bob]) {
