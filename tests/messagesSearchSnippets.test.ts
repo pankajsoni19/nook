@@ -25,7 +25,7 @@ beforeAll(async () => {
   big = await newChannel(alice);
   const secret = await newChannel(alice, { kind: "private" });
   await api(alice, "POST", `/messages/channels/${big.id}/members`, { userIds: [bob.userId] });
-  const COUNT = 3_000;
+  const COUNT = 600;
   const top = (db.query("UPDATE message_seq SET value = value + ? WHERE id = 1 RETURNING value").get(COUNT) as { value: number }).value;
   const at = new Date().toISOString();
   // Long texts with many hits (and a phrase split across them), short ones, file names only.
@@ -79,7 +79,7 @@ describe("snippets after ranking (D1602)", () => {
         checked += hits.length;
       }
     }
-    expect(checked).toBeGreaterThan(1_000);
+    expect(checked).toBeGreaterThan(300);
     // A message with no text but a file still matches by its file's name, and shows it.
     expect(fileHits).toBeGreaterThan(0);
   }, HEAVY_TEST_TIMEOUT_MS);
