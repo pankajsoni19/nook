@@ -28,8 +28,8 @@ import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseM
 import { messagesStoreFor, useMessagesState, type MessagesStore } from "./store";
 import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChannel } from "./storeModel";
 import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmBot, dmIntroText, isSelfDm } from "./dmModel";
-import { authorActivity, channelMentionRule, plainMentions } from "./messageMentionsModel";
-import { agentsHint } from "./messageMentionsModel";
+import { authorActivity, channelMentionRule, plainMentions } from "../ui/mentions/mentionTokensModel";
+import { agentsHint } from "../ui/mentions/mentionTokensModel";
 import { mentionsRowCount, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel, type PendingMessage } from "./timelineModel";

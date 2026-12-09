@@ -14,7 +14,7 @@ import { isTouchDevice } from "./composerModel";
 import { echoPainted } from "./perf";
 import { MessageMarkdown } from "./MessageText";
 import { MessageReactions } from "./MessageReactions";
-import { NO_MENTIONS, type ChannelMentionRule } from "./messageMentionsModel";
+import { NO_MENTIONS, type ChannelMentionRule } from "../ui/mentions/mentionTokensModel";
 import { needsCatalog, reactionCapReached, reactionGlyphOf, reactionKeyForGlyph } from "./reactionModel";
 import { useMessagesState, type MessagesStore } from "./store";
 import { summaryTiles, thinkingName } from "./storeModel";

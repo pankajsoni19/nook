@@ -3,7 +3,7 @@ import { useState } from "react";
 import { installDom, mockApi, render } from "./support/dom";
 import { MENTIONABLE_LIMIT_DEFAULT, mentionMarkdown, type MentionCandidate } from "../shared/itemActivity";
 import { settleEdit, showStored, storeShown, unitAtCaret } from "../src/ui/mentions/mentionUnits";
-import { textEdit, type MentionToken } from "../src/messages/messageMentionsModel";
+import { textEdit, type MentionToken } from "../src/ui/mentions/mentionTokensModel";
 
 /**
  * D1736 (card comment boxes, after D1733): a mention is one unit. Opening stored text never loses a

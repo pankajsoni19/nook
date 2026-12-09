@@ -1,12 +1,18 @@
-import { AGENT_MENTION_PATTERN, agentMentionMarkdown, blankCode, CHANNEL_MENTION_PATTERN, channelMentionMarkdown, MESSAGE_LIMITS, type ChannelKind, type MentionableAgent, type MentionablePerson, type MessageMentions, type MessageView } from "../../shared/messages";
-import { MENTION_PATTERN, mentionMarkdown } from "../../shared/itemActivity";
-import type { MentionTrigger } from "../ui/mentions/mentionModel";
+import { AGENT_MENTION_PATTERN, agentMentionMarkdown, blankCode, CHANNEL_MENTION_PATTERN, channelMentionMarkdown, MESSAGE_LIMITS, type ChannelKind, type MentionableAgent, type MentionablePerson, type MessageMentions, type MessageView } from "../../../shared/messages";
+import { MENTION_PATTERN, mentionMarkdown } from "../../../shared/itemActivity";
+import type { MentionTrigger } from "./mentionModel";
 
 /**
  * @mentions in Messages (docs/plan/MESSAGES.md §7.3, D1538). Pure. Messages store the app's mention
  * syntax (`@[Name](user:<id>)`, `@[channel](channel:<id>)`); the timeline draws each as a chip with the
  * person's CURRENT name (the message's `mentions.users`), so the stored label and the raw syntax never
  * show. Code spans and fenced blocks are left exactly as written.
+ *
+ * Lives in src/ui/mentions/ (moved from src/messages/messageMentionsModel.ts in MSG-F, D1602) because
+ * the shared mention box (MentionTextarea, mentionUnits) uses its tokens too: `MentionToken`,
+ * `findMentions`, `textEdit`, `rebaseTokens`, `liveTokens`, `tokensAfterPick`, `storedMentions`,
+ * `displayMentions`. Not to be confused with ./mentionModel.ts (the "@query" trigger and the people
+ * picker's keyboard, shared with the rich editor).
  */
 
 type Found = { start: number; end: number; kind: MentionKind; id: string; label: string };

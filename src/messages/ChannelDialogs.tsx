@@ -7,7 +7,7 @@ import { errorCode, failureText } from "./api";
 import { DmAvatar } from "./ChannelList";
 import { conversationTitle } from "./dmModel";
 import { addTarget, FORWARD_MAX, FORWARD_TOO_LARGE_TEXT, filesToConfirm, forwardHint, forwardTargets, refusalText, removeTarget, shareFilesText, type ForwardTarget, type ShareFile } from "./forwardModel";
-import { plainMentions } from "./messageMentionsModel";
+import { plainMentions } from "../ui/mentions/mentionTokensModel";
 import { channelNameHint, tidyChannelName } from "./routeModel";
 import { LAYER } from "./layers";
 

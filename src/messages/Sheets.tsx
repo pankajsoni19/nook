@@ -11,7 +11,7 @@ import * as messagesApi from "./api";
 import { failureText } from "./api";
 import { isTouchDevice } from "./composerModel";
 import { channelNameHint, tidyChannelName } from "./routeModel";
-import { plainMentions } from "./messageMentionsModel";
+import { plainMentions } from "../ui/mentions/mentionTokensModel";
 import { LAYER, SHEET_CLICK_GRACE_MS } from "./layers";
 
 /**

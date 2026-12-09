@@ -1,4 +1,4 @@
-import { findMentions, liveTokens, rebaseTokens, storedMentions, textEdit, type MentionToken } from "../../messages/messageMentionsModel";
+import { findMentions, liveTokens, rebaseTokens, storedMentions, textEdit, type MentionToken } from "./mentionTokensModel";
 
 /**
  * The card comment boxes' mentions as whole units (D1733, D1736). Pure. The box shows "@Name" for a

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { channelSegment, formatMessagesPath, formatSearchQuery, messagesRoute, parseMessagesRoute, parseMessagesSegments, parseSearchQuery, phonePane, routeSegments } from "../src/messages/routeModel";
 import { addChosen, composerPlaceholder, conversationOrder, conversationTitle, countLabel, dmIntroText, isSelfDm, PICKER_MAX, pickerHint, pickerKeyAction, pickerResults, removeChosen, splitConversations } from "../src/messages/dmModel";
-import { chipPlan, findMentions, insertMentionRow, mentionName, mentionRows, mentionTarget, moveRow, notInChannelText, plainMentions } from "../src/messages/messageMentionsModel";
+import { chipPlan, findMentions, insertMentionRow, mentionName, mentionRows, mentionTarget, moveRow, notInChannelText, plainMentions } from "../src/ui/mentions/mentionTokensModel";
 import { anyNeedsCatalog, chipLabel, needsCatalog, reactionCapReached, reactionGlyphOf, reactionKeyForGlyph, reactionNameOf, reactionShortcode, stripTone } from "../src/messages/reactionModel";
 import { mentionsRowCount, threadBadgesFrom, threadsRowCount, trackThreadBadge } from "../src/messages/viewsModel";
 import { appendPage, conversationOptions, highlightParts, searchProblem, whenLabel } from "../src/messages/viewsPageModel";

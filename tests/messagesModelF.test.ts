@@ -5,7 +5,7 @@ import { threadsUnreadCount } from "../src/messages/viewsModel";
 import { mentionablesReloadMs } from "../src/messages/useMessageStream";
 import { cardUnread, pinClamp, quickReplyKey, quickReplyOpen } from "../src/messages/viewsPageModel";
 import { threadPathIn, threadPlace } from "../src/messages/routeModel";
-import { channelMentionAsks } from "../src/messages/messageMentionsModel";
+import { channelMentionAsks } from "../src/ui/mentions/mentionTokensModel";
 import { CHANNEL_ID, channelView, ME, message, messageId, summary } from "./support/messagesFixtures";
 
 /** MSG-F (docs/plan/MESSAGES.md §11): the client models behind this wave's screens. */

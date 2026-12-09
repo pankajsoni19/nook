@@ -9,7 +9,7 @@ import { findMentionTrigger, mentionKeyAction, type MentionTrigger } from "../ui
 import { resetMentionAvatars, seedMentionAvatars } from "../ui/mentions/mentionAvatars";
 import "../ui/mentions/mentions.css";
 import { errorCode, mentionable } from "./api";
-import { agentRows, holdsAgent, withAgents, insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, rebaseTokens, storedMentions, tokensAfterPick, type ChannelMentionRule, type MentionRow, type MentionToken } from "./messageMentionsModel";
+import { agentRows, holdsAgent, withAgents, insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, rebaseTokens, storedMentions, tokensAfterPick, type ChannelMentionRule, type MentionRow, type MentionToken } from "../ui/mentions/mentionTokensModel";
 import { useUncontrolledEmoji } from "./useComposerEmoji";
 
 /**
@@ -20,7 +20,7 @@ import { useUncontrolledEmoji } from "./useComposerEmoji";
  * conversation's `/mentionable` (members first, people not in it marked, `@channel` when you may).
  *
  * D1545: a pick writes `@Name` (or `@channel`) into the box, never the stored syntax, and the box keeps
- * a token for it; `stored()` turns the text into what is sent or saved (messageMentionsModel's
+ * a token for it; `stored()` turns the text into what is sent or saved (mentionTokensModel's
  * `storedMentions`). The members' names the list resolved here also let a typed exact `@Full Name`
  * convert, and a typed `@channel` converts when you may use it.
  */

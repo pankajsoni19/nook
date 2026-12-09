@@ -10,7 +10,7 @@ import { DmAvatar } from "./ChannelList";
 import { kindIcon } from "../files/format";
 import { conversationTitle } from "./dmModel";
 import { MessageMarkdown } from "./MessageText";
-import { NO_MENTIONS, plainMentions } from "./messageMentionsModel";
+import { NO_MENTIONS, plainMentions } from "../ui/mentions/mentionTokensModel";
 import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeModel";
 import { fullTimeLabel, hasKnownBlock, repliesLabel } from "./timelineModel";
 import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";

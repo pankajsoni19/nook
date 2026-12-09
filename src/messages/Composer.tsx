@@ -9,7 +9,7 @@ import { grow } from "./MessageRow";
 import { beginSend } from "./perf";
 import { useComposerPicker } from "./useComposerEmoji";
 import { useComposerSuggest } from "./useComposerMentions";
-import { channelMentionAsks, channelMentionNote, displayMentions, type ChannelMentionRule } from "./messageMentionsModel";
+import { channelMentionAsks, channelMentionNote, displayMentions, type ChannelMentionRule } from "../ui/mentions/mentionTokensModel";
 import { pendingFileView, sendGate } from "./attachModel";
 import { AttachButton, chipHelpers, useAttachQueue } from "./ComposerFiles";
 import { formatShortcut, isMac, readFormatBar, writeFormatBar } from "./formatKeys";

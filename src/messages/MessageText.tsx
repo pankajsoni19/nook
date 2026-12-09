@@ -3,7 +3,7 @@ import { Bot } from "lucide-react";
 import type { MessageMentions } from "../../shared/messages";
 import { Markdown, type RenderContext } from "../chat/markdown/render";
 import { MentionChip } from "../ui/mentions/Mentions";
-import { chipPlan, mentionName, mentionTarget } from "./messageMentionsModel";
+import { chipPlan, mentionName, mentionTarget } from "../ui/mentions/mentionTokensModel";
 
 /**
  * A message's Markdown with its @mentions as chips (D1538): `@[Name](user:<id>)` is the person's chip

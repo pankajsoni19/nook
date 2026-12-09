@@ -7,7 +7,7 @@ import { EmptyState } from "../ui/EmptyState";
 import { failureText } from "./api";
 import { MessageFiles } from "./MessageFiles";
 import { MessageMarkdown } from "./MessageText";
-import { NO_MENTIONS } from "./messageMentionsModel";
+import { NO_MENTIONS } from "../ui/mentions/mentionTokensModel";
 import type { MessagesStore } from "./store";
 import type { PinEntry } from "./storeModel";
 import { fullTimeLabel, hasKnownBlock } from "./timelineModel";

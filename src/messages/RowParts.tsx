@@ -9,7 +9,7 @@ import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
 import { FormatBar, formatTextarea } from "./FormatBar";
 import { formatShortcut, isMac } from "./formatKeys";
 import { useComposerSuggest } from "./useComposerMentions";
-import { authorActivity, channelMentionAsks, displayMentions, notInChannelText } from "./messageMentionsModel";
+import { authorActivity, channelMentionAsks, displayMentions, notInChannelText } from "../ui/mentions/mentionTokensModel";
 import { MessageFiles } from "./MessageFiles";
 import { emojiLoading, grow, reactionKeyWhenReady, RowActionsContext, takeEditDraft } from "./MessageRow";
 import type { PostNotice } from "./storeModel";
