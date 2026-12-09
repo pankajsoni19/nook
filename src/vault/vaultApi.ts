@@ -1,4 +1,5 @@
 import { api, ApiError } from "../api";
+import { noteResponseBuild } from "../update/buildWatch";
 import type { CellStatus, EnvLevel, SecretType } from "../../shared/vault";
 
 /** docs/plan/API_CONTRACTS.md § Vault (Waves 25–26): the session API under /api/vault. */
@@ -144,6 +145,8 @@ export const importEntries = (vaultId: string, envId: string, body: { entries: A
 /** The export as a file: a plain fetch (the answer is an attachment, not JSON); errors come back as ApiError. */
 export async function exportEnvironment(vaultId: string, envId: string, format: "dotenv" | "json" | "csv", comments: boolean) {
   const response = await fetch(`/api${v(vaultId)}/environments/${encodeURIComponent(envId)}/export?format=${format}${comments ? "&comments=1" : ""}`, { credentials: "same-origin" });
+  // The update notice: X-Nook-Build is read here as api() reads it.
+  noteResponseBuild(response);
   if (!response.ok) {
     const payload = await response.json().catch(() => ({})) as { error?: unknown };
     throw new ApiError(typeof payload.error === "string" ? payload.error : `Request failed (${response.status})`, response.status, payload);

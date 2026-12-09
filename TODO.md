@@ -171,7 +171,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (update notice, v0.49.0)
 
-- [ ] `chatApi.ts` and `vaultApi.ts` use their own `fetch` and don't read `X-Nook-Build` (focus and the 10-minute check still cover them).
 - [ ] A chunk failure in a lazy app can reach the root error boundary before a leave confirm is answered (the crash card has its own Reload).
 - [ ] ⌘K "Reload to update" by Enter did nothing once in QA (likely browser-pane focus); not reproduced.
 
