@@ -58,8 +58,27 @@ const withSnippet = (parts: unknown[], snippet: unknown): Pick<ResultRow, "meta"
   const segments = segmentsOf(snippet);
   if (!segments.some((segment) => segment.hit)) return { meta };
   const lead = join(...parts);
-  return { meta, metaSegments: [...(lead ? [{ text: `${lead} · `, hit: false }] : []), ...segments] };
+  return { meta, metaSegments: leadToFirstMark([...(lead ? [{ text: `${lead} · `, hit: false }] : []), ...segments]) };
 };
+
+/** How much text a ⌘K hint keeps before its first marked word (D1740): the row shows about 20 characters at 390 px. */
+export const HINT_LEAD_CHARS = 16;
+/**
+ * D1740: a ⌘K row's hint is one line cut with "…" at its end, so a marked word past its width never
+ * showed ("…agreed to review the launch checklist o…" for "press kit"). The hint now starts a word or
+ * two before the first mark, at most HINT_LEAD_CHARS characters, after a leading "…".
+ */
+export function leadToFirstMark(segments: readonly SearchSegment[], maxLead = HINT_LEAD_CHARS): SearchSegment[] {
+  const first = segments.findIndex((segment) => segment.hit);
+  if (first <= 0) return [...segments];
+  const before = segments.slice(0, first).map((segment) => segment.text).join("");
+  if (before.length <= maxLead) return [...segments];
+  // The last whole words that fit, cut at a space (no word starts mid-way).
+  const tail = before.slice(before.length - maxLead);
+  const space = tail.search(/\s/);
+  const kept = (space >= 0 ? tail.slice(space) : "").replace(/^[\s·]+/, "");
+  return [{ text: `…${kept}`, hit: false }, ...segments.slice(first)];
+}
 const day = (value: string) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : new Date(value);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
