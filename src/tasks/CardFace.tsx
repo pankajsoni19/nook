@@ -80,8 +80,14 @@ const blockerLabel = (count: number) => count === 1 ? "blocked by 1 open card" :
 /** Initials for an avatar: the first letters of the first and last words ("Asha Rao" → "AR"). */
 /** D1731: an assignee face's tooltip: the name, and "(no access)" for someone who can no longer read the board. */
 export const personTitle = (person: { display_name: string; can_read?: number }) => person.can_read === 0 ? `${person.display_name} (no access)` : person.display_name;
-/** The "+N" chip's tooltip: the names it stands for. */
-export const moreTitle = (people: ReadonlyArray<{ display_name: string; can_read?: number }>) => people.map(personTitle).join(", ");
+/** How many names the "+N" chip's tooltip lists before "and N more". */
+export const MORE_TITLE_NAMES = 10;
+/** The "+N" chip's tooltip: the names it stands for, the first ten and then "and N more". */
+export const moreTitle = (people: ReadonlyArray<{ display_name: string; can_read?: number }>) => {
+  const named = people.slice(0, MORE_TITLE_NAMES).map(personTitle).join(", ");
+  const rest = people.length - MORE_TITLE_NAMES;
+  return rest > 0 ? `${named}, and ${rest} more` : named;
+};
 
 export function initials(name: string) {
   const words = name.trim().split(/\s+/).filter(Boolean);

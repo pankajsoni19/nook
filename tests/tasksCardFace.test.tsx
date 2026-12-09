@@ -185,3 +185,12 @@ test("lane cards are named groups described by their excerpt, with the Move butt
   expect(markup).toContain('aria-label="Plain" aria-roledescription="Draggable card" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight" aria-describedby="task-card-keys"');
   expect(markup).toContain('</div><button class="icon-button task-card-more" aria-haspopup="dialog" aria-label="More actions for “Fix login”"');
 });
+
+test('the "+N" tooltip names at most ten people, then "and N more"', async () => {
+  const { moreTitle } = await import("../src/tasks/CardFace");
+  const people = (count: number) => Array.from({ length: count }, (_, index) => ({ display_name: `P${index + 1}`, can_read: index === 0 ? 0 : 1 }));
+  expect(moreTitle(people(2))).toBe("P1 (no access), P2");
+  expect(moreTitle(people(10))).toBe("P1 (no access), P2, P3, P4, P5, P6, P7, P8, P9, P10");
+  expect(moreTitle(people(11))).toBe("P1 (no access), P2, P3, P4, P5, P6, P7, P8, P9, P10, and 1 more");
+  expect(moreTitle(people(200))).toMatch(/P10, and 190 more$/);
+});
