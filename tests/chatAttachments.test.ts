@@ -108,8 +108,10 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   // One server serves every test file: leave no provider (others expect to be the default) and the public-links policy off.
-  const settings = await send(admin, "GET", "/agents/admin/settings");
-  if (settings.body.settings?.publicChatLinks) await send(admin, "PUT", "/agents/admin/settings", { publicChatLinks: false, expectedRevision: settings.body.settings.revision });
+  // Directly, not through the admin's session: retireUsersAfterFile's afterAll (registered first) may already have blocked it.
+  const { readAgentSettings, writeAgentSettings } = await import("../server/agents/settings");
+  const settings = readAgentSettings();
+  if (settings.publicChatLinks) writeAgentSettings(admin.userId, { publicChatLinks: false }, settings.revision);
   const { deleteProvider } = await import("../server/agents/providers");
   deleteProvider(admin.userId, providerId);
   fake.stop();
