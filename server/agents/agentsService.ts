@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { purgeAfterFrom } from "../bin";
 import { AGENT_BOUNDS, type AgentDetail, type AgentSummary, type AgentToolRef } from "../../shared/agents";
 import { readAgentSettings, roleMayCreate } from "./settings";
@@ -206,8 +206,8 @@ export function updateAgent(actor: { userId: string; role: string }, id: string,
 export function deleteAgent(actor: { userId: string }, id: string) {
   ownedAgent(id, actor.userId);
   const timestamp = now();
-  const binned = db.query("UPDATE agents SET deleted_at = ?, deleted_by = ?, purge_after = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").run(timestamp, actor.userId, purgeAfterFrom(new Date(timestamp)), timestamp, id);
+  const binned = changedRows(db.query("UPDATE agents SET deleted_at = ?, deleted_by = ?, purge_after = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL"), timestamp, actor.userId, purgeAfterFrom(new Date(timestamp)), timestamp, id);
   audit(actor.userId, null, "agents.agent.delete", { agentId: id });
-  if (binned.changes) mentionablesChanged(); // T809: Messages' @ lists refresh.
+  if (binned) mentionablesChanged(); // T809: Messages' @ lists refresh.
   return { ok: true as const, purgeAfter: purgeAfterFrom(new Date(timestamp)) };
 }

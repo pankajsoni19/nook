@@ -21,6 +21,8 @@ export const messagesAuditIndexesMigration: Migration = {
   id: 180,
   name: "messages_audit_indexes",
   up(db) {
+    // Always there in a real database; some migration tests run the list with 039 skipped (as 179 allows for 046).
+    if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_runs'").get() === null) return;
     db.exec(`
       CREATE INDEX IF NOT EXISTS agent_runs_messages_time ON agent_runs(queued_at DESC) WHERE ${MESSAGES_RUN};
       CREATE INDEX IF NOT EXISTS agent_runs_messages_agent ON agent_runs(agent_id, queued_at DESC) WHERE ${MESSAGES_RUN};
