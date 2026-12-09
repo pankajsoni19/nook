@@ -1,7 +1,7 @@
 import type { ReactionAggregate } from "../../shared/reactions";
 import type { AgentLimitWindow, AgentRefusalCode, ChannelSummary, ChannelView, FollowedThread, MembershipState, MessageAuthor, MessageEventData, MessageView, PinsPage, PostResult, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
 import type { PendingMessage } from "./timelineModel";
-import { forgetThreadPriors, noteThreadPrior, threadsBaseFrom, trackThreadBadge, type ThreadsBase } from "./viewsModel";
+import { forgetThreadPriors, noteThreadPrior, settleCoveredThreads, threadsBaseFrom, trackThreadBadge, type ThreadsBase } from "./viewsModel";
 
 /**
  * The Messages client cache and the pure functions that change it (docs/plan/MESSAGES.md §5.4, §5.6):
@@ -178,6 +178,12 @@ export function trackThreadsPage(state: MessagesState, threads: readonly Followe
     else delete badges[thread.root.id];
   }
   return { ...state, threadBadges: badges, threadsBase: base };
+}
+
+/** MSG-G (D1608): `next` is `state` after a frame the bootstrap's count already has; the Threads number does not move for it. */
+export function settleCoveredFrame(state: MessagesState, next: MessagesState): MessagesState {
+  const base = settleCoveredThreads(state.threadsBase, next.threadsBase, state.threadBadges ?? {}, next.threadBadges ?? {});
+  return base === next.threadsBase ? next : { ...next, threadsBase: base };
 }
 
 /** MSG-F: the bootstrap's `threadsUnread` (absent from an older server: the count stays the threads known here). */
