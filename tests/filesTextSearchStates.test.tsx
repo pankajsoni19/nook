@@ -36,6 +36,15 @@ test("D1: a later page that fails (a 429) keeps the hits already read, marked tr
   await expect(fileSearchPages(async () => { throw new ApiError("Too many searches", 429); }, () => false, undefined, { delayMs: 0 })).rejects.toThrow("Too many searches");
 });
 
+test("D3: the Files page searches file text only after a longer pause than 300 ms keys (the shared search debounce)", async () => {
+  const { FILES_TEXT_DEBOUNCE_MS } = await import("../src/search/FileSearchResults");
+  const { SEARCH_DEBOUNCE_MS } = await import("../src/search/searchApi");
+  expect(FILES_TEXT_DEBOUNCE_MS).toBeGreaterThanOrEqual(400);
+  expect(FILES_TEXT_DEBOUNCE_MS).toBeGreaterThan(SEARCH_DEBOUNCE_MS);
+  const source = await Bun.file(new URL("../src/files/FilesApp.tsx", import.meta.url)).text();
+  expect(source).toContain("useFileSearch(query, data !== null, (hit) => textOnlyHit(hit, query), FILES_TEXT_DEBOUNCE_MS)");
+});
+
 test("D3: a later page waits a moment, and a keystroke meanwhile (the abort) cancels it", async () => {
   const controller = new AbortController();
   const asked: number[] = [];

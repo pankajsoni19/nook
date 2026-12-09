@@ -32,6 +32,8 @@ type Page = { results: FileSearchHit[]; truncated: boolean };
 export const FILE_SEARCH_PAGE_DELAY_MS = 450;
 /** The longest a rate-limited search waits (its Retry-After, at most this) before its one retry. */
 export const FILE_SEARCH_RETRY_MAX_MS = 5_000;
+/** The Files page waits this long after the last key before searching file text (D1739: at 300 ms a key the shared 300 ms debounce searched on every key, and about 30 keys reached the search limit, 20 in 10 s). */
+export const FILES_TEXT_DEBOUNCE_MS = 450;
 
 const wait = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
   if (signal?.aborted) { reject(new DOMException("Aborted", "AbortError")); return; }
@@ -79,8 +81,9 @@ export function retryDelay(reason: unknown): number | null {
  * FILE_SEARCH_WANT hits pass it; it is read when the search runs, so it may change between renders.
  * D1739: a rate-limited first page waits for its Retry-After (bounded) and is retried once, still
  * "loading" meanwhile (a new keystroke cancels the wait); `retry()` runs a failed search again.
+ * `debounceMs`: how long typing must pause first (the Files page waits FILES_TEXT_DEBOUNCE_MS).
  */
-export function useFileSearch(query: string, enabled: boolean, count?: (hit: FileSearchHit) => boolean) {
+export function useFileSearch(query: string, enabled: boolean, count?: (hit: FileSearchHit) => boolean, debounceMs = SEARCH_DEBOUNCE_MS) {
   const active = enabled && isSearchable(query);
   const key = active ? query : "";
   const [loaded, setLoaded] = useState<State | null>(null);
@@ -103,7 +106,7 @@ export function useFileSearch(query: string, enabled: boolean, count?: (hit: Fil
         })
         .then((response) => { if (!signal.aborted) setLoaded({ key, status: "ready", results: response.results, truncated: response.truncated, error: "" }); })
         .catch((reason: unknown) => { if (!signal.aborted) setLoaded({ key, status: "error", results: [], truncated: false, error: searchErrorMessage(reason) }); });
-    }, SEARCH_DEBOUNCE_MS);
+    }, debounceMs);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [active, key, attempt]);
   const current = loaded && loaded.key === key ? loaded : null;

@@ -14,7 +14,7 @@ import { canRenameFolder, InlineRenameField, useFolderRename } from "../shell/fo
 import { ReportOverflowMenu } from "../reports/reportCommands";
 import { countByFolder } from "../shell/folderTree";
 import { readFilesHistorySnapshot, type FilesNavigationSnapshot, type FilesPanel } from "../filesNavigation";
-import { FILE_SEARCH_WANT, FileSearchResults, matchedText, useFileSearch, type FileSearchHit } from "../search/FileSearchResults";
+import { FILE_SEARCH_WANT, FileSearchResults, FILES_TEXT_DEBOUNCE_MS, matchedText, useFileSearch, type FileSearchHit } from "../search/FileSearchResults";
 import { closedPreviewTarget, documentInFolder, filesRoute, resolveFilesPanel, resolveFilesRoute, type FilesRoute } from "../filesRoute";
 import { isMobileViewport } from "../mobileNavigation";
 import { formatRoute, parseRoute, type Route } from "../router";
@@ -304,7 +304,7 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
   // ("In file text"), best first, leaving out the files the name filter already shows.
   // D1727: when the best hits are all files the name filter shows, later pages are read until 20
   // files match in their text alone (a file the name filter matches is never counted).
-  const textSearch = useFileSearch(query, data !== null, (hit) => textOnlyHit(hit, query));
+  const textSearch = useFileSearch(query, data !== null, (hit) => textOnlyHit(hit, query), FILES_TEXT_DEBOUNCE_MS);
   const { textHits, textTruncated } = useMemo(() => {
     const shown = new Set(visible.map((item) => item.id));
     const hits = textSearch.results.filter((hit) => matchedText(hit) && !shown.has(hit.id));
