@@ -1,0 +1,219 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { useState } from "react";
+import { installDom, mockApi, render } from "./support/dom";
+import { MENTIONABLE_LIMIT_DEFAULT, mentionMarkdown, type MentionCandidate } from "../shared/itemActivity";
+import { settleEdit, showStored, storeShown, unitAtCaret } from "../src/ui/mentions/mentionUnits";
+import type { MentionToken } from "../src/messages/messageMentionsModel";
+
+/**
+ * D1736 (card comment boxes, after D1733): a mention is one unit. Opening stored text never loses a
+ * mention (one that would not come back exactly stays in its stored form), and an edit that breaks a
+ * mention removes the whole "@Name", keeping what was typed. A pick goes through the browser's own
+ * editing where it exists, so Ctrl/⌘+Z takes it back.
+ */
+installDom("http://nook.test/tasks");
+const { act } = await import("react");
+const { MentionTextarea } = await import("../src/ui/mentions/MentionTextarea");
+
+const ada = "9596990f-f752-46a2-a66a-e41305b37ea8";
+const lena = "10c07d1b-3296-4e2e-a650-7b4d2d1c7bfe";
+const at = (name: string, id = ada) => mentionMarkdown(name, id);
+
+describe("showStored: an unedited comment saves exactly as stored", () => {
+  const cases: [string, string, string][] = [
+    ["clean", `Thanks ${at("Ada")}, see ${at("Lena Fisch", lena)}.`, "Thanks @Ada, see @Lena Fisch."],
+    ["glued word after", `${at("Ada")}s typo`, `${at("Ada")}s typo`],
+    ["glued word before", `x${at("Ada")} typo`, `x${at("Ada")} typo`],
+    ["after a colon", `cc:${at("Ada")}`, `cc:${at("Ada")}`],
+    ["in quotes", `"${at("Ada")}"`, `"${at("Ada")}"`],
+    ["one clean, one glued", `${at("Lena Fisch", lena)} and ${at("Ada")}s`, `@Lena Fisch and ${at("Ada")}s`],
+    ["two glued together", `${at("Ada")}${at("Lena Fisch", lena)}`, `@Ada${at("Lena Fisch", lena)}`],
+    ["upper-case id", `${at("Ada", ada.toUpperCase())} hi`, `${at("Ada", ada.toUpperCase())} hi`]
+  ];
+  for (const [name, stored, text] of cases) test(name, () => {
+    const shown = showStored(stored);
+    expect(shown.text).toBe(text);
+    expect(storeShown(shown.text, shown.tokens)).toBe(stored);
+  });
+});
+
+describe("settleEdit: an edit that breaks a mention removes it whole", () => {
+  const open = (stored: string) => showStored(stored);
+  const edit = (stored: string, change: (text: string) => [string, number]) => {
+    const shown = open(stored);
+    const [after, caret] = change(shown.text);
+    const next = settleEdit(shown.text, shown.tokens, after, caret);
+    return { ...next, stored: storeShown(next.text, next.tokens) };
+  };
+  test("Backspace right after a mention", () => {
+    const next = edit(`hi ${at("Ada")} there`, (text) => [text.replace("@Ada", "@Ad"), 6]);
+    expect(next).toMatchObject({ text: "hi  there", caret: 3, stored: "hi  there" });
+  });
+  test("Delete right before a mention (at position 0)", () => {
+    const next = edit(`${at("Ada")} there`, (text) => [text.slice(1), 0]);
+    expect(next).toMatchObject({ text: " there", caret: 0, stored: " there" });
+  });
+  test("a mention at the end", () => {
+    const next = edit(`see ${at("Lena Fisch", lena)}`, (text) => [text.slice(0, -1), text.length - 1]);
+    expect(next).toMatchObject({ text: "see ", caret: 4 });
+  });
+  test("a cut across half of it", () => {
+    // "go @Lena Fisch now": cut "Fisch now".
+    const next = edit(`go ${at("Lena Fisch", lena)} now`, (text) => [text.slice(0, 9), 9]);
+    expect(next).toMatchObject({ text: "go ", caret: 3, stored: "go " });
+  });
+  test("typing inside the name keeps the typed text", () => {
+    const next = edit(`a ${at("Ada")} b`, (text) => ["a @Axda b", 5]);
+    expect(next).toMatchObject({ text: "a x b", caret: 3, stored: "a x b" });
+  });
+  test("an IME-style replace of part of the name", () => {
+    // The composition turned the "s" into "ś" (caret after it): the name goes, "ś" stays.
+    const next = edit(`a ${at("Lena Fisch", lena)} b`, (text) => [text.replace("Fisch", "Fiśch"), 11]);
+    expect(next).toMatchObject({ text: "a ś b", caret: 3, stored: "a ś b" });
+  });
+  test('"@Lena Fisch" then "er" glued on: the mention goes, "er" stays (never "@Lena Fischer" looking linked)', () => {
+    const shown = open(`${at("Lena Fisch", lena)} `);
+    // Backspace takes the space (the mention still stands), then "e" glued on breaks it.
+    const one = settleEdit(shown.text, shown.tokens, "@Lena Fisch", 11);
+    expect(storeShown(one.text, one.tokens)).toBe(at("Lena Fisch", lena));
+    const two = settleEdit(one.text, one.tokens, "@Lena Fische", 12);
+    expect(two).toMatchObject({ text: "e", caret: 1 });
+    const three = settleEdit(two.text, two.tokens, "er", 2);
+    expect(storeShown(three.text, three.tokens)).toBe("er");
+  });
+  test("two adjacent mentions: breaking one keeps the other with its id", () => {
+    const stored = `${at("Ada")} ${at("Lena Fisch", lena)} ok`;
+    const next = edit(stored, (text) => [text.replace("@Ada ", "@Ad "), 3]);
+    expect(next.text).toBe(" @Lena Fisch ok");
+    expect(next.stored).toBe(` ${at("Lena Fisch", lena)} ok`);
+    const second = edit(stored, (text) => [text.replace("@Lena Fisch", "@Lena Fsch"), 7]);
+    expect(second.stored).toBe(`${at("Ada")}  ok`);
+  });
+  test("an edit that does not touch a mention keeps it; an undo keeps the text it brings back", () => {
+    const shown = open(`hi ${at("Ada")} there`);
+    expect(settleEdit(shown.text, shown.tokens, "hi @Ada there!", 14).caret).toBeNull();
+    const undo = settleEdit(shown.text, shown.tokens, "hi @Ad there", 6, true);
+    expect(undo).toMatchObject({ text: "hi @Ad there", caret: null });
+  });
+  test("unitAtCaret: Backspace after, Delete before, nothing inside or with a selection", () => {
+    const shown = open(`x ${at("Ada")} y`);
+    expect(unitAtCaret(shown.text, shown.tokens, 6, 6, "Backspace")).toEqual([2, 6]);
+    expect(unitAtCaret(shown.text, shown.tokens, 2, 2, "Delete")).toEqual([2, 6]);
+    expect(unitAtCaret(shown.text, shown.tokens, 4, 4, "Backspace")).toBeNull();
+    expect(unitAtCaret(shown.text, shown.tokens, 2, 6, "Backspace")).toBeNull();
+    expect(unitAtCaret(shown.text, [] as MentionToken[], 6, 6, "Backspace")).toBeNull();
+  });
+});
+
+// ---- In the box ----
+
+const person = (id: string, displayName: string): MentionCandidate => ({ id, displayName, avatarUrl: null, canRead: true });
+const peoplePath = (q: string) => `/people/mentionable?${new URLSearchParams({ kind: "card", id: "k1", limit: String(MENTIONABLE_LIMIT_DEFAULT), q })}`;
+const people = () => ({ [`GET ${peoplePath("ad")}`]: () => ({ people: [person(ada, "Ada")] }), [`GET ${peoplePath("le")}`]: () => ({ people: [person(lena, "Lena Fisch")] }) });
+const setNative = (element: HTMLTextAreaElement, text: string, caret: number, inputType = "insertText") => {
+  element.dispatchEvent(new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true }));
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(element, text);
+  element.setSelectionRange(caret, caret);
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+};
+async function type(element: HTMLTextAreaElement, text: string) {
+  for (const char of text) await act(async () => {
+    element.focus();
+    const start = element.selectionStart;
+    setNative(element, element.value.slice(0, start) + char + element.value.slice(element.selectionEnd), start + 1);
+  });
+}
+const caretAt = async (element: HTMLTextAreaElement, where: number) => { await act(async () => { element.setSelectionRange(where, where); element.dispatchEvent(new Event("select", { bubbles: true })); }); };
+const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+async function pick(element: HTMLTextAreaElement) {
+  await wait(200);
+  await act(async () => { element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+  await wait(30);
+}
+let stored = "";
+function Host({ initial = "" }: { initial?: string }) {
+  const [value, setValue] = useState(initial);
+  stored = value;
+  return <MentionTextarea target={{ kind: "card", id: "k1" }} noun="card" friendlyMentions value={value} onValueChange={setValue} aria-label="Write a comment" />;
+}
+const box = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Write a comment"]')!;
+afterEach(() => { delete (document as { execCommand?: unknown }).execCommand; });
+
+test("an existing comment with glued mentions: editing an unrelated word keeps every mention", async () => {
+  mockApi(people());
+  const body = `${at("Ada")}s typo, x${at("Ada")} typo, cc:${at("Ada")} and "${at("Lena Fisch", lena)}" and ${at("Ada")} ok`;
+  await render(<Host initial={body} />);
+  const element = box();
+  expect(element.value).toBe(`${at("Ada")}s typo, x${at("Ada")} typo, cc:${at("Ada")} and "${at("Lena Fisch", lena)}" and @Ada ok`);
+  // Fix the first "typo" to "type".
+  await caretAt(element, element.value.indexOf("typo") + 4);
+  await act(async () => { const where = element.selectionStart; setNative(element, element.value.slice(0, where - 1) + element.value.slice(where), where - 1, "deleteContentBackward"); });
+  await type(element, "e");
+  expect(stored).toBe(body.replace("s typo", "s type"));
+});
+
+test("typing inside a picked name, Delete before one, a cut over half of one; the post holds exactly the survivors", async () => {
+  mockApi(people());
+  await render(<Host />);
+  const element = box();
+  await type(element, "@ad");
+  await pick(element);
+  await type(element, "and @le");
+  await pick(element);
+  await type(element, "go");
+  expect(element.value).toBe("@Ada and @Lena Fisch go");
+  // Typing inside "Lena": the mention goes, the typed letter stays, the caret after it.
+  await caretAt(element, "@Ada and @Le".length);
+  await type(element, "x");
+  expect(element.value).toBe("@Ada and x go");
+  expect(element.selectionStart).toBe("@Ada and x".length);
+  expect(stored).toBe(`${at("Ada")} and x go`);
+  // Delete right before "@Ada" (position 0): the whole mention.
+  await caretAt(element, 0);
+  await act(async () => { setNative(element, element.value.slice(1), 0, "deleteContentForward"); });
+  expect(element.value).toBe(" and x go");
+  expect(stored).toBe(" and x go");
+  // Pick again at the end, then cut across half of it.
+  await caretAt(element, element.value.length);
+  await type(element, " @le");
+  await pick(element);
+  expect(stored).toBe(` and x go ${at("Lena Fisch", lena)} `);
+  const from = element.value.indexOf("Fisch");
+  await act(async () => { setNative(element, element.value.slice(0, from), from, "deleteByCut"); });
+  expect(element.value).toBe(" and x go ");
+  expect(stored).toBe(" and x go ");
+});
+
+test("A3: a pick goes through the browser's editing, so its undo takes the pick back as one step", async () => {
+  mockApi(people());
+  const history: string[] = [];
+  // A stand-in for the browser's own editing: insertText fires beforeinput/input as a keystroke does.
+  (document as { execCommand?: unknown }).execCommand = (command: string, _ui: boolean, value = "") => {
+    const element = document.activeElement as HTMLTextAreaElement;
+    history.push(element.value);
+    const start = element.selectionStart;
+    const text = element.value.slice(0, start) + (command === "insertText" ? value : "") + element.value.slice(element.selectionEnd);
+    setNative(element, text, start + (command === "insertText" ? value.length : 0), command === "insertText" ? "insertText" : "deleteContent");
+    return true;
+  };
+  await render(<Host />);
+  const element = box();
+  await type(element, "Hi @ad");
+  await pick(element);
+  expect(element.value).toBe("Hi @Ada ");
+  expect(stored).toBe(`Hi ${at("Ada")} `);
+  expect(history).toEqual(["Hi @ad"]);
+  // Ctrl+Z (the browser's history): the query comes back, no mention, nothing else removed.
+  await act(async () => { setNative(element, history.pop()!, 6, "historyUndo"); });
+  expect(element.value).toBe("Hi @ad");
+  expect(stored).toBe("Hi @ad");
+  // Backspace right after a whole mention is one browser edit too.
+  await act(async () => { setNative(element, "Hi ", 3, "deleteContentBackward"); });
+  await type(element, "@ad");
+  await pick(element);
+  await act(async () => { setNative(element, "Hi @Ada", 7, "deleteContentBackward"); });
+  await act(async () => { element.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true })); });
+  expect(element.value).toBe("Hi ");
+  expect(stored).toBe("Hi ");
+  expect(history.at(-1)).toBe("Hi @Ada");
+});

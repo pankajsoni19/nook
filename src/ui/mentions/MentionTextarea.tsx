@@ -6,7 +6,8 @@ import { mentionablePeople, type MentionTarget } from "./mentionsApi";
 import { MentionList, mentionOptionId } from "./Mentions";
 import { caretRect, popoverPlace } from "../caretPopover";
 import { useEmojiTextarea } from "../emojiTextarea";
-import { displayMentions, liveTokens, rebaseTokens, storedMentions, tokensAfterPick, type MentionToken } from "../../messages/messageMentionsModel";
+import { liveTokens, tokensAfterPick, type MentionToken } from "../../messages/messageMentionsModel";
+import { editThroughBrowser, settleEdit, showStored as showStoredText, storeShown, unitAtCaret } from "./mentionUnits";
 
 /**
  * A `<textarea>` with the @mention picker (docs/plan/MENTIONS.md §3, D1321): typing "@" after a space
@@ -20,9 +21,14 @@ import { displayMentions, liveTokens, rebaseTokens, storedMentions, tokensAfterP
  * With `friendlyMentions` (D1733, the card comment boxes) the box shows "@Name" as Messages' composer
  * does, and `value` / `onValueChange` stay the stored text: each name picked (or opened from the
  * stored text) is a token bound to its place (Messages' pure model, src/messages/messageMentionsModel.ts),
- * moved by every edit and dropped once an edit touches it, so Backspace removes it a character at a
- * time and what is left is plain text. On every change the box's text is turned back into the stored
- * syntax, `@[Name](user:<id>)`, the same as a pick wrote before.
+ * moved by every edit. On every change the box's text is turned back into the stored syntax,
+ * `@[Name](user:<id>)`, the same as a pick wrote before. D1736 (./mentionUnits): a mention is one unit,
+ * so an edit that breaks it (Backspace or Delete into it, a cut over part of it, typing inside its name)
+ * removes the whole "@Name" and keeps what was typed; stored text whose mention would not come back
+ * exactly is shown in its stored form there, so an unedited comment saves exactly as it was.
+ *
+ * A pick (and a Backspace/Delete of a whole mention) goes through the browser's own editing where it
+ * can, so Ctrl/⌘+Z undoes it as one step.
  */
 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> & {
@@ -37,9 +43,7 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChan
 
 /** What a friendly box shows for a stored text, its tokens, and the stored text it stands for. */
 type Shown = { text: string; tokens: MentionToken[]; stored: string };
-const showStored = (stored: string): Shown => ({ ...displayMentions(stored, null), stored });
-/** The stored text of a box's text and tokens (the same syntax a pick has always written). */
-const storeShown = (text: string, tokens: readonly MentionToken[]) => storedMentions(text, tokens, { channelId: "" });
+const showStored = (stored: string): Shown => ({ ...showStoredText(stored), stored });
 
 // The caret helpers live in ../caretPopover (shared with the emoji list); re-exported for older imports.
 export { caretRect, popoverPlace } from "../caretPopover";
@@ -54,16 +58,47 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     setShown(shown);
   }
   const value = friendlyMentions ? shown.text : storedValue;
+  // A pick written through the browser's editing: its text and tokens, for the input event it fires.
+  const pendingPick = useRef<{ text: string; tokens: MentionToken[] } | null>(null);
+  // The last native inputType (an undo/redo of the browser's history keeps a broken mention's text).
+  const inputType = useRef("");
+  // Where the caret goes after a mention was removed as a unit (set once React wrote the text).
+  const caretAfter = useRef<number | null>(null);
   const onValueChange = (text: string) => {
     if (!friendlyMentions) { onStoredChange(text); return; }
     const element = ref.current;
+    const picked = pendingPick.current;
+    pendingPick.current = null;
+    const kind = inputType.current;
+    inputType.current = "";
+    if (picked && picked.text === text) {
+      const stored = storeShown(text, picked.tokens);
+      setShown({ text, tokens: picked.tokens, stored });
+      onStoredChange(stored);
+      return;
+    }
     const caret = element && element.selectionStart === element.selectionEnd && element.value === text ? element.selectionEnd : null;
-    const tokens = rebaseTokens(shown.tokens, shown.text, text, caret);
-    const stored = storeShown(text, tokens);
-    setShown({ text, tokens, stored });
+    const next = settleEdit(shown.text, shown.tokens, text, caret, kind.startsWith("history"));
+    const stored = storeShown(next.text, next.tokens);
+    if (next.caret !== null) caretAfter.current = next.caret;
+    setShown({ text: next.text, tokens: next.tokens, stored });
     onStoredChange(stored);
   };
   const ref = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (caretAfter.current === null || !element) return;
+    const caret = Math.min(caretAfter.current, element.value.length);
+    caretAfter.current = null;
+    element.setSelectionRange(caret, caret);
+  });
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || !friendlyMentions) return undefined;
+    const note = (event: Event) => { inputType.current = (event as InputEvent).inputType ?? ""; };
+    element.addEventListener("beforeinput", note);
+    return () => element.removeEventListener("beforeinput", note);
+  }, [friendlyMentions]);
   useImperativeHandle(forwarded, () => ref.current!, []);
   const listId = useId();
   const [trigger, setTrigger] = useState<MentionTrigger | null>(null);
@@ -145,15 +180,21 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
       const tokens = tokensAfterPick(shown.tokens, value, element.selectionStart, { text, token });
       const stored = storeShown(text, tokens);
       const caret = trigger.start + insert.length + (after.startsWith(" ") ? 1 : 0);
-      setShown({ text, tokens, stored });
-      onStoredChange(stored);
       dismissed.current = trigger.start;
       setTrigger(null);
+      // Through the browser's editing (one Ctrl/⌘+Z takes the pick back), else written here.
+      pendingPick.current = { text, tokens };
+      if (!editThroughBrowser(element, trigger.start, element.selectionStart, insert)) {
+        pendingPick.current = null;
+        setShown({ text, tokens, stored });
+        onStoredChange(stored);
+      }
       requestAnimationFrame(() => { element.focus(); element.setSelectionRange(caret, caret); });
       return;
     }
     const next = insertMention(value, trigger, element.selectionStart, person);
-    onValueChange(next.text);
+    const keptAfter = value.length - element.selectionStart;
+    if (!editThroughBrowser(element, trigger.start, element.selectionStart, next.text.slice(trigger.start, next.text.length - keptAfter))) onValueChange(next.text);
     setTrigger(null);
     // After React writes the new value.
     requestAnimationFrame(() => { element.focus(); element.setSelectionRange(next.caret, next.caret); });
@@ -172,6 +213,15 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
         else if (action === "pick") pick(people[active]!);
         else { dismissed.current = trigger.start; setTrigger(null); }
         return;
+      }
+    }
+    // D1736: Backspace right after a whole mention (Delete right before one) takes it as one undoable step.
+    if (friendlyMentions && !event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      const element = event.currentTarget;
+      const unit = unitAtCaret(element.value, shown.tokens, element.selectionStart, element.selectionEnd, event.key);
+      if (unit) {
+        inputType.current = "";
+        if (editThroughBrowser(element, unit[0], unit[1], "")) { event.preventDefault(); return; }
       }
     }
     onKeyDown?.(event);

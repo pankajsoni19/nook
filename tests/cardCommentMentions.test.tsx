@@ -110,7 +110,7 @@ test("two picks show names; the stored text is exactly what a pick wrote before;
   expect(stored).toBe("");
 });
 
-test("Backspace removes a mention a character at a time, as in Messages: what is left is plain text", async () => {
+test("D1736: Backspace into a mention removes the whole @Name, never a name that looks linked but is not", async () => {
   mockApi(mockPeople("k1"));
   await render(<Host />);
   const element = box();
@@ -118,13 +118,11 @@ test("Backspace removes a mention a character at a time, as in Messages: what is
   await pick(element);
   await type(element, "and @om");
   await pick(element);
-  // The caret is after "@Omar Haddad " : one Backspace takes the space, the next a letter of the name.
+  // The caret is after "@Omar Haddad " : one Backspace takes the space, the next the whole mention.
   await backspace(element, 2);
-  expect(element.value).toBe("@Priya Patel and @Omar Hadda");
-  expect(stored).toBe(`${mentionMarkdown("Priya Patel", priya)} and @Omar Hadda`);
-  // Typing the letter back does not bring the mention back (it is a new "@query" to pick from).
-  await type(element, "d");
-  expect(stored).toBe(`${mentionMarkdown("Priya Patel", priya)} and @Omar Haddad`);
+  expect(element.value).toBe("@Priya Patel and ");
+  expect(element.selectionStart).toBe("@Priya Patel and ".length);
+  expect(stored).toBe(`${mentionMarkdown("Priya Patel", priya)} and `);
 });
 
 test("two people with the same name keep their own ids, by place; a name with brackets and parentheses is stored as before", async () => {
@@ -137,14 +135,14 @@ test("two people with the same name keep their own ids, by place; a name with br
   await pick(element, 1);
   expect(element.value).toBe("@Sam Lee and @Sam Lee ");
   expect(stored).toBe(`${mentionMarkdown("Sam Lee", sam1)} and ${mentionMarkdown("Sam Lee", sam2)} `);
-  // Deleting a letter of the first leaves the second (the same text) with its own id.
+  // Deleting into the first removes it whole and leaves the second (the same text) with its own id.
   await caretAt(element, "@Sam Lee".length);
   await backspace(element);
-  expect(stored).toBe(`@Sam Le and ${mentionMarkdown("Sam Lee", sam2)} `);
+  expect(stored).toBe(` and ${mentionMarkdown("Sam Lee", sam2)} `);
   await caretAt(element, element.value.length);
   await type(element, "cc @ann");
   await pick(element);
-  expect(element.value).toBe("@Sam Le and @Sam Lee cc @Ann [QA] (ops) ");
+  expect(element.value).toBe(" and @Sam Lee cc @Ann [QA] (ops) ");
   expect(stored.endsWith(`cc ${mentionMarkdown("Ann [QA] (ops)", ann)} `)).toBe(true);
   expect(stored.endsWith(`cc ${insertMention("@ann", { start: 0, query: "ann" }, 4, person(ann, "Ann [QA] (ops)")).text}`)).toBe(true);
 });
