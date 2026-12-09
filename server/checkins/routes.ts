@@ -4,6 +4,7 @@ import type { AppEnv } from "../auth";
 import { parseJson } from "../validation";
 import type { ModuleRouter } from "../workspaceRegistry";
 import { CHECKIN_TEMPLATES } from "../../shared/checkins";
+import { SearchPoolError, searchPoolErrorResponse } from "../searchPool";
 import { CheckinError, checkinLevel, checkinRow, notFound, roundRow } from "./store";
 import { createCheckin, deleteCheckin, publishQuestions, readQuestions, saveQuestions, setAutoTimeZone, setMyParticipation, setParticipants, setSubscription, updateCheckin } from "./service";
 import { goalUpdatesSchema } from "./goalUpdates";
@@ -63,6 +64,11 @@ const handle = (fn: Handler): Handler => async (c) => {
     return await fn(c);
   } catch (error) {
     if (error instanceof CheckinError) return c.json({ error: error.message, code: error.code, ...(error.details ?? {}) }, error.status);
+    // T860: the feed's word filter stopped at its deadline or refused.
+    if (error instanceof SearchPoolError) {
+      const { status, body, headers } = searchPoolErrorResponse(error);
+      return c.json(body, status, headers);
+    }
     if (error instanceof z.ZodError) return c.json({ error: "Invalid request", code: "INVALID", details: error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`) }, 400);
     throw error;
   }
@@ -84,7 +90,7 @@ function managedRound(c: Context<AppEnv>) {
 export function checkinRoutes(router: ModuleRouter) {
   // Specific paths first (the dispatcher matches in order).
   router.get("/api/checkins/due", handle((c) => c.json({ items: dueRounds(user(c)) })));
-  router.get("/api/checkins/feed", handle((c) => c.json(feed(user(c), {
+  router.get("/api/checkins/feed", handle(async (c) => c.json(await feed(user(c), {
     checkin: c.req.query("checkin") || null, person: c.req.query("person") || null, blockers: c.req.query("blockers") === "1",
     q: c.req.query("q")?.slice(0, 200) || null, cursor: c.req.query("cursor") || null, limit: Number(c.req.query("limit") ?? 30) || 30
   }))));

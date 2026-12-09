@@ -101,6 +101,43 @@ describe("inline and executor answers are identical", () => {
     expect(notTotal).toEqual([]);
   });
 
+  test("chats (⌘K All, GET /api/chats?q, list_chats): the full-text step runs in the pool, owner-scoped, each word once; the same chat ids either way", async () => {
+    const { planChatSearch } = await import("../server/agents/chats");
+    expect(planChatSearch(me.userId, "plan plan  Plan budget plan")!.params.terms).toBe('"plan"* "Plan"* "budget"*');
+    expect(planChatSearch(me.userId, '"" ""')).toBeNull();
+    const term = word("ch");
+    const insert = db.query("INSERT INTO chat_fts (chat_id, owner_id, title, body) VALUES (?, ?, ?, ?)");
+    const mine = Array.from({ length: 12 }, () => crypto.randomUUID());
+    db.transaction(() => {
+      for (const [at, id] of mine.entries()) insert.run(id, me.userId, at % 2 ? `${term} title` : "", `${term} body ${at}`);
+      for (let at = 0; at < 5; at += 1) insert.run(crypto.randomUUID(), them.userId, "", `${term} theirs`);
+    })();
+    for (const q of [term, `${term} ${term}`, `${term.slice(0, 5)} body`]) {
+      const task = planChatSearch(me.userId, q)!;
+      const { inline, executed, ranInExecutor } = await bothWays(() => pool.runSearch(task, me.userId));
+      expect(ranInExecutor).toBe(true);
+      expect(executed).toBe(inline);
+      expect(new Set((JSON.parse(executed) as { rows: Array<{ chat_id: string }> }).rows.map((row) => row.chat_id))).toEqual(new Set(mine));
+    }
+  });
+
+  test("the standup feed filtered by words (GET /api/checkins/feed?q=) runs in the pool: the same page either way", async () => {
+    const term = word("sf");
+    const standups = KINDS.find((kind) => kind.name === "standups")!;
+    for (let at = 0; at < 4; at += 1) standups.seed(me.userId, `Feed ${at}`, `${term} answer ${at}`);
+    let pooled = 0;
+    pool.observeSearchTasksForTests((task) => { if (task.sql.includes("FROM responses r") && task.params.q === `"${term}"*`) pooled += 1; });
+    const { inline, executed, ranInExecutor } = await bothWays(async () => {
+      const response = await request(`/checkins/feed?${new URLSearchParams({ q: `${term} ${term}` })}`, {}, me);
+      return { status: response.status, body: await response.json() };
+    }).finally(() => pool.observeSearchTasksForTests(null));
+    expect(pooled).toBe(2);
+    expect(ranInExecutor).toBe(true);
+    expect(executed).toBe(inline);
+    expect(JSON.parse(executed).status).toBe(200);
+    expect(JSON.parse(executed).body.items.length).toBe(4);
+  });
+
   test("notes: one folder, shared notes, another person's notes shared with everyone, an API key's chosen notes", async () => {
     const term = word("nf");
     const folder = (db.query("SELECT id FROM folders WHERE owner_id = ? LIMIT 1").get(me.userId) as { id: string } | null)?.id ?? null;

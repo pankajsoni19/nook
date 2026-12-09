@@ -176,7 +176,7 @@ describe("blockers link and flag cards (D935, T554)", () => {
     expect((await api(owner, "POST", `/checkins/${row.id}/unblock`, { cardId })).body).toEqual({ unblocked: true });
     expect(db.query("SELECT flag FROM card_flags WHERE card_id = ?").all(cardId)).toEqual([]);
     // Feed with blockers only lists the owner's answer.
-    expect(feed(owner.userId, { checkin: row.id, blockers: true }).items.map((item) => item.person?.id)).toEqual([owner.userId]);
+    expect((await feed(owner.userId, { checkin: row.id, blockers: true })).items.map((item) => item.person?.id)).toEqual([owner.userId]);
   });
 });
 
@@ -206,17 +206,17 @@ describe("anonymous pulse and private answers (D934, T550, T553)", () => {
     expect(view.participants.every((entry) => entry.answeredAt === null)).toBe(true);
     expect(runDatasetQuery(query, { userId: owner.userId, role: "member" }).rows).toEqual([[3]]);
     // Anonymous answers are never in the feed or search.
-    expect(feed(owner.userId, { checkin: row.id }).items).toEqual([]);
+    expect((await feed(owner.userId, { checkin: row.id })).items).toEqual([]);
   });
 
-  test("private answers: a participant reads only their own; the owner reads all", () => {
+  test("private answers: a participant reads only their own; the owner reads all", async () => {
     const row = createCheckin(owner.userId, { template: "custom", privateAnswers: true, participants: { people: [owner.userId, member.userId], groups: [] } });
     const round = startRoundNow(row, owner.userId);
     answerRound(owner.userId, round.id, { answers: { update: "Owner's private note" } });
     answerRound(member.userId, round.id, { answers: { update: "Member's own" } });
     expect(roundView(round.id, member.userId).answers.map((answer) => answer.person?.id)).toEqual([member.userId]);
     expect(roundView(round.id, owner.userId).answers).toHaveLength(2);
-    expect(feed(member.userId, { checkin: row.id }).items.map((item) => item.person?.id)).toEqual([member.userId]);
+    expect((await feed(member.userId, { checkin: row.id })).items.map((item) => item.person?.id)).toEqual([member.userId]);
   });
 });
 

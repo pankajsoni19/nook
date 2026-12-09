@@ -182,9 +182,9 @@ describe("review: search, Bin, and resume edges", () => {
     db.transaction(() => { for (const [index, id] of others.entries()) insert.run(id, member.userId, `${marker} filler ${index}`); })();
     try {
       insert.run(chat.id, owner.userId, `${marker} mine`);
-      expect(listChats(owner.userId, { q: marker }).map((item) => item.id)).toEqual([chat.id]);
+      expect((await listChats(owner.userId, { q: marker })).map((item) => item.id)).toEqual([chat.id]);
       // The filler rows belong to nobody's live chat, so the member's search finds nothing either.
-      expect(listChats(member.userId, { q: marker })).toEqual([]);
+      expect(await listChats(member.userId, { q: marker })).toEqual([]);
       // The index rows the app writes carry the owner.
       expect(db.query("SELECT owner_id FROM chat_fts WHERE chat_id = ? AND title = 'New chat'").get(chat.id)).toEqual({ owner_id: owner.userId });
     } finally {

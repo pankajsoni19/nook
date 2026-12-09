@@ -83,9 +83,9 @@ function searchCollectionNames(userId: string, q: string, limit: number) {
  * (owner-scoped inside the FTS stage); never chats shared with them. Only for a role that may chat
  * while Chat is set up, as every /api/chats route.
  */
-function searchChatHits(userId: string, role: Role, q: string, limit: number) {
+async function searchChatHits(userId: string, role: Role, q: string, limit: number) {
   if (!q.trim() || !mayChatNow(role)) return { results: [], truncated: false };
-  const chats = listChats(userId, { q: q.slice(0, 200), limit: limit + 1 });
+  const chats = await listChats(userId, { q: q.slice(0, 200), limit: limit + 1 });
   return {
     results: chats.slice(0, limit).map((chat) => {
       const title = chat.title || "Untitled chat";
@@ -406,7 +406,7 @@ async function searchRoute(c: Context<AppEnv>) {
     // Events (D1341): titles on calendars the caller can read (T61).
     if (scope === "events") return c.json(searchEventHits(userId, q, limit));
     // Chats (D1341): the caller's own only; guests and roles that may not chat get nothing.
-    if (scope === "chats") return c.json(role === "guest" ? { results: [], truncated: false } : searchChatHits(userId, role, q, limit));
+    if (scope === "chats") return c.json(role === "guest" ? { results: [], truncated: false } : await searchChatHits(userId, role, q, limit));
     // Whiteboards (Wave 23, D204): names and text elements of boards the caller can read (T171).
     if (scope === "whiteboards") return c.json(refs(await searchWhiteboards(userId, q, limit), whiteboardRef));
     // Files (lane FTS, 060): names and text of Files documents the caller can list, as read_document_text allows.

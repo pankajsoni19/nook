@@ -133,10 +133,10 @@ export const agentTools: McpToolSpec[] = [
       query: z.string().min(1).max(200).optional().describe("Search chat titles and your messages"),
       limit: z.number().int().min(1).max(100).optional().describe("At most this many, default 50")
     }),
-    handler: ({ query, limit }, key) => {
+    handler: async ({ query, limit }, key) => {
       requireOn(key.userId);
       const max = limit ?? 50;
-      const own = listChats(key.userId, { q: query, limit: max });
+      const own = await listChats(key.userId, { q: query, limit: max });
       const shared = own.length < max ? listSharedChats(key.userId, { q: query, limit: max - own.length }) : [];
       return { chats: [...own, ...shared].map((chat) => ({ id: chat.id, title: chat.title, agentId: chat.agentId, agentName: chat.agentName, pinned: chat.pinned, running: chat.running, updatedAt: chat.updatedAt, url: chatUrl(chat.id), shared: chat.yourLevel !== "owner", ...(chat.yourLevel !== "owner" ? { ownerName: chat.ownerName } : {}) })) };
     }

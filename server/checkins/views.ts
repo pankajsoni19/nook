@@ -1,4 +1,5 @@
 import { db } from "../db";
+import { runSearch } from "../searchPool";
 import { reactionAggregates } from "../reactions/service";
 import { resolveRef, resolveRefs } from "../links/service";
 import { readableContainerSql } from "../access/workspaceItems";
@@ -272,8 +273,12 @@ export function prefill(roundId: string, userId: string, nowMs = Date.now()): An
   };
 }
 
-/** The team feed: named answers across the standups the viewer reads, newest first (private answers: own only unless managing). */
-export function feed(userId: string, options: { checkin?: string | null; person?: string | null; blockers?: boolean; q?: string | null; cursor?: string | null; limit?: number; ids?: readonly string[] | null } = {}) {
+/**
+ * The team feed: named answers across the standups the viewer reads, newest first (private answers:
+ * own only unless managing). Filtered by words (`q`, each once), the page's query runs in a search
+ * executor (T860: it can be SEARCH_TOO_SLOW or SEARCH_BUSY).
+ */
+export async function feed(userId: string, options: { checkin?: string | null; person?: string | null; blockers?: boolean; q?: string | null; cursor?: string | null; limit?: number; ids?: readonly string[] | null } = {}) {
   const limit = Math.min(Math.max(options.limit ?? 30, 1), 100);
   const terms = ["r.host_kind = 'checkin'", "r.status = 'submitted'", "c.anonymous = 0", readableCheckinSql("c"),
     `(c.private_answers = 0 OR r.respondent_user_id = $userId OR ${readableContainerSql("checkin", "c", { minLevel: "manage" })})`];
@@ -288,7 +293,7 @@ export function feed(userId: string, options: { checkin?: string | null; person?
   if (options.person) { terms.push("r.respondent_user_id = $person"); params.person = options.person.toLowerCase(); }
   if (options.blockers) terms.push("EXISTS (SELECT 1 FROM checkin_blockers fb WHERE fb.response_id = r.id)");
   if (options.q?.trim()) {
-    const query = options.q.trim().split(/\s+/).slice(0, 8).map((word) => `"${word.replace(/"/g, "")}"*`).join(" ");
+    const query = [...new Set(options.q.trim().split(/\s+/).slice(0, 8).map((word) => `"${word.replace(/"/g, "")}"*`))].join(" ");
     terms.push("r.id IN (SELECT response_id FROM checkins_fts WHERE checkins_fts MATCH $q)");
     params.q = query;
   }
@@ -300,8 +305,9 @@ export function feed(userId: string, options: { checkin?: string | null; person?
       params.cursorId = id;
     } catch { /* a bad cursor starts over */ }
   }
-  const rows = db.query(`SELECT r.id, r.host_id, r.subject_id, r.submitted_at FROM responses r JOIN checkins c ON c.id = r.host_id JOIN checkin_rounds rd ON rd.id = r.subject_id
-    WHERE ${terms.join(" AND ")} ORDER BY r.submitted_at DESC, r.id DESC LIMIT $limit`).all(params) as Array<{ id: string; host_id: string; subject_id: string; submitted_at: string }>;
+  const sql = `SELECT r.id, r.host_id, r.subject_id, r.submitted_at FROM responses r JOIN checkins c ON c.id = r.host_id JOIN checkin_rounds rd ON rd.id = r.subject_id
+    WHERE ${terms.join(" AND ")} ORDER BY r.submitted_at DESC, r.id DESC LIMIT $limit`;
+  const rows = (params.q === undefined ? db.query(sql).all(params) : (await runSearch({ sql, params }, userId)).rows) as Array<{ id: string; host_id: string; subject_id: string; submitted_at: string }>;
   const page = rows.slice(0, limit);
   const items: FeedEntry[] = [];
   for (const entry of page) {
