@@ -8,16 +8,15 @@ import { EmptyState } from "../ui/EmptyState";
 import { notify } from "../ui/notify";
 import { useConfirm } from "../ui/useConfirm";
 import { useIsPhone } from "../ui/Listbox";
-import { HistoryDialogReopen, useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
+import { HistoryDialogReopen } from "../ui/useHistoryDialogGuard";
 import { selfAvatarNow } from "../ui/selfAvatar";
-import { ModalDialog } from "../files/Dialog";
 import { toggleAggregate } from "../tasks/reactionsModel";
 import type { RenderContext } from "../chat/markdown/render";
 import { ChannelList, DmAvatar, type ListView } from "./ChannelList";
 import { Composer } from "./Composer";
-import { FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
+import { emojiLoading, FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
 import { dragHasFiles, useFileDrop } from "../ui/attachments/useFileDrop";
-import { BellMenu, RowSettingsSheet } from "./ChannelSettings";
+import { BellMenu } from "./ChannelSettings";
 import type { SettingsState } from "./settingsModel";
 import { anyForwardTarget, forwardedText } from "./forwardModel";
 import type { ConvertKind } from "./ChannelDialogs";
@@ -75,6 +74,8 @@ const loadSheets = () => import("./Sheets");
 const BrowseSheet = lazyPart("sheets", () => loadSheets().then((module) => module.BrowseSheet), true);
 const CreateChannelDialog = lazyPart("sheets", () => loadSheets().then((module) => module.CreateChannelDialog), true);
 const ActionSheet = lazyPart("sheets", () => loadSheets().then((module) => module.ActionSheet), true);
+const ExternalLinkSheet = lazyPart("sheets", () => loadSheets().then((module) => module.ExternalLinkSheet), true);
+const RowSettingsSheet = lazyPart("sheets", () => loadSheets().then((module) => module.RowSettingsSheet), true);
 if (typeof window !== "undefined") window.setTimeout(() => preloadPart("sheets", loadSheets), 0);
 
 /**
@@ -426,11 +427,11 @@ export default function MessagesApp(props: WorkspaceAppProps) {
         }} />
     </Suspense></HistoryDialogReopen.Provider>}
     {rowSheet && <HistoryDialogReopen.Provider value={() => setRowSheet(rowSheet)}>
-      <RowSettingsSheet id={rowSheet.id} name={isDmKind(rowSheet.kind) ? conversationTitle(rowSheet, me.id) : `#${rowSheet.name}`}
-        state={settingsOf(rowSheet.kind, channels.find((item) => item.id === rowSheet.id) ?? rowSheet)} onChange={(patch) => changeSettings(rowSheet, patch)} onClose={() => setRowSheet(null)} />
+      <Suspense fallback={null}><RowSettingsSheet id={rowSheet.id} name={isDmKind(rowSheet.kind) ? conversationTitle(rowSheet, me.id) : `#${rowSheet.name}`}
+        state={settingsOf(rowSheet.kind, channels.find((item) => item.id === rowSheet.id) ?? rowSheet)} onChange={(patch) => changeSettings(rowSheet, patch)} onClose={() => setRowSheet(null)} /></Suspense>
     </HistoryDialogReopen.Provider>}
     {dmPicking && <HistoryDialogReopen.Provider value={reopenDm}><Suspense fallback={null}><DmPicker me={me.id} onClose={() => setDmPicking(false)} onOpen={openDm} /></Suspense></HistoryDialogReopen.Provider>}
-    {externalLink && <ExternalLinkSheet href={externalLink} onClose={() => setExternalLink(null)} />}
+    {externalLink && <Suspense fallback={null}><ExternalLinkSheet href={externalLink} onClose={() => setExternalLink(null)} onCopy={(href) => copy(href, "Link copied")} /></Suspense>}
     {confirm.confirmElement}
   </main>;
 }
@@ -533,8 +534,8 @@ function reactInRow(message: MessageView, key: string, inThread: boolean) {
 /** The phone's full emoji picker for a reaction (from the action sheet's "More emoji"), as a bottom sheet. */
 function PhoneReactionSheet({ onClose, onPick, onFail, onWaiting, layerKey, reopen }: { onClose: () => void; onPick: (key: string) => void; onFail: (text: string) => void; onWaiting: (waiting: boolean) => void; layerKey: string; reopen: () => void }) {
   const anchor = useRef<HTMLSpanElement>(null);
-  return <span ref={anchor} className="msg-phone-picker-anchor"><FullReactionPicker sheet anchorRef={anchor} containerRef={anchor} onPick={onPick} onFail={onFail} onWaiting={onWaiting} onClose={onClose}
-    history={{ layerKey, reopen }} /></span>;
+  return <span ref={anchor} className="msg-phone-picker-anchor"><Suspense fallback={emojiLoading(true)}><FullReactionPicker sheet anchorRef={anchor} containerRef={anchor} onPick={onPick} onFail={onFail} onWaiting={onWaiting} onClose={onClose}
+    history={{ layerKey, reopen }} /></Suspense></span>;
 }
 
 function copy(text: string, done: string) {
@@ -961,14 +962,8 @@ function ArchivedBar({ channel, onUnarchive }: { channel: ChannelView; onUnarchi
   </div>;
 }
 
-/** "Delete channel…" (owners, D1556): confirm, naming the Bin and its 30 days, then back to the list. */
+/** "Delete channel…" (owners, D1556), confirmed in the details sheet: to the Bin, then back to the list. */
 async function deleteChannel(shared: Shared, channel: ChannelView, closeDetails: () => void) {
-  const ok = await shared.confirm({
-    title: `Delete #${channel.name}?`,
-    message: `It moves to the Bin for 30 days, with its messages, threads, pins and files on messages. While it is there nobody can read it; an owner can restore it from the Bin. After 30 days it is deleted for good.`,
-    confirmLabel: "Move to Bin", danger: true
-  });
-  if (!ok) return;
   try {
     await shared.store.binChannel(channel.id);
     closeDetails();
@@ -1155,20 +1150,3 @@ function ThreadHead({ root, editing, picking }: { root: MessageView; editing: bo
     <div className="msg-replies-divider"><span>{root.replyCount ? repliesLabel(root.replyCount) : "No replies yet"}</span></div>
   </>;
 }
-
-/** The external-link sheet (Chat's, T304): the full address before it is followed. */
-function ExternalLinkSheet({ href, onClose }: { href: string; onClose: () => void }) {
-  useHistoryDialogGuard(true, onClose);
-  let host = href;
-  try { host = new URL(href).host; } catch { /* shown as is */ }
-  return <ModalDialog title="Open this link?" eyebrow={host} onClose={onClose} className="msg-dialog msg-link-sheet">
-    <p className="msg-link-url"><code>{href}</code></p>
-    <p className="file-dialog-hint msg-link-hint">This link was posted in a channel. Check the address before opening it.</p>
-    <footer className="file-dialog-actions">
-      <button type="button" className="secondary-button" onClick={() => copy(href, "Link copied")}>Copy link</button>
-      <button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
-      <a className="primary-button msg-link-open" href={href} target="_blank" rel="noopener noreferrer" onClick={onClose}>Open</a>
-    </footer>
-  </ModalDialog>;
-}
-

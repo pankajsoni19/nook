@@ -10,7 +10,7 @@ import { applyBootstrap, applyEvent, applyMembership, initialState, nextUnreadCh
 import { unreadCountsOf } from "../src/messages/badgeModel";
 import { anyForwardTarget, forwardTargets } from "../src/messages/forwardModel";
 import { systemText, timeLabel } from "../src/messages/timelineModel";
-import { whenLabel } from "../src/messages/viewsModel";
+import { whenLabel } from "../src/messages/viewsPageModel";
 import { textDiff, writeUndoable } from "../src/messages/textEdit";
 import { hitFilesLine, type ChannelSummary, type MentionablePerson } from "../shared/messages";
 import { PRIYA, summary } from "./support/messagesFixtures";

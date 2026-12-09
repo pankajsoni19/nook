@@ -3,7 +3,8 @@ import { channelSegment, formatMessagesPath, formatSearchQuery, messagesRoute, p
 import { addChosen, composerPlaceholder, conversationOrder, conversationTitle, countLabel, dmIntroText, isSelfDm, PICKER_MAX, pickerHint, pickerKeyAction, pickerResults, removeChosen, splitConversations } from "../src/messages/dmModel";
 import { chipPlan, findMentions, insertMentionRow, mentionName, mentionRows, mentionTarget, moveRow, notInChannelText, plainMentions } from "../src/messages/messageMentionsModel";
 import { anyNeedsCatalog, chipLabel, needsCatalog, reactionCapReached, reactionGlyphOf, reactionKeyForGlyph, reactionNameOf, reactionShortcode, stripTone } from "../src/messages/reactionModel";
-import { appendPage, conversationOptions, highlightParts, mentionsRowCount, searchProblem, threadBadgesFrom, threadsRowCount, trackThreadBadge, whenLabel } from "../src/messages/viewsModel";
+import { mentionsRowCount, threadBadgesFrom, threadsRowCount, trackThreadBadge } from "../src/messages/viewsModel";
+import { appendPage, conversationOptions, highlightParts, searchProblem, whenLabel } from "../src/messages/viewsPageModel";
 import { applyEvent, applyReadUpdated, applyThreadState, initialState, removeFromNotice, setNotice, type MessagesState } from "../src/messages/storeModel";
 import { unreadCountsOf, messagesBadge } from "../src/messages/badgeModel";
 import { catalogFromFile, type CatalogFile } from "../src/ui/emojiModel";

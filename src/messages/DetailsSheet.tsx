@@ -26,6 +26,7 @@ type DetailsProps = {
   hidden?: boolean;
   /** MSG-C (D1556, D1559): archive or unarchive, move to the Bin, make private or public (owners). */
   onArchive?: (on: boolean) => Promise<void>;
+  /** Called once the person confirmed the move to the Bin (the sheet asks). */
   onDelete?: () => void;
   onConvert?: (to: "public" | "private") => void;
   channel: ChannelView;
@@ -115,6 +116,12 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
     setFootError(null);
     try { await onArchive(true); } catch (reason) { setFootError(failureText(reason, "Could not archive")); }
   };
+  // "Delete channel…" (owners, D1556): the confirm names the Bin and its 30 days (asked here since MSG-F: the chunk budget).
+  const binChannel = async () => {
+    if (!onDelete) return;
+    if (!await askConfirm({ title: `Delete #${channel.name}?`, message: "It moves to the Bin for 30 days, with its messages, threads, pins and files on messages. While it is there nobody can read it; an owner can restore it from the Bin. After 30 days it is deleted for good.", confirmLabel: "Move to Bin", danger: true })) return;
+    onDelete();
+  };
   // D1524, D1543: a channel with no live owner; the server names the one person who may take it over.
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
@@ -182,7 +189,7 @@ export function DetailsSheet({ channel, me, onClose, onRename, onLeave, onJoin, 
           {onArchive && you.canArchive && (channel.archivedAt
             ? <li><button type="button" className="msg-setting" onClick={() => { setFootError(null); void onArchive(false).catch((reason) => setFootError(failureText(reason, "Could not unarchive"))); }}><ArchiveRestore aria-hidden="true" /><span><strong>Unarchive channel</strong><small>Members can post in it again.</small></span></button></li>
             : <li><button type="button" className="msg-setting" onClick={() => { void archive(); }}><Archive aria-hidden="true" /><span><strong>Archive channel</strong><small>Read-only and out of everyone's list; it stays searchable.</small></span></button></li>)}
-          {onDelete && you.canDelete && <li><button type="button" className="msg-setting danger" onClick={onDelete}><Trash2 aria-hidden="true" /><span><strong>Delete channel…</strong><small>Moves it to the Bin for 30 days.</small></span></button></li>}
+          {onDelete && you.canDelete && <li><button type="button" className="msg-setting danger" onClick={() => { void binChannel(); }}><Trash2 aria-hidden="true" /><span><strong>Delete channel…</strong><small>Moves it to the Bin for 30 days.</small></span></button></li>}
         </ul>
       </section>}
     </div>

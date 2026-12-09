@@ -6,7 +6,8 @@ import {
 } from "../src/messages/messageMentionsModel";
 import { applyFormat } from "../src/messages/formatModel";
 import { applyEvent, dropChannel, initialState, noteCancelled, removeAgentReply, replaceMessage, summaryTiles, thinkingName, trackAgentReply, applyThreadPage, type MessagesState } from "../src/messages/storeModel";
-import { cardReplies, fresherCopy, threadLiveKey } from "../src/messages/viewsModel";
+import { threadLiveKey } from "../src/messages/viewsModel";
+import { cardReplies, fresherCopy } from "../src/messages/viewsPageModel";
 import { CHANNEL_ID, message, messageId, ME } from "./support/messagesFixtures";
 
 /**

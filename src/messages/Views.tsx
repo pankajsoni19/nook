@@ -15,7 +15,7 @@ import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeMode
 import { fullTimeLabel, hasKnownBlock, repliesLabel } from "./timelineModel";
 import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
 import { viewCardBlocked } from "./cardActionsModel";
-import { appendPage, cardReplies, conversationOptions, fresherCopy, highlightParts, pagingStep, searchProblem, whenLabel } from "./viewsModel";
+import { appendPage, cardReplies, conversationOptions, fresherCopy, highlightParts, pagingStep, searchProblem, whenLabel } from "./viewsPageModel";
 import { AuthorAvatar, AuthorMarks } from "./authorParts";
 // MSG-E closing (the chunk budget): the Pins pane loads with these views, outside the Messages chunk.
 export { PinsPane } from "./PinsPane";

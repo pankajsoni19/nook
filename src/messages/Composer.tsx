@@ -11,12 +11,16 @@ import { useComposerPicker } from "./useComposerEmoji";
 import { useComposerSuggest } from "./useComposerMentions";
 import { channelMentionNote, displayMentions, type ChannelMentionRule } from "./messageMentionsModel";
 import { pendingFileView, sendGate } from "./attachModel";
-import { AttachButton, FileChips, useAttachQueue } from "./ComposerFiles";
+import { AttachButton, chipHelpers, useAttachQueue } from "./ComposerFiles";
 import { formatShortcut, isMac, readFormatBar, writeFormatBar } from "./formatKeys";
-import { lazyPart } from "./lazyPart";
+import { lazyPart, preloadPart } from "./lazyPart";
 
 /** MSG-E: the first-use note about asking an agent (AgentParts, loaded on first use). */
 const AgentFirstUse = lazyPart("agentparts", () => import("./AgentParts").then((module) => module.AgentFirstUse));
+/** MSG-F (the chunk budget, D1594): the file chips load outside the Messages chunk, fetched once a composer is on screen. */
+const loadComposerParts = () => import("./ComposerParts");
+const FileChips = lazyPart("composerparts", () => loadComposerParts().then((module) => module.FileChips));
+if (typeof window !== "undefined") window.setTimeout(() => preloadPart("composerparts", loadComposerParts), 0);
 
 /**
  * The formatting row and what its buttons and shortcuts write load with the row or the first shortcut
@@ -215,7 +219,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     {/* MSG-E fixes (C): only while an agent picked here stands in the box (a removed token, an emptied box, a send: gone). */}
     {agentNote && canMentionAgents && emoji.holdsAgent && <Suspense fallback={null}><AgentFirstUse userId={scope.userId} onDone={() => setAgentNote(false)} /></Suspense>}
     <div ref={boxRef} className={`msg-composer-box${formatOpen ? " msg-format-open" : ""}`}>
-      <FileChips files={files} />
+      {(files.queue.length > 0 || files.notice) && <Suspense fallback={null}><FileChips files={files} helpers={chipHelpers} /></Suspense>}
       {/* While its code loads, the open row keeps its height (nothing moves when it arrives). */}
       {(formatOpen || linkAsking) && <Suspense fallback={formatOpen ? <div className="msg-format-wrap msg-format-loading" aria-hidden="true"><div className="msg-format-bar" /></div> : null}>
         <FormatBar textRef={textRef} write={emoji.write} showBar={formatOpen} linkRequest={linkRequest} onLinkDone={() => setLinkAsking(false)} />

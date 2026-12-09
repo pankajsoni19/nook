@@ -1,8 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { CircleAlert, FolderOpen, Paperclip, RotateCcw, Upload, X } from "lucide-react";
+import { FolderOpen, Paperclip, Upload } from "lucide-react";
 import type { DocumentSummary } from "../types";
 import { formatBytes } from "../files/filesApi";
-import { kindIcon } from "../files/format";
 import { uploadForHost } from "../ui/attachments/uploadForHost";
 import { addToQueue, busyUpload, forgetLocalPreview, isImageMime, messageUploads, nameParts, oversizeText, patchQueued, rememberLocalPreview, removeFromQueue, retryQueued, uploadLimit, uploadRetryDelay, withoutPeriod, type QueuedFile } from "./attachModel";
 import { Menu } from "./Menu";
@@ -225,39 +224,6 @@ export function useAttachQueue({ canAttach, role }: { canAttach: boolean; role?:
   return { queue, notice, setNotice, addFiles, addDocument, remove, retry, clear, reset, drop };
 }
 
-/** The pending files as chips above the textarea: thumbnail or icon, name, size or progress, Retry, remove (keyboard reachable). */
-export function FileChips({ files }: { files: AttachQueue }) {
-  if (!files.queue.length && !files.notice) return null;
-  // A failed upload's reason in full under the chips (the chip itself is narrow on a phone).
-  const failed = files.queue.find((item) => item.status === "failed");
-  return <div className="msg-chips-wrap">
-    {files.queue.length > 0 && <ul className="msg-chips" aria-label="Files to send">
-      {files.queue.map((item) => {
-        const Icon = kindIcon(isImageMime(item.mime) ? "image" : "none");
-        const { stem, ext } = nameParts(item.name);
-        const percent = Math.round(item.progress * 100);
-        return <li key={item.key} className={`msg-chip msg-chip-${item.status}`}>
-          <span className="msg-chip-thumb" aria-hidden="true">{item.previewUrl ? <img src={item.previewUrl} alt="" draggable={false} /> : <Icon />}</span>
-          <span className="msg-chip-text">
-            <span className="msg-chip-name" title={item.name}><span className="msg-file-stem">{stem}</span>{ext && <span className="msg-file-ext">{ext}</span>}</span>
-            <span className="msg-chip-meta" role={item.status === "failed" ? "alert" : undefined}>
-              {item.status === "waiting" ? <span>Waiting…</span>
-                : item.status === "uploading" ? <><span className="msg-chip-bar" aria-hidden="true"><span style={{ width: `${percent}%` }} /></span><span>{percent}%</span></>
-                : item.status === "failed" ? <><CircleAlert aria-hidden="true" /><span title={item.error ?? undefined}>Not uploaded</span></>
-                  : <span>{formatBytes(item.size)}</span>}
-            </span>
-          </span>
-          {item.status === "failed" && !item.final && <button type="button" className="msg-chip-button" aria-label={`Retry ${item.name}`} title="Retry" onClick={() => files.retry(item.key)}><RotateCcw /></button>}
-          <button type="button" className="msg-chip-button" aria-label={`Remove ${item.name}`} title="Remove" onClick={() => files.remove(item.key)}><X /></button>
-        </li>;
-      })}
-    </ul>}
-    {!files.notice && failed && <p className="msg-chips-notice msg-chips-failed" role="alert"><CircleAlert aria-hidden="true" /><span>{failed.name} did not upload: {withoutPeriod(failed.error ?? "Upload failed")}. {failed.final ? "Remove it to send the rest." : "Retry it or remove it."}</span></p>}
-    {files.notice && <p className="msg-chips-notice" role="status"><CircleAlert aria-hidden="true" /><span>{files.notice}</span>
-      <button type="button" className="msg-chip-button msg-notice-close" aria-label="Dismiss" onClick={() => files.setNotice(null)}><X /></button></p>}
-  </div>;
-}
-
 /** The composer's attach button: "Upload from computer" (the system picker) or "From Files". */
 export function AttachButton({ files }: { files: AttachQueue }) {
   const input = useRef<HTMLInputElement>(null);
@@ -275,3 +241,7 @@ export function AttachButton({ files }: { files: AttachQueue }) {
     {picking && <Suspense fallback={null}><FromFilesSheet hostNoun="conversation" onClose={() => setPicking(false)} onPick={(document, options) => { setPicking(false); files.addDocument(document, options.confirmed); }} /></Suspense>}
   </>;
 }
+
+/** The attach model's helpers the chips use (handed to ComposerParts, which imports nothing of the Messages chunk). */
+export const chipHelpers = { isImageMime, nameParts, withoutPeriod };
+export type ChipHelpers = typeof chipHelpers;

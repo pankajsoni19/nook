@@ -13,7 +13,7 @@ import type { PinEntry } from "./storeModel";
 import { fullTimeLabel, hasKnownBlock } from "./timelineModel";
 import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
 import { cardBlockedReason } from "./cardActionsModel";
-import { whenLabel } from "./viewsModel";
+import { whenLabel } from "./viewsPageModel";
 
 /**
  * The Pins panel (docs/plan/MESSAGES.md §8.3, D1555): a conversation's pinned messages, newest pin

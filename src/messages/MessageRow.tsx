@@ -1,25 +1,23 @@
-import { createContext, memo, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
-import { Bell, BellOff, CircleAlert, CircleDot, CircleSlash, Copy, CornerUpRight, Forward, Link, LoaderCircle, MessageSquareText, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, SmilePlus, Trash2, UserPlus, Webhook, X } from "lucide-react";
+import { createContext, memo, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from "react";
+import { Bell, BellOff, CircleAlert, CircleDot, CircleSlash, Copy, CornerUpRight, Forward, Link, LoaderCircle, MessageSquareText, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, SmilePlus, Trash2, Webhook, X } from "lucide-react";
 import { REACTIONS } from "../../shared/reactions";
 import type { MessageAuthor, MessageFile, MessagePreview, MessageView } from "../../shared/messages";
 import { Avatar } from "../ui/Avatar";
 import { ReactionPicker } from "../ui/ReactionPicker";
 import { MoreMenu } from "../ui/MoreMenu";
-import { useSheet } from "../ui/Listbox";
 import { EMOJI_LOAD_FAILED, emojiCatalogIfLoaded, loadEmojiCatalog, useEmojiCatalog } from "../ui/emojiData";
-import { LazyEmojiPickerPanel, preloadEmojiPicker } from "../ui/emojiPickerLazy";
+import { preloadEmojiPicker } from "../ui/emojiPickerLazy";
 import type { RenderContext } from "../chat/markdown/render";
 import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
 import { failureText } from "./api";
-import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
+import { isTouchDevice } from "./composerModel";
 import { echoPainted } from "./perf";
-import { useComposerSuggest } from "./useComposerMentions";
 import { MessageMarkdown } from "./MessageText";
 import { MessageReactions } from "./MessageReactions";
-import { authorActivity, displayMentions, NO_MENTIONS, notInChannelText } from "./messageMentionsModel";
+import { NO_MENTIONS } from "./messageMentionsModel";
 import { needsCatalog, reactionCapReached, reactionGlyphOf, reactionKeyForGlyph } from "./reactionModel";
 import { useMessagesState, type MessagesStore } from "./store";
-import { summaryTiles, thinkingName, type PostNotice } from "./storeModel";
+import { summaryTiles, thinkingName } from "./storeModel";
 import { droppedText, fullTimeLabel, hasKnownBlock, lastReplyLabel, repliesLabel, systemText, timeLabel, type PendingMessage } from "./timelineModel";
 import { MessageFiles, NotSharedFiles } from "./MessageFiles";
 import { forwardSourceLabel } from "./forwardModel";
@@ -36,7 +34,15 @@ const AgentState = lazyPart("agentparts", () => loadAgentParts().then((module) =
 const AgentRefusal = lazyPart("agentparts", () => loadAgentParts().then((module) => module.AgentRefusal));
 const loadPreviews = () => import("./PreviewCards");
 const PreviewCards = lazyPart("previewcards", () => loadPreviews().then((module) => module.PreviewCards), { quiet: true });
-if (typeof window !== "undefined") window.setTimeout(() => { preloadPart("previewcards", loadPreviews); preloadPart("agentparts", loadAgentParts); }, 0);
+/** MSG-F (the chunk budget, D1594): the inline edit box, fetched with the others (the row shows the message until it is there).
+ * The full reaction picker's glue and the note under your own message after a post (D1538) travel with it. */
+export const loadRowParts = () => import("./RowParts");
+const EditBox = lazyPart("rowparts", () => loadRowParts().then((module) => module.EditBox));
+const PostNoticeBar = lazyPart("rowparts", () => loadRowParts().then((module) => module.PostNoticeBar));
+export const FullReactionPicker = lazyPart("rowparts", () => loadRowParts().then((module) => module.FullReactionPicker));
+/** The full picker's place while its code loads (normally fetched long before): its own loading line. */
+export const emojiLoading = (sheet: boolean) => <div className={`msg-emoji-loading${sheet ? " msg-emoji-loading-sheet" : ""}`} role="status"><LoaderCircle className="msg-spin" aria-hidden="true" /><span>Loading emoji…</span></div>;
+if (typeof window !== "undefined") window.setTimeout(() => { preloadPart("previewcards", loadPreviews); preloadPart("agentparts", loadAgentParts); preloadPart("rowparts", loadRowParts); }, 0);
 
 /** A preview card is 52 px with 6 px between (previewCards.css): what the row reserves while their code loads. */
 export const previewsHeight = (count: number) => count * 52 + (count - 1) * 6;
@@ -192,67 +198,12 @@ function Author({ message }: { message: MessageView }) {
 const editDrafts = new Map<string, { markdown: string; error: string | null; removeFileIds?: string[] }>();
 /** The editor reopens with these words and, inline under them, why the save failed (no toast over the composer). */
 export const keepEditDraft = (messageId: string, markdown: string, error: string | null = null, removeFileIds: string[] = []) => { editDrafts.set(messageId, { markdown, error, removeFileIds }); };
-
-function EditForm({ message }: { message: MessageView }) {
-  const actions = useRowActions();
-  const own = message.author?.id === actions.me;
-  const [kept] = useState(() => {
-    const draft = editDrafts.get(message.id) ?? null;
-    editDrafts.delete(message.id);
-    return draft;
-  });
-  // The box shows mentions as @Name (D1545): the stored syntax goes back in on save.
-  const [opened] = useState(() => displayMentions(kept?.markdown ?? message.markdown, message.mentions));
-  const [value, setValue] = useState(opened.text);
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const initial = useRef(opened.text);
-  const unchanged = useRef(kept ? null : opened.text);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    // No scroll from focus: the timeline brings the whole edit box into view itself (B1).
-    element.focus({ preventScroll: true });
-    element.setSelectionRange(element.value.length, element.value.length);
-    grow(element);
-  }, []);
-  // MSG-C: your own files on the message can be removed here (removeFileIds); the text may then be empty while files or a forward remain.
-  const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set(kept?.removeFileIds ?? []));
-  const files = message.files ?? [];
-  const keepsSomething = files.some((file) => !removing.has(file.id)) || Boolean(message.forward);
-  const save = () => {
-    const typed = sendableText(value);
-    const text = typed === null ? (keepsSomething ? "" : null) : sendableText(emoji.stored(typed));
-    if (text === null) return;
-    if ((value === unchanged.current || text === message.markdown) && !removing.size) actions.onCancelEdit();
-    else actions.onSaveEdit(message, text, [...removing]);
-  };
-  const emoji = useComposerSuggest({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); }, channelId: message.channelId, userId: actions.me,
-    canMentionChannel: actions.canMentionChannel, initialTokens: opened.tokens, activity: () => authorActivity(actions.store.state.caches[message.channelId]?.messages ?? []) });
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    // The `@` and `:shortcode` lists first: Enter or Tab picks (never saves), Escape closes the list (not the edit).
-    if (emoji.keyDown(event)) return;
-    if (emoji.open && event.key === "Enter") { event.preventDefault(); return; }
-    const action = editKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch: isTouchDevice() });
-    if (action === "cancel") { event.preventDefault(); event.stopPropagation(); actions.onCancelEdit(); }
-    if (action === "save") { event.preventDefault(); save(); }
-  };
-  return <form className="msg-edit" noValidate onSubmit={(event) => { event.preventDefault(); save(); }}>
-    {/* Uncontrolled (see Composer): a stable defaultValue, so typing never rewrites the textarea's child text. */}
-    <textarea ref={ref} className="msg-edit-input" defaultValue={initial.current} rows={1} aria-label="Edit message" {...emoji.props} onKeyDown={onKeyDown} />
-    {emoji.list}
-    {own && files.length > 0 && <MessageFiles files={files} removing={removing} onRemove={(file) => setRemoving((current) => {
-      const next = new Set(current);
-      if (next.has(file.id)) next.delete(file.id); else next.add(file.id);
-      return next;
-    })} />}
-    {kept?.error && <p className="msg-edit-error" role="alert"><CircleAlert aria-hidden="true" /><span>Not saved: {kept.error}</span></p>}
-    <div className="msg-edit-actions">
-      <span className="msg-edit-hint">Escape to cancel · Enter to save</span>
-      <button type="button" className="msg-button" onClick={actions.onCancelEdit}>Cancel</button>
-      <button type="submit" className="msg-button msg-button-primary" disabled={sendableText(value) === null && !(keepsSomething && (removing.size > 0 || value !== unchanged.current))}>Save</button>
-    </div>
-  </form>;
-}
+/** The edit box takes the kept words once, as it opens. */
+export const takeEditDraft = (messageId: string) => {
+  const draft = editDrafts.get(messageId) ?? null;
+  editDrafts.delete(messageId);
+  return draft;
+};
 
 /** Fits a textarea to its content up to `max` (`border` adds the element's own border, which scrollHeight leaves out). */
 export function grow(element: HTMLTextAreaElement, max = 320, border = 2) {
@@ -388,10 +339,9 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
   const choices = REACTIONS.map((reaction) => ({ key: reaction.key, glyph: reaction.glyph, label: reaction.label, pressed: message.reactions.some((item) => item.emoji === reaction.key && item.reacted) }));
   const files = message.files ?? [];
   const previews = safePreviews(message.previews);
-  const body = message.deleted
+  const shown = message.deleted
     ? <p className="msg-tombstone">This message was deleted.</p>
-    : editing ? <EditForm message={message} />
-      : <>
+    : <>
         {message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={actions.context} host={host} choiceId={message.id} updatedAt={message.updatedAt ?? null} />
           // A card made only of block types this client does not know (a newer schema): its text, as plain text (A9).
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
@@ -404,6 +354,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
         {(message.droppedParts ?? 0) > 0 && <p className="msg-dropped">{droppedText(message.droppedParts)}</p>}
         {previews.length > 0 && <Suspense fallback={<div className="msg-previews-wait" style={{ height: previewsHeight(previews.length), margin: "6px 0 2px" }} />}><PreviewCards previews={previews} onOpen={actions.context.onNookLink} /></Suspense>}
       </>;
+  const body = editing && !message.deleted ? <Suspense fallback={shown}><EditBox message={message} /></Suspense> : shown;
   const mentionsMe = Boolean(message.mentions?.me) && !message.deleted && !own;
   // Pinned (D1555): a marker that never changes the row's height (layout shift 0 when a pin arrives live):
   // in the name line of a full row, in the gutter of a compact one; and a quiet tint on the row.
@@ -459,7 +410,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
       {reactError && <p className="msg-react-error" role="alert"><CircleAlert aria-hidden="true" /><span>{reactError}</span></p>}
       {reactWaiting && <p className="msg-row-note" role="status"><LoaderCircle className="msg-spin" aria-hidden="true" /><span>Adding the reaction…</span></p>}
       {note && <p className="msg-row-note" role="status"><CornerUpRight aria-hidden="true" /><span>{note.text}</span>{note.href && <button type="button" className="msg-broadcast-link" onClick={() => actions.onOpenHref?.(note.href!)}>View</button>}</p>}
-      {notice && !message.deleted && <PostNoticeBar message={message} notice={notice} />}
+      {notice && !message.deleted && <Suspense fallback={null}><PostNoticeBar message={message} notice={notice} agentLine={notice.agent ? <Suspense fallback={null}><AgentRefusal code={notice.agent} window={notice.agentWindow ?? null} /></Suspense> : null} /></Suspense>}
       {cancelNote && !message.deleted && <p className="msg-row-note msg-cancel-note" role="status"><CircleSlash aria-hidden="true" /><span>{cancelNote}</span></p>}
       <ThreadSummary message={message} />
     </div>
@@ -467,32 +418,9 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
     {!message.deleted && !editing && !isTouchDevice() && <Toolbar message={message} own={own} reactRef={reactRef} onPin={pin} onReactOpen={() => { setPickFrom("toolbar"); actions.onPicking(picking && pickFrom === "toolbar" ? null : message.id); }} />}
     {picking && !full && <ReactionPicker choices={choices} anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onClose={() => actions.onPicking(null)}
       more={{ label: "More emoji…", onSelect: () => { preloadEmojiPicker(); setFull(true); } }} />}
-    {picking && full && <FullReactionPicker anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onFail={setReactError} onWaiting={setReactWaiting} onClose={() => { actions.onPicking(null); pickerAnchor.current?.focus({ preventScroll: true }); }} />}
+    {picking && full && <Suspense fallback={emojiLoading(false)}><FullReactionPicker anchorRef={pickerAnchor} containerRef={rowRef} onPick={react} onFail={setReactError} onWaiting={setReactWaiting} onClose={() => { actions.onPicking(null); pickerAnchor.current?.focus({ preventScroll: true }); }} /></Suspense>}
   </li>;
 });
-
-/** The shared emoji picker as a reaction picker (search, groups, recents; a skin-toned pick reacts with the base emoji, D1542). */
-export function FullReactionPicker({ anchorRef, containerRef, onPick, onFail, onClose, onWaiting, sheet: forceSheet, history }: { anchorRef: RefObject<HTMLElement | null>; containerRef: RefObject<HTMLElement | null>; onPick: (key: string) => void; onFail?: (text: string) => void; onClose: () => void; onWaiting?: (waiting: boolean) => void; sheet?: boolean; history?: { layerKey?: string; reopen?: () => void } }) {
-  const autoSheet = useSheet("auto");
-  const sheet = forceSheet ?? autoSheet;
-  // MSG-B leftover (D1562): while the emoji set loads, the picker's place says so (it used to stay blank).
-  const [ready, setReady] = useState(() => emojiCatalogIfLoaded() !== null);
-  useEffect(() => {
-    if (ready) return undefined;
-    let live = true;
-    loadEmojiCatalog().then(() => { if (live) setReady(true); }, () => { if (live) { onFail?.(EMOJI_LOAD_FAILED); onClose(); } });
-    return () => { live = false; };
-  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (ready) return undefined;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [ready, onClose]);
-  if (!ready) return <div className={`msg-emoji-loading${sheet ? " msg-emoji-loading-sheet" : ""}`} role="status"><LoaderCircle className="msg-spin" aria-hidden="true" /><span>Loading emoji…</span></div>;
-  return <LazyEmojiPickerPanel insert sheet={sheet} anchorRef={anchorRef} containerRef={containerRef} title="Add reaction" history={history}
-    onPick={(glyph) => { onClose(); reactionKeyWhenReady(glyph, onPick, onFail, onWaiting); }} onClose={onClose} returnFocus={() => anchorRef.current?.focus({ preventScroll: true })} />;
-}
 
 /**
  * A picked glyph's reaction key, at once when the emoji set is loaded; a pick made before it finished
@@ -505,31 +433,6 @@ export function reactionKeyWhenReady(glyph: string, onPick: (key: string) => voi
   // A pick before the set loaded: the row says it is on its way, and the reaction lands after.
   onWaiting?.(true);
   void loadEmojiCatalog().then((loaded) => { onWaiting?.(false); const key = reactionKeyForGlyph(glyph, loaded); if (key) onPick(key); }, () => { onWaiting?.(false); onFail?.(EMOJI_LOAD_FAILED); });
-}
-
-/** Under your own message after a post or an edit (D1538): who was not notified because they are not in it, and refused `@channel`s. */
-function PostNoticeBar({ message, notice }: { message: MessageView; notice: PostNotice }) {
-  const actions = useRowActions();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const names = notice.notInChannel.map((person) => person.name);
-  return <div className="msg-post-notice" role="status">
-    <CircleAlert aria-hidden="true" />
-    <div className="msg-post-notice-text">
-      {names.length > 0 && <p>{notInChannelText(names, actions.where)} {actions.canAddPeople ? "They were not notified." : "They were not notified, and only people in it can read it."}</p>}
-      {notice.warnings.map((warning) => <p key={warning.code}>{warning.message}</p>)}
-      {notice.agent && <Suspense fallback={null}><AgentRefusal code={notice.agent} window={notice.agentWindow ?? null} /></Suspense>}
-      {error && <p className="msg-inline-error" role="alert">{error}</p>}
-    </div>
-    <div className="msg-post-notice-actions">
-      {names.length > 0 && actions.canAddPeople && <button type="button" className="msg-button msg-button-primary" disabled={busy} onClick={() => {
-        setBusy(true);
-        setError(null);
-        actions.onAddFromNotice(message, notice.notInChannel).catch((reason: unknown) => setError(failureText(reason, "Could not add them"))).finally(() => setBusy(false));
-      }}><UserPlus aria-hidden="true" />{busy ? "Adding…" : `Add to ${actions.where}`}</button>}
-      <button type="button" className="msg-button" onClick={() => actions.store.dismissNotice(message.id)}>Dismiss</button>
-    </div>
-  </div>;
 }
 
 /** An optimistic send: "Sending…" after a moment, or "Not sent" with Retry and Delete (an alert). */
