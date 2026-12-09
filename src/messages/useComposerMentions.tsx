@@ -9,8 +9,9 @@ import { findMentionTrigger, mentionKeyAction, type MentionTrigger } from "../ui
 import { resetMentionAvatars, seedMentionAvatars } from "../ui/mentions/mentionAvatars";
 import "../ui/mentions/mentions.css";
 import { errorCode, mentionable } from "./api";
-import { agentRows, holdsAgent, withAgents, insertMentionRow, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, rebaseTokens, storedMentions, tokensAfterPick, type ChannelMentionRule, type MentionRow, type MentionToken } from "../ui/mentions/mentionTokensModel";
+import { agentRows, holdsAgent, withAgents, insertMentionRow, liveTokens, mentionListCloses, mentionRows, mergeKnownNames, moveRow, orderMentionRows, rebaseTokens, storedMentions, tokensAfterPick, type ChannelMentionRule, type MentionRow, type MentionToken } from "../ui/mentions/mentionTokensModel";
 import { useUncontrolledEmoji } from "./useComposerEmoji";
+import { editThroughBrowser, recordHistory, settleEdit, settleHistory, snapSelection, startHistory, unitAtCaret, type BoxHistory } from "../ui/mentions/mentionUnits";
 
 /**
  * The @ list and the `:` list on Messages' UNCONTROLLED textareas (the composer, the thread composer,
@@ -23,6 +24,14 @@ import { useUncontrolledEmoji } from "./useComposerEmoji";
  * a token for it; `stored()` turns the text into what is sent or saved (mentionTokensModel's
  * `storedMentions`). The members' names the list resolved here also let a typed exact `@Full Name`
  * convert, and a typed `@channel` converts when you may use it.
+ *
+ * MSG-F (D1602): a mention is one unit, through the shared ../ui/mentions/mentionUnits (the card comment
+ * boxes' rules, D1736/D1741) on these uncontrolled boxes: Backspace right after a whole mention (Delete
+ * right before one) takes it as one undoable step; the caret never rests inside one and a selection
+ * takes whole mentions (`snapSelection`), so typing inside is not possible; an edit that still breaks
+ * one (a word deletion, a drop, an IME) removes the whole "@Name" and keeps what was typed; the box
+ * keeps its own history of text and tokens, so Ctrl/⌘+Z and redo bring a mention back as a mention.
+ * Programmatic writes (the format bar, an emoji) only move tokens, as before.
  */
 
 const CACHE_MS = 30_000;
@@ -104,13 +113,41 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   const tokens = useRef<MentionToken[]>(initialTokens ?? []);
   /** The text the tokens' positions refer to (MSG-E fixes A2): every change moves or drops them. */
   const tokensText = useRef(value);
-  /** Brings the tokens up to the box's text (a keystroke, a paste, an undo, a write by the emoji list or the format bar). */
-  const syncTokens = useCallback(() => {
+  /** MSG-F (D1741 reused): what the box showed after each settled change, for the browser's undo and redo. */
+  const history = useRef<BoxHistory | null>(null);
+  history.current ??= startHistory({ text: value, tokens: tokens.current });
+  /** While an IME composes, the tokens wait: the edit is settled once, at compositionend. */
+  const composing = useRef(false);
+  /** The selection before the last one seen (which way a caret moved into a mention). */
+  const selection = useRef<{ start: number; end: number } | null>(null);
+  /**
+   * Brings the tokens up to the box's text. `typed` (a keystroke, a paste, a cut, a drop): a mention the
+   * edit broke goes whole (mentionUnits' `settleEdit`), written back into the box; `undo` / `redo` (the
+   * browser's history): the box's own history gives the tokens back; `write` (the emoji list, the format
+   * bar, a draft): the tokens only move, as before. True when the box's text was changed here.
+   */
+  const syncTokens = useCallback((how: "typed" | "undo" | "redo" | "write" = "write") => {
     const element = ref.current;
-    if (!element || element.value === tokensText.current) return;
+    if (!element || composing.current || element.value === tokensText.current) return false;
     const caret = typeof document !== "undefined" && document.activeElement === element && element.selectionStart === element.selectionEnd ? element.selectionEnd : null;
-    tokens.current = rebaseTokens(tokens.current, tokensText.current, element.value, caret);
-    tokensText.current = element.value;
+    const before = { text: tokensText.current, tokens: tokens.current };
+    let next: { text: string; tokens: MentionToken[]; caret: number | null };
+    if (how === "undo" || how === "redo") {
+      const step = settleHistory(history.current!, before, element.value, caret, how);
+      history.current = step.history;
+      next = step.shown;
+    } else {
+      next = how === "write" ? { text: element.value, tokens: rebaseTokens(before.tokens, before.text, element.value, caret), caret: null } : settleEdit(before.text, before.tokens, element.value, caret);
+      history.current = recordHistory(history.current!, next);
+    }
+    tokens.current = next.tokens;
+    tokensText.current = next.text;
+    if (next.text === element.value) return false;
+    // The rest of a broken mention goes (the emoji list's `:name:` conversion writes the same way).
+    element.value = next.text;
+    const at = Math.min(next.caret ?? next.text.length, next.text.length);
+    element.setSelectionRange(at, at);
+    return true;
   }, [ref]);
   // A programmatic write (the emoji list, the format bar) changes the box without a change event.
   useLayoutEffect(() => { syncTokens(); });
@@ -139,6 +176,8 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     if (!element || !channelId || element.selectionStart !== element.selectionEnd) { setTrigger(null); return; }
     const found = findMentionTrigger(text, element.selectionStart);
     if (found && found.start === dismissed.current) { setTrigger(null); return; }
+    // A mention already in the box ("@Priya Patel" with the caret after it) is not a new "@query" (as MentionTextarea, D1736).
+    if (found && text === tokensText.current && liveTokens(text, tokens.current).has(found.start)) { setTrigger(null); return; }
     if (!found) dismissed.current = null;
     // A query run on past a name (two spaces, a fourth word) closes the list at once (B4).
     if (found && mentionListCloses(found.query, null)) { dismissed.current = found.start; setTrigger(null); return; }
@@ -214,6 +253,7 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     const next = insertMentionRow(element.value, trigger, element.selectionStart, row, channelId);
     tokens.current = tokensAfterPick(tokens.current, element.value, element.selectionStart, next);
     tokensText.current = next.text;
+    history.current = recordHistory(history.current!, { text: next.text, tokens: tokens.current });
     // "@Name " is itself an "@query" the caret follows: the list stays closed for this "@".
     dismissed.current = trigger.start;
     setTrigger(null);
@@ -225,6 +265,24 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   /** First in the host's onKeyDown: true when a list took the key; the host must then do nothing. */
   const keyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (emoji.keyDown(event)) return true;
+    if (!open && !event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "Backspace" || event.key === "Delete")) {
+      // MSG-F (D1736 reused): Backspace right after a whole mention (Delete right before one) takes it as one undoable step.
+      const element = event.currentTarget;
+      syncTokens();
+      const unit = unitAtCaret(element.value, tokens.current, element.selectionStart, element.selectionEnd, event.key);
+      if (unit) {
+        const before = element.value;
+        // Through the browser's editing (its input event settles the tokens and tells the host), else written here.
+        if (!editThroughBrowser(element, unit[0], unit[1], "") && element.value === before) {
+          element.value = before.slice(0, unit[0]) + before.slice(unit[1]);
+          element.setSelectionRange(unit[0], unit[0]);
+          syncTokens("typed");
+          onText(element.value);
+        }
+        event.preventDefault();
+        return true;
+      }
+    }
     if (!open || event.nativeEvent.isComposing) return false;
     const action = mentionKeyAction(event.key, { shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey });
     if (!action) return false;
@@ -300,14 +358,43 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
     stored,
     /** The box was cleared (a send) or loaded with other text (a draft): its tokens, for the text it holds now. */
     // A cleared box (a send) forgets the dismissed "@" too: a new "@" at the start opens the list again.
-    setTokens: (next: MentionToken[]) => { tokens.current = next; tokensText.current = ref.current?.value ?? ""; dismissed.current = null; },
+    setTokens: (next: MentionToken[]) => {
+      tokens.current = next;
+      tokensText.current = ref.current?.value ?? "";
+      history.current = startHistory({ text: tokensText.current, tokens: next }, history.current?.names);
+      dismissed.current = null;
+    },
     /** MSG-E fixes (C): an agent picked here still stands whole in the box (the first-use note shows only then). */
     holdsAgent: holdsAgent(value, tokens.current),
     list: <>{emoji.list}{list}</>,
     props: {
       ...emoji.props,
-      onChange: (event: ChangeEvent<HTMLTextAreaElement>) => { syncTokens(); if (emoji.writing.current) return; emoji.props.onChange(event); read(event.target.value); },
-      onSelect: (event: { currentTarget: HTMLTextAreaElement }) => { emoji.props.onSelect(event); read(event.currentTarget.value); },
+      onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
+        const native = event.nativeEvent as InputEvent | undefined;
+        if (native?.isComposing) composing.current = true;
+        const kind = native?.inputType ?? "";
+        syncTokens(emoji.writing.current ? "write" : kind === "historyUndo" ? "undo" : kind === "historyRedo" ? "redo" : "typed");
+        if (emoji.writing.current) return;
+        emoji.props.onChange(event);
+        read(event.target.value);
+      },
+      onCompositionStart: () => { syncTokens(); composing.current = true; },
+      onCompositionEnd: (event: { currentTarget: HTMLTextAreaElement }) => {
+        composing.current = false;
+        // Settled once (a mention the composition broke goes whole); the host's mirror follows the box.
+        if (syncTokens("typed")) onText(event.currentTarget.value);
+      },
+      onSelect: (event: { currentTarget: HTMLTextAreaElement }) => {
+        const element = event.currentTarget;
+        // MSG-F: the caret never rests inside a mention, and a selection takes whole ones.
+        if (!composing.current && tokens.current.length && element.value === tokensText.current) {
+          const [start, end] = snapSelection(element.value, tokens.current, element.selectionStart, element.selectionEnd, selection.current);
+          if (start !== element.selectionStart || end !== element.selectionEnd) element.setSelectionRange(start, end, element.selectionDirection);
+        }
+        selection.current = { start: element.selectionStart, end: element.selectionEnd };
+        emoji.props.onSelect(event);
+        read(element.value);
+      },
       onBlur: () => { emoji.props.onBlur(); setTrigger(null); },
       "aria-controls": emoji.open ? emoji.props["aria-controls"] : open ? listId : undefined,
       "aria-activedescendant": emoji.open ? emoji.props["aria-activedescendant"] : open && shownRows.length ? optionId(Math.min(active, shownRows.length - 1)) : undefined,

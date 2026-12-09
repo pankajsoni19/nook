@@ -206,6 +206,39 @@ export function unitAtCaret(text: string, tokens: readonly MentionToken[], start
 }
 
 /**
+ * The selection a box keeps so that no end of it rests inside a whole mention (MSG-F, D1602; for boxes
+ * that hold the caret out of a mention rather than letting an edit break it). `previous` is the
+ * selection before this change, to tell the way it moved:
+ *
+ * - a caret inside a mention goes to the edge it was moving towards (→ from before it: its end; ← from
+ *   after it: its start), else to the nearer edge (a click; the end on a tie);
+ * - an end of a selection inside a mention takes the whole mention in, except when that end just left
+ *   the mention's outer edge with the other end fixed (Shift+arrow shrinking the selection), when it
+ *   gives the whole mention up.
+ *
+ * Returns the same pair when nothing rests inside a mention.
+ */
+export function snapSelection(text: string, tokens: readonly MentionToken[], start: number, end: number, previous: { start: number; end: number } | null = null): [number, number] {
+  const live = [...liveTokens(text, tokens).values()];
+  const inside = (at: number) => live.find((token) => at > token.at && at < token.at + token.text.length);
+  if (start === end) {
+    const token = inside(start);
+    if (!token) return [start, end];
+    const tokenEnd = token.at + token.text.length;
+    const was = previous && previous.start === previous.end ? previous.start : null;
+    const to = was !== null && was <= token.at ? tokenEnd : was !== null && was >= tokenEnd ? token.at : start - token.at < tokenEnd - start ? token.at : tokenEnd;
+    return [to, to];
+  }
+  let from = start;
+  let to = end;
+  const first = inside(start);
+  if (first) from = previous && previous.start === first.at && previous.end === end ? first.at + first.text.length : first.at;
+  const last = inside(end);
+  if (last) to = previous && previous.end === last.at + last.text.length && previous.start === start ? last.at : last.at + last.text.length;
+  return from > to ? [to, to] : [from, to];
+}
+
+/**
  * Replaces `[start, end)` of a focused textarea with `insert` through the browser's own editing
  * (`document.execCommand("insertText")`, or "delete" for an empty insert), so Ctrl/⌘+Z undoes it as
  * one step; the browser's input event then reaches the box's onChange. False unless the box now holds
