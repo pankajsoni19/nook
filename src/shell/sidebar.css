@@ -315,7 +315,7 @@
 .app-sidebar-heading-action:hover { background: var(--panel-hover); color: #fff; }
 .app-sidebar-heading-action:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
 .app-sidebar-heading-action svg { width: 15px; height: 15px; }
-.app-drawer .app-sidebar-heading-action { width: 44px; height: 36px; margin: 2px 0 0; }
+.app-drawer .app-sidebar-heading-action { width: 44px; height: 44px; margin: 0; }
 .app-sidebar[data-mode="rail"] .app-sidebar-heading-row { display: block; }
 .app-sidebar-list > li[draggable="true"] { position: relative; }
 .app-sidebar-list > li.is-dragging { opacity: .45; }

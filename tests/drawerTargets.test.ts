@@ -25,7 +25,8 @@ test("the drawer's rows, menus and buttons are at least 44 px", () => {
     [".app-drawer .app-sidebar-slot :is(.reports-nav-link, .reports-nav-new)", ["min-height", "height"]],
     [".app-drawer .app-sidebar-slot .reports-nav-menu > button", ["width", "height"]],
     [".app-drawer .app-sidebar-timer .ui-timer", ["min-height"]],
-    [".app-drawer .app-sidebar-timer :is(.ui-timer-button, .time-topbar-more)", ["width", "height"]]
+    [".app-drawer .app-sidebar-timer :is(.ui-timer-button, .time-topbar-more)", ["width", "height"]],
+    [".app-drawer .app-sidebar-heading-action", ["width", "height"]]
   ];
   for (const [selector, properties] of targets) {
     for (const property of properties) expect({ selector, property, ok: px(rule(selector), property) >= 44 }).toEqual({ selector, property, ok: true });
