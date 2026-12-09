@@ -26,6 +26,8 @@ type ViewProps = {
    * (it has no Google identity) and never letters, so it cannot pass for a person.
    */
   integration?: boolean;
+  /** A hover tooltip (the person's name on a stack of faces, D1731); none by default. */
+  title?: string;
 };
 
 /**
@@ -35,10 +37,10 @@ type ViewProps = {
 export const isAvatarPath = (url: string | null | undefined): url is string => typeof url === "string" && /^\/api\/users\/[0-9a-f-]{36}\/avatar\?v=[0-9a-f-]{36}$/.test(url);
 
 /** Pure: the picture, or the fallback when there is no usable URL or it failed. */
-export function AvatarView({ name, url, className, fallback, failed, onError, integration = false }: ViewProps) {
-  if (integration) return <span className={`${className} avatar-integration`} aria-hidden="true"><Bot /></span>;
+export function AvatarView({ name, url, className, fallback, failed, onError, integration = false, title }: ViewProps) {
+  if (integration) return <span className={`${className} avatar-integration`} aria-hidden="true" title={title}><Bot /></span>;
   const showImage = isAvatarPath(url) && !failed;
-  return <span className={showImage ? `${className} avatar-has-image` : className} aria-hidden="true">
+  return <span className={showImage ? `${className} avatar-has-image` : className} aria-hidden="true" title={title}>
     {showImage ? <img src={url!} alt="" loading="lazy" decoding="async" draggable={false} referrerPolicy="no-referrer" onError={onError} /> : fallback ?? avatarInitial(name)}
   </span>;
 }

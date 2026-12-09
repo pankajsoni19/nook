@@ -76,7 +76,9 @@ test("the face shows flags, the excerpt, the tags that fit then +N, the counts, 
   expect(markup).toContain('title="Assigned to Asha Rao, Ben, and 2 others"');
   // Wave 35: the shared Avatar (src/ui/Avatar.tsx) draws them, with the letters when there is no picture.
   expect([...markup.matchAll(/class="task-avatar tone-\d( former)?"[^>]*>(\w+)</g)].map((match) => match[2])).toEqual(["AR", "B", "CL"]);
-  expect(markup).toContain('class="task-avatar task-avatar-more">+1</span>');
+  // D1731: each face is named on hover, and "+1" names the people it stands for.
+  expect([...markup.matchAll(/class="task-avatar tone-\d( former)?" aria-hidden="true" title="([^"]+)"/g)].map((match) => match[2])).toEqual(["Asha Rao", "Ben", "Chen Li"]);
+  expect(markup).toContain('class="task-avatar task-avatar-more" title="Dee (no access)">+1</span>');
 });
 
 test("the face is three rows: flags inline in the title, the excerpt, and one footer with the chips left and the avatars right", () => {
