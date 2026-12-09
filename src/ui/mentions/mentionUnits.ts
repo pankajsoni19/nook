@@ -146,18 +146,23 @@ export function unitAtCaret(text: string, tokens: readonly MentionToken[], start
 /**
  * Replaces `[start, end)` of a focused textarea with `insert` through the browser's own editing
  * (`document.execCommand("insertText")`, or "delete" for an empty insert), so Ctrl/⌘+Z undoes it as
- * one step; the browser's input event then reaches the box's onChange. False when the browser has no
- * such command or refused it (nothing changed): the caller writes the text itself.
+ * one step; the browser's input event then reaches the box's onChange. False unless the box now holds
+ * exactly the expected text: the browser has no such command, refused it, or wrote something else
+ * (browsers cut inserted text at `maxlength`, so a mention would be stored cut off). The caller then
+ * writes the text itself, as a pick always did: a write from code is not cut at `maxlength`, so a pick
+ * that runs past it is written whole and never tried through the browser.
  */
 export function editThroughBrowser(element: HTMLTextAreaElement, start: number, end: number, insert: string): boolean {
   const doc = element.ownerDocument as Document & { execCommand?: (command: string, ui?: boolean, value?: string) => boolean };
   if (typeof doc.execCommand !== "function") return false;
   const before = element.value;
+  const expected = before.slice(0, start) + insert + before.slice(end);
+  if (insert && element.maxLength >= 0 && expected.length > element.maxLength) return false;
   try {
     if (doc.activeElement !== element) element.focus({ preventScroll: true });
     element.setSelectionRange(start, end);
     if (insert) doc.execCommand("insertText", false, insert);
     else doc.execCommand("delete", false);
   } catch { /* the caller writes it */ }
-  return element.value !== before;
+  return element.value === expected && expected !== before;
 }

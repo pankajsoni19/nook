@@ -3,7 +3,7 @@ import { useState } from "react";
 import { installDom, mockApi, render } from "./support/dom";
 import { MENTIONABLE_LIMIT_DEFAULT, mentionMarkdown, type MentionCandidate } from "../shared/itemActivity";
 import { settleEdit, showStored, storeShown, unitAtCaret } from "../src/ui/mentions/mentionUnits";
-import type { MentionToken } from "../src/messages/messageMentionsModel";
+import { textEdit, type MentionToken } from "../src/messages/messageMentionsModel";
 
 /**
  * D1736 (card comment boxes, after D1733): a mention is one unit. Opening stored text never loses a
@@ -224,4 +224,91 @@ test("D1736: a mention glued to what is left after a removal goes too, never a t
   expect(shown.text).toBe("@a)b(@a)b(");
   const next = settleEdit(shown.text, shown.tokens, `Ada${shown.text.slice(3)}`, 3);
   expect(next).toEqual({ text: "Ada", tokens: [], caret: 3 });
+});
+
+// ---- The browser's own editing ----
+
+/**
+ * A stand-in for the browser's own editing and its undo stack: execCommand edits as a keystroke does;
+ * undo and redo bring back text only (never the box's tokens), with an input event of historyUndo or
+ * historyRedo. `mark` records the text before a run of typing, as the browser groups typing into one step.
+ */
+function standInBrowser(change: (insert: string, element: HTMLTextAreaElement) => string = (insert) => insert) {
+  const undo: string[] = [];
+  const redo: string[] = [];
+  const calls: string[] = [];
+  (document as { execCommand?: unknown }).execCommand = (command: string, _ui: boolean, value = "") => {
+    const element = document.activeElement as HTMLTextAreaElement;
+    calls.push(command);
+    undo.push(element.value);
+    redo.length = 0;
+    const start = element.selectionStart;
+    const insert = command === "insertText" ? change(value, element) : "";
+    setNative(element, element.value.slice(0, start) + insert + element.value.slice(element.selectionEnd), start + insert.length, command === "insertText" ? "insertText" : "deleteContentBackward");
+    return true;
+  };
+  const step = async (element: HTMLTextAreaElement, inputType: "historyUndo" | "historyRedo") => {
+    const [from, to] = inputType === "historyUndo" ? [undo, redo] : [redo, undo];
+    const text = from.pop();
+    if (text === undefined) throw new Error(`nothing to ${inputType}`);
+    to.push(element.value);
+    const edit = textEdit(element.value, text);
+    await act(async () => { setNative(element, text, edit ? edit.newEnd : text.length, inputType); });
+  };
+  return {
+    calls,
+    mark: (element: HTMLTextAreaElement) => { undo.push(element.value); redo.length = 0; },
+    undo: (element: HTMLTextAreaElement) => step(element, "historyUndo"),
+    redo: (element: HTMLTextAreaElement) => step(element, "historyRedo")
+  };
+}
+// ---- A box without friendlyMentions (note comments, goals, CRM, questions) ----
+
+const changes: string[] = [];
+function PlainHost({ initial = "", max }: { initial?: string; max?: number }) {
+  const [value, setValue] = useState(initial);
+  stored = value;
+  return <MentionTextarea target={{ kind: "card", id: "k1" }} noun="card" value={value} maxLength={max} onValueChange={(next) => { changes.push(next); setValue(next); }} aria-label="Write a comment" />;
+}
+
+test("without the flag a pick is one change with the stored syntax, through the browser's editing", async () => {
+  mockApi(people());
+  const browser = standInBrowser();
+  await render(<PlainHost />);
+  const element = box();
+  await type(element, "Hi @ad");
+  changes.length = 0;
+  await pick(element);
+  expect(changes).toEqual([`Hi ${at("Ada")} `]);
+  expect(browser.calls).toEqual(["insertText"]);
+  expect(element.selectionStart).toBe(`Hi ${at("Ada")} `.length);
+});
+
+test("near maxlength a pick is written whole, never cut off by the browser", async () => {
+  mockApi(people());
+  // The browser cuts inserted text at maxlength.
+  const browser = standInBrowser((insert, element) => insert.slice(0, Math.max(0, element.maxLength - element.value.length + element.selectionEnd - element.selectionStart)));
+  const filled = "x".repeat(87);
+  await render(<PlainHost initial={filled} max={100} />);
+  const element = box();
+  await caretAt(element, filled.length);
+  await type(element, " @ad");
+  changes.length = 0;
+  await pick(element);
+  expect(browser.calls).toEqual([]);
+  expect(changes).toEqual([`${filled} ${at("Ada")} `]);
+  expect(stored).toBe(`${filled} ${at("Ada")} `);
+});
+
+test("a pick the browser wrote differently is written as expected", async () => {
+  mockApi(people());
+  // A browser that drops the last character it was given.
+  const browser = standInBrowser((insert) => insert.slice(0, -1));
+  await render(<PlainHost />);
+  const element = box();
+  await type(element, "Hi @ad");
+  await pick(element);
+  expect(browser.calls).toEqual(["insertText"]);
+  expect(stored).toBe(`Hi ${at("Ada")} `);
+  expect(changes.at(-1)).toBe(`Hi ${at("Ada")} `);
 });

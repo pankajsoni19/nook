@@ -221,7 +221,9 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
       const unit = unitAtCaret(element.value, shown.tokens, element.selectionStart, element.selectionEnd, event.key);
       if (unit) {
         inputType.current = "";
-        if (editThroughBrowser(element, unit[0], unit[1], "")) { event.preventDefault(); return; }
+        const before = element.value;
+        // Done (or the text changed at all) through the browser's editing: the key must not delete again.
+        if (editThroughBrowser(element, unit[0], unit[1], "") || element.value !== before) { event.preventDefault(); return; }
       }
     }
     onKeyDown?.(event);
