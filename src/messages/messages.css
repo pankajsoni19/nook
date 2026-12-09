@@ -877,6 +877,11 @@ span.msg-image { cursor: default; }
 .msg-pin-head { min-width: 0; display: flex; align-items: center; gap: 8px; }
 .msg-pin-body { min-width: 0; padding-left: 36px; }
 .msg-pin-body .msg-body { max-height: 9em; overflow: hidden; }
+/* MSG-F: a long pin fades over its last line and says "Show more"; its buttons (a code block's Copy) hide while it is clamped, so none is cut through. */
+.msg-pin-body .msg-pin-open { max-height: none; overflow: visible; }
+.msg-pin-clamped { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); }
+.msg-pin-clamped button { visibility: hidden; }
+.msg-pin-more { display: inline-flex; align-items: center; min-height: 28px; margin-top: 2px; color: #c9c9cf; font-size: .8rem; }
 .msg-pin-by { display: flex; align-items: center; gap: 5px; margin: 0; padding-left: 36px; color: #85858c; font-size: .74rem; }
 .msg-pin-by svg { width: 12px; height: 12px; flex: none; color: #c9a85c; }
 .msg-pin-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 36px; }
@@ -1042,7 +1047,7 @@ span.msg-image { cursor: default; }
   .msg-row-item:hover > .msg-channel-row, .msg-row-item:focus-within > .msg-channel-row { padding-right: 10px; }
   .msg-row-item:hover > .msg-channel-row .msg-mention-badge, .msg-row-item:focus-within > .msg-channel-row .msg-mention-badge { visibility: visible; }
   .msg-dm-item:hover > .msg-channel-row, .msg-dm-item:focus-within > .msg-channel-row { padding-right: 44px; }
-  .msg-pin-actions .msg-button { min-height: 44px; }
+  .msg-pin-actions .msg-button, .msg-pin-more { min-height: 44px; }
   .msg-pin-body, .msg-pin-by, .msg-pin-actions { padding-left: 0; }
   .msg-tabs { margin: 0 12px 8px; }
   .msg-tabs button { min-height: 44px; }

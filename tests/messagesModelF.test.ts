@@ -3,6 +3,7 @@ import { agentRefusalText, type ChannelBrief, type FollowedThread } from "../sha
 import { applyEvent, applyThreadState, applyThreadsUnread, forgetChannelExtras, initialState, postNoticeOf, trackThreadsPage, type MessagesState } from "../src/messages/storeModel";
 import { threadsUnreadCount } from "../src/messages/viewsModel";
 import { mentionablesReloadMs } from "../src/messages/useMessageStream";
+import { pinClamp } from "../src/messages/viewsPageModel";
 import { CHANNEL_ID, channelView, ME, message, messageId, summary } from "./support/messagesFixtures";
 
 /** MSG-F (docs/plan/MESSAGES.md §11): the client models behind this wave's screens. */
@@ -105,5 +106,16 @@ describe("1b: the Threads row starts from the bootstrap's exact count", () => {
     const again = applyThreadsUnread(updated(state, 40, 1), 40);
     expect(count(again)).toBe(40);
     expect(count(read(again, 40))).toBe(39);
+  });
+});
+
+describe("2: a pin's clamp", () => {
+  test("long when the content is taller than the 9em box (a rounding pixel is not); opened keeps Show less; no measure keeps what was known", () => {
+    expect(pinClamp({ scrollHeight: 420, clientHeight: 144 }, false, false)).toEqual({ long: true, clamped: true });
+    expect(pinClamp({ scrollHeight: 145, clientHeight: 144 }, false, false)).toEqual({ long: false, clamped: false });
+    expect(pinClamp({ scrollHeight: 60, clientHeight: 60 }, false, true)).toEqual({ long: false, clamped: false });
+    expect(pinClamp({ scrollHeight: 420, clientHeight: 420 }, true, true)).toEqual({ long: true, clamped: false });
+    expect(pinClamp(null, false, true)).toEqual({ long: true, clamped: true });
+    expect(pinClamp(null, false, false)).toEqual({ long: false, clamped: false });
   });
 });

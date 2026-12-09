@@ -84,6 +84,45 @@ describe("1c: mentionables.changed refreshes whether agents are offered here", (
   });
 });
 
+describe("2: long pins in the Pins pane", () => {
+  test("a long pin fades with Show more (aria-expanded), opens in place and closes again; a short one shows neither", async () => {
+    // happy-dom lays nothing out: a pin's text box is 144 px (9em) and its content as tall as its text says.
+    const proto = window.HTMLElement.prototype as unknown as Record<string, unknown>;
+    const saved = { scroll: Object.getOwnPropertyDescriptor(proto, "scrollHeight"), client: Object.getOwnPropertyDescriptor(proto, "clientHeight") };
+    Object.defineProperty(proto, "scrollHeight", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("msg-pin-text") ? (this.textContent?.length ?? 0) > 200 ? 420 : 60 : 0; } });
+    Object.defineProperty(proto, "clientHeight", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("msg-pin-text") ? this.classList.contains("msg-pin-open") ? 420 : Math.min(144, (this.textContent?.length ?? 0) > 200 ? 420 : 60) : 0; } });
+    try {
+      const fake = data();
+      const long = message(2, { markdown: `Release checklist\n\n${Array.from({ length: 12 }, (_, index) => `${index + 1}. Step number ${index + 1} of the release`).join("\n")}\n\n\`\`\`bash\nbun run build\n\`\`\``, pinned: { by: ME, at: new Date().toISOString() } });
+      const short = message(3, { markdown: "Short pin", pinned: { by: PRIYA, at: new Date().toISOString() } });
+      fake.c = { pins: { [CHANNEL_ID]: [{ message: long, pinnedBy: ME, pinnedAt: new Date().toISOString() }, { message: short, pinnedBy: PRIYA, pinnedAt: new Date().toISOString() }] } } as never;
+      const { view } = await open(fake);
+      await view.click(q("button[title='Pinned messages']")!);
+      await view.waitFor(() => qa(".msg-pin").length === 2 ? true : null);
+      const [first, second] = qa(".msg-pin");
+      const more = await view.waitFor(() => first!.querySelector<HTMLButtonElement>(".msg-pin-more"));
+      expect(more.textContent).toBe("Show more");
+      expect(more.getAttribute("aria-expanded")).toBe("false");
+      const text = first!.querySelector(".msg-pin-text")!;
+      expect(text.classList.contains("msg-pin-clamped")).toBe(true);
+      expect(more.getAttribute("aria-controls")).toBe(text.id);
+      expect(second!.querySelector(".msg-pin-more")).toBeNull();
+      expect(second!.querySelector(".msg-pin-clamped")).toBeNull();
+      await view.click(more);
+      await view.waitFor(() => first!.querySelector(".msg-pin-more")?.textContent === "Show less" ? true : null);
+      expect(first!.querySelector(".msg-pin-more")!.getAttribute("aria-expanded")).toBe("true");
+      expect(text.classList.contains("msg-pin-clamped")).toBe(false);
+      expect(text.classList.contains("msg-pin-open")).toBe(true);
+      await view.click(first!.querySelector<HTMLElement>(".msg-pin-more")!);
+      await view.waitFor(() => first!.querySelector(".msg-pin-more")?.textContent === "Show more" ? true : null);
+      expect(text.classList.contains("msg-pin-clamped")).toBe(true);
+    } finally {
+      if (saved.scroll) Object.defineProperty(proto, "scrollHeight", saved.scroll); else delete proto.scrollHeight;
+      if (saved.client) Object.defineProperty(proto, "clientHeight", saved.client); else delete proto.clientHeight;
+    }
+  });
+});
+
 describe("1a: the limit note says the server's wait", () => {
   const cases: Array<[string, Record<string, unknown>, string]> = [
     ["the minute window, 30 s left", { refused: "YOUR_LIMIT", window: "minute", retryAfterS: 30 }, "You've just asked agents here twice. Try again in about a minute."],

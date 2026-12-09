@@ -109,3 +109,14 @@ export function pagingStep(paged: { status: "loading" | "ready" | "error"; items
   if (paged.error && !paged.more) return "stuck";
   return paged.more || paged.hops < maxHops ? "next" : "stuck";
 }
+
+/**
+ * MSG-F: a pinned message's body in the Pins pane, clamped at 9em. Measured on the clamped box: it is long
+ * when its content is taller than the box (a pixel of rounding is not). Long, it ends in a fade with
+ * "Show more"; opened, "Show less" stays (the opened box is no longer clamped, so it is not measured
+ * again; no measure: what was last known). Short: neither, and nothing is hidden.
+ */
+export function pinClamp(measured: { scrollHeight: number; clientHeight: number } | null, expanded: boolean, wasLong: boolean): { long: boolean; clamped: boolean } {
+  const long = expanded || measured === null ? wasLong : measured.scrollHeight > measured.clientHeight + 1;
+  return { long, clamped: long && !expanded };
+}
