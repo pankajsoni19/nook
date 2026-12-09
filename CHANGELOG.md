@@ -18,7 +18,12 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 **Search**
 
-- **One slow search no longer slows down everyone.** Searches now run in separate helper processes with a time limit (10 seconds by default), so a search over very large or repetitive texts can no longer hold up the rest of Nook for other people. If a search runs past the limit it is stopped and you see "This search took too long and was stopped. Try more specific words." instead of an empty list; in ⌘K the other apps' results still show. Results and their order are unchanged. Two new settings, `SEARCH_WORKERS` and `SEARCH_DEADLINE_MS`, are described in docs/OPERATIONS.md.
+- **One slow search no longer slows down everyone.** Searches now run in separate helper processes with a time limit (10 seconds by default), so a search over very large or repetitive texts can no longer hold up the rest of Nook for other people. If a search runs past the limit it is stopped and you see "This search took too long and was stopped. Try more specific words." instead of an empty list; in ⌘K the other apps' results still show. Results are unchanged. Two new settings, `SEARCH_WORKERS` and `SEARCH_DEADLINE_MS`, are described in docs/OPERATIONS.md.
+- **Search stays fair when someone searches heavily.** A person who has used a lot of search time in the last minute can no longer take every search helper: one is always kept for everyone else, and their long search is stopped early if someone else is waiting. Someone whose searches keep being stopped waits longer each time (20 seconds, then a minute, then three minutes). A search that has to wait gives up after 3 seconds with "Too many searches are running", and you always get that message or "took too long" instead of a broken connection. Closing the page or the request stops its search.
+- **Results that rank exactly the same now always come back in the same order,** in every app's search and from page to page.
+- **Chat search and the standup feed's word filter** run in the search helpers too, so they also no longer slow down others.
+- **Link to work** says when some apps were not searched (stopped or too busy), as ⌘K does, instead of "Nothing found you can open".
+- `/api/health` no longer says whether the search helpers are running (the server log does), and `SEARCH_DEADLINE_MS` now goes up to 240000.
 
 **Files**
 
