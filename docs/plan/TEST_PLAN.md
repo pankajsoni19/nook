@@ -1289,6 +1289,17 @@ Server: `bun --no-env-file test tests/messagesHardeningF.test.ts tests/messagesM
 | `tests/messagesDraftUploads.test.ts` (+1 test) | L1: a fresh unlinked upload made for a note, event, card, row, chat, comment or whiteboard answers the same 404 and stays live. |
 | `tests/messagesModelF.test.ts` (extended), `tests/messagesUiF.test.tsx` (+1 test, 21) | L4: `quickReplyOpen` follows the can-post rule (no box in an archived conversation even while listed); the Threads card shows only View thread there. |
 
+### Messages wave MSG-F, UX review fixes (D1604)
+
+`bun --no-env-file test tests/messagesFixesF.test.tsx tests/messagesModelFixesF.test.ts tests/cardMentionUnits.test.tsx tests/messagesMigrations.test.ts`
+
+| File | Covers |
+| --- | --- |
+| `tests/messagesFixesF.test.tsx` (14 tests, new) | H1: a lazy part renders its loaded component directly once fetched (no Suspense reveal), a part with a stand-in shows it while loading; ArrowUp's edit stand-in takes the keys typed before the box loads and hands text, caret and focus to the real box, the save PATCHes the whole text; Escape in the stand-in cancels. M2: keys typed into the full picker's stand-in ("thu") land in its search. H2/M1: Backspace before a mention takes only the space, a letter typed after one is sent after it (`@[Priya Patel](user:…)x`); a selectionchange inside a name snaps to its edge. M3: a Threads card's quick reply keeps its draft across Back and Forward, the same draft the thread box shows. M4: Escape in a quick reply focuses the card's View thread with the draft kept; removing a file chip focuses the message box (pointer) or the next chip's × (keyboard). Low: the link sheet's first focus is Open; a Threads card's model error names the owner as the thread pane does. |
+| `tests/messagesModelFixesF.test.ts` (8 tests, new) | `standingTokens` (a token stands while its text is at its place, outside code, glued text allowed), `storedStanding` (a glued mention stored as `@[Name](user:id)x`, code untouched), `settleEdit` / `unitAtCaret` / `snapSelection` with Messages' standing rule (Backspace before a mention takes the space, a letter after it keeps it, an edit into the name still removes it). |
+| `tests/cardMentionUnits.test.tsx` (+1 test) | The shared rule's new optional `live` parameter: by default a card's mention is still removed on Backspace before it (unchanged), a custom `live` keeps it. |
+| `tests/messagesMigrations.test.ts` (timeouts only) | "a database that ran the early 173…" and "a fresh database gets the same shape" run under a 30 s timeout. |
+
 ### Backlog lane: Files search snippets (D1701, D1708, D1714–D1716, T860)
 
 `bun --no-env-file test tests/documentSearch.test.ts`

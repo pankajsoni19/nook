@@ -1055,3 +1055,22 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** H1: widen the old partial indexes' predicate (a rebuild of Chat's indexes, every Chat turn excluded only by a longer predicate) or a separate audit table for Messages runs (a second write per run); M1: keep the `CROSS JOIN` from pins with an `IN (readable ids)` filter (still visits pins first); M2: rate-limit share writes (does not stop a burst of real changes from many people) or a per-person frame (would name whose list changed); L1: widen `documents.purpose` (a table rebuild for one discard rule) or keep the behaviour and reword T807.
 - **Fit:** D1595–D1602; T775, T807–T809, T812; the Audit log's plans (040).
 - **Status:** reversible, each one; migration 180 only adds indexes.
+
+## D1604: UX review F fixes
+
+- **Date:** 2026-12-10. **Decided by:** UX reviewer + fix worker + director sign-off.
+- **Context:** the UX review of MSG-F found the first keys typed into the edit box lost (H1) and the full picker's search losing its first keys (M2), both from the lazy parts' first use taking 333–404 ms; Backspace before a mention removing it (H2) and a letter typed right after one removing it (M1), both because Messages used the cards' word-boundary rule; the Threads quick reply forgetting its text on Back (M3); Escape in it and removing a file chip leaving focus on the page (M4); and four small items.
+- **Decision detail:**
+  - **The root cause of the delay was React's Suspense reveal throttle** (a boundary is revealed at least 300 ms after its fallback), not the fetch: even a preloaded `React.lazy` part suspends once on first render. `lazyPart` now keeps the loaded component and renders it directly once the module is in, with no Suspense on that path.
+  - **Parts are fetched at idle after paint, and on intent.** After Messages' first paint (a frame), one part per `requestIdleCallback` (2 s timeout; a 50 ms timer where there is none), never when the browser says `saveData`; pointer-enter on a row, focus on the composer and pointer-enter/focus on Add reaction fetch what they can open at once. The old 1,500 ms views preload is gone.
+  - **Stand-ins hold the keys while a part loads.** The edit box's stand-in is the same form (a textarea with the text, a blank format row, the actions) and hands its value, selection and focus to the real box; the full picker's stand-in holds keys at the window and the picker puts them into its search. Keys never reach the main composer.
+  - **A mention stands while its text is at its place** (`standingTokens`, Messages only), so glued text keeps it: Backspace before one takes the space, a letter after one is sent as `@[Name](user:id)x` (`storedStanding`). Cards keep the word-boundary rule: `src/ui/mentions/mentionUnits.ts` takes an optional `live` rule, default unchanged.
+  - **A whole-mention removal goes through the browser's editing** (`execCommand`), so it is on the textarea's undo stack; the undo that lands on the half-cut name undoes once more, so one Ctrl+Z restores the mention.
+  - **The caret snaps out of a name** on `selectionchange` (not while the pointer is pressed), pointer-up and touch-end, besides `select`.
+  - **The quick reply's draft is the thread's draft** (the thread box's localStorage key), read and written through the quick-reply host, so the views' chunk does not pull `composerModel` into the main chunk (that import alone added 0.95 KB gzip).
+  - **Escape in a quick reply focuses the card's View thread; removing a file chip** focuses the message box, or from the keyboard the next chip's × (the previous one for the last).
+  - **Low:** the link sheet starts on **Open** (Enter opens, Escape cancels), the Threads card passes the owner to the same `agentErrorText` as the thread pane, the Audit log intro names answers in Messages as metadata, two heavy migration tests get 30 s.
+  - **The Threads view's scroll position is not restored on Back,** because no other Messages view restores it (TODO).
+- **Alternatives:** H1: preloading without rendering directly (still 300 ms), or bundling the edit box into the main chunk (over the 60 KB budget). H2/M1: keep the card rule and only special-case Backspace (a letter after a mention would still remove it). Undo: rebuilding the textarea's history in our own stack (a second undo model beside the browser's).
+- **Fit:** D1602, D1603; the main chunk stays under 60 KB gzip (59.72 KB).
+- **Status:** reversible, each one; no migration.

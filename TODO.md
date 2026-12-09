@@ -207,6 +207,16 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-F review (D1603): a `has:pin` search with `in:` a conversation the person cannot read still reads that conversation's pins (at most 100) before the access check refuses each; the answer is empty either way.
 - [ ] MSG-F review: not added: a test that the audit retention sweep never deletes Messages runs (it filters `via <> 'chat'`), and an HTTP-level timing for `/api/auth/me` with 200,000 Chat turns (the bench is in the fix report; the plan guard covers it).
 - [ ] MSG-F (D1602): Messages search snippets are built after ranking from a private copy of each page row (byte-identical); a single message is at most 40,000 characters, so a page of 50 dense messages still runs snippet() on whole texts (no windows, unlike `server/searchSnippets.ts`). The per-row copy into the private table costs about 50–70 µs a row: ordinary word searches got 1–4 ms slower a page while `has:pin` with words got about twice as fast (D1602); a cheaper stage 2 (reusing one private row, or snippet() on the main index for the word path, whose plan has no sort) would win those back.
+- [ ] MSG-F UX review (D1604): a refused (rate-limited) agent mention shows as plain text in the sent message, and its note under the message is gone after a reload.
+- [ ] MSG-F UX review (D1604): "Try again in about 2 minutes." reads long against a cap of 2 per minute; word the wait for short windows ("in a minute or two" / seconds).
+- [ ] MSG-F UX review (D1604): the Threads card header (conversation name, "N new", an agent's name with "run by …") truncates at 390 px.
+- [ ] MSG-F UX review (D1604): the format row at 390 px scrolls sideways; fold the rarer buttons into a ⋯ menu.
+- [ ] MSG-F UX review (D1604): the composer at 390 px and the thread box at 1280 px wrap text narrowly (the buttons beside the box take the width).
+- [ ] MSG-F UX review (D1604): a garbage thread segment in the address (`/messages/<channel>/<junk>`) falls back to the channel silently; say "This thread is not available" as for an unknown id.
+- [ ] MSG-F UX review (D1604): Back to Threads does not restore its scroll position; no Messages view restores one today (Mentions, Search, Pins), so do all of them together.
+- [ ] MSG-F UX review (D1604): at 390 px the full emoji picker opens as a sheet with focus on a cell, so keys typed after it is up do not reach its search (held keys typed while it loads do).
+- [ ] MSG-F UX review (D1604): opening the full emoji picker costs one long task (98–110 ms measured) on first use, most likely the shared `EmojiPickerPanel` grid render in `src/ui` (not profiled); profile it and render the grid in slices there.
+- [ ] MSG-F UX review (D1604): the Messages main chunk is 59.72 KB gzip of 60; the next Messages feature needs room again.
 
 ## Leftovers (update notice, v0.49.0)
 
