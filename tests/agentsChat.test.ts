@@ -11,6 +11,7 @@ const { markInterruptedRuns, activeRuns } = await import("../server/agents/runs"
 const { RING_SIZE, channelOf } = await import("../server/agents/stream");
 const { mcpToolSpecs, toolVisible, loadLiveKey } = await import("../server/mcpTools");
 const { createApiKey } = await import("../server/apiKeys");
+const { deleteProvider } = await import("../server/agents/providers");
 
 /**
  * The loop and private chats (agent chat plan §15 items 1, 5, 8; Wave 40 AC-A): a fake
@@ -100,7 +101,11 @@ beforeAll(async () => {
   expect(created.status).toBe(201);
   providerId = created.body.provider.id;
 });
-afterAll(() => fake.stop());
+afterAll(() => {
+  fake.stop();
+  // A provider left behind counts toward the 5-provider cap of every later file in the process.
+  if (providerId && db.query("SELECT 1 FROM agent_providers WHERE id = ?").get(providerId)) deleteProvider(admin.userId, providerId);
+});
 
 describe("providers and policy (admin, §4.1)", () => {
   test("the provider is the default, lists models, and tests with a one-token completion; limits and CAS hold", async () => {

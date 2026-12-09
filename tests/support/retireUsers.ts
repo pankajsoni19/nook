@@ -10,7 +10,8 @@ import { db } from "./harness";
  *
  * It never leaves the database without an active admin for later files: members and others go
  * first; an admin the file created is blocked only while another active admin remains, and the
- * `users_keep_one_admin` trigger backs that up. `retireCreatedUsers` is the testable core.
+ * `users_keep_one_admin` trigger backs that up. `retireCreatedUsers` is the testable core. The
+ * agents those accounts shared with everyone become private first (`unshareCreatedAgents`).
  */
 export function retireCreatedUsers(database: Pick<Database, "query">, firstRowid: number, at = new Date().toISOString()) {
   const created = database.query("SELECT id, role FROM users WHERE rowid > ? AND disabled_at IS NULL ORDER BY role = 'admin', rowid").all(firstRowid) as Array<{ id: string; role: string }>;
@@ -28,12 +29,22 @@ export function retireCreatedUsers(database: Pick<Database, "query">, firstRowid
   return { blocked, activeAdmins: activeAdmins() };
 }
 
+/**
+ * Agents the file's accounts shared with everyone stay listed for every later file's accounts
+ * (a blocked owner's agent is still shared), so a later file's "all my agents" list would hold
+ * them. They go back to private when the file ends.
+ */
+export function unshareCreatedAgents(database: Pick<Database, "query">, firstRowid: number) {
+  return database.query("UPDATE agents SET visibility = 'private' WHERE visibility = 'all_users' AND owner_id IN (SELECT id FROM users WHERE rowid > ?)").run(firstRowid).changes;
+}
+
 export function retireUsersAfterFile() {
   let firstRowid = 0;
   beforeAll(() => {
     firstRowid = (db.query("SELECT COALESCE(MAX(rowid), 0) AS id FROM users").get() as { id: number }).id;
   });
   afterAll(() => {
+    unshareCreatedAgents(db, firstRowid);
     const result = retireCreatedUsers(db, firstRowid);
     if (result.activeAdmins < 1) throw new Error("retireUsersAfterFile left no active admin");
   });

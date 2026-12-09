@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { runMigrations } from "../server/migrations";
-import { retireCreatedUsers } from "./support/retireUsers";
+import { retireCreatedUsers, unshareCreatedAgents } from "./support/retireUsers";
 
 /**
  * The test helper that blocks a file's accounts when it ends (Wave 33): it must never leave the
@@ -34,5 +34,18 @@ describe("retireCreatedUsers", () => {
     expect(result.activeAdmins).toBe(1);
     expect(result.blocked).toBe(3);
     expect(active(db)).toEqual(["a2"]);
+  });
+});
+
+describe("unshareCreatedAgents", () => {
+  test("makes private only the agents the file's accounts shared with everyone", () => {
+    const db = database([["old", "member"], ["new", "member"]]);
+    const insert = db.query("INSERT INTO agents (id, owner_id, name, created_at, updated_at, visibility) VALUES (?, ?, ?, ?, ?, ?)");
+    insert.run("old-all", "old", "Old", at, at, "all_users");
+    insert.run("new-all", "new", "Analyst", at, at, "all_users");
+    insert.run("new-selected", "new", "Picked", at, at, "selected");
+    expect(unshareCreatedAgents(db, 1)).toBe(1);
+    const rows = db.query("SELECT id, visibility FROM agents ORDER BY id").all();
+    expect(rows).toEqual([{ id: "new-all", visibility: "private" }, { id: "new-selected", visibility: "selected" }, { id: "old-all", visibility: "all_users" }]);
   });
 });
