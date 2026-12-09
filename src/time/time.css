@@ -270,8 +270,5 @@
   .time-topbar-more { width: 36px; height: 40px; }
 }
 .time-sheet-footer .secondary-button, .time-sheet-footer .action-button { min-height: 40px; }
-/* The account row has 50 px for it on a 375 px phone (one row, nothing hidden). */
-.time-topbar-phone { min-width: 44px; max-width: 50px; min-height: 44px; gap: 3px !important; border: 0; padding: 0 4px !important; font: inherit; cursor: pointer; }
-.time-topbar-phone .ui-timer-elapsed { font-size: .76rem; }
 .time-stop-button { display: inline-flex; align-items: center; gap: 6px; }
 .time-stop-button svg { width: 14px; height: 14px; color: #f87171; }
