@@ -59,6 +59,27 @@ describe("the header timer chip", () => {
   });
 });
 
+describe("the timer chip in the phone drawer (D1728)", () => {
+  test("on a phone width it keeps its label (Start timer, then what it tracks) and the start opens no sheet over the drawer", async () => {
+    resetTimerStoreForTests({ entry: null });
+    const matchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query.includes("max-width: 760px"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+    try {
+      let running: TimeEntry | null = null;
+      mockApi({ [`GET /time/timer?tz=${zone}`]: () => ({ entry: running, today: { date: "2026-11-13", seconds: 0, entries: 0 } }), "POST /time/timer/start": () => { running = entry(); return { entry: running, stopped: null }; } });
+      const view = await render(<TimerTopBar />);
+      const start = await view.waitFor(() => view.container.querySelector<HTMLButtonElement>('button[aria-label="Start timer"]'));
+      expect(start.textContent).toBe("Start timer");
+      expect(start.classList.contains("compact")).toBe(false);
+      await view.click(start);
+      const chip = await view.waitFor(() => view.container.querySelector('[role="group"][aria-label="Timer running on WEB-1 Fix the login loop"]'));
+      expect(chip.querySelector(".ui-timer-label")?.textContent).toBe("WEB-1 Fix the login loop");
+      expect(chip.classList.contains("compact")).toBe(false);
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    } finally { window.matchMedia = matchMedia; }
+  });
+});
+
 describe("the timesheet", () => {
   const sheet: Timesheet = {
     weekStart: "2026-11-09", days: ["2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15"],

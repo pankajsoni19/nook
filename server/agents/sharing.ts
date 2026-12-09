@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { avatarUrlFor } from "../avatars";
 import { recordAccessEvent } from "../access/events";
 import { notifyAccess } from "../access/notices";
@@ -347,7 +347,7 @@ export function removeSharedDirect(kind: ShareKind, id: string, userId: string):
 
 /** An admin lowers one person's agent row from manage to view (the only reduction short of removing it). */
 export function lowerSharedDirect(kind: ShareKind, id: string, userId: string): { ownerId: string | null; from: string } | null {
-  const changed = db.query("UPDATE agent_access SET level = 'view' WHERE resource_kind = ? AND resource_id = ? AND user_id = ? AND level = 'manage'").run(kind, id, userId).changes;
+  const changed = changedRows(db.query("UPDATE agent_access SET level = 'view' WHERE resource_kind = ? AND resource_id = ? AND user_id = ? AND level = 'manage'"), kind, id, userId);
   if (!changed) return null;
   return { ownerId: ownerOfShared(kind, id), from: "manage" };
 }

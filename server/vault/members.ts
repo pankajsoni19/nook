@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { avatarUrlFor } from "../avatars";
 import { recordAccessEvent } from "../access/events";
 import { notifyAccess } from "../access/notices";
@@ -528,7 +528,7 @@ export function adminLowerVaultMember(adminId: string, userId: string, vaultId: 
     const row = db.query("SELECT role FROM vault_members WHERE vault_id = ? AND user_id = ?").get(vaultId, userId) as { role: VaultRole } | null;
     if (!row) throw new VaultError(404, "NOT_FOUND", "This access is already gone. The page now shows the latest.");
     if (row.role === "owner") throw new VaultError(400, "NOT_LOWERABLE", "An owner's access can only be removed, not lowered");
-    const changed = db.query("UPDATE vault_env_access SET level = ? WHERE vault_id = ? AND user_id = ? AND level IN ('write', 'admin')").run(level, vaultId, userId).changes;
+    const changed = changedRows(db.query("UPDATE vault_env_access SET level = ? WHERE vault_id = ? AND user_id = ? AND level IN ('write', 'admin')"), level, vaultId, userId);
     if (!changed) throw new VaultError(400, "NOT_A_REDUCTION", "Admins can only lower access, never raise it");
     const timestamp = now();
     recordVaultEvent(vaultId, adminId, "access.change", { count: changed });

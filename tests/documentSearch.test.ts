@@ -153,6 +153,35 @@ describe("Files search index: ranking", () => {
     expect(top.truncated).toBe(true);
   });
 
+  test("offset reads a later page of the same ranked, access-checked hits; it is for Files only and bounded (D1727)", async () => {
+    const term = word("pg");
+    const named: string[] = [];
+    for (let index = 0; index < 4; index += 1) named.push(await upload(owner, `${term}-${index}.md`, `${term} ${term} ${term}`));
+    const textOnly = await upload(owner, "Minutes.md", `we will ${term} it`);
+    const theirs = await upload(other, "Theirs.md", `${term} private`);
+    const page = async (session: Session, offset: string, limit = 2) => {
+      resetSearchRateLimit();
+      return api(session, "GET", `/search?${new URLSearchParams({ q: term, scope: "files", limit: String(limit), offset })}`);
+    };
+    const all = ids(await find(owner, term, 50));
+    expect(all).toHaveLength(5);
+    expect(all.at(-1)).toBe(textOnly);
+    expect(all).not.toContain(theirs);
+    const first = await page(owner, "0");
+    const second = await page(owner, "2");
+    const third = await page(owner, "4");
+    expect([...ids(first.body as any), ...ids(second.body as any), ...ids(third.body as any)]).toEqual(all);
+    expect([first.body.truncated, second.body.truncated, third.body.truncated]).toEqual([true, true, false]);
+    // The text-only file is found past the name matches; the hit carries its marked text.
+    expect(third.body.results[0].snippet.some((segment: Json) => segment.hit)).toBe(true);
+    // Another person's private file is never on any page.
+    expect(ids((await page(other, "0", 50)).body as any)).toEqual([theirs]);
+    expect((await page(owner, "5")).body).toEqual({ results: [], truncated: false });
+    for (const bad of ["-1", "1.5", "x", "201"]) expect((await page(owner, bad)).status).toBe(400);
+    resetSearchRateLimit();
+    expect((await api(owner, "GET", `/search?${new URLSearchParams({ q: term, scope: "notes", offset: "2" })}`)).status).toBe(400);
+  });
+
   test("the body is capped per document", async () => {
     const term = word("cap");
     DOCUMENT_INDEX_LIMITS.bodyBytes = 64;
@@ -243,11 +272,18 @@ describe("Files search index: snippets after ranking, from bounded windows (D170
     const apart = snip(`${filler(100)} first ${filler(2800, 100)} second ${filler(100, 3)}`, "first second");
     expect(hits(apart).length).toBe(1);
     expect(["first", "second"]).toContain(hits(apart)[0]!);
-    // Only at the very end: the last window.
-    const last = snip(`${filler(40_000)} needle`, "needle");
+    // Only at the very end: the last window (a text as long as Files indexes, 256 KiB).
+    const end = `${filler(40_000)} needle`.slice(-DOCUMENT_INDEX_LIMITS.bodyBytes);
+    expect(end.length).toBeLessThanOrEqual(SNIPPET_LIMITS.scanChars);
+    const last = snip(end, "needle");
     expect(hits(last)).toEqual(["needle"]);
     expect(last[0]!.text.startsWith("…")).toBe(true);
     expect(last.at(-1)!.text.endsWith("…")).toBe(false);
+    // Past the first `scanChars` characters a hit is not looked for: the start, with "…" (D1721).
+    const past = snip(`${filler(SNIPPET_LIMITS.scanChars / 6)} needle`, "needle");
+    expect(hits(past)).toEqual([]);
+    expect(plainText(past).startsWith("lorem0 lorem1")).toBe(true);
+    expect(past.at(-1)!.text.endsWith("…")).toBe(true);
     // Only the name matched: the start of the text, as snippet() shows it.
     const none = snip(filler(3000), "lorem88 nothing");
     expect(hits(none)).toEqual(["lorem88"]);

@@ -277,3 +277,301 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Reasoning:** the case above now marks the standalone `need` (and, searched unquoted as a prefix, the whole token `needlesx`, as FTS5 matches it); before, part of the word. The structural test and a randomized search of 19,252 texts (`scratchpad/backlog/final/attack-after.txt`) show no window-bound breach (at most 0.956 of ⌈n / 240⌉ + 1) and no row above 7.2 ms.
 - **Fit:** D1708, D1715. Test: `tests/documentSearch.test.ts` "a window is cut only where the tokenizer splits…" (fails on the previous code). Cost numbers: D1715's amendment. T860.
 - **Status:** final.
+
+## D1721: every search but Messages builds its previews after ranking, from bounded windows, in one shared module
+
+- **Date:** 2026-12-09. **Decided by:** feature director (the brief: the two-stage shape for every search that still selected `snippet()` in its ranked query); worker (BACKLOG) the implementation and measurements.
+- **Context:** the notes search (the search page and ⌘K), `search_notes`, whiteboards, collection rows and the `forms`, `goals`, `standups` and `contacts` scopes (with `search_crm`) selected FTS5's `snippet()` in the ranked, access-checked query, so SQLite ran it for every readable match before ORDER BY and LIMIT, at a cost quadratic in each text's hits, as Files did before D1701. Measured on 1678863d (`scratchpad/backlog/bl2-search/before-r1.txt`, one row, CPU): one 256 KiB note of `review C upload 7` lines 2.3 s; a note of `a` repeated over 300 s (timed out); a 70,000-character form of `a` 214 s; a 64 KiB board of `a` 186 s.
+- **Decision:** the Files preview code (D1708, D1714–D1716, D1720) moved to `server/searchSnippets.ts` (`pageSnippets` / `pageTexts`, with an `FtsTextSource` per table and a `SnippetStyle`: 16 marked words, 16 plain words for `search_notes`, 12 plain words for the module scopes). Each search's stage 1 is its ranked query selecting the rowid where it selected `snippet()`: every access predicate, join, ORDER BY and LIMIT is unchanged (the SQL diffed per search against 1678863d); stage 2 builds previews for the returned page only, by rowid, in the same synchronous call (standups only for the rows shown after the standups whose name matched; forms not for polls). Only a text's first 262,144 characters are windowed: a note's indexed text is not capped (2 MB), Files texts are below it. Titles keep FTS5's `highlight()` in stage 1 (short).
+- **Amended in the same wave (D1722):** a short text's `snippet()` and the D1716 look-up of a phrase that is also in the title no longer ask the main index (`MATCH … AND rowid = ?` first merges every word a prefix starts, in the whole table, once per row: 0.33 s a row for a four-letter prefix that a million words start with, 16 s for a 50-row page, `bl2-search/e7.ts`); the row is copied into a private table with the same tokenizer and columns, which gives the same snippet byte for byte (snippet() reads only that row's hits). Each private table is emptied by the helper that wrote it, not all five each time (about 20 µs a table, per row).
+- **Results:** identical to 1678863d (ids, order, titles, `truncated`, previews, other fields) for every search on ordinary data: 500 readable and 500 unreadable items of about 2,800 characters with one hit (`budget report`, and a prefix `lorem1`) and 200 short items (under 384 characters): 30 of 30 result sets (`final/ordinary-compare-norm.txt`; seed-time stamps and random short ids in links excluded). On 50 + 50 rows of the QA shape, ids, order, titles and previews identical for all ten searches (`final/qa-compare.txt`). On the seeded Files benchmark (32 person × query searches) byte-identical; on the seeded notes benchmark (1,500 notes of 105 KB; the page and `search_notes`) ids, order and titles identical in all 32 result sets and previews byte-identical except 44 of the 120 previews of two-word queries (the long-text window rule, as for Files since D1708).
+- **Measured** (CPU ms, 50-row page, median of 3; `final/hostile-after-r50.txt`, `final/hostile-before-r50-qa.txt`):
+
+  | Search | QA shape, 50 + 50 rows: before / after | dense `a` after | `ab` after |
+  |---|---|---|---|
+  | notes (page, ⌘K) | 125,458 / 295 | 419 | 285 |
+  | `search_notes` | 121,510 / 284 | 423 | 312 |
+  | Files | 70 / 313 | 423 | 317 |
+  | whiteboards | 7,774 / 80 | 587 | 214 |
+  | collection rows | 566 / 45 | 454 | 133 |
+  | forms | 8,355 / 88 | 706 | 217 |
+  | goals | 2,735 / 67 | 556 | 133 |
+  | standups | 4,312 / 85 | 572 | 194 |
+  | contacts | 699 / 47 | 491 | 145 |
+  | `search_crm` | 726 / 47 | 485 | 128 |
+
+  Before, the dense and `ab` shapes took minutes a row (above). Files' QA shape is slower (70 → 313 ms) because those 100 files hold 1.45 million positions of `review`, over D1722's gate: the same 50 files are found. Ordinary searches spend more on previews than whole-row `snippet()` did: 1–6 ms → 12–17 ms for 50 short texts (Files 13 → 17) and 3–9 ms → 38–61 ms for 50 texts of 2,800 characters (about 0.25 ms a short row and 0.8 ms a windowed one, as Files has cost since D1708; `final/short-*.txt`, `final/ordinary-*.txt`).
+- **Fit:** D1701, D1708, D1714–D1716, D1720. Tests: `tests/searchSnippets.test.ts` (per search: tokenizer equality, short previews equal to whole-row `snippet()`, a CPU budget for 50 texts with thousands of hits, private tables empty after a search and an error, others' and binned items on the long-text path, keys), `tests/searchBound.test.ts` (short previews never ask the main index). T860.
+- **Status:** final.
+
+## D1722: the ranked query of every search but Messages is bounded: a position gate, and over it a time-boxed check of the newest readable items
+
+- **Date:** 2026-12-09. **Decided by:** feature director (a hard, stated bound on one search's CPU in the ranked query; results reported honestly when cut); worker within the director's brief (the mechanism and its numbers, from measurement).
+- **Context:** after D1701 and D1721 a search's remaining cost was its ranked MATCH with bm25 (ORDER BY needs every matching row), linear in the matching rows and their hits: on 1678863d, `"a" "a a" "a a a" "a a a a"` over 1,000 readable 256 KiB files of `a` took 27 s of CPU, and four different `ab` phrases with `ab` ×8 39 s (`final/bound-files-before-1000.txt`), the event loop blocked meanwhile.
+- **Alternatives:** (a) a deadline: bun:sqlite 1.4.2 has no progress handler and no interrupt, and a statement in a worker keeps running after `terminate()` (`bl2-search/e2.ts`: 9 s more CPU after terminating at 0.3 s), so a running query cannot be stopped; a worker connection would move the work, not bound it. (b) a cap on rows inside the MATCH (`ORDER BY rowid DESC LIMIT n`): FTS5 still matches every row before the access check drops others', so a member whose few readable rows sit among many unreadable matches pays for all of them, and a prefix without a prefix index first merges every word it starts. (c) a cheaper order for large match sets: matching the phrases is the cost, not bm25. (d) per-person concurrency: one search at a time is still unbounded. (e, chosen) decide before the MATCH, from the index's own vocabulary, whether the work is small; if it is not, never ask the main index to match, and check the person's own readable items in a private table for a fixed time. Pros: a stated bound whatever the index holds; ordinary searches unchanged; access unchanged. Cons: the gate's own cost on every search (up to 0.25 s near the budget); over the gate results are newest first, not best, and may be cut; reads FTS5 shadow tables.
+- **Decision:** `server/searchBound.ts`, `boundedRows`, used by notes (the search page, ⌘K), `search_notes`, Files (`scope=files`, `search_documents`, "Pick from Nook"), whiteboards (and `list_whiteboards`' query), collection rows, forms (scope and `search_forms`), goals, standups and contacts (scope and `search_crm`). `SEARCH_BOUND = { positions: 1,000,000, candidates: 400, budgetMs: 250, maxBatch: 64 }`.
+  - **The gate** counts the positions of the query's words in the search's FTS5 table (an `fts5vocab` instance table in the connection's temp schema; each word once per place it holds in the query, a prefix over every word it starts, folded as the index folds), reading at most one million entries plus one per word. Measured: 80 ns an entry for one word, up to 240 ns for a prefix over a million different words: at most about 0.25 s; under 10 ms below 100,000 positions.
+  - **Within it** the search's ranked query runs unchanged, with the same results. Its work is in the same positions: measured 17–35 ns a counted position, at most about 0.07 s at the gate (`final/ceiling.txt`).
+  - **Over it** the search lists the index rows of the newest items the person can read (its own access predicate and a key's scope, at most 400), runs its own query for a batch of them with the MATCH replaced by their rowids (every condition applied again), and matches each row's title and text in a private table with the same tokenizer; a batch is sized from each row's token count (`<table>_docsize`) to fit the time left, at least one row. It stops when the page is full, the candidates run out, or 250 ms after the search began (the gate included; at least one batch runs). Titles are highlighted in the private table. Results are the newest matches among the items checked (contacts keep contacts, companies, deals, then notes); `truncated` is true unless every readable item was checked (`search_crm` has no `truncated`).
+  - **Stage 2** never asks the main index to match (D1721's amendment).
+- **The bound:** stage 1 of one search costs at most about 0.3 s of CPU: the gate (≤ 0.25 s) plus the ranked query (≤ 0.07 s), or 250 ms of wall time from the search's start plus one row's check (measured at most 34 ms for a 256 KiB text and 260 ms for a 2 MB note of one word), whatever the index holds and however many rows match. Measured stage 1 over the gate: 189–270 ms in every case below (Files and notes, 51 to 1,000 dense texts). The page's previews come on top (D1708/D1720: at most about 19 ms a row for the largest query on the most hostile 256 KiB text).
+- **Measured** (whole search, limit 50, CPU ms; before = 1678863d, one run; after = median of 3, stage 1's wall time in brackets; Files, the M1 query table, `final/bound-files-*.txt`):
+
+  | Text / query, N readable 256 KiB files | N = 51: before / after | 300 | 1,000 |
+  |---|---|---|---|
+  | `a ` / `"a"` | 249 / 320 (258) | 742 / 328 (256) | 2,127 / 329 (258) |
+  | `a ` / `"a" "a a" "a a a" "a a a a"` | 2,165 / 422 (257) | 8,483 / 427 (261) | 26,984 / 421 (260) |
+  | `a ` / eight- to five-`a` phrases | 3,183 / 340 (258) | 16,760 / 337 (258) | 54,775 / 336 (257) |
+  | `a ` / four eight-`a` phrases | 844 / 289 (256) | 4,710 / 290 (258) | 15,213 / 292 (256) |
+  | `a ` / one eight-`a` phrase | 840 / 288 (255) | 4,648 / 286 (254) | 17,061 / 289 (254) |
+  | `ab ` / `ab` | 139 / 307 (257) | 502 / 305 (257) | 1,631 / 305 (257) |
+  | `ab ` / `ab` ×8 | 265 / 332 (249) | 1,122 / 332 (245) | 3,582 / 337 (248) |
+  | `ab ` / four eight-`ab` phrases + `ab` ×8 | 888 / 352 (257) | 4,137 / 350 (258) | 15,303 / 358 (260) |
+  | `ab ` / four different `ab` phrases + `ab` ×8 | 2,471 / 382 (260) | 12,293 / 385 (261) | 39,199 / 386 (263) |
+  | `ab ` / `ab áb àb âb äb ãb åb āb` | 270 / 362 (260) | 1,079 / 335 (246) | 3,021 / 332 (242) |
+
+  Notes (the search page), the same texts as published notes, before = a99c7f30 (D1721 only; 1678863d takes over 300 s for one such note), one run; after = median of 3 (`final/bound-notes-*.txt`):
+
+  | Text / query, N readable 256 KiB notes | N = 51: before / after | 300 | 1,000 |
+  |---|---|---|---|
+  | `a ` / `"a"` | 219 / 327 (257) | 679 / 326 (256) | 1,992 / 326 (258) |
+  | `a ` / `"a" "a a" "a a a" "a a a a"` | 1,844 / 433 (265) | 8,158 / 426 (260) | 25,827 / 418 (256) |
+  | `a ` / eight- to five-`a` phrases | 3,123 / 336 (256) | 15,880 / 335 (254) | 52,707 / 333 (254) |
+  | `a ` / four eight-`a` phrases | 3,241 / 283 (270) | 18,037 / 283 (270) | 64,142 / 281 (268) |
+  | `a ` / one eight-`a` phrase | 840 / 290 (257) | 4,558 / 288 (256) | 14,848 / 289 (257) |
+  | `ab ` / `ab` | 146 / 304 (257) | 493 / 300 (256) | 1,352 / 305 (258) |
+  | `ab ` / `ab` ×8 | 1,002 / 277 (189) | 4,657 / 271 (190) | 14,571 / 274 (189) |
+  | `ab ` / four eight-`ab` phrases + `ab` ×8 | 3,501 / 301 (265) | 20,564 / 301 (265) | 61,710 / 304 (268) |
+  | `ab ` / four different `ab` phrases + `ab` ×8 | 3,472 / 389 (269) | 20,068 / 383 (263) | 54,595 / 388 (268) |
+  | `ab ` / `ab áb àb âb äb ãb åb āb` | 1,007 / 280 (192) | 5,307 / 339 (231) | 14,425 / 274 (190) |
+
+  At the gate's ceiling (Files, `final/ceiling.txt`): about 990,000 different words under one prefix, within the gate: gate 231 ms + ranked query 69 ms, the worst ranked path measured (about 0.3 s).
+
+  After, these searches show 10–50 of the matching files, newest first, with `truncated`; before, the best 50 by bm25. Small cases got slower (`"a"` over 51 files 249 → 320 ms; `ab` 139 → 307 ms): the gate and the time box cost more than ranking few rows of one word did. Ordinary searches take the ranked path and return identical results (D1721's comparisons); the gate adds up to about 95 ms where a word or prefix has a few hundred thousand positions (seeded Files benchmark: `review` 18 → 62 ms, `notes` 16 → 110 ms; seeded notes: titles 27 → 86 ms) and 0–15 ms elsewhere.
+- **Access:** candidates come from the search's own access predicate (and a key's scope), and the probe query applies every condition again, so an item the person cannot read is never checked and never takes a readable item's place: a member with three readable files and two notes among 60 dense files and 60 dense notes of another person (the real gate) gets all of theirs and `truncated: false`, and with only five candidates 60 newer unreadable matches do not displace a member's three, on every search (`tests/searchBound.test.ts`). The gate counts the whole table, so someone else's texts can send a person's search for the same word to the probed path: that changes its order (newest first) and may cut it, never what it may show.
+- **Not bounded here:** Messages (lane MESSAGES; the two modules are reusable) and other FTS5 queries (Chat's own-chat search, the Knowledge chunk search, the standup feed's text filter, Time entries, Reports' schema search, Bookings): TODO.md.
+- **Fit:** D1701, D1714, D1721; T30 (20 searches per 10 s). Tests: `tests/searchBound.test.ts` (each CPU-budget test fails with the bound lifted). T860.
+- **Status:** final; `SEARCH_BOUND` to be tuned from real workspaces (TODO.md).
+- **Superseded by D1725 (2026-12-09):** the position gate and the newest-first probe were removed before any release; every search's ranked query runs as before this entry. D1721's amendment (short previews and the title-phrase look-up in private tables) stays.
+
+## D1723: every row count in server/ comes from SQLite's changes(), through one helper, and a test keeps `.changes` out
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief (audit the `changes === 1` checks; RETURNING, a helper, `SELECT changes()` or a look-up first).
+- **Context:** in Bun 1.4.2, `stmt.run().changes` (and `db.run().changes`) is how far the connection's change counter moved, so it also counts the rows a trigger writes and the rows an ON DELETE CASCADE or SET NULL reaches. `removeFeed` and `cancelSchedules` had already moved to `RETURNING id`. Measured with a script against Bun 1.4.2 (`.changes` / SQLite's `changes()` after the statement):
+
+  | Statement | `.changes` | `changes()` |
+  |---|---|---|
+  | INSERT, UPDATE (match), DELETE, no triggers or children | 1 | 1 |
+  | UPDATE that matches but sets the same values | 1 | 1 |
+  | UPDATE / DELETE that matches nothing (with or without triggers) | 0 | 0 |
+  | INSERT … ON CONFLICT DO NOTHING / INSERT OR IGNORE, conflicting | 0 | 0 |
+  | INSERT … ON CONFLICT DO UPDATE, conflicting (no triggers / UPDATE trigger writing 1 row) | 1 / 2 | 1 / 1 |
+  | ON CONFLICT DO UPDATE … WHERE false | 0 | 0 |
+  | INSERT OR REPLACE replacing 1 row, or 2 conflicting rows | 1 | 1 |
+  | INSERT OR REPLACE over a parent with 2 CASCADE children (children deleted) | 3 | 1 |
+  | INSERT / UPDATE / DELETE with an AFTER trigger writing 2 / 1 / 1 rows | 3 / 2 / 2 | 1 |
+  | UPDATE with a `WHEN` trigger: fires / does not | 2 / 1 | 1 |
+  | INSERT / UPDATE / DELETE on an FTS5 external-content table with its sync triggers | 7 / 9 / 7 | 1 |
+  | DELETE of a parent with 3 CASCADE / 2 SET NULL children | 4 / 3 | 1 |
+  | the same inside `db.transaction`, through `db.run` or `db.prepare` | same | same |
+  | `DELETE … RETURNING id` with 2 CASCADE children: rows returned | 1 | n/a |
+  | INSERT OR IGNORE / DO NOTHING, conflicting, with a BEFORE INSERT trigger that writes | 1 | 0 |
+  | UPDATE matched, BEFORE trigger writes then `RAISE(IGNORE)` | 1 | 1 |
+
+  So `.changes` over-counts whenever the statement wrote at least one row of its own and something else wrote too: `=== 1` / `!== 1` and any count shown or summed can be wrong; `=== 0` / `> 0` / truthiness are right, except for an ignored insert on a table with a BEFORE INSERT trigger that writes (none in this schema: the only writing BEFORE trigger, `vault_secrets_bytes_delete`, is on DELETE and fires per matched row).
+- **Inventory** (228 reads outside server/messages, from the migrated schema's triggers by event, OF columns and WHEN, and its foreign keys; the table is in the lane's scratch `bl2-changes/inventory.md`): 141 UPDATE, 56 DELETE, 18 INSERT OR IGNORE, 11 on a table chosen at run time, 2 other forms. 89 compare to 1, 69 test zero / non-zero, 70 are counts (returned, summed, logged or sent to the client). Wrong today, 13: `deleteReminder` (`!== 1`; a reminder that has rung has a notification, whose `reminder_id` is SET NULL: the delete answered 404 "Reminder not found" and wrote no audit row, though the reminder was gone); six counts of deleted sessions (a session with a Google sign-in, link or re-auth flow row, kept up to an hour after use, CASCADEs it): the password change's `signedOut` ("2 other sessions were signed out" for one), the reset's audit count, Team block and "Sign out everywhere" (`sessionsRevoked`), and Google unlink by an admin and by the person (`sessionsEnded`, `otherSessionsEnded`); six sweep counts that only reach logs (reminders, report parameter sets, stale attachment links, collection search rows, routine runs). None was a compare-and-set, an idempotency or budget counter, or an access-relevant delete: every such check runs on a table with no trigger that fires for the columns it writes and no children on the rows it deletes, so 146 exact uses were right by luck of the schema and could become wrong with the next search or purge trigger.
+- **Decision:** `changedRows(statement, ...params)` in `server/db.ts` runs the statement on `db` and returns `SELECT changes()`; all 227 reads use it (the four ternaries of two statements call it in each branch), with each site's comparison, status code, transaction and audit row unchanged. The one left is `server/migrations/176_messages_webhooks.ts` (a migration runs on the Database it is given; its `=== 0` is right; lane MESSAGES's file), allowlisted with that reason. `tests/changedRows.test.ts` fails on any `.changes` read in server/ (comments ignored, server/messages excluded) outside the allowlist, and pins the facts above for bun:sqlite.
+- **Alternatives:**
+  - *`RETURNING id` at every site* (the `removeFeed` precedent). Pros: the answer is in the statement; no second query. Cons: 227 SQL strings rewritten, each turning `.run()` into `.all()` or `.get()`; a sweep that deletes thousands of rows returns them all to count them; `.get()` on a multi-row RETURNING leaves the statement unfinished; no single place to lint for.
+  - *A helper over `SELECT changes()`* (chosen). Pros: SQLite's own definition (the statement's rows only, not triggers, foreign-key actions or REPLACE's deletes), so every site that was right gives the same number; one mechanical edit per site; one name to lint for. Cons: a second prepared query per counted write (microseconds); the statement must run on `db` (every site does; migrations, which get their own Database, are excluded); it relies on nothing running between the two, which holds because bun:sqlite is synchronous on one connection.
+  - *Check existence first, then write without counting.* Pros: no counting. Cons: two statements per write and a gap between them, which breaks every compare-and-set (`WHERE revision = ?`, `status = 'pending'`) the counts guard.
+  - *Fix only the 13 wrong today.* Pros: smallest diff. Cons: the 146 exact uses break silently when a trigger or child table is added, and nothing would tell.
+- **Fit:** `removeFeed` and `cancelSchedules` keep RETURNING (right either way). The guard follows the source-scanning tests (`tests/noNativeSelect.test.ts`): it reads server/ with `Bun.Glob`, so it runs in the Docker verify image (no git, no docs). Tests: `tests/changedRows.test.ts`, by family, each on a row with children or trigger rows and its negative: calendar (a reminder with a notification; an event with a reminder, stale → 409), sessions (password change with a Google flow), team (block and revoke with a Google flow; second block 409), notes (draft of a published note, stale → 409), tasks (card with a comment, stale → 409), collections (row save and undo, stale → 409, second undo 409), vault (secret comment, whose size trigger fires, stale → 409), bookings (cancel, second → 409), Bin (report, shared file, chat: restore then already restored; check-in with participants: purge then 404), inbox (reject then 409), forms (action delete then 404). The reminder, password, block and revoke tests fail on the old code.
+- **Not done:** server/messages (16 reads, none wrong today; lane MESSAGES, TODO.md).
+- **Amended 2026-12-09** (server review): (1) after lane MESSAGES's merge there are 17 `.changes` reads under server/messages (the new one: `agentRuns.ts` about line 464, a truthiness check, right today); the TODO leftover says 17. (2) The helper took any Statement: one prepared on another Database object, or one that changes no rows by kind (SELECT, DDL, SAVEPOINT), returned the previous write's count (2 after a 2-row insert), so a not-found would read as success; no call site did either. Now the helper refuses (throws) a statement whose SQL does not start with INSERT, UPDATE, DELETE, REPLACE or WITH (checked once per statement through Bun's `Statement.toString()`, about 0.25 µs, then remembered in a WeakSet), its comment states that the statement must be built on server/db.ts's `db`, and the guard test checks every `changedRows(` call's first argument is `db.query(`/`db.prepare(` or a name assigned from one in the same file, in a file that imports `db` from server/db.ts (no allowlist entry needed today). Bun 1.4.2's Statement does not expose its Database, so "built on `db`" is checked from source only. (3) The guard's pattern also catches `r["changes"]` and destructuring (`const { changes } = stmt.run()`, `({ changes } = …)`), with no new finding.
+
+## D1724: two tests that failed once under load: the migration chain gets the heavy-test timeout, H2 holds the instruction sweep
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** in one Docker verify run, `tests/workspaceMigrations.test.ts` "migrations 085-089 on a production-shaped 083 database" timed out at 5,134 ms of 5,000, and `tests/reportsEditReview.test.ts` "H2 … after the allowlist narrows" read `proposal.body.proposal.outOfDate` of undefined.
+- **Findings:** both migration tests build every migration through 089 on a fresh database: about 0.9 s each idle, 1.5–2.2 s with four heavy test files looping; nothing else in the file is near the limit. The H2 failure is the 5 s instruction sweep (`sweepInstructions`, M3), which rejects a proposal whose data source changed. When it ran between the test's PATCH of the allowlist and its GET of the proposal, the GET answered 409 "This instruction has no proposal to review" (by design: the instruction is rejected with "The data source changed…", which the queue shows), so the test read a body with no `proposal`. Reproduced every time by waiting 5.5 s at that point; the same gap would turn the next test's Apply into the same 409. Not a product bug.
+- **Decision:** the two migration tests get 30 s, as the repo's heavy tests do (`}, 30_000)` with a comment, like `tests/vaultReview27.test.ts`). The H2 describe holds the sweep for its two tests with `holdInstructionSweepForTests()` (new, in `server/reports/instructions.ts`, restarts the timer only if it was running), so what they check is the kick and Apply's own re-check. With the 5.5 s wait added, H2 passes.
+- **Alternatives:** *a longer timeout for H2* (the failure is a race, not slowness); *accept either answer in the test* (it would stop checking that a stale proposal reads `outOfDate`); *move the GET before the PATCH* (changes what is tested).
+- **Fit:** D1702 (a timing flake fixed by removing the race, not by waiting). Proved with 30 consecutive passes of each file while four heavy files (`searchBound`, `vaultReview27`, `team`, `bookings`) looped in parallel.
+- **Status:** final.
+
+## D1725: the position gate and the newest-first probe of D1722 are removed
+
+- **Date:** 2026-12-09. **Decided by:** feature director, after the independent review of D1722.
+- **Context:** D1722 counted the positions of a query's words in a search's whole FTS5 table and, over one million, replaced the ranked query with a time-boxed check of the person's newest readable items (newest first, possibly `truncated`). The review measured five defects in that one mechanism:
+  1. **An existence oracle.** The count covered every row, readable or not, and the path taken showed in `truncated`, in the order of the results and in the time a search took. A member could pad their own notes to exactly the threshold and test any word or prefix for existence in other people's private, draft or binned items with one-position precision, recovering a secret token letter by letter at up to about 36 queries a character.
+  2. **Lost results.** The positions of all the query's words were summed, so `the henderson` returned nothing once "the" passed a million positions (about 37,000 ordinary notes, or about 400 long PDFs), although FTS5 answers that AND in 0.3 ms.
+  3. **A box that did not hold.** The 250 ms box was overrun up to 10× by 2 MB notes with few tokens (one row's check is not interruptible).
+  4. **Cost in readable rows.** The candidate query scanned and sorted every readable row: 512 ms at 200,000 notes.
+  5. **Cost on every search.** The gate itself added up to about 95 ms to ordinary searches (D1722: `notes` 16 → 110 ms on the seeded Files benchmark).
+- **Decision:** `server/searchBound.ts`, `boundedRows` and `SEARCH_BOUND` are removed; the ranked query of notes (the search page, ⌘K), `search_notes`, Files, whiteboards, collection rows, forms, goals, standups and contacts (and `search_crm`) is again exactly as at a99c7f30 (D1721). Kept from D1721's amendment: a short text's preview and the look-up of a phrase that is also in the title run on a private copy of the row, never on the main index with `MATCH … AND rowid = ?`, and each helper empties only its own private table. Its test moved from the removed `tests/searchBound.test.ts` to `tests/searchSnippets.test.ts` ("short texts' previews never ask the main index", for notes, Files and forms). The residual cost of the ranked query is D1726.
+- **Alternatives:**
+  - *A gate over readable rows only.* Pros: no oracle. Cons: counting a person's readable rows costs time linear in them (the same 512 ms at 200,000 notes) on every search; results still lost and reordered over it.
+  - *A randomised threshold.* Pros: hides the oracle's exact edge. Cons: keeps the lost results and the reordering, and averaging many searches recovers the edge.
+  - *A rarest-word cost model* (decide on the rarest word, not the sum). Pros: `the henderson` ranks again. Cons: still counts unreadable rows, so the oracle stays.
+  - *Keep and patch.* Cons: three independent defects (oracle, lost results, an unbounded box) in one mechanism, each needing its own fix, after the mechanism had already been redesigned twice.
+- **Rule for the future:** nothing a caller can observe about a search (its results, their order, `truncated`, and its time by design) may depend on statistics of rows the caller cannot read. The one known exception is FTS5's bm25 itself: its document frequency and average text length are taken over the whole table, so others' rows can shift the relative weights of a multi-word query's words and the order of the caller's own results; it never decides which rows are returned or whether the answer is cut, and it was there before this lane (T861). `tests/searchUnreadableStats.test.ts` (notes and Files): a member's results, their order and `truncated` stay the same when another person's private and binned items add over a million positions of the same word (fails with D1722's gate restored).
+- **Fit:** D1721 (unchanged), D1722 (superseded), T860, T861.
+- **Reversibility:** the gate is in history (dfd89b97); nothing in the schema or the API changed.
+- **Status:** final.
+
+## D1726: the ranked query stays on the server's one synchronous connection for now; a worker pool with a deadline is not part of this wave
+
+- **Date:** 2026-12-09. **Decided by:** feature director, after the coordinator asked for a deliberate choice of size.
+- **Context:** after D1725 the residual is the ranked query's own cost, linear in the matching rows it visits (readable or not, before the access check drops them). From D1722's tables (before = without the gate), over N readable 256 KiB files of one repeated word: about 2 ms a row for a single word (`"a"`, 2.1 s at N = 1,000; 5 ms a row at N = 51, previews included), about 27 ms a row for overlapping different phrases (`"a" "a a" "a a a" "a a a a"`, 27.0 s at 1,000) and up to 39–55 ms a row for several long phrases (39.2 s and 54.8 s at 1,000); notes up to 64 ms a row (64.1 s for four eight-`a` phrases over 1,000 notes). So a member who uploads hundreds of crafted large files (or shares 2 MB notes) can make one search block every request for seconds: about 2 s for one word and 15–55 s for phrase queries over 1,000 such files (up to 64 s for notes). The rate limit (20 searches per 10 s per person, T30) limits only how often. Closed: previews (D1708–D1721) and repeated phrases (D1714).
+- **Alternatives:**
+  - *(a) A row cap before ranking.* The cost is per row (up to about 28–55 ms), so a cap small enough to bound the time (about 10–20 rows) drops results of ordinary queries, and a cap that counts unreadable rows is D1722's oracle again.
+  - *(b) A deadline in-process.* bun:sqlite 1.4.2 exposes no interrupt and no progress handler, so a statement cannot be stopped from the thread that runs it (D1722 (a)).
+  - *(c) Searches on a pool of worker threads,* each with its own read-only connection, with a deadline, a per-person limit and a cap on abandoned workers. The only option that is a real bound and changes no result. But it is an architectural change: a second connection and snapshot reads; every search entry point and the MCP and REST search tools become asynchronous; thread lifecycle at shutdown, in tests and in the Docker image; saturation behaviour. The draft is about 730 lines in nine new server files (part of it search code moved out of the entry points so a worker can load it), 20 changed server files including `server/index.ts`, `db.ts` and `config.ts`, and a 311-line test. It deserves its own wave with a design note, a security and a code review and a soak, rather than landing at the end of a wave that already redesigned this twice. An unfinished, unreviewed draft is parked on the local branch `backlog-search-pool-wip` (commit e0e7ff2f, not for merge) as a starting point.
+  - *(d) Cap what is indexed per note* (a note's text is uncapped, 2 MB of Markdown by default, while Files are indexed to 256 KiB). Shrinks the worst row for notes, but needs a reindex and changes what long notes can be found by; files alone still give the numbers above.
+- **Decision:** none of them in this wave. The residual is recorded as open in the threat model (T860) and the pool is proposed as its own wave (TODO.md).
+- **Reversibility:** nothing to reverse.
+- **Status:** final for this wave.
+
+## D1727: the Files page pages through text hits with a files-only `offset` until it has 20 that match only in their text
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** the Files page asked `/api/search?scope=files` for 20 hits and then dropped those its name filter already lists. When the 20 best hits were all name matches (40 files named `review-upload-NN.txt` full of "review"), the "In file text" list was empty although `budget.csv` and `meeting-notes.md` hold the word.
+- **Decision:** `/api/search` takes `offset` for `scope=files` only (an integer 0–200; any other scope, or a bad value, is a 400 that says so). The page keeps asking (20 first, then pages of 50, at most three requests) while the server says there are more and it has fewer than 20 hits that match only in their text (a hit with a highlighted word that the name filter does not show, `textOnlyHit`). A typed query still costs one request in the common case.
+- **Alternatives:**
+  - *Exclude title matches in the FTS query* (`NOT title:…`). Pros: one request. Cons: a file whose name matches but which is in another folder, or matches only after the client's NFKC/diacritic folding, is lost from both lists.
+  - *Ask for 50 once.* Pros: no new parameter. Cons: still empty with 50 name matches; every search pays for 50 previews.
+  - *A server parameter "exclude these ids".* Pros: exact. Cons: a long id list in the URL and a second shape of the same search.
+- **Fit:** the ranked query and its ACL check are unchanged (D1725/D1726); offset is capped so paging cannot be used to walk the whole index cheaply; the rate limit (T30) still applies per request.
+- **Status:** final.
+
+## D1728: the phone drawer's targets are 44 px and its timer chip shows its label
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** in the phone drawer the timer chip was icon-only (44×32) and tree rows (Reports, Files, Notes folders, sublinks) were 40 px tall.
+- **Decision:** the drawer's rows, tree toggles, "new" and "…" buttons are 44 px (`src/shell/sidebar.css`, under `.app-drawer` only, so the desktop sidebar is unchanged). `TimerTopBar` always renders the full chip ("Start timer", or the running card and time) and the drawer shows its label with 44 px buttons; on phones Start still opens the drawer's own flow rather than the desktop sheet. The rail (collapsed desktop sidebar) still shrinks the chip with CSS as before.
+- **Alternatives:** *a phone-only compact chip with a label* (a second component to keep in step); *leave the rows at 40 px* (below the 44 px target the rest of the phone UI uses).
+- **Fit:** Messages' drawer screen was compared before and after at 390: only the timer chip changed (icon → "Start timer").
+- **Amended 2026-12-09** (code review): "on phones Start still opens the drawer's own flow" is not what the code does: on a phone, Start (`src/time/TimerBar.tsx`, `TimerTopBar`'s `onStart`) starts the timer and opens nothing (the drawer stays as it is); on a computer it opens the details sheet. The drawer has no flow of its own. The "Customize sidebar" button beside Apps was 44×36 in the drawer and is now 44×44 (`.app-drawer .app-sidebar-heading-action`, checked by `tests/drawerTargets.test.ts`).
+- **Status:** final.
+
+## D1729: at 390 the card dialog's eyebrow keeps the key whole and wraps the column at a word
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** at 390 the eyebrow read "IN TO D…LAP-1": one line, cut mid-word, and the key was cut too.
+- **Decision:** on phones the key comes first and is never cut, then " · ", then the column, which wraps at a word onto a second line (as tall as the icon buttons) before it ends in "…". The "In " before a column name is its own element and is hidden on phones, so "LAP-1 · TO DO" fits on one line. Desktop is unchanged ("IN TO DO · LAP-1").
+- **Alternatives:** *drop the column on phones* (the column is the eyebrow's information); *a smaller font* (already 11.5 px).
+- **Status:** final.
+
+## D1730: at 390 the table view's assignee stack fits in the first screen
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** the table scrolls sideways at 390; its first view cut the assignee stack at the right edge.
+- **Decision:** on phones the title column is 174 px (was 190) and the stack's avatars are 22 px with a 5 px overlap, so three faces and "+N" (73 px) show before the names, which follow when the table is scrolled.
+- **Alternatives:** *hide names on phones* (the names are what the column is for once scrolled); *a narrower column header* (the stack is the widest part).
+- **Status:** final.
+
+## D1731: board and table avatars name the person; "+N" names the rest
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Decision:** `Avatar` takes an optional `title`; card faces and the table's stacks set it to the person's name ("Name (no access)" when they cannot read the board), and "+N" lists the remaining names, separated by commas. A native tooltip, so touch and screen readers are unchanged (the names are already in the card's accessible text).
+- **Alternatives:** *a custom hover card* (heavier, and nothing else on the board has one).
+- **Status:** final.
+
+## D1732: the Boards page subtitle is not cut at wide widths
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Decision:** the compact Tasks intro's paragraph has no `max-width` (it was cut with "…" at about 560 px at 1585 although the row had room); it still ends in "…" when the row is really too narrow.
+- **Status:** final.
+
+## D1733: card comment boxes show "@Name" and store `@[Name](user:id)`, with Messages' mention model
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** picking a person in a card's comment box (new comment or editing one) wrote the stored syntax `@[Priya Patel](user:…)` into the textarea.
+- **Decision:** `MentionTextarea` gets an opt-in `friendlyMentions`: the box shows "@Name" and keeps a token per picked mention (text, id, place); the text the host gets is the stored syntax, built by Messages' pure model (`src/messages/messageMentionsModel.ts`: `displayMentions`, `storedMentions`, `rebaseTokens`, `tokensAfterPick`, `liveTokens`), imported, not copied or changed. Tokens move with edits before them; an edit inside one (Backspace, typing in the name) turns it into plain text, as in Messages; two people with the same name keep their own ids by place; an existing comment opens with names and saves with the same ids; pasted stored syntax stays as written. The stored text is byte-for-byte what a pick wrote before (`mentionMarkdown`, also for names with brackets and parentheses), so notifications, rendering and the API are unchanged. `EmojiInsertButton` gets `throughInput` so an emoji goes through the box's input path and keeps the tokens. Only the two card boxes opt in; Notes' comment boxes and others are unchanged. Card comment drafts are not kept between openings (there is no draft store), so there is nothing to restore.
+- **Alternatives:**
+  - *A wrapper inside Tasks* around the textarea. Cons: duplicates the caret and @-list handling `MentionTextarea` already owns.
+  - *Turn it on for every `MentionTextarea`.* Cons: changes Notes and other boxes in a Tasks fix; each host should opt in after its own QA.
+  - *Copy the model into `src/ui/mentions`.* Cons: two models of the same syntax drifting apart; Messages files are not to be edited, and importing them is allowed.
+- **Amended 2026-12-09 by D1736** (code and UX reviews): "an existing comment opens with names and saves with the same ids" did not hold for a mention that does not stand on a word boundary (`@[Ada](user:…)s`, `x@[Ada](user:…)`, `cc:@[Ada](user:…)`, a quoted one): the box showed "@Ada…", and after an unrelated edit the saved text had no mention, because the model writes back only tokens that pass its boundary checks. Such a mention is now shown in its stored form, and an unedited comment saves exactly as stored. "An edit inside one turns it into plain text, as in Messages" is replaced: in the card boxes a mention is one unit (D1736).
+- **Status:** final.
+
+## D1734: ⌘K rows highlight the matched words in their preview
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Decision:** ⌘K's notes, files, whiteboards and collection rows keep the hit's segments (`hintSegments`) and draw them with the search pages' renderer, now shared as `src/search/Marked.tsx` (text nodes and `<mark>`, no HTML). A row without a highlighted word keeps its plain hint. Row height and the one-line "…" are unchanged.
+- **Alternatives:** *render the hint as Markdown/HTML* (an injection surface for nothing); *a second renderer in the palette* (the two would drift).
+- **Status:** final.
+
+## D1735: two button lint findings of a seeded instance are allowed, as designed list rows
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** with the BACKLOG QA seed (42 files, a card with a long title assigned to the signed-in person) the lint found `button.file-row` wrapping on Files (×42) and `button.task-group-open` overflowing on My tasks at 390 (×1), on 42d62910 and after this wave alike; a fresh instance has neither.
+- **Decision:** both are allowed in `scripts/buttonLint.allow.json` for that screen, selector and rule only: a file row is a two-line list item (name over size and time) like the Boards and My tasks rows, and a card title longer than its row ends in "…" with the whole title in the dialog it opens.
+- **Alternatives:** *a one-line file row* (loses the size and time, or cuts the name sooner); *wrapping long card titles* (rows of uneven height in a list meant to be scanned).
+- **Amended 2026-12-09** (code review): the `task-group-open` "overflow" entry allowed the rule for every label, so it would also have hidden a real overflow, and there was one: the title's ellipsis rule was on the row title's last child, which on an archived card is its Archived chip, so an archived card's long title wrapped and pushed the chip out of the row (seen at 390 on the seeded "Archived: collect the beta feedback…"; the same in the list and calendar views). The rule now names the title (`.task-row-title-text`) and the chip keeps its size. Measured after the fix, each remaining finding is the title span's own ellipsis (`span.task-row-title-text` wider than its box; the button's own scrollWidth equals its clientWidth), so the entry is replaced by one entry per seeded label, with the measured widths in the reason; the same for a new seeded board, "Customer onboarding" (CUSTOMERON), whose name ends in "…" on Boards at 390 (`button.task-board-open`). The allow format has no "child ellipsis only" switch, so a label is the narrowest it goes.
+- **Status:** final.
+
+## D1736: in the card comment boxes a picked mention is one unit
+
+- **Date:** 2026-12-09. **Decided by:** feature director after the UX review (logged by worker BACKLOG).
+- **Context:** with D1733 a picked mention that was edited quietly became plain text: "@Lena Fisch" with "er" typed after it read "@Lena Fischer", looked linked, notified nobody, and the box looked the same. Separately (code review), an existing comment whose mention was glued to a word (`@[Ada](user:…)s`, `x@[Ada](user:…)`, `cc:@[Ada](user:…)`, `"@[Ada](user:…)"`) showed "@Ada…" and lost the mention on any later edit, and Ctrl+Z after a pick did nothing.
+- **Decision:** in `MentionTextarea` with `friendlyMentions` (the two card comment boxes), through `src/ui/mentions/mentionUnits.ts` (Messages' model used as it is, not changed):
+  - A mention is one unit. An edit after which a mention that stood whole no longer does (Backspace right after it or Delete right before it, a cut or selection over part of it, typing or pasting inside its name, IME text replacing part of it, a letter glued to either end) removes the whole "@Name" and its token; the typed text stays and the caret lands where the mention was. Two adjacent mentions are handled independently. A name typed by hand without picking stays plain text, as before.
+  - Opening stored text checks each mention's round trip: one whose "@Name" would not be written back exactly as stored (not on a word boundary, an upper-case id, a label with line breaks) stays in its stored form in the box, so saving an unedited comment always sends back exactly what was stored.
+  - A pick, and a Backspace/Delete of a whole mention, go through the browser's own editing (`document.execCommand("insertText"/"delete")` on the focused box, with the old direct write as fallback where the command is missing), so Ctrl/⌘+Z takes a pick back as one step; an undo or redo (`historyUndo`/`historyRedo`) is taken as it comes and never removes text.
+- **Alternatives:** *leave it as in Messages* (a picked mention quietly becomes plain text when edited: nobody is notified and the box looks the same); *warn on send* (the person learns only at the end, and must find which name lost its link); *whole-unit deletion* (chosen: the box never shows a name that looks linked but is not).
+- **Not done:** spell-check marks under names: a textarea's `spellcheck` is per element, not per word, so names stay underlined (TODO). Messages' own composer shares the model and still turns an edited mention into plain text without a sign (lane MESSAGES, TODO).
+- **Tests:** `tests/cardMentionUnits.test.tsx` (every stored case above and a clean one, Backspace after, Delete before, a mention at 0 and at the end, a cut over half, typing inside, an IME-style replace, two adjacent, "@Lena Fisch" + "er", the post body holding exactly the survivors, a pick undone through the browser's history); `tests/cardCommentMentions.test.tsx` updated (Backspace now takes the whole mention). They fail on 2b8122c5.
+- **Amended 2026-12-09 by D1741** (acceptance review): "an undo or redo is taken as it comes" left a look-alike: the browser's undo brings text back but never the box's token, so Backspace over a whole mention then Ctrl+Z showed "@Ada" stored as plain text, and pick → undo → redo did the same. Now an undo or redo that brings back text the box showed before gets that text's mentions back (live, with their ids, stored as mentions), and one that brings back a picked name the box has no record of removes that "@Name" as an edit that breaks a mention does; a name typed by hand that the step did not touch stays. Also: a pick in a box with `maxlength` (every host without `friendlyMentions`) is checked after the browser's edit and written whole when the browser wrote something else (browsers cut inserted text at `maxlength`, which stored `@[Ada](user:9596…`); a pick that would run past the limit is not tried through the browser and is written directly, whole, as every pick was before this round. A mention glued to what is left after a removal goes too (it no longer stands whole), never kept as a token stored as plain text. The input type is read from each change's own event (a `beforeinput` with no input after it no longer makes the next keystroke an undo), and IME composition is followed as it is and settled once at `compositionend`.
+- **Status:** final.
+
+## D1737: on phones the card dialog's key · column line has its own row
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** at 390 the eyebrow shared the top row with six icons: 104 px, so "LAP-6 · WAITIN / FOR…" was cut mid-letter and with a 10-letter board code the column name vanished.
+- **Decision:** at 760 px and below the header's actions have the top row to themselves (right-aligned, close last); the eyebrow and then the title each take the full width below (`order: 1; flex: 1 0 100%`). The key stays first and whole; the column name wraps at a word and is clamped at two lines. Desktop is unchanged ("IN TO DO · LAP-1"). Checked at 390 with "Waiting for customer review" on LAP and on a CUSTOMERON board, and at 390×700 with the body scrolled (the header stays).
+- **Alternatives:** *eyebrow above the icons* (the icons would drop to a second row under a text line, away from the corner people reach for close); *a smaller font* (still cut with a long name).
+- **Status:** final.
+
+## D1738: at 390 the table's title cell is the key over a two-line title
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** after D1730 the sticky title cell held the copy-key button, the title and a 44 px ⋯, so a title showed about four letters ("Prep…").
+- **Decision:** at 760 px and below the open button holds the key on a small first line and the title on up to two lines; the copy-key button and ⋯ are not shown there. ⋯ opens "Move to…" (column, position, parent, another board, Copy link, Archive); every one of those is in the card a tap on the row opens (Move card opens the same sheet; Copy link; Archive/Restore). The sticky column stays 178 px (`min-width` too, as a wrapping title would let the table shrink it), so D1730's first view (title, a short column name and the whole assignee stack) still holds; rows grow to about 56 px with a two-line title.
+- **Alternatives:** *widen the column to 210–220 px and keep ⋯* (the title gets about the same room, and the assignee stack leaves the first view); *keep ⋯ and wrap* (about 90 px of title, three short lines).
+- **Status:** final.
+
+## D1739: the Files page's text search says when it is searching or failed, and spends fewer requests
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** (UX review) a 429 on page 2 or 3 threw away page 1's hits; a rate-limited or failed search showed "No matches" ("No file names here match", untrue once text is searched); typing "review tools", deleting it and typing "launch" at 300 ms a key reached the search limit (20 in 10 s) and ended with nothing listed (`scratchpad/backlog/logs/typing-load-before.txt`: 6 of 13 answers were 429); the text hits were 41 Tabs away.
+- **Decision:** a later page is asked for only when the page before was truncated and the text-only hits are still short (as before), after 450 ms that a keystroke cancels; if it fails, the hits read so far are kept, marked truncated, and paging stops. The Files page searches file text after a 450 ms pause (the shared 300 ms searched on every key at 300 ms a key). A 429 on the first page waits its Retry-After (at most 5 s, cancelled by typing) and retries once (`ApiError` now carries Retry-After). While the text search runs, "Searching file text…" stands where its heading will be; a failure says "Couldn't search file text." with Try again; "No matches" shows only when the name filter and a completed text search both found nothing, worded "No file names or file text here match …" (one letter is not searched in text and keeps the names-only wording). "N in text" in the count is a button that scrolls to and focuses the "In file text" heading, and is the next Tab stop after the filter box (Shift+Tab goes back; Tab goes on to what follows the box); 44 px tall on phones. After: the same typing makes one request, no 429, and lists meeting-notes.md (`typing-load-after.txt`).
+- **Alternatives:** *move the count under the filter box* (natural Tab order, but changes the header at every width); *show partial results with an error badge* (more noise for a rare case).
+- **Status:** final.
+
+## D1740: a ⌘K preview starts a word or two before its first mark
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** the hint is one line cut with "…" at the end (at most 40 % of the row), so a mark past its width never showed: "press kit" gave "…agreed to review the launch checklist o…".
+- **Decision:** when more than 16 characters come before the first marked word, the hint becomes "…" plus the last whole words of those 16 characters (the parts before it, such as "Draft · by Ada", go too), then the marks and the rest: "…to send the **press** **kit** after that.". Each mark is an inline block, so a mark the row cuts is dropped whole and the row's "…" is drawn on the row, not inside the amber box. Row height unchanged.
+- **Alternatives:** *centre the window on the mark server-side* (the server's snippet is shared with the search pages, which have room); *let the hint grow past 40 %* (squeezes the title).
+- **Status:** final.
+
+## D1741: the card comment box keeps its own undo history of text and mentions
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) after the acceptance review.
+- **Context:** D1736 sends a pick and a whole-mention Backspace/Delete through the browser's own editing so Ctrl/⌘+Z works, but the browser's undo stack holds text only: an undo or redo brought "@Ada" back with no token, so the box showed a name that looked linked and stored it as plain text (Backspace → Ctrl+Z; pick → Ctrl+Z → Ctrl+Shift+Z).
+- **Decision:** `MentionTextarea` with `friendlyMentions` keeps a history of what it showed after each settled change, text and tokens (`mentionUnits.ts`: `startHistory`, `recordHistory`, `settleHistory`): a pick, a unit removal and every ordinary edit add an entry (entries after the current one are dropped, as the browser's redo is; at most 100 entries); the host replacing the value (posted, another comment opened) starts a fresh history but keeps the names picked so far. An input whose own `inputType` is `historyUndo`/`historyRedo` looks for an entry with exactly the new text, nearest first in the direction of travel, and takes its tokens. With no such entry the text is taken as it is, and any whole "@Name" of someone picked or opened in this box that the step touched and that has no token is removed as D1736 removes a broken mention; a name typed by hand elsewhere stays plain text.
+- **Alternatives:** *drop look-alikes on undo only* (no look-alike, but Ctrl+Z after a Backspace over a mention would never bring the mention back, which is what undo is for); *block undo across mention edits* (fights the browser and the person's habit; the pick would have to be written by code again, which empties the browser's undo); *snapshots* (chosen: undo and redo give back exactly what was shown, mentions included).
+- **Tests:** `tests/cardMentionUnits.test.tsx` (pick → undo → redo, Backspace → undo → redo, several steps over two mentions, undo across a host reset, a stale `beforeinput`, IME composition, a pick near `maxlength` and one the browser wrote differently in a box without the flag, a glued neighbour after a removal) and `tests/cardMentionUnitsProperty.test.ts` (random comments: the stored round trip and the edit invariants; random runs of picks, edits, unit removals, undos, redos and host resets: every whole picked name shown has its token and is stored as that person's mention). They fail on a140232d.
+- **Status:** final.
+
+## D1742: SQLite EXPLAIN statements in tests run one-shot, so a cached plan check never locks the connection
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG).
+- **Context:** the full suite ended 17 fail: `tests/agentsSecrets.test.ts`' canary check failed at `PRAGMA wal_checkpoint(PASSIVE)` with SQLITE_LOCKED ("database table is locked"), left its provider behind, and the agents/chat files after it failed on that provider (409 LIMIT_REACHED, a different default). One round earlier `tests/vaultCanary.test.ts` failed the same way. Cause, found by finalizing the connection's statements one at a time at the failure and by a checkpoint after every statement call: a SQLite `EXPLAIN …` / `EXPLAIN QUERY PLAN …` statement that has returned all its rows is still active (SQLite lists the program without halting it, so it stays counted as a reader) and bun:sqlite 1.4.2 resets a statement only when it runs it again. `db.query()` caches it, so after the next write on the connection the read transaction stays open and every checkpoint fails until the cache evicts the statement and the garbage collector finalizes it: hence order- and timing-dependent. The culprits are test plan checks on the shared connection: `tests/cardQuerySql.test.ts:43` (made vaultCanary fail), `tests/messagesReviewB.test.ts:323` (made agentsSecrets fail) and `tests/messagesOperators.test.ts:182`. Deterministic: `cardQuerySql` then `vaultCanary`, or `messagesReviewB` then `agentsSecrets`, fail every time; the same nine files fail 18 tests every run before and none in 10 runs after. Not this wave's server changes (searchSnippets, changedRows, the sweeps): with a checkpoint probe after every statement no product statement left the connection busy.
+- **Decision:** the test preload loads `tests/support/explainStatements.ts`: `Database.prototype.query()`/`prepare()` of SQL that starts with EXPLAIN return a statement whose `all`/`get`/`values`/`run` prepare a fresh statement, run it and finalize it. Other statements, and the query cache, are untouched. `tests/sqliteExplainStatements.test.ts` checks a plan read then a write leaves the checkpoint working (fails with the shim off), that plain statements stay cached, and that `server/` runs no SQLite EXPLAIN (its EXPLAINs are ClickHouse queries of the reports module).
+- **Production:** none. The server never runs a SQLite EXPLAIN, and no server statement was found left active; its own checkpoints (backup drill on a restored copy) and `VACUUM INTO` backups were not affected.
+- **Alternatives:** *catch SQLITE_LOCKED in the canary tests* (the at-rest check reads the WAL too, so it would still hold, but it hides a busy connection from the next test that needs a checkpoint or DDL); *finalize in each test file* (two of the three are lane MESSAGES' files, outside this lane; reported to them in TODO.md); *a per-file preload hook that clears the cache* (bun:sqlite has no API to reset or list a connection's statements; `sqlite_stmt` is not compiled in).
+- **Status:** final.

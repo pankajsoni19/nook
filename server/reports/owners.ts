@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { logger } from "../log";
 import type { ReportOwner, ReportOwners, ReportOwnerState } from "../../shared/reportsEdit";
 import { isReportOwner } from "./access";
@@ -79,7 +79,7 @@ export function addOwner(actor: Actor, reportId: string, userId: string, via: Vi
     if (!person || person.kind !== "person" || person.disabled_at !== null || (person.role !== "admin" && person.role !== "member")) {
       throw new ReportError(400, "INVALID", "An owner must be a member or an admin on the team (not a viewer, a guest, or an integration)");
     }
-    const added = db.query("INSERT OR IGNORE INTO report_owners (report_id, user_id, added_by, created_at) VALUES (?, ?, ?, ?)").run(reportId, userId, actor.id, now()).changes > 0;
+    const added = changedRows(db.query("INSERT OR IGNORE INTO report_owners (report_id, user_id, added_by, created_at) VALUES (?, ?, ?, ?)"), reportId, userId, actor.id, now()) > 0;
     if (added) {
       // An owner needs no share: their own row would only confuse the Share sheet.
       db.query("DELETE FROM report_members WHERE report_id = ? AND user_id = ?").run(reportId, userId);

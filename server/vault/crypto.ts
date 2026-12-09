@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { config } from "../config";
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 import { atLeast, isVaultGrant, VaultError, type VaultGrant } from "./access";
 
 /**
@@ -323,8 +323,7 @@ function reencryptInTransaction(vaultId: string, limit: number) {
           WHERE s.vault_id = ? AND v.generation < ? AND v.rowid > ? ORDER BY v.rowid LIMIT ?`).all(vaultId, target, sweep.cursor, budget) as RotRow[];
         for (const row of rows) attempt(() => {
           const next = reseal(row);
-          return db.query("UPDATE vault_values SET value_ct = ?, comment_ct = ?, generation = ? WHERE secret_id = ? AND env_id = ? AND version = ? AND generation = ?")
-            .run(next.valueCt, next.commentCt, target, row.secret_id, row.env_id, row.version, row.generation).changes;
+          return changedRows(db.query("UPDATE vault_values SET value_ct = ?, comment_ct = ?, generation = ? WHERE secret_id = ? AND env_id = ? AND version = ? AND generation = ?"), next.valueCt, next.commentCt, target, row.secret_id, row.env_id, row.version, row.generation);
         });
         seen = rows.map((row) => row.rid);
       } else if (sweep.phase === 1) {
@@ -332,8 +331,7 @@ function reencryptInTransaction(vaultId: string, limit: number) {
           WHERE s.vault_id = ? AND h.generation < ? AND h.rowid > ? ORDER BY h.rowid LIMIT ?`).all(vaultId, target, sweep.cursor, budget) as RotRow[];
         for (const row of rows) attempt(() => {
           const next = reseal(row);
-          return db.query("UPDATE vault_value_versions SET value_ct = ?, comment_ct = ?, generation = ? WHERE secret_id = ? AND env_id = ? AND version = ? AND generation = ?")
-            .run(next.valueCt, next.commentCt, target, row.secret_id, row.env_id, row.version, row.generation).changes;
+          return changedRows(db.query("UPDATE vault_value_versions SET value_ct = ?, comment_ct = ?, generation = ? WHERE secret_id = ? AND env_id = ? AND version = ? AND generation = ?"), next.valueCt, next.commentCt, target, row.secret_id, row.env_id, row.version, row.generation);
         });
         seen = rows.map((row) => row.rid);
       } else {
@@ -342,8 +340,7 @@ function reencryptInTransaction(vaultId: string, limit: number) {
         for (const row of rows) attempt(() => {
           const aad = AAD.secretComment(vaultId, row.id);
           const commentCt = sealEnvelope(keyFor(target), openEnvelope(keyFor(row.comment_generation), row.comment_ct, aad), aad);
-          return db.query("UPDATE vault_secrets SET comment_ct = ?, comment_generation = ? WHERE id = ? AND comment_generation = ? AND comment_ct = ?")
-            .run(commentCt, target, row.id, row.comment_generation, row.comment_ct).changes;
+          return changedRows(db.query("UPDATE vault_secrets SET comment_ct = ?, comment_generation = ? WHERE id = ? AND comment_generation = ? AND comment_ct = ?"), commentCt, target, row.id, row.comment_generation, row.comment_ct);
         });
         seen = rows.map((row) => row.rid);
       }

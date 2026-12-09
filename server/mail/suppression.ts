@@ -1,4 +1,4 @@
-import { audit, db } from "../db";
+import { audit, changedRows, db } from "../db";
 import { addressHash } from "../mail";
 
 /**
@@ -35,8 +35,7 @@ export function suppressionOf(address: string, nowMs = Date.now()): SuppressionS
 
 /** A hard bounce, complaint, or provider suppression. Idempotent: the first reason stays. */
 export function suppressHash(hash: string, reason: "bounce" | "complaint", eventId: string | null, nowMs = Date.now()) {
-  return db.query("INSERT OR IGNORE INTO mail_suppressions (address_hash, reason, provider_event_id, created_at) VALUES (?, ?, ?, ?)")
-    .run(hash, reason, eventId?.slice(0, 100) ?? null, iso(nowMs)).changes === 1;
+  return changedRows(db.query("INSERT OR IGNORE INTO mail_suppressions (address_hash, reason, provider_event_id, created_at) VALUES (?, ?, ?, ?)"), hash, reason, eventId?.slice(0, 100) ?? null, iso(nowMs)) === 1;
 }
 
 /** Counts one soft bounce; the SOFT_BOUNCE_LIMIT-th within the window suppresses for SOFT_SUPPRESS_MS. */
@@ -77,6 +76,5 @@ export function clearOwnSuppression(userId: string, nowMs = Date.now()): "cleare
 
 /** Sweeper step: soft-bounce counters idle for a window and not holding mail back. */
 export function sweepSoftBounces(nowMs = Date.now()) {
-  return db.query("DELETE FROM mail_soft_bounces WHERE last_at < ? AND (suppressed_until IS NULL OR suppressed_until < ?)")
-    .run(iso(nowMs - SOFT_BOUNCE_WINDOW_MS), iso(nowMs)).changes;
+  return changedRows(db.query("DELETE FROM mail_soft_bounces WHERE last_at < ? AND (suppressed_until IS NULL OR suppressed_until < ?)"), iso(nowMs - SOFT_BOUNCE_WINDOW_MS), iso(nowMs));
 }

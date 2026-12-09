@@ -5,7 +5,7 @@ import type { McpKeyContext } from "../mcpToolKit";
 import { createHash } from "node:crypto";
 import { statfs } from "node:fs/promises";
 import { config } from "../config";
-import { audit, db, ensureDefaultFolder, now } from "../db";
+import { audit, changedRows, db, ensureDefaultFolder, now } from "../db";
 import { documentSummarySelect, readableDocumentPredicate, readableSinglePredicate, type DocumentSummary } from "../documentAccess";
 import { DocumentIntegrityError, openObjectForRead, removeObject, writeObjectHeld } from "../documentStorage";
 import { diskBytesNeeded } from "../objectStore";
@@ -545,9 +545,9 @@ export async function saveScene(documentId: string, userId: string, baseRevision
           delta = prepared.bytes.byteLength - board.size_bytes;
         }
         checkQuota(userId, delta);
-        const moved = db.query(`UPDATE whiteboards SET revision = revision + 1, object_id = ?, element_count = ?, text_bytes = ?, updated_at = ?
-          WHERE document_id = ? AND revision = ?`).run(objectId, prepared.stats.elementCount, prepared.stats.textBytes, savedAt, documentId, baseRevision);
-        if (moved.changes !== 1) throw new WhiteboardError(409, "REVISION_CONFLICT", "This whiteboard changed on another device", { revision: board.revision });
+        const moved = changedRows(db.query(`UPDATE whiteboards SET revision = revision + 1, object_id = ?, element_count = ?, text_bytes = ?, updated_at = ?
+          WHERE document_id = ? AND revision = ?`), objectId, prepared.stats.elementCount, prepared.stats.textBytes, savedAt, documentId, baseRevision);
+        if (moved !== 1) throw new WhiteboardError(409, "REVISION_CONFLICT", "This whiteboard changed on another device", { revision: board.revision });
         db.query("UPDATE documents SET size_bytes = ?, sha256 = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL")
           .run(prepared.bytes.byteLength, prepared.sha256, savedAt, documentId, userId);
         indexWhiteboard(documentId, board.name, prepared.scene, prepared.sha256);
@@ -802,7 +802,7 @@ export function recentWhiteboards(userId: string, limit: number, ids?: readonly 
  */
 export async function reconcileWhiteboardSearchIndex(budget = 200) {
   const counts = { indexed: 0, removed: 0, unreadable: 0 };
-  counts.removed += db.query("DELETE FROM whiteboard_fts WHERE rowid NOT IN (SELECT id FROM whiteboard_search)").run().changes;
+  counts.removed += changedRows(db.query("DELETE FROM whiteboard_fts WHERE rowid NOT IN (SELECT id FROM whiteboard_search)"));
   const stale = db.query(`SELECT d.id, d.name, d.sha256 FROM whiteboards w JOIN documents d ON d.id = w.document_id
     LEFT JOIN whiteboard_search s ON s.document_id = d.id
     WHERE d.purge_started_at IS NULL AND (s.id IS NULL OR s.source_sha256 <> d.sha256 OR NOT EXISTS (SELECT 1 FROM whiteboard_fts f WHERE f.rowid = s.id))

@@ -65,6 +65,10 @@
 .app-sidebar-timer:empty { display: none; }
 .app-sidebar-timer .time-topbar { min-width: 0; max-width: 100%; }
 .app-sidebar-timer .ui-timer-label { max-width: 110px; }
+/* The drawer (phones): the chip and its buttons are 44 px targets, with its label as in the expanded sidebar. */
+.app-drawer .app-sidebar-timer .ui-timer { min-height: 44px; }
+.app-drawer .app-sidebar-timer :is(.ui-timer-button, .time-topbar-more) { width: 44px; height: 44px; }
+.app-drawer .app-sidebar-timer .ui-timer-label { display: block; }
 .app-sidebar-account { position: relative; }
 .app-sidebar-account-button { width: 100%; min-width: 0; height: 38px; display: flex; align-items: center; gap: 10px; border: 0; border-radius: 9px; padding: 0 8px; background: transparent; color: #d4d4d8; font: inherit; font-size: .85rem; text-align: left; cursor: pointer; }
 .app-sidebar-account-button:hover, .app-sidebar-account-button[aria-expanded="true"] { background: var(--panel-hover); color: #fff; }
@@ -101,7 +105,7 @@
 .app-drawer .app-sidebar-head { height: 56px; padding-top: env(safe-area-inset-top); }
 .app-drawer .app-sidebar-toggle { width: 44px; height: 44px; }
 .app-drawer .app-sidebar-link { height: 44px; font-size: .95rem; }
-.app-drawer .app-sidebar-sublink { height: 40px; font-size: .9rem; }
+.app-drawer .app-sidebar-sublink { height: 44px; font-size: .9rem; }
 .app-drawer .app-sidebar-account-button { height: 48px; }
 @keyframes app-drawer-in { from { transform: translateX(-24px); opacity: .4; } }
 @media (prefers-reduced-motion: reduce) { .app-drawer { animation: none; } }
@@ -190,7 +194,7 @@
 .app-sidebar-tree-row:hover .app-sidebar-tree-action, .app-sidebar-tree-action:focus-visible { opacity: 1; }
 .app-sidebar-tree-action:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
 /* D1302: a folder's ⋯ menu (Rename) at the row's end on hover or focus, the Share action just before it;
-   the inline rename field takes the link's place. In the drawer the ⋯ always shows, 40 px. */
+   the inline rename field takes the link's place. In the drawer the ⋯ always shows, 44 px (a phone target). */
 .app-sidebar-tree-menu-holder { display: contents; }
 .app-sidebar-tree-row .app-sidebar-tree-menu { position: absolute; top: 50%; right: 3px; transform: translateY(-50%); opacity: 0; }
 .app-sidebar-tree-menu > .reports-menu-compact { width: 24px; height: 24px; border-radius: 6px; background: #151517; color: #8f8f96; }
@@ -207,9 +211,9 @@
 .folder-rename input { width: 100%; height: 26px; box-sizing: border-box; border: 1px solid #81672d; border-radius: 6px; padding: 0 7px; background: #0f0f11; color: #f4f4f5; font: inherit; font-size: .84rem; outline: none; }
 .folder-rename input:focus { border-color: var(--yellow); box-shadow: 0 0 0 2px rgb(242 204 117 / 18%); }
 .app-drawer .app-sidebar-tree-menu { opacity: 1; right: 0; }
-.app-drawer .app-sidebar-tree-menu > .reports-menu-compact { width: 40px; height: 40px; background: transparent; }
+.app-drawer .app-sidebar-tree-menu > .reports-menu-compact { width: 44px; height: 44px; background: transparent; }
 /* Every folder row of a tree with ⋯ menus leaves the ⋯ its room, so counts line up (Default has none). */
-.app-drawer .app-sidebar-tree:has(.app-sidebar-tree-menu) .app-sidebar-tree-group .app-sidebar-tree-link { padding-right: 44px; }
+.app-drawer .app-sidebar-tree:has(.app-sidebar-tree-menu) .app-sidebar-tree-group .app-sidebar-tree-link { padding-right: 48px; }
 .app-drawer .folder-rename input { height: 34px; font-size: 1rem; }
 /* Drops (a note or a file onto a folder). */
 .app-sidebar-tree-link.drop-candidate { box-shadow: inset 0 0 0 1px #4a3d20; }
@@ -222,10 +226,10 @@
 .app-sidebar-tree-empty { margin: 2px 8px 6px 14px; color: #6f6f76; font-size: .76rem; line-height: 1.4; }
 .app-sidebar-flyout .app-sidebar-tree-heading { padding-left: 8px; }
 .app-sidebar-flyout .app-sidebar-tree-row { --tree-pad: calc(18px + var(--tree-indent, 0) * 12px); }
-.app-drawer .app-sidebar-tree-link { height: 40px; font-size: .9rem; }
-.app-drawer .app-sidebar-tree-toggle { width: 28px; height: 40px; left: calc(var(--tree-pad) - 26px); }
+.app-drawer .app-sidebar-tree-link { height: 44px; font-size: .9rem; }
+.app-drawer .app-sidebar-tree-toggle { width: 28px; height: 44px; left: calc(var(--tree-pad) - 26px); }
 .app-drawer .app-sidebar-tree-row { --tree-pad: calc(28px + var(--tree-indent, 0) * 14px); }
-.app-drawer .app-sidebar-tree-new { width: 40px; height: 40px; }
+.app-drawer .app-sidebar-tree-new { width: 44px; height: 44px; }
 /* Phones share a folder from the Folders panel (its rows keep the button); the drawer keeps the counts. */
 .app-drawer .app-sidebar-tree-action { display: none; }
 
@@ -291,9 +295,9 @@
 .app-sidebar-slot .reports-nav-drop-note { margin: 4px 8px 2px 14px; }
 .app-sidebar-slot .reports-nav-tree { gap: 1px; }
 .app-sidebar-slot .reports-nav-menu .report-overflow-menu { z-index: 60; }
-.app-drawer .app-sidebar-slot :is(.reports-nav-link, .reports-nav-new) { min-height: 40px; height: 40px; font-size: .9rem; }
+.app-drawer .app-sidebar-slot :is(.reports-nav-link, .reports-nav-new) { min-height: 44px; height: 44px; font-size: .9rem; }
 .app-drawer .app-sidebar-slot .reports-nav-menu { top: 0; opacity: 1; }
-.app-drawer .app-sidebar-slot .reports-nav-menu > button { width: 40px; height: 40px; }
+.app-drawer .app-sidebar-slot .reports-nav-menu > button { width: 44px; height: 44px; }
 .app-drawer .app-sidebar-slot .reports-nav-entry:has(> .reports-nav-menu) > .reports-nav-link { padding-right: 44px; }
 .app-drawer .app-sidebar-slot .reports-nav-entry .reports-nav-link b { visibility: visible; }
 
@@ -311,7 +315,7 @@
 .app-sidebar-heading-action:hover { background: var(--panel-hover); color: #fff; }
 .app-sidebar-heading-action:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
 .app-sidebar-heading-action svg { width: 15px; height: 15px; }
-.app-drawer .app-sidebar-heading-action { width: 44px; height: 36px; margin: 2px 0 0; }
+.app-drawer .app-sidebar-heading-action { width: 44px; height: 44px; margin: 0; }
 .app-sidebar[data-mode="rail"] .app-sidebar-heading-row { display: block; }
 .app-sidebar-list > li[draggable="true"] { position: relative; }
 .app-sidebar-list > li.is-dragging { opacity: .45; }

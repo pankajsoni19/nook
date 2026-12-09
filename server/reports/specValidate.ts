@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 import {
   BLOCK_ID, BLOCK_INTENTS, CLICKABLE_KINDS, COMPARE_LABEL_MAX, BLOCK_WIDTHS, blockKeys, CHART_KINDS, defaultIntent, defaultWidth, FACETABLE_KINDS, isNumericType, isTimeType, KINDS_WITH_X2, KINDS_WITHOUT_X, ordinalColumn, ordinalX,
   QUERY_KEY, REPORT_LIMITS, reportLayout, SECTION_LIMITS, SPEC_FORMAT, STACK_MODES, STACKABLE_KINDS, UNIT, VALUE_FORMATS,
@@ -898,13 +898,12 @@ export function persistGenerated(input: { reportId: string; runId: string; docSn
       insertResult.run(crypto.randomUUID(), input.runId, input.reportId, query.key, query.sql, result.sentSql, JSON.stringify(result.columns), rows.json, rows.count,
         result.truncated || rows.cut ? 1 : 0, result.rowsRead, result.bytesRead, result.chQueryId.slice(0, 128), result.ms, at, result.params && Object.keys(result.params).length ? JSON.stringify(result.params) : null);
     }
-    const ran = db.query("UPDATE report_runs SET status = 'succeeded', finished_at = ?, lease_until = NULL, error = NULL WHERE id = ? AND status = 'running'").run(at, input.runId);
-    if (ran.changes !== 1) throw new PersistRefused("RUN_NOT_RUNNING");
+    const ran = changedRows(db.query("UPDATE report_runs SET status = 'succeeded', finished_at = ?, lease_until = NULL, error = NULL WHERE id = ? AND status = 'running'"), at, input.runId);
+    if (ran !== 1) throw new PersistRefused("RUN_NOT_RUNNING");
     db.query("INSERT INTO report_versions (report_id, version, spec_json, source, run_id, created_by, created_at) VALUES (?, ?, ?, 'generate', ?, (SELECT owner_id FROM reports WHERE id = ?), ?)")
       .run(input.reportId, version, specJson, input.runId, input.reportId, at);
-    const saved = db.query(`UPDATE reports SET spec_json = ?, status = 'ready', doc_hash = COALESCE(?, doc_hash), last_run_at = ?, last_error = NULL, revision = revision + 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL`)
-      .run(specJson, input.docHash, at, at, input.reportId);
-    if (saved.changes !== 1) throw new PersistRefused("REPORT_GONE");
+    const saved = changedRows(db.query(`UPDATE reports SET spec_json = ?, status = 'ready', doc_hash = COALESCE(?, doc_hash), last_run_at = ?, last_error = NULL, revision = revision + 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL`), specJson, input.docHash, at, at, input.reportId);
+    if (saved !== 1) throw new PersistRefused("REPORT_GONE");
     for (const doc of input.docHashes ?? []) db.query("UPDATE report_docs SET hash = ? WHERE id = ? AND report_id = ?").run(doc.sha256, doc.docId, input.reportId);
     return spec;
   })();

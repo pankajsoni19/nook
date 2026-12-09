@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { changedRows, db } from "../db";
 import type { HostKind } from "./hosts";
 
 /**
@@ -64,11 +64,11 @@ export function hostLinksGone(kind: HostKind, hostIds: Iterable<string>) {
 
 /** Deletes expired records (on read, on record, and in the hourly sweep); returns how many went. */
 export function sweepUndoRecords(nowMs = Date.now()) {
-  let removed = db.query("DELETE FROM attachment_undo_records WHERE expires_at <= ?").run(nowMs).changes;
+  let removed = changedRows(db.query("DELETE FROM attachment_undo_records WHERE expires_at <= ?"), nowMs);
   const count = (db.query("SELECT COUNT(*) AS count FROM attachment_undo_records").get() as { count: number }).count;
   if (count > UNDO_TICKET_MAX) {
-    removed += db.query(`DELETE FROM attachment_undo_records WHERE generation IN
-      (SELECT generation FROM attachment_undo_records ORDER BY generation LIMIT ?)`).run(count - UNDO_TICKET_MAX).changes;
+    removed += changedRows(db.query(`DELETE FROM attachment_undo_records WHERE generation IN
+      (SELECT generation FROM attachment_undo_records ORDER BY generation LIMIT ?)`), count - UNDO_TICKET_MAX);
   }
   return removed;
 }

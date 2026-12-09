@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type TextareaHTMLAttributes } from "react";
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type KeyboardEvent, type TextareaHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import type { MentionCandidate } from "../../../shared/itemActivity";
 import { closesOnSpace, findMentionTrigger, firstSelectable, insertMention, mentionKeyAction, moveSelection, type MentionTrigger } from "./mentionModel";
@@ -6,6 +6,8 @@ import { mentionablePeople, type MentionTarget } from "./mentionsApi";
 import { MentionList, mentionOptionId } from "./Mentions";
 import { caretRect, popoverPlace } from "../caretPopover";
 import { useEmojiTextarea } from "../emojiTextarea";
+import { liveTokens, tokensAfterPick, type MentionToken } from "../../messages/messageMentionsModel";
+import { editThroughBrowser, recordHistory, settleEdit, settleHistory, showStored as showStoredText, startHistory, storeShown, unitAtCaret, type BoxHistory } from "./mentionUnits";
 
 /**
  * A `<textarea>` with the @mention picker (docs/plan/MENTIONS.md §3, D1321): typing "@" after a space
@@ -15,6 +17,21 @@ import { useEmojiTextarea } from "../emojiTextarea";
  *
  * Every instance also has the emoji `:shortcode` list and `:name:` conversion (useEmojiTextarea,
  * docs/plan/EMOJI.md D1408); when both could open, the trigger nearer the caret wins.
+ *
+ * With `friendlyMentions` (D1733, the card comment boxes) the box shows "@Name" as Messages' composer
+ * does, and `value` / `onValueChange` stay the stored text: each name picked (or opened from the
+ * stored text) is a token bound to its place (Messages' pure model, src/messages/messageMentionsModel.ts),
+ * moved by every edit. On every change the box's text is turned back into the stored syntax,
+ * `@[Name](user:<id>)`, the same as a pick wrote before. D1736 (./mentionUnits): a mention is one unit,
+ * so an edit that breaks it (Backspace or Delete into it, a cut over part of it, typing inside its name)
+ * removes the whole "@Name" and keeps what was typed; stored text whose mention would not come back
+ * exactly is shown in its stored form there, so an unedited comment saves exactly as it was.
+ *
+ * A pick (and a Backspace/Delete of a whole mention) goes through the browser's own editing where it
+ * can, so Ctrl/⌘+Z undoes it as one step. The browser's undo and redo bring text back, never tokens, so
+ * the box keeps its own history of what it showed (D1741): a step back to text it showed before gets
+ * that text's mentions back, and a picked name the step brings back without one is removed (D1736).
+ * While an IME composes, the box only follows the text; the edit is settled at compositionend.
  */
 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> & {
@@ -23,13 +40,90 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChan
   target: MentionTarget | null;
   /** The item's kind word for people who cannot read it ("Can't see this card"). */
   noun?: string;
+  /** Show picked people as "@Name" in the box while `value` keeps the stored syntax (D1733). */
+  friendlyMentions?: boolean;
 };
+
+/** What a friendly box shows for a stored text, its tokens, and the stored text it stands for. */
+type Shown = { text: string; tokens: MentionToken[]; stored: string };
+const showStored = (stored: string): Shown => ({ ...showStoredText(stored), stored });
 
 // The caret helpers live in ../caretPopover (shared with the emoji list); re-exported for older imports.
 export { caretRect, popoverPlace } from "../caretPopover";
 
-export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function MentionTextarea({ value, onValueChange, target, noun = "item", onKeyDown, onSelect, onBlur, ...rest }, forwarded) {
+export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function MentionTextarea({ value: storedValue, onValueChange: onStoredChange, target, noun = "item", friendlyMentions = false, onKeyDown, onSelect, onBlur, onCompositionEnd, ...rest }, forwarded) {
+  // D1733: a friendly box keeps what it shows apart from the stored value; a new stored value from
+  // the host (cleared after posting, a draft restored, another comment opened) is shown afresh.
+  const [shownState, setShown] = useState<Shown>(() => showStored(storedValue));
+  // D1741: what the box showed after each settled change, for the browser's undo and redo.
+  const history = useRef<BoxHistory | null>(null);
+  history.current ??= startHistory(shownState);
+  let shown = shownState;
+  if (friendlyMentions && storedValue !== shownState.stored) {
+    shown = showStored(storedValue);
+    setShown(shown);
+    history.current = startHistory(shown, history.current.names);
+  }
+  const value = friendlyMentions ? shown.text : storedValue;
+  // A pick written through the browser's editing: its text and tokens, for the input event it fires.
+  const pendingPick = useRef<{ text: string; tokens: MentionToken[] } | null>(null);
+  // While an IME composes: what the box showed when it began (settled at compositionend).
+  const composeBase = useRef<{ text: string; tokens: MentionToken[] } | null>(null);
+  // Where the caret goes after a mention was removed as a unit (set once React wrote the text).
+  const caretAfter = useRef<number | null>(null);
+  /** Shows a settled box, records it in the box's history (unless it came from there), and tells the host. */
+  const settled = (next: { text: string; tokens: MentionToken[]; caret?: number | null }, record = true) => {
+    const stored = storeShown(next.text, next.tokens);
+    if (next.caret !== undefined && next.caret !== null) caretAfter.current = next.caret;
+    setShown({ text: next.text, tokens: next.tokens, stored });
+    if (record) history.current = recordHistory(history.current!, next);
+    onStoredChange(stored);
+  };
+  const caretIn = (text: string) => {
+    const element = ref.current;
+    return element && element.selectionStart === element.selectionEnd && element.value === text ? element.selectionEnd : null;
+  };
+  const onValueChange = (text: string, event?: ChangeEvent<HTMLTextAreaElement>) => {
+    if (!friendlyMentions) { onStoredChange(text); return; }
+    // This change's own input type (an undo or redo of the browser's history) and IME state.
+    const native = event?.nativeEvent as InputEvent | undefined;
+    const kind = native?.inputType ?? "";
+    if (native?.isComposing) {
+      composeBase.current ??= { text: shown.text, tokens: shown.tokens };
+      setShown({ ...shown, text });
+      return;
+    }
+    const base = composeBase.current ?? shown;
+    composeBase.current = null;
+    const picked = pendingPick.current;
+    pendingPick.current = null;
+    if (picked && picked.text === text) { settled(picked); return; }
+    const caret = caretIn(text);
+    if (kind === "historyUndo" || kind === "historyRedo") {
+      const step = settleHistory(history.current!, base, text, caret, kind === "historyUndo" ? "undo" : "redo");
+      history.current = step.history;
+      settled(step.shown, false);
+      return;
+    }
+    settled(settleEdit(base.text, base.tokens, text, caret));
+  };
+  /** An IME composition ended: settled as one edit, from what the box showed when it began. */
+  const compositionEnd = (event: CompositionEvent<HTMLTextAreaElement>) => {
+    onCompositionEnd?.(event);
+    const base = composeBase.current;
+    if (!friendlyMentions || !base) return;
+    composeBase.current = null;
+    const text = event.currentTarget.value;
+    settled(settleEdit(base.text, base.tokens, text, caretIn(text)));
+  };
   const ref = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (caretAfter.current === null || !element) return;
+    const caret = Math.min(caretAfter.current, element.value.length);
+    caretAfter.current = null;
+    element.setSelectionRange(caret, caret);
+  });
   useImperativeHandle(forwarded, () => ref.current!, []);
   const listId = useId();
   const [trigger, setTrigger] = useState<MentionTrigger | null>(null);
@@ -56,9 +150,11 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     if (!element || !target || element.selectionStart !== element.selectionEnd) { setTrigger(null); return; }
     const found = findMentionTrigger(text, element.selectionStart);
     if (found && found.start === dismissed.current) { setTrigger(null); return; }
+    // A name already picked ("@Priya Patel " with the caret after it) is not a new "@query".
+    if (found && friendlyMentions && liveTokens(text, shown.tokens).has(found.start)) { setTrigger(null); return; }
     if (!found) dismissed.current = null;
     setTrigger((current) => current && found && current.start === found.start && current.query === found.query ? current : found);
-  }, [target]);
+  }, [target, friendlyMentions, shown.tokens]);
 
   // People for the query, a moment after the last keystroke.
   useEffect(() => {
@@ -99,8 +195,29 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   const pick = (person: MentionCandidate) => {
     const element = ref.current;
     if (!element || !trigger || !person.canRead) return;
+    if (friendlyMentions) {
+      // "@Name " in the box, a token for its place, and the stored syntax for the host (D1733).
+      const name = `@${person.displayName.replace(/[\n\r]+/g, " ").trim()}`;
+      const after = value.slice(element.selectionStart);
+      const insert = after.startsWith(" ") ? name : `${name} `;
+      const text = `${value.slice(0, trigger.start)}${insert}${after}`;
+      const token: MentionToken = { text: name, kind: "user", id: person.id.toLowerCase(), at: trigger.start };
+      const tokens = tokensAfterPick(shown.tokens, value, element.selectionStart, { text, token });
+      const caret = trigger.start + insert.length + (after.startsWith(" ") ? 1 : 0);
+      dismissed.current = trigger.start;
+      setTrigger(null);
+      // Through the browser's editing (one Ctrl/⌘+Z takes the pick back), else written here.
+      pendingPick.current = { text, tokens };
+      if (!editThroughBrowser(element, trigger.start, element.selectionStart, insert)) {
+        pendingPick.current = null;
+        settled({ text, tokens });
+      }
+      requestAnimationFrame(() => { element.focus(); element.setSelectionRange(caret, caret); });
+      return;
+    }
     const next = insertMention(value, trigger, element.selectionStart, person);
-    onValueChange(next.text);
+    const keptAfter = value.length - element.selectionStart;
+    if (!editThroughBrowser(element, trigger.start, element.selectionStart, next.text.slice(trigger.start, next.text.length - keptAfter))) onValueChange(next.text);
     setTrigger(null);
     // After React writes the new value.
     requestAnimationFrame(() => { element.focus(); element.setSelectionRange(next.caret, next.caret); });
@@ -121,6 +238,16 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
         return;
       }
     }
+    // D1736: Backspace right after a whole mention (Delete right before one) takes it as one undoable step.
+    if (friendlyMentions && !event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      const element = event.currentTarget;
+      const unit = unitAtCaret(element.value, shown.tokens, element.selectionStart, element.selectionEnd, event.key);
+      if (unit) {
+        const before = element.value;
+        // Done (or the text changed at all) through the browser's editing: the key must not delete again.
+        if (editThroughBrowser(element, unit[0], unit[1], "") || element.value !== before) { event.preventDefault(); return; }
+      }
+    }
     onKeyDown?.(event);
   };
 
@@ -131,7 +258,7 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     onBlur: (event) => { setTrigger(null); onBlur?.(event); }
   });
   return <>
-    <textarea {...rest} {...bound}
+    <textarea {...rest} {...bound} onCompositionEnd={compositionEnd}
       aria-controls={emoji.open ? emoji.listId : open ? listId : undefined}
       aria-activedescendant={emoji.open ? emoji.activeId : open && active >= 0 ? mentionOptionId(listId, active) : undefined}
       aria-expanded={emoji.open || open ? true : undefined} />

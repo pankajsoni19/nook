@@ -1,6 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import { CalendarDays } from "lucide-react";
-import { avatarTone, FACE_PEOPLE, FACE_TAGS, initials } from "./CardFace";
+import { avatarTone, FACE_PEOPLE, FACE_TAGS, initials, moreTitle, personTitle } from "./CardFace";
 import { cardTags, FLAG_LABELS, visibleItems } from "./cardTags";
 import { FlagIcon } from "./TagPicker";
 import { isPriority, PriorityBadge } from "./priority";
@@ -52,8 +52,8 @@ export function Avatars({ card }: { card: BoardCard }) {
   if (!card.assignees.length) return null;
   const { shown, more } = visibleItems<CardAssignee>(card.assignees, FACE_PEOPLE);
   return <span className="task-card-people" aria-hidden="true">
-    {shown.map((person) => <Avatar key={person.id} className={`task-avatar tone-${avatarTone(person.id)}${person.can_read === 0 ? " former" : ""}`} name={person.display_name} url={person.avatar_url} fallback={initials(person.display_name)} integration={person.is_integration} />)}
-    {more > 0 && <span className="task-avatar task-avatar-more">+{more}</span>}
+    {shown.map((person) => <Avatar key={person.id} className={`task-avatar tone-${avatarTone(person.id)}${person.can_read === 0 ? " former" : ""}`} name={person.display_name} url={person.avatar_url} fallback={initials(person.display_name)} integration={person.is_integration} title={personTitle(person)} />)}
+    {more > 0 && <span className="task-avatar task-avatar-more" title={moreTitle(card.assignees.slice(shown.length))}>+{more}</span>}
   </span>;
 }
 

@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "./auth";
-import { audit, db, now } from "./db";
+import { audit, changedRows, db, now } from "./db";
 import { MODULE_IDS, type ModuleId } from "./moduleIds";
 import { parseJson } from "./validation";
 import { cleanSidebarLayout, emptySidebarLayout, SIDEBAR_APP_IDS, SIDEBAR_EXPANDABLE_IDS, SIDEBAR_MODES, type SidebarLayout } from "../shared/sidebar";
@@ -86,10 +86,10 @@ export function writePreferences(userId: string, disabledModules: readonly Modul
   const timestamp = now();
   return db.transaction((): PreferencesWrite => {
     const changes = baseRevision === 0
-      ? db.query("INSERT OR IGNORE INTO user_preferences (user_id, disabled_modules, revision, updated_at, sidebar) VALUES (?, ?, 1, ?, ?)").run(userId, value, timestamp, layout ?? null).changes
+      ? changedRows(db.query("INSERT OR IGNORE INTO user_preferences (user_id, disabled_modules, revision, updated_at, sidebar) VALUES (?, ?, 1, ?, ?)"), userId, value, timestamp, layout ?? null)
       : layout === undefined
-        ? db.query("UPDATE user_preferences SET disabled_modules = ?, revision = revision + 1, updated_at = ? WHERE user_id = ? AND revision = ?").run(value, timestamp, userId, baseRevision).changes
-        : db.query("UPDATE user_preferences SET disabled_modules = ?, sidebar = ?, revision = revision + 1, updated_at = ? WHERE user_id = ? AND revision = ?").run(value, layout, timestamp, userId, baseRevision).changes;
+        ? changedRows(db.query("UPDATE user_preferences SET disabled_modules = ?, revision = revision + 1, updated_at = ? WHERE user_id = ? AND revision = ?"), value, timestamp, userId, baseRevision)
+        : changedRows(db.query("UPDATE user_preferences SET disabled_modules = ?, sidebar = ?, revision = revision + 1, updated_at = ? WHERE user_id = ? AND revision = ?"), value, layout, timestamp, userId, baseRevision);
     const preferences = readPreferences(userId);
     if (changes === 0) return { ok: false, current: preferences };
     audit(userId, null, "preferences.update", { disabledModules: preferences.disabledModules, revision: preferences.revision, ...(layout !== undefined ? { sidebar: preferences.sidebar ?? null } : {}) });

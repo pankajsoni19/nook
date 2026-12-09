@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { adminRevokeKey, listApiKeys, listInventory } from "../apiKeys";
 import { folderLevel } from "../access";
 import { ITEM_TABLES, itemLevel, presentItem, readabilityChecker } from "../access/effective";
@@ -466,7 +466,7 @@ export function lowerAccess(actorId: string, userId: string, token: string, leve
     if (!row || !isLevel(row.level)) throw gone();
     // D268: reductions only. The same level or higher is refused, whatever the client sent.
     if (LEVEL_RANK[level] >= LEVEL_RANK[row.level]) throw new MemberAccessError(400, "NOT_A_REDUCTION", "Admins can only lower access, never raise it");
-    const changed = db.query(`UPDATE ${table} SET level = ? WHERE ${column} = ? AND user_id = ? AND level = ?`).run(level, handle.id, userId, row.level).changes;
+    const changed = changedRows(db.query(`UPDATE ${table} SET level = ? WHERE ${column} = ? AND user_id = ? AND level = ?`), level, handle.id, userId, row.level);
     if (!changed) throw gone();
     const timestamp = now();
     const ownerId = ownerOf(handle.kind, handle.id);
@@ -485,7 +485,7 @@ export function lowerAccess(actorId: string, userId: string, token: string, leve
 export function removeFromGroup(actorId: string, userId: string, groupId: string) {
   const result = db.transaction(() => {
     const reach = snapshotVaultReach([userId]);
-    const removed = db.query("DELETE FROM group_members WHERE group_id = ? AND user_id = ?").run(groupId, userId).changes;
+    const removed = changedRows(db.query("DELETE FROM group_members WHERE group_id = ? AND user_id = ?"), groupId, userId);
     if (!removed) throw gone();
     rotateOnLostReach(actorId, reach);
     const timestamp = now();
@@ -547,7 +547,7 @@ export function resetAccess(actorId: string, userId: string) {
     }
     db.query("DELETE FROM report_list_members WHERE user_id = ?").run(userId);
     rotateOnLostReach(actorId, reach);
-    const feeds = db.query("UPDATE calendar_feeds SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(timestamp, userId).changes;
+    const feeds = changedRows(db.query("UPDATE calendar_feeds SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL"), timestamp, userId);
     const routines = pauseRoutinesOf(userId);
     const removed = { ...before, feeds, routines };
     recordAccessEvent({ actorId, via: "web", action: "access.reset", targetUserId: userId, meta: removed }, timestamp);
@@ -575,7 +575,7 @@ export function adminRevokeFeed(actorId: string, userId: string, feedId: string)
     const row = db.query("SELECT calendar_id, detail FROM calendar_feeds WHERE id = ? AND user_id = ? AND revoked_at IS NULL").get(feedId, userId) as { calendar_id: string; detail: string } | null;
     if (!row) throw gone();
     const timestamp = now();
-    if (!db.query("UPDATE calendar_feeds SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL").run(timestamp, feedId, userId).changes) throw gone();
+    if (!changedRows(db.query("UPDATE calendar_feeds SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL"), timestamp, feedId, userId)) throw gone();
     recordAccessEvent({ actorId, via: "web", action: "access.feed_revoked", targetUserId: userId, resource: { kind: "calendar", id: row.calendar_id }, meta: { by: "admin", detail: row.detail } }, timestamp);
     audit(actorId, null, "team.feed_revoked", { targetId: userId, feedId, calendarId: row.calendar_id });
     notifyAccess({ userId, kind: "feed_revoked", actorId, resource: { kind: "calendar", id: row.calendar_id } }, timestamp);
@@ -595,7 +595,7 @@ export function adminPauseRoutine(actorId: string, userId: string, routineId: st
     if (!row) throw gone();
     if (row.enabled !== 1) throw new MemberAccessError(409, "ALREADY_PAUSED", "This routine is already paused. The page now shows the latest.");
     const timestamp = now();
-    if (!db.query("UPDATE routines SET enabled = 0, revision = revision + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND enabled = 1").run(timestamp, routineId, userId).changes) throw gone();
+    if (!changedRows(db.query("UPDATE routines SET enabled = 0, revision = revision + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND enabled = 1"), timestamp, routineId, userId)) throw gone();
     recordAccessEvent({ actorId, via: "web", action: "access.routine_paused", targetUserId: userId, resource: { kind: "routine", id: routineId }, meta: { by: "admin" } }, timestamp);
     audit(actorId, null, "team.routine_paused", { targetId: userId, routineId });
     notifyAccess({ userId, kind: "routine_paused", actorId, resource: { kind: "routine", id: routineId } }, timestamp);

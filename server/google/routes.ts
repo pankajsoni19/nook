@@ -8,7 +8,7 @@ import { googleCallbackLimited, googleStartLimited, hit, invitePreviewLimited, r
 import { googleMethodRefusal } from "../authMethods";
 import { avatarUrlFor, clearAvatar, storeAvatarFromUrl } from "../avatars";
 import { config, isEmailAllowed, isOriginAllowed, passwordAuthEnabled } from "../config";
-import { audit, db, now, type UserRow } from "../db";
+import { audit, changedRows, db, now, type UserRow } from "../db";
 import { mailEnabled } from "../mail";
 import { kickMailDispatch } from "../mail/dispatcher";
 import { releaseWelcomeMail } from "../mail/signInMail";
@@ -257,7 +257,7 @@ export function registerGoogleRoutes(app: Hono<AppEnv>) {
       // MEDIUM-3 (operator decision 2026-10-12): Google does not support re-authentication requests and
       // sends auth_time only on request, so a completed round trip for the linked identity, on this
       // session's own single-use flow, is the confirmation. auth_time is recorded, never required.
-      const confirmed = db.query("UPDATE sessions SET reauth_at = ? WHERE id = ? AND user_id = ? AND expires_at > ?").run(now(), flow.session_id, user.id, now()).changes;
+      const confirmed = changedRows(db.query("UPDATE sessions SET reauth_at = ? WHERE id = ? AND user_id = ? AND expires_at > ?"), now(), flow.session_id, user.id, now());
       if (!confirmed) return failTo(c, flow, "expired");
       audit(user.id, null, "auth.google_reauth", { authTime: claims.authTime === null ? "missing" : freshAuthTime(claims) ? "fresh" : "stale" });
       refreshPicture(user.id, identity.id, identity.picture_url, claims.picture);
@@ -515,7 +515,7 @@ export function registerGoogleAccountRoutes(app: Hono<AppEnv>) {
     // ends); every other session of the account ends.
     const sessionsEnded = db.transaction(() => {
       db.query("DELETE FROM google_identities WHERE id = ?").run(identity.id);
-      const ended = db.query("DELETE FROM sessions WHERE user_id = ? AND id <> ?").run(user.id, c.get("sessionId")).changes;
+      const ended = changedRows(db.query("DELETE FROM sessions WHERE user_id = ? AND id <> ?"), user.id, c.get("sessionId"));
       db.query("UPDATE sessions SET reauth_at = NULL WHERE user_id = ?").run(user.id);
       audit(user.id, null, "auth.google_unlinked", { otherSessionsEnded: ended });
       // N4: the same security mail as an admin or CLI unlink.

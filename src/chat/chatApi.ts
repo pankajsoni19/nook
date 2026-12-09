@@ -1,6 +1,7 @@
 import type { LocalEmbeddingStatus } from "../../shared/localEmbedding";
 import type { ToolCallingProbe } from "../../shared/reportsModel";
 import { api, ApiError, getCsrfToken, noteRequestOutcome } from "../api";
+import { noteResponseBuild } from "../update/buildWatch";
 import type { SqlResultDetail, ChatAttachmentInput, ProviderVisionPolicy, AgentApiUsage, AgentProviderChoice, AuditFacets, AuditRunDetail, AuditRunSummary, AgentDetail, AgentSettings, AgentSummary, AgentToolRef, ChatDetail, ChatMessage, ChatUpdateEvent, ChatSummary, DailyUsage, DeclaredStdioServer, LinkableKey, NookLink, ProviderCompat, ProviderKnowledgePolicy, ProviderSummary, PublicLinkState, RunEvent, ServerAuthKind, ServerAvailability, ToolCatalog, ToolPolicy, ToolServerSummary } from "../../shared/agents";
 
 /** The agent chat API (docs/plan/API_CONTRACTS.md § Agent chat), plus the SSE reader for runs. */
@@ -126,6 +127,8 @@ export async function followRun(runId: string, after: number, onEvent: (event: S
     throw error;
   }
   noteRequestOutcome(response.status < 500);
+  // The update notice: a stream's headers carry X-Nook-Build as api()'s answers do.
+  noteResponseBuild(response);
   if (!response.ok || !response.body) {
     const payload = await response.json().catch(() => ({})) as { error?: string };
     throw new ApiError(typeof payload.error === "string" ? payload.error : `Request failed (${response.status})`, response.status, payload);
@@ -182,6 +185,7 @@ export async function followChatUpdates(chatId: string, since: number, onEvent: 
     if (signal.aborted) return "aborted";
     throw error;
   }
+  noteResponseBuild(response);
   if (!response.ok || !response.body) {
     const payload = await response.json().catch(() => ({})) as { error?: string };
     throw new ApiError(typeof payload.error === "string" ? payload.error : `Request failed (${response.status})`, response.status, payload);

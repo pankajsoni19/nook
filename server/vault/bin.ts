@@ -1,5 +1,5 @@
 import { registerBinProvider, SWEEP_BATCH_SIZE, SWEEP_RESUME_BATCH_SIZE, type BinItem, type BinSweepCounts, type PurgeOutcome, type PurgeReason, type RestoreOutcome } from "../bin";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { withResourceLock } from "../storage";
 import { atLeast, levelIgnoringBin, roleCap, type VaultLevel } from "./access";
 import { recordVaultEvent } from "./service";
@@ -51,9 +51,8 @@ type BinnedSecret = { id: string; vault_id: string; vault_name: string; name: st
 function purgeVaultNow(vaultId: string, options: { reason: PurgeReason; actorId: string | null; dueBy?: string }): PurgeOutcome {
   return db.transaction((): PurgeOutcome => {
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const marked = db.query(`UPDATE vaults SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id: vaultId, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const marked = changedRows(db.query(`UPDATE vaults SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id: vaultId, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return "not_found";
     const keys = (db.query("SELECT COUNT(*) AS count FROM vault_keys WHERE vault_id = ?").get(vaultId) as { count: number }).count;
     // Cascades remove keys (crypto-shred), environments, secrets, values, versions, members, access, and events.
     db.query("DELETE FROM vault_keys WHERE vault_id = ?").run(vaultId);
@@ -68,9 +67,8 @@ function purgeEnvNow(envId: string, options: { reason: PurgeReason; actorId: str
     const row = db.query("SELECT vault_id FROM vault_environments WHERE id = ?").get(envId) as { vault_id: string } | null;
     if (!row) return "not_found";
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const marked = db.query(`UPDATE vault_environments SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id: envId, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const marked = changedRows(db.query(`UPDATE vault_environments SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id: envId, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return "not_found";
     db.query("DELETE FROM vault_environments WHERE id = ?").run(envId);
     recordVaultEvent(row.vault_id, options.actorId, "env.purge", { envId }, options.actorId ? "session" : "sweeper");
     return "purged";
@@ -82,9 +80,8 @@ function purgeSecretNow(secretId: string, options: { reason: PurgeReason; actorI
     const row = db.query("SELECT vault_id FROM vault_secrets WHERE id = ?").get(secretId) as { vault_id: string } | null;
     if (!row) return "not_found";
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const marked = db.query(`UPDATE vault_secrets SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id: secretId, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const marked = changedRows(db.query(`UPDATE vault_secrets SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id: secretId, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return "not_found";
     db.query("DELETE FROM vault_secrets WHERE id = ?").run(secretId);
     recordVaultEvent(row.vault_id, options.actorId, "secret.purge", { secretId }, options.actorId ? "session" : "sweeper");
     return "purged";
@@ -131,8 +128,8 @@ registerBinProvider("vault", {
       const owned = (db.query("SELECT COUNT(*) AS count FROM vaults WHERE owner_id = ? AND deleted_at IS NULL").get(userId) as { count: number }).count;
       if (owned >= VAULT_BOUNDS.ownedVaults) return { status: "limit_reached", message: `You can own up to ${VAULT_BOUNDS.ownedVaults} vaults` };
       return db.transaction((): RestoreOutcome => {
-        const restored = db.query("UPDATE vaults SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL").run(now(), id);
-        if (restored.changes !== 1) return { status: "purging" };
+        const restored = changedRows(db.query("UPDATE vaults SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL"), now(), id);
+        if (restored !== 1) return { status: "purging" };
         recordVaultEvent(id, userId, "vault.restore");
         return { status: "restored", folderId: id, folderName: row.name, visibility: "private" };
       })();
@@ -193,8 +190,8 @@ registerBinProvider("vault_environment", {
       if (live.some((env) => env.slug === row.slug)) return { status: "name_taken", message: `Another environment in ${row.vault_name} already uses the short name ${row.slug}` };
       return db.transaction((): RestoreOutcome => {
         const position = (db.query("SELECT COALESCE(MAX(position), -1) + 1 AS next FROM vault_environments WHERE vault_id = ? AND deleted_at IS NULL").get(row.vault_id) as { next: number }).next;
-        const restored = db.query("UPDATE vault_environments SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, position = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL").run(position, id);
-        if (restored.changes !== 1) return { status: "purging" };
+        const restored = changedRows(db.query("UPDATE vault_environments SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, position = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL"), position, id);
+        if (restored !== 1) return { status: "purging" };
         db.query("UPDATE vaults SET revision = revision + 1, updated_at = ? WHERE id = ?").run(now(), row.vault_id);
         recordVaultEvent(row.vault_id, userId, "env.restore", { envId: id });
         return { status: "restored", folderId: row.vault_id, folderName: row.vault_name, visibility: "private" };
@@ -259,8 +256,8 @@ registerBinProvider("vault_secret", {
         return { status: "name_taken", message: `Another secret in ${row.vault_name} is already called ${row.name}` };
       }
       return db.transaction((): RestoreOutcome => {
-        const restored = db.query("UPDATE vault_secrets SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL").run(now(), id);
-        if (restored.changes !== 1) return { status: "purging" };
+        const restored = changedRows(db.query("UPDATE vault_secrets SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL"), now(), id);
+        if (restored !== 1) return { status: "purging" };
         recordVaultEvent(row.vault_id, userId, "secret.restore", { secretId: id });
         return { status: "restored", folderId: row.vault_id, folderName: row.vault_name, visibility: "private" };
       })();

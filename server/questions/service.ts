@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { captureUndo } from "../undo";
 import { keyedHash } from "../public/secret";
 import {
@@ -73,7 +73,7 @@ export function saveDraftSet(host: QuestionHost, set: unknown, actorId: string |
 }
 
 /** Discards the draft (the current version stays). */
-export const discardDraftSet = (host: QuestionHost) => db.query("DELETE FROM question_sets WHERE host_kind = ? AND host_id = ? AND version = 0").run(host.kind, host.id).changes > 0;
+export const discardDraftSet = (host: QuestionHost) => changedRows(db.query("DELETE FROM question_sets WHERE host_kind = ? AND host_id = ? AND version = 0"), host.kind, host.id) > 0;
 
 /**
  * Publishes the draft as the next version (D841). `audience: "public"` refuses members-only question
@@ -254,7 +254,7 @@ export function updateResponse(input: { responseId: string; answers: Record<stri
 }
 
 /** Marks a held response submitted (after email verification). */
-export const markResponseSubmitted = (responseId: string) => db.query("UPDATE responses SET status = 'submitted', updated_at = ? WHERE id = ? AND status = 'pending_verification'").run(now(), responseId).changes === 1;
+export const markResponseSubmitted = (responseId: string) => changedRows(db.query("UPDATE responses SET status = 'submitted', updated_at = ? WHERE id = ? AND status = 'pending_verification'"), now(), responseId) === 1;
 
 /** Deletes a response at once with an Undo ticket (D813). The caller checked the actor may. */
 export function deleteResponse(responseId: string, actorId: string): { undoTicket: string } {

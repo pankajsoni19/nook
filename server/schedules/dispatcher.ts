@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { changedRows, db } from "../db";
 import { backupInProgress } from "../backup/service";
 import { logger } from "../log";
 import { nextFireIso, type ScheduleRule } from "../../shared/schedules";
@@ -35,7 +35,7 @@ let ticking = false;
 
 /** Releases claims left by a crash (their occurrences stay recorded, so nothing runs twice). */
 export function releaseStaleScheduleClaims(nowMs = Date.now()) {
-  return db.query("UPDATE schedules SET claimed_at = NULL WHERE claimed_at IS NOT NULL AND claimed_at < ?").run(iso(nowMs - SCHEDULE_CLAIM_TIMEOUT_MS)).changes;
+  return changedRows(db.query("UPDATE schedules SET claimed_at = NULL WHERE claimed_at IS NOT NULL AND claimed_at < ?"), iso(nowMs - SCHEDULE_CLAIM_TIMEOUT_MS));
 }
 
 function advance(row: ScheduleRow, fireAt: string, nowMs: number, fired: boolean) {
@@ -66,8 +66,8 @@ export async function runScheduleTick(options: { nowMs?: number } = {}): Promise
       const fireAt = row.next_fire_at!;
       // Claim and record the occurrence in one transaction: whoever inserts the fire row runs it.
       const claim = db.transaction(() => {
-        if (db.query("UPDATE schedules SET claimed_at = ? WHERE id = ? AND claimed_at IS NULL AND next_fire_at = ?").run(iso(nowMs), row.id, fireAt).changes !== 1) return "lost" as const;
-        const inserted = db.query("INSERT OR IGNORE INTO schedule_fires (schedule_id, fire_at, status, started_at) VALUES (?, ?, 'running', ?)").run(row.id, fireAt, iso(nowMs)).changes;
+        if (changedRows(db.query("UPDATE schedules SET claimed_at = ? WHERE id = ? AND claimed_at IS NULL AND next_fire_at = ?"), iso(nowMs), row.id, fireAt) !== 1) return "lost" as const;
+        const inserted = changedRows(db.query("INSERT OR IGNORE INTO schedule_fires (schedule_id, fire_at, status, started_at) VALUES (?, ?, 'running', ?)"), row.id, fireAt, iso(nowMs));
         return inserted === 1 ? "run" as const : "duplicate" as const;
       })();
       if (claim === "lost") continue;
@@ -116,7 +116,7 @@ export async function runScheduleTick(options: { nowMs?: number } = {}): Promise
 
 /** Sweeper step: fire history older than 90 days. */
 export function sweepScheduleFires(nowMs = Date.now()) {
-  return db.query("DELETE FROM schedule_fires WHERE started_at < ?").run(iso(nowMs - SCHEDULE_FIRES_RETENTION_MS)).changes;
+  return changedRows(db.query("DELETE FROM schedule_fires WHERE started_at < ?"), iso(nowMs - SCHEDULE_FIRES_RETENTION_MS));
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;

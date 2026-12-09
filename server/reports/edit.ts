@@ -1,6 +1,6 @@
 import { catalogPromptLines, catalogRow, metricHints } from "./metricCatalog";
 import { createHash } from "node:crypto";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import type { RunStatus, TokenUsage } from "../../shared/agents";
 import { REPORT_LIMITS, SECTION_LIMITS, type ReportBlock, type ReportSpec } from "../../shared/reports";
 import { INSTRUCTION_LIMITS, type FilterRequest, type ProposalFilterView, type ReportPatch } from "../../shared/reportsEdit";
@@ -372,10 +372,9 @@ export function startEdit(instructionId: string, hooks: EditHooks): boolean {
   try {
     runId = db.transaction(() => {
       const run = takeRunLock({ reportId: report.id, kind: "edit", trigger: instruction.via === "mcp" ? "mcp" : "user", userId: author.id, queryKeys: null });
-      const marked = db.query(`UPDATE report_instructions SET status = 'running', run_id = ?, agent_run_id = ?, base_revision = ?, base_spec_sha256 = ?, base_datasource_id = ?,
-        base_datasource_revision = ?, started_at = ?, updated_at = ?, error = NULL WHERE id = ? AND status = 'queued'`)
-        .run(run.id, agentRunId, report.revision, specHash(report.spec_json), datasource.id, datasource.revision, at, at, instruction.id);
-      if (marked.changes !== 1) throw new ReportError(409, "RUN_IN_PROGRESS", "The instruction is no longer queued");
+      const marked = changedRows(db.query(`UPDATE report_instructions SET status = 'running', run_id = ?, agent_run_id = ?, base_revision = ?, base_spec_sha256 = ?, base_datasource_id = ?,
+        base_datasource_revision = ?, started_at = ?, updated_at = ?, error = NULL WHERE id = ? AND status = 'queued'`), run.id, agentRunId, report.revision, specHash(report.spec_json), datasource.id, datasource.revision, at, at, instruction.id);
+      if (marked !== 1) throw new ReportError(409, "RUN_IN_PROGRESS", "The instruction is no longer queued");
       const purgeAfter = new Date(Date.parse(at) + readAgentSettings().auditRetentionDays * 86_400_000).toISOString();
       db.query(`INSERT INTO agent_runs (id, via, agent_id, agent_revision, prompt_sha256, preamble_version, chat_id, user_id, key_id, provider_id, model, status, client_address, label, queued_at, purge_after)
         VALUES (?, 'reports', ?, 1, ?, ?, NULL, ?, NULL, ?, ?, 'queued', NULL, ?, ?, ?)`)
@@ -408,7 +407,7 @@ export function startEdit(instructionId: string, hooks: EditHooks): boolean {
   // Wave 47's lease: renewed while this process works on the run; a lost lease (abandoned) stops it.
   const heartbeat = setInterval(() => {
     try {
-      const renewed = db.query("UPDATE report_runs SET lease_until = ? WHERE id = ? AND status = 'running'").run(new Date(Date.now() + LEASE_MS).toISOString(), runId).changes;
+      const renewed = changedRows(db.query("UPDATE report_runs SET lease_until = ? WHERE id = ? AND status = 'running'"), new Date(Date.now() + LEASE_MS).toISOString(), runId);
       if (!renewed && !controller.signal.aborted) controller.abort("abandoned");
     } catch { /* the next beat tries again */ }
   }, HEARTBEAT_MS);
@@ -543,8 +542,7 @@ async function executeEdit(run: Execution) {
     const proposal: StoredProposal = { spec: validated, summary: parsed.patch.summary ? oneLine(parsed.patch.summary, INSTRUCTION_LIMITS.summary) : null, results: proposalResults(check.results, changedQueryKeys(diff)), docSnapshotId: run.docSnapshotId, ...(filterView ? { filter: filterView } : {}) };
     const at = now();
     const saved = db.transaction(() => {
-      const marked = db.query("UPDATE report_instructions SET status = 'proposed', proposal_json = ?, summary = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running'")
-        .run(JSON.stringify(proposal), proposal.summary, at, at, instruction.id).changes;
+      const marked = changedRows(db.query("UPDATE report_instructions SET status = 'proposed', proposal_json = ?, summary = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running'"), JSON.stringify(proposal), proposal.summary, at, at, instruction.id);
       if (marked !== 1) return false;
       db.query("UPDATE report_runs SET status = 'succeeded', finished_at = ?, lease_until = NULL, error = NULL WHERE id = ? AND status = 'running'").run(at, runId);
       return true;

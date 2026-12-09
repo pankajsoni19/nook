@@ -67,21 +67,30 @@ test("phone touch targets: New tag, Manage tags…, Add time, and Remove time ar
   expect(phone).toBeGreaterThan(base);
 });
 
-test("on phones the card header keeps the eyebrow on one line beside the actions and gives the title the full width", () => {
+test("on phones the card header gives the actions the top row, then the key · column line and the title the full width (D1737)", () => {
   const start = css.indexOf("@media (max-width: 760px) {\n  .task-card-view-header");
   expect(start).toBeGreaterThanOrEqual(0);
   const phone = css.slice(start, css.indexOf("\n}", start));
-  expect(phone).toContain(".task-card-view-header { flex-wrap: wrap;");
+  expect(phone).toContain(".task-card-view-header { flex-wrap: wrap; align-items: center; justify-content: flex-end;");
   expect(phone).toContain(".task-card-view-header .task-card-dialog-heading { display: contents; }");
-  // Everything in the heading but the eyebrow takes a full row under the actions.
+  // Everything in the heading takes a full row under the actions, the eyebrow too (D1737: beside six
+  // icons it had 104 px, "LAP-6 · WAITIN / FOR…" cut mid-letter, the column gone with a 10-letter code).
   expect(phone).toContain(".task-card-view-header .task-card-dialog-heading > * { order: 1; flex: 1 0 100%; min-width: 0; }");
-  expect(phone).toContain("> .task-card-eyebrow { order: 0; flex: 1 1 0; display: flex;");
-  // The column name truncates; the key never does.
-  expect(phone).toContain(".task-card-eyebrow-text { min-width: 0; overflow: hidden; text-overflow: ellipsis;");
-  expect(phone).toContain(".task-card-view-header .task-card-key-eyebrow { flex: none; }");
+  expect(phone).toContain("> .task-card-eyebrow { order: 1; flex: 1 0 100%; display: flex;");
+  // D1729: the key comes first and never shrinks; the column name after it wraps at a word onto a
+  // second line (never cut mid-word on the first, "IN TO D…LAP-1"), and only a longer one ends in "…".
+  expect(phone).toContain(".task-card-view-header .task-card-key-eyebrow { flex: none; order: 0; }");
+  expect(phone).toContain(".task-card-eyebrow-sep { flex: none; order: 1; white-space: pre; }");
+  expect(phone).toContain(".task-card-eyebrow-text { order: 2; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal;");
+  expect(phone).not.toContain("text-overflow: ellipsis");
+  // "In" is left out beside the key ("LAP-1 · TO DO"); a name already starting with "In" is shown as it is.
+  expect(phone).toContain(".task-card-eyebrow-in { display: none; }");
   const dialog = readFileSync(new URL("../src/tasks/CardDialog.tsx", import.meta.url), "utf8");
   expect(dialog).toContain('<header className="task-card-dialog-header task-card-view-header">');
   expect(dialog).toContain('<span className="task-card-eyebrow-text">');
+  // The separator is its own element, so the column name's text ends with the name.
+  expect(dialog).toContain('{card?.key && <span className="task-card-eyebrow-sep"> · </span>}');
+  expect(dialog).not.toContain('{card?.key && " · "}');
 });
 
 test("the move-to-board heading wraps so \"to another board\" stays readable after a long title", () => {
@@ -146,4 +155,12 @@ test("comment avatars stay under the sticky comment composer: only avatar stacks
   const dialog = readFileSync(new URL("../src/tasks/CardDialog.tsx", import.meta.url), "utf8");
   expect(dialog).toContain('<Avatar className="task-avatar task-comment-avatar"');
   expect(dialog).not.toMatch(/task-card-people[^\n]*task-comment-avatar/);
+});
+
+test("the Boards page's one-line summary uses the room up to New board (D1732)", () => {
+  // The last word on `.tasks-intro p` outside @media lifts the original 560 px cap; a full line still ends in "…".
+  const rules = cssRules(css).filter((rule) => rule.selectors.includes(".tasks-intro p") && rule.within.length === 0);
+  const maxWidth = rules.map((rule) => rule.declarations.get("max-width")).filter(Boolean);
+  expect(maxWidth.at(-1)).toBe("none");
+  expect(rules.at(-1)!.declarations.get("text-overflow")).toBe("ellipsis");
 });

@@ -16,6 +16,10 @@ import { checkinDue } from "../../shared/goals";
 import { HEALTH_LABEL } from "../../shared/tones";
 import { WORK_KIND_ICONS, type WorkSummary } from "../../shared/workRefs";
 import "../../shared/goalsActivity";
+import { pageSnippets, PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
+
+/** Where goal texts are (migration 097): previews are built for the returned page only (D1721). */
+export const GOAL_TEXT: FtsTextSource = Object.freeze({ table: "goals_fts", title: "title", body: "body", bodyIndex: 2 });
 
 /**
  * Goals (lane GOALS, docs/plan/WORKSPACE_MODULES.md §D.3, D900–D929, T540–T549): the module entry. Every
@@ -137,10 +141,13 @@ registerWorkspaceModule({
     search: ({ userId, q, limit }) => {
       const terms = q.trim().split(/\s+/).filter(Boolean).slice(0, 8).map((term) => `"${term.replace(/"/g, "")}"*`).join(" ");
       if (!terms) return { results: [], truncated: false };
-      const rows = db.query(`SELECT g.id, g.title, g.short_id, g.updated_at, snippet(goals_fts, 2, '', '', '…', 12) AS snippet FROM goals_fts f JOIN goals g ON g.id = f.goal_id
-        WHERE goals_fts MATCH $terms AND ${readableGoalSql("g")} ORDER BY rank LIMIT $limit`).all({ terms, userId, limit: limit + 1 }) as Array<{ id: string; title: string; short_id: string; updated_at: string; snippet: string }>;
+      const rows = db.query(`SELECT g.id, g.title, g.short_id, g.updated_at, f.rowid AS fts_rowid FROM goals_fts f JOIN goals g ON g.id = f.goal_id
+        WHERE goals_fts MATCH $terms AND ${readableGoalSql("g")} ORDER BY rank LIMIT $limit`).all({ terms, userId, limit: limit + 1 }) as Array<{ id: string; title: string; short_id: string; updated_at: string; fts_rowid: number }>;
+      // Previews for the returned page only (D1721).
+      const page = rows.slice(0, limit);
+      const snippets = pageSnippets(GOAL_TEXT, terms, page.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
       return {
-        results: rows.slice(0, limit).map((row) => ({ kind: "goal" as const, id: row.id, title: row.title, snippet: row.snippet.trim() || undefined, href: goalHref(row), updatedAt: row.updated_at })),
+        results: page.map((row, index) => ({ kind: "goal" as const, id: row.id, title: row.title, snippet: snippets[index]!.trim() || undefined, href: goalHref(row), updatedAt: row.updated_at })),
         truncated: rows.length > limit
       };
     }

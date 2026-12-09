@@ -3,6 +3,7 @@ import { readableNotePredicate, visibleNoteFolderIdExpression } from "./access";
 import type { AppEnv } from "./auth";
 import { db } from "./db";
 import { buildFtsQuery, HIT_END, HIT_START, MAX_QUERY_LENGTH, toSegments, type Segment } from "./search";
+import { MARKED_SNIPPETS, pageSnippets, type FtsTextSource } from "./searchSnippets";
 import { searchCollectionRows, type RowSearchHit } from "./collections/search";
 import { searchWhiteboards, type WhiteboardSearchHit } from "./whiteboards/search";
 import { searchDocuments, type DocumentSearchHit } from "./documentSearch";
@@ -155,8 +156,8 @@ export const SEARCH_RATE_LIMIT = 20;
 export const SEARCH_RATE_WINDOW_MS = 10_000;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
-const SNIPPET_TOKENS = 16;
-const ELLIPSIS = "…";
+/** The deepest Files page a search may ask for (D1727): the Files page asks for at most 20 + 50 + 50. */
+export const MAX_FILES_OFFSET = 200;
 
 const searchRequests = new Map<string, number[]>();
 
@@ -192,7 +193,7 @@ const folderIdExpression = visibleNoteFolderIdExpression;
 const searchSql = (folderFilter: string) => `
   SELECT n.id, r.kind AS source,
          highlight(note_fts, 0, $hitStart, $hitEnd) AS title_marked,
-         snippet(note_fts, 1, $hitStart, $hitEnd, $ellipsis, $snippetTokens) AS snippet_marked,
+         note_fts.rowid AS fts_rowid,
          ${folderIdExpression} AS folder_id,
          u.display_name AS owner_name,
          CASE WHEN n.owner_id = $userId THEN 1 ELSE 0 END AS is_owner,
@@ -222,8 +223,18 @@ const queries = {
   folder: db.query(searchSql(`AND ${folderIdExpression} = $folderId`))
 };
 
-type SearchRow = Omit<NoteSearchHit, "title" | "snippet"> & { title_marked: string; snippet_marked: string };
+type SearchRow = Omit<NoteSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number };
 
+/** Where note search texts are (migration 008): previews are built for the returned page only (D1721). */
+export const NOTE_TEXT: FtsTextSource = Object.freeze({ table: "note_fts", title: "title", body: "body", bodyIndex: 1 });
+/** `search_notes` previews: the same 16 words, without markers. */
+const PLAIN_NOTE_SNIPPETS = Object.freeze({ tokens: 16, start: "", end: "" });
+
+/**
+ * Stage 1 is the ranked, access-checked query above (the ACL before LIMIT); it selects the index
+ * rowid where it selected snippet() (D1721): the page's previews are built afterwards from those
+ * rows only (server/searchSnippets.ts).
+ */
 export function searchNotes(userId: string, q: string, options: { folder: "all" | "shared" | string; limit: number }) {
   const query = buildFtsQuery(q);
   if (query === null) return { results: [] as NoteSearchHit[], truncated: false };
@@ -232,8 +243,6 @@ export function searchNotes(userId: string, q: string, options: { folder: "all" 
     query,
     hitStart: HIT_START,
     hitEnd: HIT_END,
-    ellipsis: ELLIPSIS,
-    snippetTokens: SNIPPET_TOKENS,
     limit: options.limit + 1
   };
   const rows = (options.folder === "all"
@@ -241,10 +250,12 @@ export function searchNotes(userId: string, q: string, options: { folder: "all" 
     : options.folder === "shared"
       ? queries.shared.all(params)
       : queries.folder.all({ ...params, folderId: options.folder })) as SearchRow[];
-  const results = rows.slice(0, options.limit).map(({ title_marked, snippet_marked, ...row }): NoteSearchHit => ({
+  const page = rows.slice(0, options.limit);
+  const snippets = pageSnippets(NOTE_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
+  const results = page.map(({ title_marked, fts_rowid, ...row }, index): NoteSearchHit => ({
     ...row,
     title: toSegments(title_marked),
-    snippet: toSegments(snippet_marked)
+    snippet: toSegments(snippets[index]!)
   }));
   return { results, truncated: rows.length > options.limit };
 }
@@ -269,7 +280,7 @@ export type PublishedSearchHit = {
  */
 const publishedSearchSql = (keyCondition: string) => `
   SELECT n.id, v.title, n.current_version AS version,
-         snippet(note_fts, 1, '', '', $ellipsis, $snippetTokens) AS snippet,
+         note_fts.rowid AS fts_rowid,
          ${folderIdExpression} AS folder_id,
          u.display_name AS owner_name,
          CASE WHEN n.owner_id = $userId THEN 1 ELSE 0 END AS is_owner,
@@ -304,11 +315,16 @@ export function searchPublishedNotes(userId: string, q: string, options: { folde
     userId,
     query,
     folderId: options.folderId,
-    ellipsis: ELLIPSIS,
-    snippetTokens: SNIPPET_TOKENS,
     limit: options.limit + 1
-  }) as PublishedSearchHit[];
-  return { results: rows.slice(0, options.limit), truncated: rows.length > options.limit };
+  }) as Array<Omit<PublishedSearchHit, "snippet"> & { fts_rowid: number }>;
+  const page = rows.slice(0, options.limit);
+  const snippets = pageSnippets(NOTE_TEXT, query, page.map((row) => row.fts_rowid), PLAIN_NOTE_SNIPPETS);
+  const results = page.map(({ fts_rowid, ...row }, index): PublishedSearchHit => {
+    // The columns in the order the tool has always listed them.
+    const { id, title, version, ...rest } = row;
+    return { id, title, version, snippet: snippets[index]!, ...rest };
+  });
+  return { results, truncated: rows.length > options.limit };
 }
 
 const invalid = (detail: string) => ({ error: "Invalid request", details: [detail] });
@@ -335,6 +351,13 @@ export function registerSearchRoutes(app: Hono<AppEnv>) {
     if (!/^\d+$/.test(limitParam ?? "20") || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
       return c.json(invalid(`limit must be an integer from 1 to ${MAX_LIMIT}`), 400);
     }
+    // D1727: Files only, `offset` skips that many ranked hits (the Files page asks for later pages when
+    // its first hits are all files its name filter already shows). Same query, same access check.
+    const offsetParam = c.req.query("offset");
+    const offset = offsetParam === undefined ? 0 : Number(offsetParam);
+    if (offsetParam !== undefined && (scope !== "files" || !/^\d+$/.test(offsetParam) || offset > MAX_FILES_OFFSET)) {
+      return c.json(invalid(`offset is for scope files only, an integer from 0 to ${MAX_FILES_OFFSET}`), 400);
+    }
     const role = c.get("user").role;
     if (scope === "all") return c.json(await searchAll(userId, role, q));
     // Workspace modules (§B.12): the module's own search, with its own access predicate.
@@ -348,7 +371,7 @@ export function registerSearchRoutes(app: Hono<AppEnv>) {
     // Whiteboards (Wave 23, D204): names and text elements of boards the caller can read (T171).
     if (scope === "whiteboards") return c.json(refs(searchWhiteboards(userId, q, limit), whiteboardRef));
     // Files (lane FTS, 060): names and text of Files documents the caller can list, as read_document_text allows.
-    if (scope === "files") return c.json(refs(searchDocuments(userId, q, limit), fileRef));
+    if (scope === "files") return c.json(refs(searchDocuments(userId, q, limit, offset), fileRef));
     // Analytics reports (Wave 45, D418): titles only, the caller's own; guests have no Reports module.
     if (scope === "reports") return c.get("user").role === "guest" ? c.json({ results: [], truncated: false }) : c.json(refs(searchReports(userId, q, limit), reportRef));
     if (scope === "collections") {

@@ -1,6 +1,7 @@
 import { db, now } from "../db";
 import { buildFtsQuery, cleanIndexText, HIT_END, HIT_START, toSegments, type Segment } from "../search";
 import { readableDocumentPredicate } from "../documentAccess";
+import { MARKED_SNIPPETS, pageSnippets, type FtsTextSource } from "../searchSnippets";
 import { sceneTexts, whiteboardDisplayName, type CanonicalScene } from "../../shared/whiteboardScene";
 
 /**
@@ -45,11 +46,12 @@ export function renameWhiteboardIndex(documentId: string, name: string) {
 
 export type WhiteboardSearchHit = { id: string; name: string; title: Segment[]; snippet: Segment[]; owner_name: string; is_owner: 0 | 1; updated_at: string };
 
-const SNIPPET_TOKENS = 16;
+/** Where board texts are (migration 030): previews are built for the returned page only (D1721). */
+export const WHITEBOARD_TEXT: FtsTextSource = Object.freeze({ table: "whiteboard_fts", title: "title", body: "body", bodyIndex: 1 });
 const searchQuery = db.query(`
   SELECT d.id, d.name, u.display_name AS owner_name, CASE WHEN d.owner_id = $userId THEN 1 ELSE 0 END AS is_owner, d.updated_at,
          highlight(whiteboard_fts, 0, $hitStart, $hitEnd) AS title_marked,
-         snippet(whiteboard_fts, 1, $hitStart, $hitEnd, '…', ${SNIPPET_TOKENS}) AS snippet_marked
+         whiteboard_fts.rowid AS fts_rowid
   FROM whiteboard_fts
   JOIN whiteboard_search s ON s.id = whiteboard_fts.rowid
   JOIN documents d ON d.id = s.document_id AND d.purpose = 'file' AND d.purge_started_at IS NULL
@@ -61,13 +63,18 @@ const searchQuery = db.query(`
   LIMIT $limit OFFSET $offset
 `);
 
-/** Boards the caller can read that match `q`. The ACL is part of the query, before LIMIT (T171). */
+/**
+ * Boards the caller can read that match `q`. The ACL is part of the query, before LIMIT (T171); the
+ * page's previews are built afterwards from the rows it returned (server/searchSnippets.ts).
+ */
 export function searchWhiteboards(userId: string, q: string, limit: number, options: { offset?: number; ids?: readonly string[] } = {}) {
   const query = buildFtsQuery(q);
   if (query === null) return { results: [] as WhiteboardSearchHit[], truncated: false };
-  const rows = searchQuery.all({ userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: limit + 1, offset: options.offset ?? 0, ids: options.ids ? JSON.stringify(options.ids) : null }) as Array<Omit<WhiteboardSearchHit, "title" | "snippet"> & { title_marked: string; snippet_marked: string }>;
-  const results = rows.slice(0, limit).map(({ title_marked, snippet_marked, ...row }): WhiteboardSearchHit => ({
-    ...row, name: whiteboardDisplayName(row.name), title: toSegments(title_marked), snippet: toSegments(snippet_marked)
+  const rows = searchQuery.all({ userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: limit + 1, offset: options.offset ?? 0, ids: options.ids ? JSON.stringify(options.ids) : null }) as Array<Omit<WhiteboardSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number }>;
+  const page = rows.slice(0, limit);
+  const snippets = pageSnippets(WHITEBOARD_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
+  const results = page.map(({ title_marked, fts_rowid, ...row }, index): WhiteboardSearchHit => ({
+    ...row, name: whiteboardDisplayName(row.name), title: toSegments(title_marked), snippet: toSegments(snippets[index]!)
   }));
   return { results, truncated: rows.length > limit };
 }

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { config } from "../config";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { CHAT_RUN_TIMEOUT_S, type RunErrorCode, type RunStatus, type TokenUsage } from "../../shared/agents";
 import { REPORT_LIMITS } from "../../shared/reports";
 import type { DocInput, GenerateStarted } from "../../shared/reportsGenerate";
@@ -929,7 +929,7 @@ async function executeGeneration(run: Execution) {
         }
         accepted = true;
         // Item 3: the title follows submit_report's while the person has not typed or renamed one.
-        const named = aiTitle && db.query("UPDATE reports SET title = ?, title_source = 'ai' WHERE id = ? AND title_source <> 'user' AND title <> ?").run(aiTitle, reportId, aiTitle).changes > 0;
+        const named = aiTitle && changedRows(db.query("UPDATE reports SET title = ?, title_source = 'ai' WHERE id = ? AND title_source <> 'user' AND title <> ?"), aiTitle, reportId, aiTitle) > 0;
         if (named) audit(userId, null, "reports.report.update", { id: reportId, fields: ["title"], via: "generate" });
         audit(userId, null, "reports.generate.submit", { reportId, runId, agentRunId, ok: true, attempt: submits, blocks: check.spec.blocks.length, queries: check.spec.queries.length });
         return { text: `Saved: ${check.spec.blocks.length} blocks, ${check.spec.queries.length} queries.`, ok: true, stop: true };
@@ -1253,7 +1253,7 @@ onRunAbandoned((runId) => live.get(runId)?.controller.abort("abandoned"));
  * ad-hoc `run_sql` ids never match, so skipping it here loses nothing.
  */
 export function abandonGenerateRuns(): number {
-  return db.query("UPDATE report_runs SET status = 'abandoned', error = 'The server restarted during generation', finished_at = ?, lease_until = NULL WHERE status = 'running' AND kind = 'generate'").run(now()).changes;
+  return changedRows(db.query("UPDATE report_runs SET status = 'abandoned', error = 'The server restarted during generation', finished_at = ?, lease_until = NULL WHERE status = 'running' AND kind = 'generate'"), now());
 }
 
 /** Test hook: stops every live generation. */

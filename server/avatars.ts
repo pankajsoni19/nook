@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { AppEnv } from "./auth";
 import { hit } from "./authLimits";
 import { config } from "./config";
-import { audit, db } from "./db";
+import { audit, changedRows, db } from "./db";
 import { isObjectInFlight, objectStore, putHeld, StorageUnavailableError } from "./objectStore";
 import { parseJson } from "./validation";
 import { logger } from "./log";
@@ -217,7 +217,7 @@ async function replaceAvatar(userId: string, id: string, bytes: Uint8Array, unle
     const { previous, updated } = db.transaction(() => {
       const previous = currentAvatarId(userId);
       if (unlessChosen && avatarChosenByPerson(previous)) return { previous, updated: 0 };
-      return { previous, updated: db.query("UPDATE users SET avatar_id = ? WHERE id = ?").run(id, userId).changes };
+      return { previous, updated: changedRows(db.query("UPDATE users SET avatar_id = ? WHERE id = ?"), id, userId) };
     })();
     await removeFile(updated ? previous : id);
     return updated === 1;
@@ -254,7 +254,7 @@ export async function storeAvatarFromUrl(userId: string, pictureUrl: string, opt
 export async function clearAvatar(userId: string) {
   const previous = currentAvatarId(userId);
   if (avatarSourceOf(previous) !== "google") return;
-  if (db.query("UPDATE users SET avatar_id = NULL WHERE id = ? AND avatar_id = ?").run(userId, previous).changes) await removeFile(previous);
+  if (changedRows(db.query("UPDATE users SET avatar_id = NULL WHERE id = ? AND avatar_id = ?"), userId, previous)) await removeFile(previous);
 }
 
 /**

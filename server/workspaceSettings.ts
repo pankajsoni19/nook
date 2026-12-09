@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "./auth";
-import { audit, db, now } from "./db";
+import { audit, changedRows, db, now } from "./db";
 import { parseJson } from "./validation";
 import { isCurrency } from "../shared/money";
 import { DEFAULT_UNIT_PREFERENCES, DEFAULT_WORKSPACE_SETTINGS, type UnitPreferences, type WorkspaceSettings } from "../shared/workspaceSettings";
@@ -121,8 +121,8 @@ export function writeUnitPreferences(userId: string, prefs: UnitPreferences, exp
   const json = JSON.stringify(prefs);
   const timestamp = now();
   const changes = expectedRevision === 0
-    ? db.query("INSERT OR IGNORE INTO user_ui_prefs (user_id, prefs_json, revision, updated_at) VALUES (?, ?, 1, ?)").run(userId, json, timestamp).changes
-    : db.query("UPDATE user_ui_prefs SET prefs_json = ?, revision = revision + 1, updated_at = ? WHERE user_id = ? AND revision = ?").run(json, timestamp, userId, expectedRevision).changes;
+    ? changedRows(db.query("INSERT OR IGNORE INTO user_ui_prefs (user_id, prefs_json, revision, updated_at) VALUES (?, ?, 1, ?)"), userId, json, timestamp)
+    : changedRows(db.query("UPDATE user_ui_prefs SET prefs_json = ?, revision = revision + 1, updated_at = ? WHERE user_id = ? AND revision = ?"), json, timestamp, userId, expectedRevision);
   return { ok: changes === 1, prefs: readUnitPreferences(userId) };
 }
 

@@ -1,5 +1,5 @@
 import { registerBinProvider, SWEEP_BATCH_SIZE, SWEEP_RESUME_BATCH_SIZE, type BinItem, type BinSweepCounts, type PurgeOutcome, type PurgeReason, type RestoreOutcome } from "../bin";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { logger } from "../log";
 import { withResourceLock } from "../storage";
 import { mayManageFolders, reportsRole, type FolderRow } from "./folderAccess";
@@ -21,9 +21,8 @@ const lockKey = (id: string) => `report_folders:${id}`;
 function purgeNow(id: string, options: { reason: PurgeReason; actorId: string | null; dueBy?: string }): PurgeOutcome {
   return db.transaction((): PurgeOutcome => {
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const marked = db.query(`UPDATE report_folders SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const marked = changedRows(db.query(`UPDATE report_folders SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return "not_found";
     // Subfolders binned with it go too (and by the parent_id cascade); reports only lose the folder.
     db.query("DELETE FROM report_folders WHERE binned_with = ?").run(id);
     db.query("DELETE FROM report_folders WHERE id = ?").run(id);
@@ -57,7 +56,7 @@ registerBinProvider("report_folder", {
       for (const folder of group) {
         db.query("UPDATE report_folders SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, binned_with = NULL, unfiled_json = '[]', updated_at = ? WHERE id = ?").run(at, folder.id);
         // Only reports still in Unfiled go back: one filed elsewhere since stays where its owner put it.
-        refiled += db.query("UPDATE reports SET folder_id = ? WHERE folder_id IS NULL AND id IN (SELECT value FROM json_each(?))").run(folder.id, folder.unfiled_json).changes;
+        refiled += changedRows(db.query("UPDATE reports SET folder_id = ? WHERE folder_id IS NULL AND id IN (SELECT value FROM json_each(?))"), folder.id, folder.unfiled_json);
       }
       audit(userId, null, "reports.folder.restore", { id, subfolders: group.length - 1, refiled });
       return { status: "restored", folderId: id, folderName: row.name, visibility: "private" };

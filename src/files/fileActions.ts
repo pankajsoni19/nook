@@ -142,6 +142,13 @@ export function filterDocuments<T extends Pick<DocumentSummary, "name" | "owner_
 }
 
 /**
+ * D1727: a search hit that matched in its text and that the name filter does not match (so no folder
+ * view lists it by name): the "In file text" files the Files page reads later pages for.
+ */
+export const textOnlyHit = (hit: Pick<DocumentSummary, "name" | "owner_name"> & { snippet: ReadonlyArray<{ hit: boolean }> }, query: string) =>
+  hit.snippet.some((segment) => segment.hit) && filterDocuments([hit], query).length === 0;
+
+/**
  * The Files header count. While a filter runs, `textHits` counts the "In file text" files (D497):
  * "3 of 12 files · 2 in text", or "2 in file text" when no name matches, never "0 of 12 files".
  */
@@ -151,6 +158,18 @@ export function fileCountLabel(shown: number, total: number, textHits = 0, moreT
   if (shown === total) return hits ? `${noun(total)} · ${hits} in text` : noun(total);
   if (shown === 0) return hits ? `${hits} in file text` : "No names match";
   return hits ? `${shown} of ${noun(total)} · ${hits} in text` : `${shown} of ${noun(total)}`;
+}
+
+/**
+ * fileCountLabel in two parts (D1739): the names part, and the text part ("2 in text", "2 in file
+ * text"; null without text hits), which the page draws as a button to the "In file text" list.
+ * `names + (names && text ? " · " : "") + text` is always fileCountLabel's text.
+ */
+export function fileCountParts(shown: number, total: number, textHits = 0, moreText = false): { names: string; text: string | null } {
+  if (textHits <= 0) return { names: fileCountLabel(shown, total), text: null };
+  const hits = `${textHits}${moreText ? "+" : ""}`;
+  if (shown === 0) return { names: "", text: `${hits} in file text` };
+  return { names: fileCountLabel(shown, total), text: `${hits} in text` };
 }
 
 export type FolderNameCheck = { ok: true; name: string; changed: boolean } | { ok: false; error: string };

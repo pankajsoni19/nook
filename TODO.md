@@ -21,12 +21,13 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (lane BACKLOG; decisions in docs/plan/BACKLOG_DECISIONS.md)
 
-- [ ] Files page search hides files that match only in their text when the top 20 text hits are all name matches. Reproduce: as one person, upload 40 text files named `review-upload-01.txt` … `review-upload-40.txt`, each about 105 KB of the line `review C upload N` repeated, plus `meeting-notes.md` ("We agreed to review the launch checklist…") and `budget.csv` (a row `review tools,45`); search "review" on the Files page. It lists the 40 by name and draws no "In file text" list, so neither text-only file is shown; `GET /api/search?scope=files&q=review&limit=50` returns both. The page asks for 20 text hits and then drops those the name filter already shows. (Seed script: `scratchpad/backlog/docs/p/seedSearch.ts`; found in the docs refresh's browser check.)
-- [ ] ⌘K's Files rows show the preview line as plain text, without the highlighted word the Files page shows. Reproduce: with any text file holding "review", type "review" in ⌘K: the Files row's second line has no highlight, while the Files page marks the word in the same line (`src/shell/paletteSearch.ts` turns the hit's segments into a plain string hint).
-
-- [ ] Other searches select FTS5's `snippet()` in the ranked query, so it runs for every readable match before LIMIT and costs time quadratic in a row's hits, as Files did before D1701: notes (`server/searchRoutes.ts`), whiteboards, collection rows, and module searches (forms, goals, check-ins, CRM). Not measured; text with thousands of repeats of a word would show it. The same two-stage shape (rank and check access, then snippets for the page) would fix each. Messages search (`server/messages/search.ts`) has the same pattern and belongs to lane MESSAGES.
+- [ ] For lane MESSAGES: Messages search (`server/messages/search.ts`) still selects FTS5's `snippet()` in the ranked query, so it runs for every readable match before LIMIT and costs time quadratic in a message's hits (every other search builds previews after ranking since D1721). `server/searchSnippets.ts` (`pageSnippets` with an `FtsTextSource`) is written to be reused.
+- [ ] For lane MESSAGES: the 17 `.changes` reads under `server/messages/` (17 after the merge: `agentRuns.ts` about line 464 is the new one) (and `server/migrations/176_messages_webhooks.ts`, allowlisted in `tests/changedRows.test.ts`) still use bun:sqlite's count, which also counts trigger and cascade rows (D1723). None is wrong today (their tables have no such rows, or the check is zero / non-zero), but `webhookDispatch.ts` 285 compares to 1 and `webhooks.ts` 473, `events.ts` 114, `webhookDispatch.ts` 198 / 332 and `notifications.ts` 132 return counts. Move them to `changedRows()` and drop `messages/` from the guard's exclusion.
+- [ ] D1723's `changedRows()` assumes the statement runs on `server/db.ts`'s `db`; a migration (its own Database) cannot use it. A second helper taking the Database would be needed if a migration ever compares a row count to 1.
 - [ ] **Product question:** in an all-day (00:00–24:00) schedule, a booking cannot cross midnight, because a slot must fit inside one day's range: a 60-minute call at 23:30 is never offered (found from the flaky test, D1703). Joining a day's 24:00 end to the next day's 00:00 start would allow it.
-- [ ] Files search's stage 1 (the ranked query) still costs time linear in the matching files and their hits, unbounded per search: different phrases that overlap (`"a" "a a" "a a a" "a a a a"` over files of `a`) take about 28 ms a matching 256 KiB file, 1.4 s of CPU for 51 such files, before the access check drops other people's; four different `ab` phrases and `ab` 2.0 s. D1714 removed the repeated-phrase cases (four copies of one phrase 3.4 s → 0.8 s). The real bound is a deadline for a search (SQLite progress handler), a worker connection so one search cannot stall the server, or a cap on matching rows (changes results); needs a decision.
+- [ ] The ranked query of a search still runs on the server's one connection: hundreds of crafted large files can make one search block everyone for seconds (threat model, the open row on search cost). Proposed as its own wave: searches on worker threads with a deadline; a parked draft is on the local branch backlog-search-pool-wip.
+- [ ] Other FTS5 queries also read every position of their words, unbounded, and would need the same treatment: Chat's own-chat search (`server/agents/chats.ts`, `chat_fts`, filtered by owner after the MATCH), the Knowledge chunk search (`server/knowledge/search.ts`, bm25), the standup feed's text filter (`server/checkins/views.ts`), Time entries' search (`server/time/registrations.ts`), Reports' schema search (`report_schema_fts`) and Bookings (`bookings_fts`). Not measured.
+- [ ] A note's indexed text is not capped (2 MB of Markdown by default): previews read only its first 262,144 characters (D1721), and the ranked query's worst row is a 2 MB note rather than Files' 256 KiB (D1726 (d)). Capping it would change which words of very long notes are found and needs a reindex.
 - [ ] D1714 dedupes repeated phrases for Files search only; notes, whiteboards, collections and module searches still send repeats to FTS5 (not measured slow; would change their ranking as it did Files').
 - [ ] D1716: for a phrase in no window whole, the window is the best by bm25 for any of its words, so the preview can mark one word somewhere other than where the phrase is; `matched_in` is right either way. Not seen on real files.
 - [ ] D1708 previews of long texts: a phrase longer than about 64 characters is only found across a window cut as single words; FTS5's snippet() marks nothing where a long phrase overlaps itself (`"a a a a"` in `a a a a …`, as the whole-row snippet() did). Measured on synthetic texts and the seeded copy, not on the MSG-C QA server's data, and not looked at in a browser.
@@ -35,12 +36,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] The emoji picker's lift of the card's comment box (`:has(.emoji-insert .ui-popup) { z-index: 4 }` in `src/ui/emojiSuggest.css`) was added to cover the avatars D1705 lowered; it is harmless and was left in place, but may no longer be needed.
 - [ ] The board card's avatar stack was screenshotted only after D1705 (the before data had no assignees); the overlap order was checked by hit-testing at 1585, 1280 and 390.
 - [x] With "Ctrl+Enter to send" (D1707) the note comments panel's placeholder takes the box's second row at 1280: fixed by D1711 ("Comment… @ to mention · Ctrl+Enter sends", one row).
-- [ ] UX review: the phone drawer's timer chip is 44×32 and icon-only; Reports drawer rows are 40 px tall.
-- [ ] UX review: at 390 the card dialog header truncates mid-word ("IN TO D…LAP-1").
-- [ ] UX review: at 390 the table view's assignee stack is cut at the right edge (the table scrolls sideways).
-- [ ] UX review: board avatars have no name tooltip on hover.
-- [ ] UX review: picking a person from the card comment box's @ list shows raw markup "@[Name](user:…)" in the textarea.
-- [ ] UX review: the Tasks Boards subtitle is cut with "…" at 1585 although there is room.
 - [ ] A real screen reader pass over the editor lists, the comment boxes and the card dialog is still to do.
 - [ ] D1709 sends a note's waiting draft save on pagehide with `keepalive` when its body is at most 60 KiB (D1719; an ordinary request above that or when the browser refuses keepalive, so a larger note's last words can still be lost when the tab closes); it reached the server in every headless Chrome run, but Firefox and Safari were not tried, and a save already in flight at pagehide makes the flush wait for that one PUT, not its list reload (the second request then starts as the page goes). Forms' editor (own 700 ms timer) sends on unmount and warns on beforeunload, but has no pagehide send: checked, not changed.
 - [ ] D1712's press-on-the-list rule was checked on the list's edge and with the wheel; headless Chrome draws no classic scrollbar, so dragging a real scrollbar thumb, and a touch drag of the list at 390, were not exercised.
@@ -48,6 +43,33 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] Files search previews: a run of 80 or more combining marks that the tokenizer folds away still cuts a word before the marks, which can leave a short prefix as its own token at a window's end (the documented long-run-of-marks corner).
 - [ ] Files search: the largest allowed query (4 phrases of 8 words plus 8 terms) over a page of 50 hostile 256 KiB files costs about 1 s of CPU for previews (about 19 ms a row); bounded and linear, but above the 500 ms aimed for.
 - [ ] docs/ARCHITECTURE.md: the viewer and guest Settings views and the per-route gates under /api/team were checked against code only.
+- [ ] At 390, Back while ⌘K is open changes the page under it and leaves ⌘K open (the same at 42d62910; ⌘K is not a history entry). Either it closes on Back or it gets its own entry.
+- [ ] "@Name" in the comment box (D1733) is on for card comments only; Notes' comment boxes and the other `MentionTextarea` hosts still show `@[Name](user:…)` after a pick. Opt each in with `friendlyMentions` after its own QA.
+- [ ] Card comment drafts are not kept when the card dialog closes (no draft store), so a half-written comment with mentions is lost; D1733 had nothing to restore.
+- [ ] The Files page reads at most three pages (20 + 50 + 50 hits, D1727) for text-only matches; with more than 120 better-ranked name matches the "In file text" list can still be empty.
+- [ ] The phone drawer's footer is 12 px taller with the labelled timer chip (D1728), so one less row shows before the drawer scrolls.
+- [ ] For lane MESSAGES: Messages' composer shares the mention model, so there a mention edited after picking still turns into plain text without a sign (the card boxes remove it whole since D1736).
+- [ ] For lane MESSAGES: the pure mention model (`src/messages/messageMentionsModel.ts`) would be better in a neutral module (`src/ui/mentions/` or `shared/`) with Messages re-exporting it: shared UI (`src/ui/mentions/MentionTextarea.tsx`, `mentionUnits.ts`) now imports a Messages file.
+- [ ] Card comment boxes (D1736): names of picked people get the browser's spell-check underline; a textarea's `spellcheck` is per element, so it cannot be turned off for the names alone (a rich editor would be needed).
+- [ ] D1736: after Ctrl+Z takes back a pick, the "@query" it restores does not reopen the @ list until a new "@" is typed (the query is remembered as closed).
+- [ ] For lane MESSAGES: typing "@[" before a picked name when a raw `](user:<uuid>)` follows later in the text can make the Messages model read one stored mention spanning the name (the model's `findMentions`), so the card box can store that span as a mention.
+- [ ] Card comment boxes: a person's display name with "[" or "]" shows as written while typing, but is stored without the brackets (the stored syntax drops them), so the comment reopens with a different name.
+- [ ] D1741: a pick that would run past a box's `maxlength` is written whole (as before D1736), so the box then holds more than its limit and the host refuses it on send; a notice at pick time, as the emoji list gives, would be clearer.
+- [ ] D1741: Chrome selects the text an undo or redo brings back, so typing right after Ctrl+Z replaces a restored mention (as it would any restored text).
+- [ ] D1737: the card dialog's column name is clamped at two lines with the browser's line clamp, which may cut the second line's last word with "…" rather than ending at a word (needs a column name of about 70 characters at 390).
+- [ ] The button lint cannot tell a by-design child ellipsis from real overflow (both are "overflow"), so D1735's entries are per seeded label; a rule flag for "the button does not scroll, a child ends in …" would let one entry per selector be safe.
+- [ ] Boards at 390: a board name longer than about 15 characters ends in "…" beside the three row icons ("Customer onbo…"); it could wrap to two lines.
+- [ ] Pre-existing (UX review), Files at 390 and desktop: open a file, press Back: the URL is /files but the preview stays open.
+- [ ] Pre-existing (UX review), at 390: open the drawer, press Back: the drawer closes AND the page goes back one entry.
+- [ ] Pre-existing (UX review): type a comment in a card, close the card with Back or Escape, reopen it: the typed draft is gone.
+- [ ] Pre-existing (UX review): open ⌘K, press Back: the page underneath changes (⌘K is not a history entry); see also the 390 item above.
+- [ ] Pre-existing (UX review), at 390: open the drawer on a page lower in the list (Tasks): it opens scrolled to the active app, so Search and Home are out of view.
+- [ ] Pre-existing (UX review), at 390: start a timer, stop it from the drawer: the "Logged 0m" toast covers Settings.
+- [ ] Pre-existing (UX review): avatar tooltips (D1731) are native `title`s only: nothing on touch or for keyboard focus.
+- [ ] Pre-existing (UX review): in ⌘K a file whose title matches the query has no highlight in its title (only the preview line is marked, D1734).
+- [ ] Pre-existing (UX review): `bun --no-env-file test ./tests/timeClient.test.tsx ./tests/tasksCardFace.test.tsx` (with the `./`) fails 4 of 18 in one process, reported at 42d62910 and 2b8122c5 and seen again after this round (a time-badge registry leaks between the files); without the `./`, or each alone, they pass.
+- [ ] For lane MESSAGES (D1742): `tests/messagesReviewB.test.ts:323` and `tests/messagesOperators.test.ts:182` read SQLite plans with `db.query(\`EXPLAIN QUERY PLAN …\`).all()` on the shared connection; a cached EXPLAIN statement stays active after its rows, so after the next write every checkpoint failed with "database table is locked" (agentsSecrets' canary, then 17 agents/chat failures from the provider it left). The test preload now runs EXPLAIN statements one-shot, so nothing to do for the suite; if those files are touched, `db.prepare(…)` + `.finalize()` states the intent.
+- [ ] Pre-existing: the agents test files run alphabetically in one process (not the suite's directory order) fail 4 tests in tests/agentsExternal.test.ts and tests/claudeProvider.test.ts: earlier files leave agents ("Analyst") and providers behind, and claudeProvider hits the providers cap (409 LIMIT_REACHED). In the suite's order they pass.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 
@@ -169,13 +191,11 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (update notice, v0.49.0)
 
-- [ ] `chatApi.ts` and `vaultApi.ts` use their own `fetch` and don't read `X-Nook-Build` (focus and the 10-minute check still cover them).
 - [ ] A chunk failure in a lazy app can reach the root error boundary before a leave confirm is answered (the crash card has its own Reload).
 - [ ] ⌘K "Reload to update" by Enter did nothing once in QA (likely browser-pane focus); not reproduced.
 
 ## Leftovers (test fixes, v0.48.1)
 
-- [ ] Audit the ~80 `changes === 1` / `!== 1` checks in `server/`: in Bun 1.4.2 `.run().changes` also counts rows removed by `ON DELETE CASCADE` and triggers, so any such check on a table with children or FTS/search triggers wrongly reports not-found or conflict. Use `RETURNING id` (done for `removeFeed` and `cancelSchedules`).
 - [ ] `tests/today.test.ts` "notes and drafts: the share matrix…" timed out once (5 s) under Docker load; watch it.
 - [ ] Test accounts pile up (782 active by `team.test.ts`; the Team list stops at 500). Use `retireUsersAfterFile` in the heavy files.
 - [ ] "every sort the server takes opens as saved…" failed once in a 67-file subset run (passes in full runs); not investigated.
@@ -226,7 +246,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Watch (no work unless it shows up)
 - Reports "Runs panel" client test failed once under full-suite load after lane CAP's rebase (passed alone, 40/40: `tests/reportsIntegrationClient.test.tsx` and `tests/reportsViewClient.test.tsx`). Not the server test D1702 fixed; untouched and not reproduced. If it recurs, give it a clock or CPU-time budget.
-- [ ] Docker verify for v0.54.1 failed twice with one test each time, a different one per run, while two other lanes were running their own suites on the same machine; the host suite was clean (6,566 pass) and the same tree passed Docker verify in lane BACKLOG (6,549 pass). Run 1: `tests/workspaceMigrations.test.ts` "migrations 085-089 on a production-shaped 083 database" timed out at 5,134 ms of 5,000. Run 2: `tests/reportsEditReview.test.ts` "H2: after the allowlist narrows…" got no proposal body (`proposal.body.proposal` undefined). Both pass alone (3/3 and 5/5). Give the migration test a longer timeout and find why the reports test can read the proposal before it is ready.
 
 - Chat and agent-editor buttons the lint flags (a reply's Edit / Copy / Regenerate, the chat row, the Agents / Audit log / Settings links, the "Used N tools" toggle, the agent chip, Back and More at 390; the agent editor's emoji trigger, Save width, and Agents back link): **intentional existing design** (operator, 2026-10-22: screens built earlier stay exactly as they are). Not to be changed; add them to scripts/buttonLint.allow.json if the lint's screens ever open a chat.
 

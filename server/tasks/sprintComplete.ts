@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { mailSprint, sprintAssignees } from "../mail/laterMail";
 import { limitReached, TaskError, withBoardLock } from "./service";
 import { insertSprint, openCount, ownedSprint, requireDateOrder, sprintNotFound } from "./sprints";
@@ -61,8 +61,7 @@ export async function completeSprint(userId: string, sprintId: string, input: Co
       // Unfinished: live, stored in this sprint, in a column that is not done at this moment.
       const unfinished = `${inSprint} AND column_id IN (SELECT id FROM board_columns WHERE board_id = $boardId AND is_done = 0)`;
       const carriedIds = (db.query(`SELECT id FROM cards WHERE ${unfinished}`).all(params) as Array<{ id: string }>).map((row) => row.id);
-      const carried = db.query(`UPDATE cards SET sprint_id = $target, revision = revision + 1, updated_at = $timestamp WHERE ${unfinished}`)
-        .run({ ...params, target: destination?.id ?? null, timestamp }).changes;
+      const carried = changedRows(db.query(`UPDATE cards SET sprint_id = $target, revision = revision + 1, updated_at = $timestamp WHERE ${unfinished}`), { ...params, target: destination?.id ?? null, timestamp });
       // Card history (lane ACTIVITY): each carried card's sprint change.
       // The two sprint values are looked up once, not per card.
       const fromSprint = activityValue.sprint(sprint.id);

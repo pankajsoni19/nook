@@ -2,7 +2,7 @@ import type { Hono } from "hono";
 import { Resend } from "resend";
 import type { AppEnv } from "../auth";
 import { config } from "../config";
-import { audit, db } from "../db";
+import { audit, changedRows, db } from "../db";
 import { addressHash } from "../mail";
 import { readBoundedBody } from "../validation";
 import { recordSoftBounce, suppressHash } from "./suppression";
@@ -100,7 +100,7 @@ export function registerMailWebhookRoutes(app: Hono<AppEnv>) {
       return c.json({ error: "Invalid signature" }, 401);
     }
     const first = db.transaction(() => {
-      const inserted = db.query("INSERT OR IGNORE INTO mail_webhook_events (svix_id, received_at) VALUES (?, ?)").run(id, new Date().toISOString()).changes === 1;
+      const inserted = changedRows(db.query("INSERT OR IGNORE INTO mail_webhook_events (svix_id, received_at) VALUES (?, ?)"), id, new Date().toISOString()) === 1;
       if (inserted && event && typeof event === "object") applyWebhookEvent(event, id);
       return inserted;
     })();

@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { Loader2, Search } from "lucide-react";
 import { filterPalette, flatPalette, withResults, type PaletteEntry, type PaletteGroup } from "./paletteModel";
 import { usePaletteSearch, type PaletteSearchRun } from "./usePaletteSearch";
+import { Marked } from "../search/Marked";
 import type { SearchSection } from "../../shared/workspaceSearch";
 import "./palette.css";
 
@@ -103,7 +104,7 @@ export function CommandPalette({ entries, searchNotes, search, onRun, onClose, i
                 <span className="palette-option-label">
                   {entry.context && entry.group === "apps" && <span className="palette-option-context">{entry.context} › </span>}{entry.label}
                 </span>
-                {entry.hint && <span className="palette-option-hint">{entry.hint}</span>}
+                {entry.hint && <span className="palette-option-hint">{entry.hintSegments ? <Marked segments={entry.hintSegments} /> : entry.hint}</span>}
               </div>;
             })}
           </div>;

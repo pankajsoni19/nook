@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { logger } from "../log";
 import { REPORT_LIMITS, type QueryOutcome, type ReportQuery, type ReportResult, type ReportSpec, type ResultColumn, type RunTrigger } from "../../shared/reports";
 import {
@@ -633,11 +633,11 @@ async function runOne(datasource: DatasourceRow, report: ReportRow, query: Repor
 /** Keeps the PARAM_RUNS.setsKept most recently used sets of a report and drops those unused for PARAM_RUNS.setDays (their results go too). */
 export function pruneParamSets(reportId?: string, nowMs = Date.now()): number {
   const cutoff = new Date(nowMs - PARAM_RUNS.setDays * 86_400_000).toISOString();
-  let removed = db.query("DELETE FROM report_param_sets WHERE last_used_at < $cutoff AND ($reportId IS NULL OR report_id = $reportId)").run({ cutoff, reportId: reportId ?? null }).changes;
+  let removed = changedRows(db.query("DELETE FROM report_param_sets WHERE last_used_at < $cutoff AND ($reportId IS NULL OR report_id = $reportId)"), { cutoff, reportId: reportId ?? null });
   const reports = reportId ? [{ report_id: reportId }] : db.query("SELECT report_id FROM report_param_sets GROUP BY report_id HAVING count(*) > ?").all(PARAM_RUNS.setsKept) as Array<{ report_id: string }>;
   for (const { report_id } of reports) {
-    removed += db.query(`DELETE FROM report_param_sets WHERE report_id = $reportId AND set_hash NOT IN (
-      SELECT set_hash FROM report_param_sets WHERE report_id = $reportId ORDER BY last_used_at DESC, set_hash LIMIT $kept)`).run({ reportId: report_id, kept: PARAM_RUNS.setsKept }).changes;
+    removed += changedRows(db.query(`DELETE FROM report_param_sets WHERE report_id = $reportId AND set_hash NOT IN (
+      SELECT set_hash FROM report_param_sets WHERE report_id = $reportId ORDER BY last_used_at DESC, set_hash LIMIT $kept)`), { reportId: report_id, kept: PARAM_RUNS.setsKept });
   }
   return removed;
 }

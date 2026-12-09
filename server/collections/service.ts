@@ -4,7 +4,7 @@ import { isPickablePerson, userSummaries } from "../people/summaries";
 import type { PersonSummary } from "../../shared/people";
 import { purgeAfterFrom } from "../bin";
 import { NO_FILTER, type SqlFilter } from "../keyResources";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { withResourceLock } from "../storage";
 import { planInsert, POSITION_STEP, type Positioned } from "../tasks/boardOrder";
 import {
@@ -311,9 +311,8 @@ export function putSchema(userId: string, collectionId: string, input: { fields:
     }
     const schema = schemaFrom(input.fields, schemaOf(collection));
     db.transaction(() => {
-      const updated = db.query("UPDATE collections SET schema_json = ?, schema_version = schema_version + 1, updated_at = ? WHERE id = ? AND schema_version = ? AND deleted_at IS NULL")
-        .run(JSON.stringify(schema), now(), collectionId, input.schemaVersion);
-      if (updated.changes !== 1) throw new Error("Concurrent schema update detected");
+      const updated = changedRows(db.query("UPDATE collections SET schema_json = ?, schema_version = schema_version + 1, updated_at = ? WHERE id = ? AND schema_version = ? AND deleted_at IS NULL"), JSON.stringify(schema), now(), collectionId, input.schemaVersion);
+      if (updated !== 1) throw new Error("Concurrent schema update detected");
       // Option labels and the primary field feed the row index, so the collection is reindexed here.
       reindexCollection(collectionId);
       audit(userId, null, "collection.schema_update", { collectionId, fieldCount: schema.fields.length });
@@ -646,10 +645,9 @@ export async function patchRow(userId: string, rowId: string, input: { values: u
     if (!result.ok) throw invalidValues(result.fieldErrors);
     db.transaction(() => {
       const timestamp = now();
-      const updated = db.query(`UPDATE collection_rows SET values_json = ?, prev_values_json = values_json, prev_revision = revision, revision = revision + 1,
-          updated_by = ?, updated_via_key_id = ?, updated_at = ? WHERE id = ? AND revision = ? AND deleted_at IS NULL`)
-        .run(JSON.stringify(result.values), userId, options.keyId ?? null, timestamp, rowId, input.revision);
-      if (updated.changes !== 1) throw new Error("Concurrent row update detected");
+      const updated = changedRows(db.query(`UPDATE collection_rows SET values_json = ?, prev_values_json = values_json, prev_revision = revision, revision = revision + 1,
+          updated_by = ?, updated_via_key_id = ?, updated_at = ? WHERE id = ? AND revision = ? AND deleted_at IS NULL`), JSON.stringify(result.values), userId, options.keyId ?? null, timestamp, rowId, input.revision);
+      if (updated !== 1) throw new Error("Concurrent row update detected");
       db.query("UPDATE collections SET updated_at = ? WHERE id = ?").run(timestamp, collection.id);
       rowHooks.afterWrite(rowId, collection);
       audit(userId, null, "collection.row_update", { collectionId: collection.id, rowId, fieldCount: Object.keys(input.values as object).length });
@@ -697,10 +695,9 @@ export async function undoRow(userId: string, rowId: string, input: { revision: 
     const changedDocuments: string[] = [];
     db.transaction(() => {
       const timestamp = now();
-      const updated = db.query(`UPDATE collection_rows SET values_json = ?, prev_values_json = NULL, prev_revision = NULL, revision = revision + 1,
-          updated_by = ?, updated_via_key_id = NULL, updated_at = ? WHERE id = ? AND revision = ? AND deleted_at IS NULL`)
-        .run(JSON.stringify(restored), userId, timestamp, rowId, input.revision);
-      if (updated.changes !== 1) throw new Error("Concurrent row update detected");
+      const updated = changedRows(db.query(`UPDATE collection_rows SET values_json = ?, prev_values_json = NULL, prev_revision = NULL, revision = revision + 1,
+          updated_by = ?, updated_via_key_id = NULL, updated_at = ? WHERE id = ? AND revision = ? AND deleted_at IS NULL`), JSON.stringify(restored), userId, timestamp, rowId, input.revision);
+      if (updated !== 1) throw new Error("Concurrent row update detected");
       const linkChanges = links ? restoreLinks(rowId, links, userId, changedDocuments) : null;
       db.query("UPDATE collections SET updated_at = ? WHERE id = ?").run(timestamp, collection.id);
       rowHooks.afterWrite(rowId, collection);
@@ -921,8 +918,8 @@ function restoreLinks(rowId: string, target: LinkSnapshot[], userId: string, cha
     if (!document || document.purge_started_at !== null) continue;
     if (document.deleted_at !== null) {
       if (!isAttachmentUpload(document)) continue;
-      const restored = db.query("UPDATE documents SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL").run(documentId);
-      if (restored.changes !== 1) continue;
+      const restored = changedRows(db.query("UPDATE documents SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL"), documentId);
+      if (restored !== 1) continue;
       audit(userId, null, "document.restore", { documentId, reason: "attachment_undo" });
       changedDocuments.push(documentId);
     }

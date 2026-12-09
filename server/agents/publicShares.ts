@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { config } from "../config";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { DATA_TOOL_SERVER, type PublicChatSnapshot, type PublicLinkState } from "../../shared/agents";
 import { ownedChat, parseToolCalls, pathTo, type ChatRow } from "./chats";
 import { readAgentSettings } from "./settings";
@@ -118,7 +118,7 @@ export function upsertPublicLink(actor: { userId: string; role: string }, chatId
 export function revokePublicLink(actor: { userId: string; role: string }, chatId: string) {
   if (!publicLinksOn()) throw new AgentError(404, "NOT_FOUND", "Not found");
   ownedChat(chatId, actor.userId);
-  const removed = db.query("DELETE FROM chat_public_shares WHERE chat_id = ?").run(chatId).changes;
+  const removed = changedRows(db.query("DELETE FROM chat_public_shares WHERE chat_id = ?"), chatId);
   if (!removed) throw new AgentError(404, "NOT_FOUND", "Not found");
   audit(actor.userId, null, "agents.chat.public_revoke", { chatId });
   return { ok: true as const };

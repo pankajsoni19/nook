@@ -1,4 +1,4 @@
-import { audit, auditVia, db, now } from "../db";
+import { audit, auditVia, changedRows, db, now } from "../db";
 import { itemLevel, readableContainerSql } from "../access/workspaceItems";
 import { LEVEL_RANK, type ItemLevel } from "../access/levels";
 import { canWriteContent } from "../team/userRole";
@@ -481,8 +481,8 @@ export function voteQuestion(questionId: string, viewer: Viewer, upvote: boolean
   const hash = voterHash(session.id, viewer);
   const changed = db.transaction(() => {
     const changes = upvote
-      ? db.query("INSERT OR IGNORE INTO townhall_votes (question_id, voter_hash, created_at) VALUES (?, ?, ?)").run(question.id, hash, now()).changes
-      : db.query("DELETE FROM townhall_votes WHERE question_id = ? AND voter_hash = ?").run(question.id, hash).changes;
+      ? changedRows(db.query("INSERT OR IGNORE INTO townhall_votes (question_id, voter_hash, created_at) VALUES (?, ?, ?)"), question.id, hash, now())
+      : changedRows(db.query("DELETE FROM townhall_votes WHERE question_id = ? AND voter_hash = ?"), question.id, hash);
     if (changes) db.query("UPDATE townhall_questions SET vote_count = (SELECT COUNT(*) FROM townhall_votes WHERE question_id = ?) WHERE id = ?").run(question.id, question.id);
     return changes > 0;
   })();

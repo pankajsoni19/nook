@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { logger } from "../log";
 import { createEvent, deleteEvent, ensurePersonalCalendar } from "../calendar/service";
 import { singleEventIcs } from "../mail/ics";
@@ -278,8 +278,7 @@ export async function makePrepCard(bookingId: string) {
 }
 
 function transition(booking: BookingRow, to: BookingStatus, fields: { reason?: string | null; by?: "host" | "booker" | "system" }, actorId: string | null) {
-  const changed = db.query(`UPDATE bookings SET status = ?, cancel_reason = COALESCE(?, cancel_reason), cancelled_by = COALESCE(?, cancelled_by), revision = revision + 1, updated_at = ? WHERE id = ? AND status = ?`)
-    .run(to, fields.reason ?? null, fields.by ?? null, now(), booking.id, booking.status).changes;
+  const changed = changedRows(db.query(`UPDATE bookings SET status = ?, cancel_reason = COALESCE(?, cancel_reason), cancelled_by = COALESCE(?, cancelled_by), revision = revision + 1, updated_at = ? WHERE id = ? AND status = ?`), to, fields.reason ?? null, fields.by ?? null, now(), booking.id, booking.status);
   if (changed !== 1) throw new BookingError(409, "BOOKING_CHANGED", "This booking was changed meanwhile");
   recordStatus(booking, booking.status, to, actorId);
   return bookingRow(booking.id)!;

@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureCookie } from "../auth";
-import { db } from "../db";
+import { changedRows, db } from "../db";
 import { randomToken, sha256Hex } from "./oidc";
 
 /**
@@ -71,7 +71,7 @@ export const FLOWS_PER_SESSION = 3;
 function endFlows(ids: string[], reason: "evicted" | "replaced", at: string) {
   const end = db.query("UPDATE google_auth_flows SET used_at = ?, ended_reason = ? WHERE id = ? AND used_at IS NULL");
   let changes = 0;
-  for (const id of ids) changes += end.run(at, reason, id).changes;
+  for (const id of ids) changes += changedRows(end, at, reason, id);
   return changes;
 }
 
@@ -156,7 +156,7 @@ export function endedFlow(c: Context, nowMs = Date.now()): FlowRow | null {
 /** Claims a flow: one guarded UPDATE, so a replay or a race finds it used (T251). */
 export function claimFlow(id: string) {
   const at = new Date().toISOString();
-  return db.query("UPDATE google_auth_flows SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?").run(at, id, at).changes === 1;
+  return changedRows(db.query("UPDATE google_auth_flows SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?"), at, id, at) === 1;
 }
 
 /** Counts a wrong second-factor code; the flow ends at the fifth. Returns whether it is still live. */
@@ -172,7 +172,7 @@ export function countFlowFailure(id: string) {
 
 /** Hourly: removes used flows and flows past their expiry. */
 export function sweepGoogleFlows(nowMs = Date.now()) {
-  return db.query("DELETE FROM google_auth_flows WHERE used_at IS NOT NULL OR expires_at <= ?").run(new Date(nowMs).toISOString()).changes;
+  return changedRows(db.query("DELETE FROM google_auth_flows WHERE used_at IS NOT NULL OR expires_at <= ?"), new Date(nowMs).toISOString());
 }
 
 /**

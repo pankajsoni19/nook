@@ -76,7 +76,9 @@ test("the face shows flags, the excerpt, the tags that fit then +N, the counts, 
   expect(markup).toContain('title="Assigned to Asha Rao, Ben, and 2 others"');
   // Wave 35: the shared Avatar (src/ui/Avatar.tsx) draws them, with the letters when there is no picture.
   expect([...markup.matchAll(/class="task-avatar tone-\d( former)?"[^>]*>(\w+)</g)].map((match) => match[2])).toEqual(["AR", "B", "CL"]);
-  expect(markup).toContain('class="task-avatar task-avatar-more">+1</span>');
+  // D1731: each face is named on hover, and "+1" names the people it stands for.
+  expect([...markup.matchAll(/class="task-avatar tone-\d( former)?" aria-hidden="true" title="([^"]+)"/g)].map((match) => match[2])).toEqual(["Asha Rao", "Ben", "Chen Li"]);
+  expect(markup).toContain('class="task-avatar task-avatar-more" title="Dee (no access)">+1</span>');
 });
 
 test("the face is three rows: flags inline in the title, the excerpt, and one footer with the chips left and the avatars right", () => {
@@ -182,4 +184,13 @@ test("lane cards are named groups described by their excerpt, with the Move butt
   expect(markup).toContain('id="task-card-excerpt-k1"');
   expect(markup).toContain('aria-label="Plain" aria-roledescription="Draggable card" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight" aria-describedby="task-card-keys"');
   expect(markup).toContain('</div><button class="icon-button task-card-more" aria-haspopup="dialog" aria-label="More actions for “Fix login”"');
+});
+
+test('the "+N" tooltip names at most ten people, then "and N more"', async () => {
+  const { moreTitle } = await import("../src/tasks/CardFace");
+  const people = (count: number) => Array.from({ length: count }, (_, index) => ({ display_name: `P${index + 1}`, can_read: index === 0 ? 0 : 1 }));
+  expect(moreTitle(people(2))).toBe("P1 (no access), P2");
+  expect(moreTitle(people(10))).toBe("P1 (no access), P2, P3, P4, P5, P6, P7, P8, P9, P10");
+  expect(moreTitle(people(11))).toBe("P1 (no access), P2, P3, P4, P5, P6, P7, P8, P9, P10, and 1 more");
+  expect(moreTitle(people(200))).toMatch(/P10, and 190 more$/);
 });

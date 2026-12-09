@@ -1,5 +1,5 @@
 import { registerBinProvider, SWEEP_BATCH_SIZE, SWEEP_RESUME_BATCH_SIZE, type BinItem, type RestoreOutcome } from "../bin";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { withResourceLock } from "../storage";
 import { binIfOrphanedAttachment } from "../attachments/service";
 import { sourceAccessChangedHook } from "../knowledge/hooks";
@@ -85,9 +85,9 @@ export function restoreCalendarItem(type: CalendarBinType, id: string, userId: s
         const live = (db.query("SELECT COUNT(*) AS count FROM calendars WHERE owner_id = ? AND deleted_at IS NULL").get(userId) as { count: number }).count;
         if (live >= MAX_CALENDARS_PER_OWNER) return { status: "limit" };
       }
-      const restored = db.query(`UPDATE ${tables[type]} SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ?
-        WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`).run(now(), id);
-      if (restored.changes !== 1) return { status: "purging" };
+      const restored = changedRows(db.query(`UPDATE ${tables[type]} SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ?
+        WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`), now(), id);
+      if (restored !== 1) return { status: "purging" };
       audit(userId, null, `${type}.restore`, type === "calendar" ? { calendarId: id } : { eventId: id, calendarId: row.calendar_id });
       if (type === "calendar") rescheduleCalendarReminders(id);
       else rescheduleEventReminders(id);
@@ -105,9 +105,8 @@ function purgeLocked(type: CalendarBinType, id: string, options: { reason: Purge
   const owner = options.ownerId === undefined ? ""
     : type === "calendar" ? " AND owner_id = $ownerId" : " AND calendar_id IN (SELECT id FROM calendars WHERE owner_id = $ownerId)";
   const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-  const marked = db.query(`UPDATE ${tables[type]} SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${owner}${retention}`)
-    .run({ startedAt: now(), id, ...(options.ownerId === undefined ? {} : { ownerId: options.ownerId }), ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-  if (marked.changes === 0) return "not_found";
+  const marked = changedRows(db.query(`UPDATE ${tables[type]} SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${owner}${retention}`), { startedAt: now(), id, ...(options.ownerId === undefined ? {} : { ownerId: options.ownerId }), ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+  if (marked === 0) return "not_found";
   const binned = db.transaction(() => {
     // Uploads everywhere U1 (D395, §4.4): the files this event (or every event of this calendar)
     // links. The 046 trigger drops the links with the rows, including FK cascades from a calendar;
@@ -117,8 +116,8 @@ function purgeLocked(type: CalendarBinType, id: string, options: { reason: Purge
       ? "SELECT DISTINCT document_id FROM attachment_links WHERE host_kind = 'event' AND host_id = ?"
       : "SELECT DISTINCT l.document_id FROM attachment_links l JOIN events e ON e.id = l.host_id WHERE l.host_kind = 'event' AND e.calendar_id = ?")
       .all(id) as Array<{ document_id: string }>;
-    const removed = db.query(`DELETE FROM ${tables[type]} WHERE id = ? AND purge_started_at IS NOT NULL`).run(id);
-    if (removed.changes) audit(options.actorId, null, `${type}.purge`, type === "calendar" ? { calendarId: id, reason: options.reason } : { eventId: id, reason: options.reason });
+    const removed = changedRows(db.query(`DELETE FROM ${tables[type]} WHERE id = ? AND purge_started_at IS NOT NULL`), id);
+    if (removed) audit(options.actorId, null, `${type}.purge`, type === "calendar" ? { calendarId: id, reason: options.reason } : { eventId: id, reason: options.reason });
     return linked.filter((row) => binIfOrphanedAttachment(row.document_id, options.actorId, { notify: false })).map((row) => row.document_id);
   })();
   if (binned.length) sourceAccessChangedHook({ kind: "document", ids: binned });

@@ -97,7 +97,8 @@ export function BoardTable({ board, cards, sort, today, onSort, onOpenCard, onCa
                   </button>
                   : <span className="task-tree-spacer" aria-hidden="true" />)}
                 {card.key && <CardKeyButton cardKey={card.key} notify={notifier} className="task-table-key" />}
-                <button type="button" className="task-table-open" onClick={() => onOpenCard(card)} data-open-card={card.id} title={card.description_excerpt || undefined}>{card.title}</button>
+                {/* Phones (D1738): the key on a small first line inside the open button, the title on two lines under it. */}
+                <button type="button" className="task-table-open" onClick={() => onOpenCard(card)} data-open-card={card.id} title={card.description_excerpt || undefined}>{card.key && <span className="task-table-open-key">{card.key} </span>}<span className="task-table-open-title">{card.title}</span></button>
                 <button type="button" className="icon-button task-table-more" onClick={(event) => onCardMenu(card, event.currentTarget)} aria-haspopup="dialog" aria-label={`More actions for “${card.title}”`} title="More actions"><Ellipsis /></button>
               </span>
             </th>
