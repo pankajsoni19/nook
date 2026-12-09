@@ -123,7 +123,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-C review fixes: orphaned uploads from chips removed before sending stay in the uploader's Files › Attachments until the attachment sweeper bins them a day later, so they clutter "From Files" meanwhile (left to the existing sweeper on purpose).
 - [ ] MSG-C review fixes: `@channel` in a large conversation shows a one-line note under the box ("@channel will notify the 33 other people here."), not a Slack-style blocking confirm; add a confirm if people ask.
 - [ ] MSG-C review fixes: the formatting row (and Ctrl+Shift+U) is still missing in the inline edit.
-- [ ] MSG-C review fixes: search hits show their files, but file names are not indexed: `q3-report` does not find a file-only message (only `has:file` and the words of a message do).
+- [x] MSG-C review fixes: search hits show their files, but file names are not indexed: fixed in MSG-F (migration 179 indexes the names of a message's live files with its text, T806).
 - [ ] MSG-C review fixes: a mention written inside a link's text (`[see @[Priya](user:…)](https://…)`) is still recorded and drawn as a chip inside the link (server and client agree); excluding link text needs the same rule in `extractMentions` and `findMentions`.
 - [ ] MSG-C review fixes: a public channel a non-member reader never joined does not reach Browse live when it becomes public (non-members get no stream events): Browse reloads when it opens and when one of your own conversations changes.
 - [ ] MSG-C review fixes: Ctrl/⌘+Shift+C (code) is kept but no longer advertised: Chrome and Firefox take it for their element inspector on Linux, Windows and macOS before the page sees it.

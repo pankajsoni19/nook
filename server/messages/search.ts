@@ -5,7 +5,7 @@ import { NO_FILTER, operatorParams, operatorSql, type OperatorFilter } from "./o
 
 /**
  * Message search (docs/plan/MESSAGES.md §7.6, D1541, T775). `message_fts` holds each live message's
- * plain-text fallback under rowid = the message's `seq`, written in the message's own transaction (post,
+ * plain-text fallback (`body`) and, since MSG-F, its files' names (`files`, T806) under rowid = the message's `seq`, written in the message's own transaction (post,
  * edit) and removed with it (delete; a hard delete also through migration 173's trigger), so every write
  * touches one row by rowid. A search sees exactly what the person can read: the access predicate is
  * inside the FTS query, before LIMIT, so an unreadable row is never returned, counted or paged over.
@@ -38,11 +38,23 @@ export function searchableText(text: string): string {
     .replace(/(\S)[*_](?=[\s).,!?:;]|$)/gm, "$1");
 }
 
-/** Indexes (or re-indexes) a message's text; call inside the write's transaction. `fresh`: a new post (nothing to replace). */
+/**
+ * The live names of a message's files (MSG-F, T806, migration 179's `files` column): its `message`
+ * attachment links whose document is not in the Bin. Migration 179's triggers keep the column current
+ * when links or documents change; this is the same expression for a (re-)index of the text.
+ */
+const FILE_NAMES = (id: string) => `COALESCE((SELECT group_concat(fd.name, ' ') FROM attachment_links fl JOIN documents fd ON fd.id = fl.document_id
+  WHERE fl.host_kind = 'message' AND fl.host_id = ${id} AND fd.deleted_at IS NULL), '')`;
+
+/**
+ * Indexes (or re-indexes) a message's text with its file names; call inside the write's transaction.
+ * `fresh`: a new post (nothing to replace; its files are linked after this and added by the trigger).
+ */
 export function indexMessage(seq: number, text: string, fresh = false) {
   if (!fresh) unindexMessage(seq);
   const plain = searchableText(text);
-  if (plain.trim()) db.query("INSERT INTO message_fts (rowid, body) VALUES (?, ?)").run(seq, plain);
+  db.query(`INSERT INTO message_fts (rowid, body, files) SELECT m.seq, $body, ${FILE_NAMES("m.id")} FROM messages m
+    WHERE m.seq = $seq AND ($hasText = 1 OR ${FILE_NAMES("m.id")} <> '')`).run({ seq, body: plain, hasText: plain.trim() ? 1 : 0 });
 }
 
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
@@ -105,7 +117,7 @@ export function searchRows(input: {
   // The oldest of the next SEARCH_CANDIDATES matches (null when fewer remain): this page looks no further.
   const floor = (db.query(`SELECT rowid AS seq FROM message_fts WHERE message_fts MATCH $match AND ($before IS NULL OR rowid < $before)
     ORDER BY rowid DESC LIMIT 1 OFFSET ${SEARCH_CANDIDATES - 1}`).get({ match, before }) as { seq: number } | null)?.seq ?? null;
-  const rows = db.query(`SELECT m.id, m.seq, m.channel_id, snippet(message_fts, 0, '', '', '…', 12) AS snippet
+  const rows = db.query(`SELECT m.id, m.seq, m.channel_id, snippet(message_fts, -1, '', '', '…', 12) AS snippet
     FROM message_fts JOIN messages m ON m.seq = message_fts.rowid JOIN channels c ON c.id = m.channel_id
     WHERE message_fts MATCH $match AND ($before IS NULL OR message_fts.rowid < $before) AND ($floor IS NULL OR message_fts.rowid >= $floor)
       AND ${filters}
@@ -150,7 +162,7 @@ function operatorRows(ops: OperatorFilter, filters: string, params: Record<strin
  * order; a page is short only at the end.
  */
 function pinnedRows(match: string, filters: string, params: Record<string, unknown>, limit: number) {
-  const rows = db.query(`SELECT m.id, m.seq, m.channel_id, ${match ? "snippet(message_fts, 0, '', '', '…', 12)" : "substr(m.text_fallback, 1, 400)"} AS snippet
+  const rows = db.query(`SELECT m.id, m.seq, m.channel_id, ${match ? "snippet(message_fts, -1, '', '', '…', 12)" : "substr(m.text_fallback, 1, 400)"} AS snippet
     FROM message_pins p CROSS JOIN messages m ON m.id = p.message_id CROSS JOIN channels c ON c.id = m.channel_id
       ${match ? "CROSS JOIN message_fts ON message_fts.rowid = m.seq AND message_fts MATCH $match" : ""}
     WHERE p.channel_id = m.channel_id AND ($before IS NULL OR m.seq < $before) AND ${filters}
