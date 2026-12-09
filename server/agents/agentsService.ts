@@ -181,6 +181,7 @@ export function updateAgent(actor: { userId: string; role: string }, id: string,
       input.maxOutputTokens !== undefined ? input.maxOutputTokens : row.max_output_tokens,
       input.nookDirectWrites !== undefined ? (input.nookDirectWrites ? 1 : 0) : row.nook_direct_writes, input.nookAuto !== undefined ? (input.nookAuto ? 1 : 0) : row.nook_auto, now(), id
     );
+    if ((input.name !== undefined && input.name.trim() !== row.name) || (input.icon !== undefined && input.icon !== row.icon) || (input.color !== undefined && input.color !== row.color) || (input.providerId !== undefined && input.providerId !== row.provider_id)) mentionablesChanged(); // T809 (D1603)
     const manager = row.owner_id !== actor.userId;
     const toolsBefore = manager ? agentToolRefs(id) : [];
     if (input.tools) setAgentTools(id, actor.role, input.tools, { keepHidden: manager, userId: actor.userId });
@@ -205,8 +206,8 @@ export function updateAgent(actor: { userId: string; role: string }, id: string,
 export function deleteAgent(actor: { userId: string }, id: string) {
   ownedAgent(id, actor.userId);
   const timestamp = now();
-  db.query("UPDATE agents SET deleted_at = ?, deleted_by = ?, purge_after = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").run(timestamp, actor.userId, purgeAfterFrom(new Date(timestamp)), timestamp, id);
+  const binned = db.query("UPDATE agents SET deleted_at = ?, deleted_by = ?, purge_after = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").run(timestamp, actor.userId, purgeAfterFrom(new Date(timestamp)), timestamp, id);
   audit(actor.userId, null, "agents.agent.delete", { agentId: id });
-  mentionablesChanged(); // T809: Messages' @ lists refresh.
+  if (binned.changes) mentionablesChanged(); // T809: Messages' @ lists refresh.
   return { ok: true as const, purgeAfter: purgeAfterFrom(new Date(timestamp)) };
 }

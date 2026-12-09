@@ -275,6 +275,7 @@ export function updateProvider(actorId: string, id: string, input: Partial<Provi
       input.embeddingDims !== undefined ? input.embeddingDims : row.embedding_dims, compatJson(parseCompat(row.compat_json), input.compat, policy, vision, nextUrl),
       input.isDefault === true ? 1 : row.is_default, now(), id
     );
+    if (providerChats(nextCompat) !== rowChats(row)) mentionablesChanged(); // T809 (D1603): chat turned on or off.
     // 2026-10-08: a changed knowledge policy is recorded with its new value (bases over it are grandfathered, never re-embedded).
     audit(actorId, null, "agents.provider.update", { providerId: id, secretChanged: apiKey !== null || input.removeSecret === true, ...(samePolicy(policy, policyBefore) ? {} : { knowledgePolicy: policyAudit(policy) }), ...(samePolicy(vision, visionBefore) ? {} : { visionPolicy: vision }) });
     return providerSummary(providerRow(id));

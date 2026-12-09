@@ -5,6 +5,7 @@ import { retireUsersAfterFile } from "./support/retireUsers";
 
 const { setSseTimingForTests } = await import("../server/longRequests");
 const { lastEventId } = await import("../server/messages/events");
+const { setMentionablesWindowForTests } = await import("../server/messages/mentionables");
 
 /**
  * T809 (docs/plan/MESSAGES.md §11.3): when who can be @-mentioned may have changed (an agent's sharing,
@@ -17,6 +18,7 @@ let admin: Session;
 let asha: Session;
 let bo: Session;
 let restoreTiming: () => void;
+let restoreWindow: () => void;
 
 type Frame = { id: string | null; event: string; data: string };
 async function openStream(session: Session) {
@@ -54,11 +56,13 @@ async function openStream(session: Session) {
 
 beforeAll(async () => {
   restoreTiming = setSseTimingForTests({ pingMs: 200, accessCheckMs: 200 });
+  // One frame per change here: the 5 s coalescing (D1603) is covered in messagesMentionablesCoalesce.test.ts.
+  restoreWindow = setMentionablesWindowForTests(0);
   admin = await person("Mf Admin", "admin");
   asha = await person("Mf Asha");
   bo = await person("Mf Bo");
 });
-afterAll(() => restoreTiming());
+afterAll(() => { restoreTiming(); restoreWindow(); });
 
 describe("T809 the live @ list", () => {
   test("provider added, agent shared, Chat's roles changed, agent deleted, provider removed: one content-free frame each, not in the log", async () => {

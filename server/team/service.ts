@@ -22,6 +22,7 @@ import { notifyAccess } from "../access/notices";
 import { rotateOnLostReach, snapshotVaultReach } from "../vault/members";
 import { userUnblockedHook } from "../knowledge/hooks";
 import { handOverReportsOf } from "../reports/owners";
+import { mentionablesChanged } from "../messages/mentionables";
 
 export type TeamVia = "web" | "cli" | "mcp";
 /** Who is acting: a signed-in admin (web or MCP), or the host CLI (no actor). */
@@ -272,6 +273,7 @@ export function setRole(actor: TeamActor, targetId: string, input: { role: Role;
     const result = changedRows(db.query("UPDATE users SET role = ? WHERE id = ? AND role = ?"), input.role, target.id, target.role);
     if (result !== 1) throw new TeamError(409, "ROLE_CHANGED", "This role was changed by someone else. Review it and try again.", { currentRole: userRole(target.id) });
     rotateOnLostReach(actor?.id ?? null, reach);
+    mentionablesChanged(); // T809 (D1603): Messages' @ lists refresh (Chat's roles, who can be mentioned).
     recordEvent(target.id, actor, options.via, "role_change", { fromRole: target.role, toRole: input.role });
     // Agent inbox D152: a read-only role cannot use routines, so they pause (resume after a promotion).
     if (input.role === "viewer" || input.role === "guest") pauseRoutinesOf(target.id);
@@ -304,6 +306,7 @@ export function blockUser(actor: TeamActor, targetId: string, reason: string | n
     const result = changedRows(db.query("UPDATE users SET disabled_at = ?, blocked_by = ?, block_reason = ? WHERE id = ? AND disabled_at IS NULL AND role = ?"), timestamp, actor?.id ?? null, cleanReason, target.id, target.role);
     if (result !== 1) throw new TeamError(409, "ROLE_CHANGED", "This account changed while you were blocking it. Review it and try again.", { currentRole: userRole(target.id) });
     rotateOnLostReach(actor?.id ?? null, reach);
+    mentionablesChanged(); // T809 (D1603): Messages' @ lists refresh (a blocked account is not mentioned).
     // Report organization phase 2 (D482): reports nobody else can own go to an admin.
     handOverReportsOf(target.id, actor?.id ?? null);
     const sessions = changedRows(db.query("DELETE FROM sessions WHERE user_id = ?"), target.id);
@@ -328,6 +331,7 @@ export function unblockUser(actor: TeamActor, targetId: string, options: { via: 
     if (target.disabled_at === null) throw new TeamError(409, "NOT_BLOCKED", "This account is not blocked");
     const result = changedRows(db.query("UPDATE users SET disabled_at = NULL, blocked_by = NULL, block_reason = NULL WHERE id = ? AND disabled_at IS NOT NULL"), target.id);
     if (result !== 1) throw new TeamError(409, "NOT_BLOCKED", "This account is not blocked");
+    mentionablesChanged(); // T809 (D1603): Messages' @ lists refresh.
     recordEvent(target.id, actor, options.via, "unblock");
     audit(actor?.id ?? null, null, "team.user_unblocked", auditMeta(options.via, { targetId: target.id }));
     mailAccountEvent(target.id, "unblocked", actor?.id ?? null);

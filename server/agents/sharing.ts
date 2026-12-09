@@ -230,8 +230,10 @@ export function writeShareAccess(kind: ShareKind, id: string, actor: { userId: s
     recordAccessEvent({ actorId: actor.userId, via: "web", action: "item.access_changed", resource: { kind, id }, meta: { ...counts, ...asManager } }, timestamp);
     // QA M1: open readers re-check their access at once (someone taken off gets `gone`).
     if (kind === "chat") publishChatUpdate(id, { type: "chat_changed", data: { revision: (db.query("SELECT revision FROM chats WHERE id = ?").get(id) as { revision: number } | null)?.revision ?? 0 } });
-    if (kind === "agent") mentionablesChanged(); // T809: Messages' @ lists refresh (streams wake after the commit).
-    return readShareAccess(kind, id, actor.userId);
+    const next = readShareAccess(kind, id, actor.userId);
+    // T809: Messages' @ lists refresh when the access really changed (the canonical ETag; D1603).
+    if (kind === "agent" && next.etag !== current.etag) mentionablesChanged();
+    return next;
   })();
 }
 
