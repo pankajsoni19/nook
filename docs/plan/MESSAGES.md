@@ -385,7 +385,7 @@ MSG-E shipped in v0.55.0. MSG-F adds no product surface and nothing that needs a
 
 ### 11.5 The reader who scrolled up (D1601)
 
-Measured on the 160-reply thread with a reader parked mid-thread while an answer lands, at 1585 and 390: the first visible row's offset before and after, over 10 runs. If it moves, the thread pane gets the same anchoring the timeline has and a model test.
+Measured on the 160-reply thread with a reader parked mid-thread while an answer lands, at 1585 and 390: the first visible row's offset before and after, over 10 runs. If it moves, the thread pane gets the same anchoring the timeline has and a model test. **Result (D1602):** 60 runs (ordinary replies, `slow` and `slow long` agent answers, at 1585 and 390): the row never moved (0 px before, at "Thinking…", after, and sampled every 100 ms); the thread pane already uses the timeline's anchoring, so nothing changed.
 
 ### 11.6 Threat rows added
 
