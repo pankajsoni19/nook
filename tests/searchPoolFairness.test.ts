@@ -184,25 +184,90 @@ describe("a caller that goes away", () => {
     await hostile;
   });
 
-  test("a running search's executor is stopped when its signal aborts, with no cooldown", async () => {
-    configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000 });
+  test("a running search is answered at once when its signal aborts but runs on: its executor is kept, it holds its person's running search, its deadline is a strike", async () => {
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 1_000, limits: { heavyMs: 60_000, cooldownMs: 2_000 } });
     await searchPoolReadyForTests();
     const [pid] = searchPoolStateForTests().pids;
     const controller = new AbortController();
     const running = codeOf(runSearch(HOSTILE, "a", { signal: controller.signal }));
     await Bun.sleep(50);
+    const started = performance.now();
     controller.abort();
     expect(await running).toBe("SEARCH_BUSY 503");
+    expect(performance.now() - started).toBeLessThan(50);
+    // Not stopped: the same executor, still busy with it, and the person's next search waits behind it.
+    expect(searchPoolStateForTests().pids).toEqual([pid!]);
+    expect(searchPoolStateForTests().states).toEqual(["busy"]);
+    expect(searchPoolStateForTests().running).toBe(1);
+    const next = codeOf(runSearch(ordinary, "a"));
+    await Bun.sleep(20);
+    expect(searchPoolStateForTests().queued).toBe(1);
+    // At its deadline it is stopped as any search: a strike, the cooldown, the waiting one refused.
+    expect(await next).toBe("SEARCH_BUSY 429");
     const until = Date.now() + 2_000;
     while (alive(pid!) && Date.now() < until) await Bun.sleep(10);
     expect(alive(pid!)).toBe(false);
-    expect(searchPoolStateForTests().cooldowns).toBe(0);
-    expect(await codeOf(runSearch(ordinary, "a"))).toBe("ok");
+    expect(searchPoolStateForTests().cooldowns).toBe(1);
   });
 
-  test("over HTTP: a client that closes its request stops its search (the request's own signal)", async () => {
+  test("a running search that ends after its caller went away: its answer is discarded, its time counts, nothing is restarted", async () => {
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000, limits: { heavyMs: 100 } });
+    await searchPoolReadyForTests();
+    const slow = counting(calibrate(300));
+    const startedBefore = searchPoolStateForTests().started.length;
+    const controller = new AbortController();
+    const running = codeOf(runSearch(slow, "a", { signal: controller.signal }));
+    await Bun.sleep(20);
+    controller.abort();
+    expect(await running).toBe("SEARCH_BUSY 503");
+    const until = Date.now() + 3_000;
+    while (searchPoolStateForTests().states[0] !== "ready" && Date.now() < until) await Bun.sleep(10);
+    expect(searchPoolStateForTests().states).toEqual(["ready"]);
+    expect(searchPoolStateForTests().heavy).toEqual(["a"]);
+    expect(searchPoolStateForTests().started.length).toBe(startedBefore);
+    expect(searchPoolStateForTests().cooldowns).toBe(0);
+    expect(await codeOf(runSearch(ordinary, "a"))).toBe("ok");
+  }, 15_000);
+
+  test("two people aborting slow searches after 20 ms for 4 s: no executor is started; another person is always served, in about one search's time", async () => {
+    // Aborts alone (nobody becomes heavy here: early stops are tested above).
+    configureSearchPoolForTests({ workers: 2, deadlineMs: 10_000, limits: { heavyMs: 60_000 } });
+    await searchPoolReadyForTests();
+    const slow = counting(calibrate(500));
+    const startedBefore = searchPoolStateForTests().started.length;
+    let stop = false;
+    const attack = ["mallory-1", "mallory-2"].map(async (owner) => {
+      let sent = 0;
+      while (!stop) {
+        const controller = new AbortController();
+        const answer = codeOf(runSearch(slow, owner, { signal: controller.signal }));
+        await Bun.sleep(20);
+        controller.abort();
+        await answer;
+        sent += 1;
+      }
+      return sent;
+    });
+    const victim: Array<{ result: string; ms: number }> = [];
+    const until = Date.now() + 4_000;
+    while (Date.now() < until) {
+      const started = performance.now();
+      const result = await codeOf(runSearch(ordinary, "victim"));
+      victim.push({ result, ms: performance.now() - started });
+      await Bun.sleep(50);
+    }
+    stop = true;
+    const sent = await Promise.all(attack);
+    expect(Math.min(...sent)).toBeGreaterThan(20);
+    expect(searchPoolStateForTests().started.length - startedBefore).toBe(0);
+    expect(searchPoolStateForTests().pids.length).toBe(2);
+    expect(victim.every((each) => each.result === "ok")).toBe(true);
+    expect(Math.max(...victim.map((each) => each.ms))).toBeLessThan(1_500);
+  }, 30_000);
+
+  test("over HTTP: a client that closes its request hears nothing more; its search runs on in the same executor", async () => {
     const { serveRequest } = await import("../server/longRequests");
-    configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000 });
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 1_000, limits: { heavyMs: 60_000 } });
     await searchPoolReadyForTests();
     const [pid] = searchPoolStateForTests().pids;
     let settled = "";
@@ -220,10 +285,11 @@ describe("a caller that goes away", () => {
       expect(searchPoolStateForTests().states).toEqual(["busy"]);
       controller.abort();
       expect(await client).toBe("aborted");
-      const until = Date.now() + 2_000;
-      while (alive(pid!) && Date.now() < until) await Bun.sleep(10);
-      expect(alive(pid!)).toBe(false);
+      const until = Date.now() + 500;
+      while (settled === "" && Date.now() < until) await Bun.sleep(10);
       expect(settled).toBe("SEARCH_BUSY 503");
+      expect(alive(pid!)).toBe(true);
+      expect(searchPoolStateForTests().states).toEqual(["busy"]);
     } finally {
       server.stop(true);
     }

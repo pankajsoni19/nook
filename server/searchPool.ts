@@ -38,8 +38,9 @@ const slog = logger("search");
  *   search's person is (or becomes) heavy, the heavy search that started last is stopped early:
  *   `SEARCH_TOO_SLOW` with the usual cooldown. With `SEARCH_WORKERS=1` nothing is kept back.
  * - **Gone callers.** A search whose request was aborted (or whose agent run was stopped) is
- *   dropped while it waits and its executor stopped while it runs (no cooldown; the time it used
- *   counts).
+ *   dropped while it waits. While it runs it is answered at once but runs on to its end or deadline
+ *   (its result discarded): it keeps its person's running search, its time counts, and its deadline
+ *   is a strike as for any search. An abort never stops an executor.
  * - **An executor that dies during a search** (a crash, out of memory) counts as that search being
  *   too slow: `SEARCH_TOO_SLOW`, the person's cooldown, their waiting searches dropped. After
  *   `busyDeaths` such deaths in a row (no search answered in between) the next executor starts only
@@ -447,7 +448,7 @@ function drainInline() {
  * Runs `task` for `owner` (the person searching, whose turn, limits and executor time it counts
  * against): in an executor with the deadline, or inline (see above). Rejects with `SearchPoolError`
  * when the search was stopped or refused; other errors are the search's own. `signal` (by default the
- * signal of the request being served) drops or stops the search when it aborts.
+ * signal of the request being served) drops a waiting search when it aborts (a running one is answered and runs on: `abandon`).
  */
 export function runSearch(task: SearchTask, owner: string, options: { signal?: AbortSignal | null } = {}): Promise<SearchTaskResult> {
   taskObserver?.(task, owner);
@@ -485,17 +486,20 @@ export function runSearch(task: SearchTask, owner: string, options: { signal?: A
   });
 }
 
-/** The caller went away: a waiting search is dropped, a running one's executor stopped (no cooldown). */
+/**
+ * The caller went away: a waiting search is dropped; a running one is answered `SEARCH_BUSY` at once
+ * but not stopped: it runs on to its end or its deadline (its result discarded), still holds its
+ * person's running search and counts against them, and a deadline is a strike as for any search.
+ * Stopping it would cost an executor start each time, which anyone can repeat at will.
+ */
 function abandon(job: Job) {
-  if (job.timer) { clearTimeout(job.timer); job.timer = null; }
-  if (dequeue(job)) { job.reject(busy(503)); pump(); return; }
-  const slot = slots.find((each) => each.job === job);
-  if (!slot) return;
-  kill(slot);
-  finished(job);
-  job.reject(busy(503));
-  fill();
-  pump();
+  if (dequeue(job)) {
+    if (job.timer) { clearTimeout(job.timer); job.timer = null; }
+    job.reject(busy(503));
+    pump();
+    return;
+  }
+  if (slots.some((each) => each.job === job)) job.reject(busy(503));
 }
 
 /**
