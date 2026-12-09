@@ -893,7 +893,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     {drop.dragging && <div className={`msg-drop-overlay${dropNo ? " msg-drop-refused" : ""}`} aria-hidden="true"><div>{dropNo ? <Ban /> : <Upload />}<strong>{dropNo ?? `Drop to share in ${named ?? "the conversation"}`}</strong>
       {!dropNo && <span>Up to 10 files in one message</span>}</div></div>}
     <div className="msg-timeline-wrap">
-      {/* D1575: a private channel whose messages an outgoing webhook sends out says so to every member (it comes with the channel: no shift). */}
+      {/* D1575, D1598: a channel whose messages an outgoing webhook sends out says so to everyone who reads it (it comes with the channel: no shift). */}
       {view && showsOutgoingBanner(view) && <p className="msg-outgoing-banner" role="note"><Send aria-hidden="true" /><span>{outgoingBannerText(view.outgoing.hosts)}{view.outgoing.hosts.length > 2 && <> <button type="button" className="msg-broadcast-link" onClick={() => setDetails("integrations")}>See which</button></>}</span></p>}
       <StreamBar state={shared.streamState} />
       {failed ? <div className="msg-state">

@@ -400,6 +400,25 @@ describe("6: @channel in a large conversation asks first (D1597)", () => {
   });
 });
 
+describe("7: a public channel's outgoing notice (D1598)", () => {
+  test("a member who does not manage it sees the same line as in a private channel; so does a reader who never joined", async () => {
+    const fake = data({ canManage: false, level: "post", role: "member" });
+    fake.views[0] = { ...fake.views[0]!, outgoing: { hosts: ["relay.example"] } };
+    const { view } = await open(fake);
+    await view.waitFor(() => q(`${ACTIVE} .msg-outgoing-banner`));
+    expect(q(`${ACTIVE} .msg-outgoing-banner`)!.getAttribute("role")).toBe("note");
+    expect(q(`${ACTIVE} .msg-outgoing-banner`)!.textContent).toBe("Messages here are sent to relay.example.");
+    await view.unmount();
+    (await import("./support/messagesHarness")).cleanupMessagesHarness();
+    const reader = data({ level: "read", role: null, canPost: false, canManage: false, canJoin: true, lastReadSeq: null });
+    reader.views[0] = { ...reader.views[0]!, outgoing: { hosts: ["relay.example"] } };
+    reader.channels = [];
+    const second = await open(reader);
+    await second.view.waitFor(() => q(`${ACTIVE} .msg-outgoing-banner`));
+    expect(q(`${ACTIVE} .msg-outgoing-banner`)!.textContent).toBe("Messages here are sent to relay.example.");
+  });
+});
+
 describe("1a: the limit note says the server's wait", () => {
   const cases: Array<[string, Record<string, unknown>, string]> = [
     ["the minute window, 30 s left", { refused: "YOUR_LIMIT", window: "minute", retryAfterS: 30 }, "You've just asked agents here twice. Try again in about a minute."],
