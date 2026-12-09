@@ -151,6 +151,10 @@ svg.task-column-status.done { color: #6fbf85; }
    margins (the composer; the card itself is a right-hand drawer from 761 px, below), not a transform: a transformed ancestor becomes the containing block of the fixed
    dropdown popups inside it (WAVE_13_TASK_CARD_UX.md §4.1). */
 .task-card-scrim { z-index: 34; }
+/* A confirm or sheet over the card ("Discard changes?", Move to…): its scrim goes above the card
+   (35) and under the dialog (41), so the card behind is dimmed and takes no taps or clicks. The
+   app's own confirm layer (z-index 80) is a child of a sibling, so it keeps its own. */
+.task-card-dialog ~ .file-dialog-scrim, .task-card-dialog-host:has(> .task-card-dialog) ~ .file-dialog-scrim { z-index: 40; }
 .task-card-dialog { position: fixed; z-index: 35; inset: 0; margin: auto; width: min(720px, calc(100vw - 32px)); height: fit-content; max-height: min(860px, calc(100dvh - 48px)); display: flex; flex-direction: column; overflow: hidden; border: 1px solid #36363b; border-radius: 16px; background: #141416; box-shadow: 0 32px 110px rgb(0 0 0 / 68%); }
 .task-card-dialog-header { flex: none; display: flex; align-items: flex-start; gap: 6px; padding: 16px 12px 8px 20px; border-bottom: 1px solid #222226; }
 .task-card-dialog-heading { flex: 1; min-width: 0; display: grid; gap: 4px; }

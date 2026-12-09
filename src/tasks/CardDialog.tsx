@@ -130,6 +130,23 @@ const payloadCard = (reason: unknown) => reason instanceof ApiError && reason.pa
   : null;
 
 /**
+ * When `open` turns false (a confirm over the card closed and the card stayed), focus goes to
+ * `target()` once the confirm has left the page, so it never falls to the body.
+ */
+export function useFocusBackAfter(open: boolean, target: () => HTMLElement | null) {
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const shownRef = useRef(false);
+  useEffect(() => {
+    if (open) { shownRef.current = true; return undefined; }
+    if (!shownRef.current) return undefined;
+    shownRef.current = false;
+    const frame = window.requestAnimationFrame(() => targetRef.current()?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [open]);
+}
+
+/**
  * The card at /tasks/:boardId/card/:cardId. It is a view with its own history entry, so Back
  * closes it; the dialogs inside it (delete a comment) push nothing and Back only closes them.
  * The description is Markdown shown through the notes renderer read-only (D44) and edited with
@@ -229,6 +246,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
   const dirty = descriptionDirty(editing, draft, card?.description ?? "");
   const askToDiscard = useCallback(() => setDiscardPrompt(true), []);
   useHistoryDialogGuard(dirty && !subDialogOpen, askToDiscard);
+  // Cancel (or Escape, Back, a tap outside) on "Discard changes?": the cursor goes back into the description.
+  useFocusBackAfter(discardPrompt, () => sectionRef.current?.querySelector<HTMLElement>('.task-description-editor [contenteditable="true"]') ?? null);
   const requestClose = useCallback(() => {
     if (dirty) setDiscardPrompt(true);
     else onClose();
