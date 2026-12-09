@@ -150,7 +150,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.54.1 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.55.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -162,11 +162,11 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.54.1):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.55.0):
 
-- **Files search is fast again**: searches over large text files that took over 10 seconds now take well under a tenth of a second, and a file made to slow previews down no longer stalls the server.
-- **Notes keep your last words** when you press Back right after typing (or close the tab, for a note of ordinary length), saved as a draft; plus fixes for the card dialog's comment box, Move to… on Forward, and screen readers in the emoji and @ lists.
-- No migration and no new settings; upgrading needs no steps.
+- **Ask an agent in Messages**: @mention one of your Chat agents in a channel or your notes-to-self and it answers in the thread, marked **AI** and "run by" you and paid from your AI budget; it sees only that thread and has no tools. Behind the admin switch **Agents in Messages** in Settings → Workspace, off by default.
+- **Previews of Nook links**: up to three links to notes, files, tasks, channels, messages and other items get a small card for readers who can open them; nothing is fetched from the internet and links to other sites stay plain.
+- Migration 177 runs on the first boot; back up first. No new settings.
 
 ## Documentation
 

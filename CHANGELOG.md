@@ -4,19 +4,6 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 ## Unreleased
 
-Messages: ask Nook's agents in a channel, and see previews of Nook links.
-
-- **Agents in conversations.** With **Agents in Messages** switched on (Settings → Workspace, off by default), people whose role may use Chat can @mention an agent they may use in a channel or in their notes-to-self. The agent reads that thread only and answers once in it, marked AI and "run by" the person who asked, whose run slots and daily budget pay. It has no tools: it cannot read anyone's notes or files, act, notify people or start another agent; its knowledge bases are used only when the agent's owner allows it for Messages. A "Thinking…" reply shows at once and can be cancelled by the person who asked or the channel's managers; deleting the question stops it. Not in DMs with other people, never from keys, bots or webhooks; each person may ask 2 times a minute and 8 an hour in one conversation, and a conversation gets 5 runs a minute and 20 an hour in all (a question deleted before the agent wrote anything gives its place back to the room, not to the person who asked). Each answer is bounded (at most 2,500 output tokens, cut and stopped at 8,000 characters, 2 minutes), stops when the person who asked loses their place in the conversation or the switch goes off, and reads the thread as one entry per message so nobody can write a line that looks like someone else's. Knowledge searches made in Messages are audited (sizes and ids only).
-- **Previews of Nook links.** Up to three links in a message to notes, files, tasks, channels, messages and other items get a small card for readers who can open them, checked for each reader when the message is shown; nothing is stored, nothing is fetched from the internet, and links to other sites stay plain links (also when their text looks like a Nook link).
-- **Outgoing webhooks** refuse an address that points back at this Nook on the very address they connect to (a host that changes its DNS answer between two checks is refused too).
-- **Asking an agent, on screen.** The `@` list has an **Agents** group (their emoji tile, an **AI** badge, a description; one agent per message) and a first-use note says what asking one does. The answer's row shows the agent with **AI** and "run by", "Thinking…" with **Cancel**, then the answer in place, or one plain sentence when it could not answer; a refusal is told quietly under your own message; the thread's summary says who is thinking. Forwards and search show the AI badge too.
-- **Preview cards** under messages for Nook links, each one link into the app, at a fixed height so nothing moves when they appear.
-- **Settings:** a third Messages switch, **Agents in Messages** (asks before switching on; says when no AI provider is set up), and in the agent editor the owner's **May use its knowledge when answering in Messages**, with its warning.
-- **Parts of Messages that fail to load** (after a release, or offline) say "This part couldn't load." with **Retry** in their place instead of breaking the page; the Threads view's copies of a bot's card and of an agent's answer now update live.
-- **Agents in Messages, after review.** Deleting your question stops the answer whenever it lands (nothing is posted, nobody is notified), and an answer whose asker lost the agent just before it was written is not posted either; **Cancel** leaves no row behind (a quiet "Cancelled. … did not answer." for you) and the cursor goes back to the box. A person picked where a same-named agent was deleted is mentioned as the person. With nothing typed the `@` list shows agents right after the four most recently active people. Refusals say which limit ("You've just asked agents here twice. Try again in a minute."), and a failed answer tells a model error from no response and an empty answer. Unfinished answers cannot be pinned, forwarded or linked; pinned answers show the agent. Thread summaries keep the agent's tile and "… is thinking…" after a reload, for every run under way.
-- **Previews, after review.** The three cards are the first three links you can open (of the first ten), message cards say who wrote what, a deleted message's card goes at once, and a pasted Nook address stays an in-app link. When the cards' code cannot load the links simply show; other parts say so once per screen, sheets in a small centred panel.
-- **Settings → Workspace:** pressing Enter or Space again right after **Switch on** no longer switches agents (or outgoing webhooks) straight back off.
-- Upgrade: migrations 177–179 (see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades)); 179 rebuilds the message search index once (about a second per 100,000 messages).
 - **An agent's late answer is new to you.** If you read a thread while an agent was still "Thinking…", its answer (or the sentence saying it could not answer) now counts as unread in the thread and in Threads when it arrives, in the same place in the thread.
 - **Agent limits say how long.** When you have asked agents too often, the note under your message now says about how long to wait ("Try again in about 2 minutes."), worked out from the limit itself instead of always "a minute".
 - **Searching pinned messages** (`has:pin`) finds them all at once: no more pages that come back empty with "Search older messages".
@@ -24,6 +11,54 @@ Messages: ask Nook's agents in a channel, and see previews of Nook links.
 - **Removing a file before sending cleans up.** A file you upload in the message box and then remove (its ×) goes to your Bin at once, instead of waiting a day in Files › Attachments; restore it from the Bin if you change your mind.
 - **Agent answers in Messages show in the Audit log.** Each one is listed, marked **In Messages**, with who asked, which agent, when, the tokens and the outcome; the question and the answer stay in the conversation, which the log never names.
 - **The @ list keeps up with agent changes.** When an agent is shared or deleted, a provider is added or removed, or the roles allowed to use agents change, open conversations fetch the @ list anew the next time you type @.
+- Upgrade: migrations 178–179 (see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades)); 179 rebuilds the message search index once (about a second per 100,000 messages).
+
+## v0.55.0 — 2026-12-09
+
+Messages: ask Nook's agents in a channel, and see previews of Nook links.
+
+People can now @mention one of Nook's chat agents in a channel and get its answer in the thread, paid from their own AI budget and with no tools, behind a new admin switch that is off by default. Links to things inside Nook get a small preview card for every reader who can open them. Both were approved after v0.54.0; previews of outside links were not, and are not built.
+
+**Agents in conversations**
+
+- **Asking.** With **Agents in Messages** switched on, people whose role may use Chat can @mention an agent they may use, in a public or private channel they can post in or in their notes-to-self. The `@` list has an **Agents** group (each agent's emoji tile, an **AI** badge and a description; with nothing typed, agents show right after the four most recently active people), one agent per message, and a first-use note says what asking one does. A person picked where a same-named agent was deleted is mentioned as the person.
+- **What the agent sees.** That thread only: for a mention in a thread, its first message and the replies up to the mention; for a mention in the channel, that message alone, which becomes the root of the thread the agent answers in. At most 50 messages and 24,000 characters, as one entry per message so nobody can write a line that looks like someone else's, with file names but never file contents. Nothing else of the channel (other threads, members, topic).
+- **What it can and cannot do.** It answers once, in that thread. It has no tools: it cannot read anyone's notes or files, call tool servers, act, notify people (mentions in its answer are plain text), post elsewhere, or start another agent. A hostile message in the thread can make the answer wrong or wasteful, or make the agent repeat its own instructions, so keep secrets out of the instructions of widely shared agents. Its knowledge bases are used only when the agent's owner allows it for Messages (below).
+- **Who pays.** The person who asked: the answer is marked **AI** and "run by" them, and uses their run slots and daily AI budget.
+- **What people see.** At once a "Thinking…" row with the agent, **AI** and "run by", and **Cancel** for the person who asked and the channel's managers; then the answer in place, or one plain sentence when it could not answer, telling a model error from no response and an empty answer. A refusal is told quietly under your own message and says which limit ("You've just asked agents here twice. Try again in a minute."). **Cancel** leaves no row behind (a quiet "Cancelled. … did not answer." for you) and puts the cursor back in the box. The thread's summary shows the agent's tile and says who is thinking, also after a reload and for every answer under way. Forwards, search and pins show the **AI** badge and the agent; unfinished answers cannot be pinned, forwarded or linked. For keys and outgoing webhooks an answer is marked as an agent's, with who ran it.
+- **What never starts a run.** Direct messages and group messages with other people, API keys, bots, incoming webhooks, other agents, and editing a message.
+- **Stopping.** Deleting your question stops the answer whenever it lands (nothing is posted, nobody is notified). An answer is not posted when the person who asked lost the agent just before it was written, and stops when they lose their place in the conversation (removed, or the channel archived or deleted) or the switch goes off. An answer under way when the server stops is marked as such at the next start.
+- **Limits.** Each person may ask 2 times a minute and 8 an hour in one conversation, and a conversation gets 5 runs a minute and 20 an hour in all; a question stopped before the agent wrote anything gives its place back to the conversation, not to the person who asked. Each answer is bounded: at most 2,500 output tokens, cut and stopped at 8,000 characters, and 2 minutes.
+- **The admin switch.** **Agents in Messages** in Settings → Workspace is off by default, asks before switching on, and says when no AI provider is set up. Off, the `@` list offers no agents and new mentions are refused; answers already posted stay.
+- **The owner's choice about knowledge.** In the agent editor, the owner's **May use its knowledge when answering in Messages** (off by default) lets that agent search its knowledge bases there, with a warning that the answer is visible to everyone in the conversation. Knowledge searches made in Messages are audited with sizes and ids only.
+
+**Previews of Nook links**
+
+- Up to three links in a message to notes, files, tasks, channels, messages and other items get a small card, the first three of the first ten links that you can open, checked for each reader when the message is shown. A reader who cannot open the target sees a plain link, as for a link to nothing. Each card is one link into the app; message cards say who wrote what, and a deleted message's card goes at once.
+- Nothing is stored and nothing is fetched from the internet. Links to other sites stay plain links, also when their text looks like a Nook link, and a pasted Nook address stays an in-app link.
+- Cards have a fixed height, so nothing moves when they appear. When the cards' code cannot load, the links simply show.
+
+**Fixes**
+
+- The Threads view's copies of a bot's card and of an agent's answer now update live.
+- Parts of Messages that fail to load (after a release, or offline) say "This part couldn't load." with **Retry** in their place instead of breaking the page; sheets show it in a small centred panel.
+- Outgoing webhooks refuse an address that points back at this Nook on the very address they connect to (a host that changes its DNS answer between two checks is refused too).
+- **Settings → Workspace:** pressing Enter or Space again right after **Switch on** no longer switches agents (or outgoing webhooks) straight back off.
+
+**Not in this release / still not built**
+
+- Previews of links to other sites: not approved, and nothing fetches them.
+- Agents in direct messages and group messages with other people, and tools for agents answering in conversations.
+- Previews in forwards, search results, and notifications.
+- Deferred: answering a webhook in its HTTP reply, select menus and modals on cards, images in webhook posts, forwarding a whole thread, keywords, do-not-disturb, scheduled send, bookmarks, and custom sidebar sections.
+- Still open: "You chose …" lives in the tab only (a reload or another device does not show it); the webhook rate windows are kept in memory and reset when the server restarts; answers in Messages are not listed in Chat's Audit log page (their audit rows carry ids only).
+
+**Upgrading**
+
+- Back up first (`./scripts/backup.sh --force`). Migration 177 runs once on the first boot and is quick: it adds columns to messages for agents' answers, a small table of agent mentions, a column for each agent's knowledge choice (off), and rebuilds the small team settings table, keeping every row. Existing messages are not rewritten.
+- **Agents in Messages is off** after the upgrade until an admin turns it on in **Settings → Workspace**; it needs the Chat module with a model provider. No new settings.
+- When it is on, an answer sends the model provider the agent's instructions with fixed preambles and the thread as described above (authors' display names, kinds and times, file names, never file contents), marked as untrusted, and the agent's knowledge passages only when its owner allowed that. Answers are read by everyone in the conversation and sent outside Nook by the channel's outgoing webhooks, if any. No message text is logged or audited.
+- Pull, rebuild with `APP_VERSION=0.55.0`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0550).
 
 ## v0.54.1 — 2026-12-08
 
