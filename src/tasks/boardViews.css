@@ -63,7 +63,9 @@
 .task-group-open { flex: 1; min-width: 0; min-height: 44px; display: grid; gap: 4px; border: 0; border-radius: 9px; padding: 8px 10px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .task-group-open:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
 .task-group-title { display: flex; align-items: center; gap: 6px; min-width: 0; color: #ededee; font-size: .88rem; font-weight: 600; }
-.task-group-title > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The title, not the last child: an archived card ends in its Archived chip, which keeps its size. */
+.task-group-title > .task-row-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-group-title > .task-archived-chip { flex: none; }
 .task-group-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; color: #85858c; font-size: .74rem; }
 .task-group-meta .task-due-chip { justify-self: auto; }
 .task-group-also { color: #85858c; font-style: italic; }
@@ -205,7 +207,8 @@ span.task-filter-chip-body { cursor: default; }
 .task-cal-row-open:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
 .task-cal-row-time { grid-row: span 2; color: #9a9aa1; font-size: .76rem; font-variant-numeric: tabular-nums; }
 .task-cal-row-title { min-width: 0; display: flex; align-items: center; gap: 6px; color: #ededee; font-size: .86rem; font-weight: 600; }
-.task-cal-row-title > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-cal-row-title > .task-row-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-cal-row-title > .task-archived-chip { flex: none; }
 .task-cal-row-open small { color: #85858c; font-size: .72rem; }
 .task-cal-row-due { flex: none; width: 36px; height: 36px; }
 .task-cal-row-due svg { width: 16px; }
