@@ -30,7 +30,7 @@ import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChanne
 import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmBot, dmIntroText, isSelfDm } from "./dmModel";
 import { authorActivity, channelMentionRule, plainMentions } from "./messageMentionsModel";
 import { agentsHint } from "./messageMentionsModel";
-import { mentionsRowCount, threadLiveKey, threadReadDue, threadsRowCount } from "./viewsModel";
+import { mentionsRowCount, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel } from "./timelineModel";
 import { channelKeysAllowed, lastChannelKey, navigationKeyAction, type ComposerAction } from "./composerModel";
@@ -145,7 +145,7 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   const phone = useIsPhone();
   const channels = useMessagesState(store, (state) => state.channels);
   const ready = useMessagesState(store, (state) => state.ready);
-  const threadsCount = useMessagesState(store, (state) => threadsRowCount(state.threadBadges ?? {}));
+  const threadsCount = useMessagesState(store, (state) => threadsUnreadCount(state.threadBadges ?? {}, state.threadsBase));
   const [bootError, setBootError] = useState<string | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -192,7 +192,9 @@ export default function MessagesApp(props: WorkspaceAppProps) {
     const active = activeRef.current;
     if (active) void store.revalidate(active).catch(() => undefined);
   }, [store]);
-  const streamState = useMessageStream(store, ready, onReset);
+  // MSG-F (T809): who may be mentioned changed somewhere: the open conversation asks again whether agents are offered here.
+  const onMentionables = useCallback(() => { const active = activeRef.current; if (active) void store.loadChannel(active).catch(() => undefined); }, [store]);
+  const streamState = useMessageStream(store, ready, onReset, onMentionables);
 
   // D1536: the sidebar's badge follows the live list while Messages is on screen (it polls elsewhere).
   useEffect(() => { if (ready) publishLiveUnread(unreadCountsOf(channels), me.id); }, [ready, channels, me.id]);
@@ -278,7 +280,7 @@ export default function MessagesApp(props: WorkspaceAppProps) {
     const timer = window.setTimeout(() => preloadPart("views", loadViews), 1500);
     return () => window.clearTimeout(timer);
   }, [ready]);
-  // The Threads row's count: the first page of your followed threads, then live (D1540).
+  // The Threads row's count: the bootstrap's exact number (MSG-F), moved by the threads the first page and frames make known (D1540).
   useEffect(() => { if (ready) void store.loadThreadBadges().catch(() => undefined); }, [ready, store]);
 
   // D1534: the three most recently used channel panes stay mounted (per person: a new sign-in starts empty).

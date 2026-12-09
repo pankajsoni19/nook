@@ -38,6 +38,50 @@ export function trackThreadBadge(badges: Record<string, number>, root: Pick<Mess
 export const threadsRowCount = (badges: Record<string, number>) => Object.values(badges).filter((value) => value > 0).length;
 
 /**
+ * MSG-F: the bootstrap's exact count (`threadsUnread`: followed threads with unread replies anywhere) and,
+ * for each thread this tab has learnt about since, whether that count already included it (`prior`). The
+ * row's number is the server's count moved by what changed on the threads known here: a thread that
+ * turned unread adds one only if it was not counted, one that was read takes one off only if it was.
+ */
+export type ThreadsBase = { count: number; prior: Record<string, boolean> };
+
+/** A fresh server count: every thread known unread right now is in it (the bootstrap is newer than they are). */
+export function threadsBaseFrom(count: number, badges: Record<string, number>): ThreadsBase {
+  return { count: Math.max(0, Math.floor(count)), prior: Object.fromEntries(Object.entries(badges).filter(([, unread]) => unread > 0).map(([id]) => [id, true])) };
+}
+
+/** The first time a thread is learnt about: whether the server's count had it (a thread already known keeps its first answer). */
+export function noteThreadPrior(base: ThreadsBase | null | undefined, badges: Record<string, number>, rootId: string, prior: boolean): ThreadsBase | null | undefined {
+  if (!base || rootId in base.prior || (badges[rootId] ?? 0) > 0) return base;
+  return { ...base, prior: { ...base.prior, [rootId]: prior } };
+}
+
+/** Threads gone from this tab (their conversation was dropped): they count no more, whether the server had them or not. */
+export function forgetThreadPriors(base: ThreadsBase | null | undefined, ids: ReadonlySet<string>): ThreadsBase | null | undefined {
+  if (!base || !Object.keys(base.prior).some((id) => ids.has(id))) return base;
+  const prior = { ...base.prior };
+  let count = base.count;
+  for (const id of ids) {
+    if (!(id in prior)) continue;
+    if (prior[id]) count -= 1;
+    delete prior[id];
+  }
+  return { count: Math.max(0, count), prior };
+}
+
+/**
+ * The Threads row's number: without a server count, the threads known unread here (MSG-B); with one, that
+ * count plus the known threads that turned unread since it was taken, minus those it had that are read
+ * now. Never below the threads known unread here, never negative.
+ */
+export function threadsUnreadCount(badges: Record<string, number>, base: ThreadsBase | null | undefined): number {
+  const known = threadsRowCount(badges);
+  if (!base) return known;
+  const counted = Object.values(base.prior).filter(Boolean).length;
+  return Math.max(known, base.count + known - counted, 0);
+}
+
+/**
  * Whether an open thread is due to be marked read (D1540, MSG-B review B3): a followed thread with
  * unread replies; a thread you do not follow when its conversation still counts mentions for you (a
  * mention in a reply is counted against your thread read position, which the client is not sent) and

@@ -1,7 +1,7 @@
 import type { ReactionAggregate } from "../../shared/reactions";
-import type { AgentLimitWindow, AgentRefusalCode, ChannelSummary, ChannelView, MembershipState, MessageAuthor, MessageEventData, MessageView, PinsPage, PostResult, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
+import type { AgentLimitWindow, AgentRefusalCode, ChannelSummary, ChannelView, FollowedThread, MembershipState, MessageAuthor, MessageEventData, MessageView, PinsPage, PostResult, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
 import type { PendingMessage } from "./timelineModel";
-import { trackThreadBadge } from "./viewsModel";
+import { forgetThreadPriors, noteThreadPrior, threadsBaseFrom, trackThreadBadge, type ThreadsBase } from "./viewsModel";
 
 /**
  * The Messages client cache and the pure functions that change it (docs/plan/MESSAGES.md §5.4, §5.6):
@@ -66,6 +66,8 @@ export type MessagesState = {
   notices: Record<string, PostNotice>;
   /** Your followed threads with unread replies, by root id (the Threads row's count, D1540). */
   threadBadges: Record<string, number>;
+  /** MSG-F: the bootstrap's exact Threads count and which known threads it had (viewsModel `threadsUnreadCount`); absent until a bootstrap says. */
+  threadsBase?: ThreadsBase | null;
   /** MSG-C (D1555): each conversation's pinned messages once loaded, newest pin first; kept live from `message.updated`. */
   pins?: Record<string, PinEntry[]>;
   /** MSG-E (D1586): the agent answering in a thread, by root id, as frames and thread pages showed it (the summary's "… is thinking…" and avatar). */
@@ -159,7 +161,29 @@ function applySummaryToView(state: MessagesState, summary: ChannelSummary): Mess
 export function withThreadBadge(state: MessagesState, root: MessageView): MessagesState {
   const current = state.threadBadges ?? {};
   const next = trackThreadBadge(current, root);
-  return next === current ? state : { ...state, threadBadges: next };
+  if (next === current) return state;
+  // MSG-F: a thread first seen in a frame was in the server's count if it was unread before this change: a
+  // new reply moves its unread by one, so more than one now means it already had some.
+  const base = noteThreadPrior(state.threadsBase, current, root.id, Boolean(root.following) && (root.threadUnread ?? 0) > 1);
+  return { ...state, threadBadges: next, ...(base !== state.threadsBase ? { threadsBase: base } : {}) };
+}
+
+/** Threads seen on a Threads page (the first one after the bootstrap, or the view's): their unread counts join the row's (MSG-F: as the server counted them). */
+export function trackThreadsPage(state: MessagesState, threads: readonly FollowedThread[]): MessagesState {
+  const badges = { ...(state.threadBadges ?? {}) };
+  let base = state.threadsBase;
+  for (const thread of threads) {
+    base = noteThreadPrior(base, badges, thread.root.id, thread.unread > 0);
+    if (thread.unread > 0) badges[thread.root.id] = thread.unread;
+    else delete badges[thread.root.id];
+  }
+  return { ...state, threadBadges: badges, threadsBase: base };
+}
+
+/** MSG-F: the bootstrap's `threadsUnread` (absent from an older server: the count stays the threads known here). */
+export function applyThreadsUnread(state: MessagesState, count: number | undefined): MessagesState {
+  if (typeof count !== "number" || !Number.isFinite(count)) return state;
+  return { ...state, threadsBase: threadsBaseFrom(count, state.threadBadges ?? {}) };
 }
 
 /** Keeps (or clears, when there is nothing to say) a message's post notice. */
@@ -628,6 +652,14 @@ export function applyThreadState(state: MessagesState, rootId: string, change: {
   if (change.following !== undefined || change.threadUnread !== undefined) {
     const known = badges[rootId] ?? 0;
     const unread = change.following === false ? 0 : change.threadUnread ?? known;
+    // MSG-F: a thread first learnt about here was in the server's count if it was followed and unread just
+    // before (its cached root says; else a read of a followed thread means it had unread replies). Noted
+    // even when the row's own map does not change (a read of a thread it never listed still takes one off).
+    if (state.threadsBase && !(rootId in state.threadsBase.prior) && known === 0) {
+      const cached = findCachedMessage(state, rootId);
+      const prior = cached ? Boolean(cached.following) && (cached.threadUnread ?? 0) > 0 : change.following === true;
+      state = { ...state, threadsBase: noteThreadPrior(state.threadsBase, badges, rootId, prior) };
+    }
     if (unread !== known) {
       const next = { ...badges };
       if (unread > 0) next[rootId] = unread;
@@ -687,7 +719,9 @@ export function forgetChannelExtras(state: MessagesState, channelId: string): Me
   const keptNotices = Object.keys(notices).some((id) => ids.has(id)) ? Object.fromEntries(Object.entries(notices).filter(([id]) => !ids.has(id))) : notices;
   const cancelNotes = state.cancelNotes ?? {};
   const keptCancelNotes = Object.keys(cancelNotes).some((id) => ids.has(id)) ? Object.fromEntries(Object.entries(cancelNotes).filter(([id]) => !ids.has(id))) : cancelNotes;
-  const kept = keptBadges === badges && keptNotices === notices && keptCancelNotes === cancelNotes ? state : { ...state, threadBadges: keptBadges, notices: keptNotices, cancelNotes: keptCancelNotes };
+  // MSG-F: the server's count no longer has its threads either (each one known here counts no more).
+  const base = forgetThreadPriors(state.threadsBase, ids);
+  const kept = keptBadges === badges && keptNotices === notices && keptCancelNotes === cancelNotes && base === state.threadsBase ? state : { ...state, threadBadges: keptBadges, notices: keptNotices, cancelNotes: keptCancelNotes, threadsBase: base };
   // MSG-E fixes (B3): the views' live copies and the threads' agents of this conversation go too.
   return forgetAgentExtras(kept, channelId);
 }

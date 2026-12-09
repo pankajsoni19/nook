@@ -40,6 +40,50 @@ async function open(fake = data(), options: { phone?: boolean; path?: string[] }
 }
 const frame = (type: string, payload: unknown) => act(async () => { FakeEventSource.last!.emit(type, payload); });
 
+describe("1b: the Threads row's number beyond the first page", () => {
+  test("the bootstrap's 30 with a first page of 20: 30 (not 20, not 50); a read takes one off; a reply on an uncounted thread adds one", async () => {
+    const brief = { id: CHANNEL_ID, kind: "public", name: "engineering", title: "", people: [], href: `/messages/${SEGMENT}` } as never;
+    const threads = Array.from({ length: 20 }, (_, index) => ({ root: message(index + 1, { following: true, threadUnread: 2, replyCount: 3 }), latestReplies: [], unread: 2, channel: brief }));
+    const fake = data({}, [message(1, { markdown: "Root question" })], { b: { mentionable: [{ ...PRIYA, member: true }], threads } });
+    const server = fakeServer(fake);
+    server.override("GET", /^\/messages\/bootstrap$/, () => ({ channels: fake.channels, lastEventId: 1, threadsUnread: 30 }));
+    emulate();
+    const view = await mountMessages({ role: "admin", path: [SEGMENT] });
+    const row = () => q(".msg-view-row[href='/messages/threads']");
+    await view.waitFor(() => row()?.getAttribute("aria-label") === "Threads, 30 unread");
+    await wait(50);
+    expect(row()?.querySelector(".msg-mention-badge")?.textContent).toBe("30");
+    await frame("read.updated", { type: "read.updated", channelId: CHANNEL_ID, lastReadSeq: 1, unread: false, mentionCount: 0, hidden: false, threadRootId: messageId(4), following: true, threadUnread: 0 });
+    await view.waitFor(() => row()?.getAttribute("aria-label") === "Threads, 29 unread");
+    // Thread 90 (beyond the first page, nothing unread before): its first reply for you.
+    await frame("message.updated", { type: "message.updated", channelId: CHANNEL_ID, message: message(90, { following: true, threadUnread: 1, replyCount: 1 }) });
+    await view.waitFor(() => row()?.getAttribute("aria-label") === "Threads, 30 unread");
+  });
+});
+
+describe("1c: mentionables.changed refreshes whether agents are offered here", () => {
+  test("agents switched off for you: after the frame the open conversation reloads once (several frames, one reload) and @ offers no agent", async () => {
+    const fake = data();
+    const { view, server } = await open(fake);
+    const loads = () => server.calls.filter((call) => call.method === "GET" && new RegExp(`/channels/(${CHANNEL_ID}|${SHORT_ID})$`).test(call.path)).length;
+    const offered = () => qa(".mention-list [role='option']").some((option) => option.textContent?.includes("Research Agent"));
+    await typeInto(composer(), "@Res");
+    await view.waitFor(() => offered());
+    await typeInto(composer(), "");
+    const before = loads();
+    fake.views[0] = channelView({}, { canMentionAgents: false, agentsReason: "role" });
+    await frame("mentionables.changed", {});
+    await frame("mentionables.changed", {});
+    await frame("mentionables.changed", {});
+    await view.waitFor(() => loads() === before + 1, 3000);
+    await wait(1600);
+    expect(loads()).toBe(before + 1);
+    await typeInto(composer(), "@Res");
+    await wait(400);
+    expect(offered()).toBe(false);
+  });
+});
+
 describe("1a: the limit note says the server's wait", () => {
   const cases: Array<[string, Record<string, unknown>, string]> = [
     ["the minute window, 30 s left", { refused: "YOUR_LIMIT", window: "minute", retryAfterS: 30 }, "You've just asked agents here twice. Try again in about a minute."],

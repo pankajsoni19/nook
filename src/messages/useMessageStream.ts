@@ -22,7 +22,14 @@ export const STREAM_POLL_MS = 15_000;
 /** The pause before trying the stream again after it closed for good (1 s, 2 s, 4 s … 60 s). */
 export const streamRetryMs = (failures: number) => Math.min(60_000, 1000 * 2 ** Math.max(0, Math.min(failures, 6)));
 
-export function useMessageStream(store: MessagesStore, enabled: boolean, onReset: () => void): StreamState {
+/**
+ * MSG-F (T809): after a `mentionables.changed` frame the open conversation asks again whether agents may
+ * be mentioned (`you.canMentionAgents`): once, a moment later, spread over a second (the frame reaches
+ * every open stream at once, so the reloads do not all land together).
+ */
+export const mentionablesReloadMs = (random = Math.random()) => 400 + Math.round(random * 1000);
+
+export function useMessageStream(store: MessagesStore, enabled: boolean, onReset: () => void, onMentionables?: () => void): StreamState {
   const [state, setState] = useState<StreamState>("connecting");
   useEffect(() => {
     if (!enabled) return undefined;
@@ -31,6 +38,7 @@ export function useMessageStream(store: MessagesStore, enabled: boolean, onReset
     let failures = 0;
     let retry: number | null = null;
     let poll: number | null = null;
+    let reload: number | null = null;
     const stopPolling = () => { if (poll !== null) { window.clearInterval(poll); poll = null; } };
     const startPolling = () => {
       if (poll !== null) return;
@@ -64,7 +72,11 @@ export function useMessageStream(store: MessagesStore, enabled: boolean, onReset
         if (id) store.lastEventId = id;
         onReset();
       });
-      source.addEventListener("mentionables.changed", forgetMentionables);
+      source.addEventListener("mentionables.changed", () => {
+        forgetMentionables();
+        if (!onMentionables || reload !== null) return;
+        reload = window.setTimeout(() => { reload = null; onMentionables(); }, mentionablesReloadMs());
+      });
       source.addEventListener("gone", () => { closed = true; source?.close(); setState("gone"); });
       source.addEventListener("error", () => {
         if (closed) return;
@@ -89,9 +101,10 @@ export function useMessageStream(store: MessagesStore, enabled: boolean, onReset
       source?.close();
       stopPolling();
       if (retry !== null) window.clearTimeout(retry);
+      if (reload !== null) window.clearTimeout(reload);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
     };
-  }, [store, enabled, onReset]);
+  }, [store, enabled, onReset, onMentionables]);
   return state;
 }
