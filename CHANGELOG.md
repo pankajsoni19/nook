@@ -32,6 +32,15 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - Two more tests that could fail on a busy machine (a migration test's time limit, and a report review test that could meet the background check for out-of-date proposals) now pass under load.
 - An agents test that failed when certain other tests had run before it now passes in any order.
 
+**Back and Forward, drafts, and the phone menu**
+
+- **Back from an open file closes it.** In Files, Back after opening a file (from the list or from "In file text") now returns to the list as you left it, with the same folder, search text and scroll position, instead of leaving the preview open; Forward opens the file again.
+- **Back closes the phone menu and the search box, and nothing else.** With the menu (☰) or ⌘K open, Back now closes it and keeps the page you were on, instead of also going back a page; Forward opens it again. Closing it with Escape, Cancel or a tap outside leaves nothing extra in the history, and after you pick a result, Back returns to the page you searched from.
+- **Search from the phone menu is ready to type.** Tapping Search in the menu now puts the cursor in the search box.
+- **A comment you were writing on a card waits for you.** Close a card with Back, Escape, × or a tap outside before posting, and the comment, its @mentions and any files you attached are back when you open the card again in the same tab. Posting it or emptying the box clears it, and signing out forgets it.
+- **The phone menu keeps Search and Home at the top.** They stay in view however far the menu scrolls, and the menu opens at the top unless the app you are in would be out of sight, in which case it scrolls just far enough to show it.
+- In a card comment, typing right after Ctrl+Z (or Ctrl+Shift+Z) now adds to the text it brought back, a restored @mention included, instead of replacing it.
+
 ## v0.55.0 — 2026-12-09
 
 Messages: ask Nook's agents in a channel, and see previews of Nook links.

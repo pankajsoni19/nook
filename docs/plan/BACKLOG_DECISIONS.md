@@ -575,3 +575,55 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Production:** none. The server never runs a SQLite EXPLAIN, and no server statement was found left active; its own checkpoints (backup drill on a restored copy) and `VACUUM INTO` backups were not affected.
 - **Alternatives:** *catch SQLITE_LOCKED in the canary tests* (the at-rest check reads the WAL too, so it would still hold, but it hides a busy connection from the next test that needs a checkpoint or DDL); *finalize in each test file* (two of the three are lane MESSAGES' files, outside this lane; reported to them in TODO.md); *a per-file preload hook that clears the cache* (bun:sqlite has no API to reset or list a connection's statements; `sqlite_stmt` is not compiled in).
 - **Status:** final.
+
+## D1743: Files' popstate listener is registered once, so Back from an open file closes it
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG).
+- **Context:** UX review: in Files (390 and desktop), opening a file (a name row or an "In file text" hit) and pressing Back set the URL to /files but left the preview open. Cause: Files' popstate effect depended on `applyRoute`, which depends on App's `navigate`, a new function every App render. App's own popstate listener runs first and renders App (a sync-lane render whose passive effects flush in the same task, between the event's listeners), so Files' listener was removed and re-added mid-dispatch; a listener removed during a dispatch is skipped, so Files never applied the route. A probe in Chrome logged "remove, add" during the Back's dispatch. This is the same trap App's own handler hit in Wave 38 (review M1).
+- **Decision:** Files registers its popstate listener once per user and calls the newest `applyRoute` through a ref, as App does. Back restores the list as it was (folder, filter text, and the list's scroll, which the list keeps because it stays mounted); Forward reopens the file.
+- **Checked for the same cause:** every other module's popstate effect (Whiteboards, Collections, Calendar, Reports, Chat, Vault, Inbox, Tasks, Workspace modules, FriendlyLinkGate, App) has stable dependencies; only Files had a per-render one. Notes at 390 (list → note → Back) goes through App's handler and was already right (walked in the browser at 390, 1280 and 1585, before and after).
+- **Tests:** `tests/filesBackPreview.test.tsx` (a host whose own popstate listener renders first: Files' listener is not re-registered on a render with a new `navigate`, and Back closes the preview; fails on b59f239b).
+- **Status:** final.
+
+## D1744: the phone drawer is a history layer: Back closes only it, Forward opens it again
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG).
+- **Context:** UX review: at 390, with the drawer (☰) open, Back closed the drawer and also went back a page (/tasks/LAP → /tasks); in the browser at b59f239b the drawer even stayed open over the previous page. The drawer pushed nothing and registered no guard.
+- **Decision:** the drawer is a guarded layer like every sheet (`useHistoryDialogGuard`, D478/D479): opening it pushes its own sentinel entry, Back closes only it, Forward opens it again (as sheets and the card's Move to… do), and Escape, the scrim, × or a pick pop its entry, so no dead entry is left. A move made from the drawer (an app row, Account, Sign out) waits until the drawer's entry is gone (`afterDialogsReleased`, as the bell's links do) and then pushes from the page's own entry, so Back from the new page returns to the page the drawer was opened on. A link inside an app's own tree in the drawer navigates at once and replaces the sentinel (`takeDialogSentinelEntry`), which keeps the same Back.
+- **Alternatives:** *push nothing and undo Back in place* (D18's old pattern: Back would be consumed with no Forward, unlike every other layer since D479); *close the drawer on Back and let the page move too* (the bug).
+- **Tests:** `tests/shellLayersHistory.test.tsx` (Back closes only the drawer, Forward reopens it, Escape leaves no dead entry); `tests/appSidebar.test.tsx` now waits for the move after the drawer's entry goes.
+- **Status:** final.
+
+## D1745: an unposted card comment is kept per card for the tab, and restored with no question
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG), following the brief's preference for the easier flow.
+- **Context:** UX review: a comment typed on a card but not posted was lost, with no question, when the card closed by Back, Escape, × or a tap outside.
+- **Decision:** the comment box's stored text (mentions in their `@[Name](user:<id>)` form, so they come back live with their ids) and the files already uploaded for it are kept per card in the tab's memory (`src/tasks/commentDrafts.ts`, at most 50 cards) and put back when that card opens again, Forward included. Nothing is written to storage, so a reload or a new tab starts empty. Posting, or emptying the box and its files, forgets it; sign-out and a different person's session clear every draft (and a store keyed to one person clears itself when another reads it). Files are kept because they are already uploaded and only linked on post: a file deleted meanwhile makes the post fail with the usual message, and it can be removed from the list. The card description editor and the quick "New card" composer keep their questions ("Discard changes?", "Discard this card?") on Back and Escape; those are edits to the card itself, not a reply being written.
+- **Alternatives:** *a "Discard your comment?" confirm* (one more question on every close; the draft is still lost when the person says yes by habit); *both* (a question for something that is kept anyway); *sessionStorage* (survives a reload, but writes the text to the browser profile and needs clearing across tabs and sign-ins).
+- **Tests:** `tests/cardCommentDraft.test.tsx` (per person and card, emptied, sign-out, another person; the card dialog puts back "@Priya Patel please check" after unmount and posts the mention with its id, then forgets it); browser: a staged file is back too.
+- **Status:** final.
+
+## D1746: ⌘K is a history layer: Back closes only the palette, a pick moves from the page's own entry
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG).
+- **Context:** UX review: with ⌘K open, Back changed the page underneath (/notes → /tasks) and left the palette open over it (or closed it, depending on timing). Separately, opening Search from the phone drawer left focus on ☰: the drawer's focus return ran after the palette had focused its box, so typing went nowhere.
+- **Decision:** the palette uses the same guarded layer as the drawer (D1744): Back closes it and keeps the page, Forward opens it again empty (as a sheet reopens; the query is not kept), Escape, Cancel and the scrim pop its entry, and a pick (or "Search notes for …") runs once the palette's entry is gone, so Back after a pick returns to the page it was opened on, never to an invisible palette entry. The drawer's Search hands its entry to the palette (a layer replacing one in the same tick takes over its sentinel), so Back from there closes the palette and stays on the page. `useReturnFocus` no longer moves focus back to the opener when another modal dialog has taken focus meanwhile (unless the opener is inside it).
+- **Tests:** `tests/shellLayersHistory.test.tsx` (Back, Forward, Escape, a pick with no sentinel under it; the drawer's Search focuses the palette's box); `tests/leftNavPhase4.test.tsx` waits for the move after the palette's entry goes.
+- **Status:** final.
+
+## D1747: the phone drawer keeps Search and Home above its list and opens at the top unless the app on screen would be hidden
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG).
+- **Context:** UX review: at 390 the drawer opened scrolled to the active app (D1281's reveal shows the whole open group), so Search and Home were out of view (Tasks at 390×844: scrolled 431 px, Search at y −373).
+- **Decision:** in the drawer, Search and Home sit in a fixed block under the header (not in the scrolling list), so they are always in view. The list opens at the top when the current app's row shows there in full; otherwise it scrolls just far enough to show that row and up to two of its sections at the bottom (never past the row's top). An app with no sections (Messages) is brought into view the same way. Computer widths keep D1281's reveal.
+- **Alternatives:** *always open at the top* (the current app can be hidden below the fold at 390×700); *sticky Search and Home inside the list* (sticky ends with the first list, so they scroll away once Apps scrolls); *keep the reveal* (the bug).
+- **Tests:** `tests/shellLayersHistory.test.tsx` (the pins block and `drawerScrollTop`); browser at 390×844 and 390×700 on Tasks, Reports, Notes, Files, Home and Messages.
+- **Status:** final.
+
+## D1748: after an undo or redo the box's own history handled, the browser's selection collapses to its end
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG).
+- **Context:** D1741 leftover: Chrome selects the text an undo or redo brings back, so the next key replaced it, a restored mention included.
+- **Decision:** when a card comment box (`friendlyMentions`) settles a `historyUndo` / `historyRedo` change, the caret goes to the end of the browser's selection (or where the step put it). Other boxes are unchanged.
+- **Tests:** `tests/cardMentionUnits.test.tsx` (Backspace over a mention, an undo that selects "@Ada": the selection is [7, 7] and " ok" follows the live mention); browser: "Draft for @Priya Patel please check", Backspace after the name, Ctrl+Z, " x" gives "Draft for @Priya Patel x please check".
+- **Status:** final.
