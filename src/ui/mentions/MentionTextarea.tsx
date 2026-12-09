@@ -6,6 +6,7 @@ import { mentionablePeople, type MentionTarget } from "./mentionsApi";
 import { MentionList, mentionOptionId } from "./Mentions";
 import { caretRect, popoverPlace } from "../caretPopover";
 import { useEmojiTextarea } from "../emojiTextarea";
+import { displayMentions, liveTokens, rebaseTokens, storedMentions, tokensAfterPick, type MentionToken } from "../../messages/messageMentionsModel";
 
 /**
  * A `<textarea>` with the @mention picker (docs/plan/MENTIONS.md §3, D1321): typing "@" after a space
@@ -15,6 +16,13 @@ import { useEmojiTextarea } from "../emojiTextarea";
  *
  * Every instance also has the emoji `:shortcode` list and `:name:` conversion (useEmojiTextarea,
  * docs/plan/EMOJI.md D1408); when both could open, the trigger nearer the caret wins.
+ *
+ * With `friendlyMentions` (D1733, the card comment boxes) the box shows "@Name" as Messages' composer
+ * does, and `value` / `onValueChange` stay the stored text: each name picked (or opened from the
+ * stored text) is a token bound to its place (Messages' pure model, src/messages/messageMentionsModel.ts),
+ * moved by every edit and dropped once an edit touches it, so Backspace removes it a character at a
+ * time and what is left is plain text. On every change the box's text is turned back into the stored
+ * syntax, `@[Name](user:<id>)`, the same as a pick wrote before.
  */
 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> & {
@@ -23,12 +31,38 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChan
   target: MentionTarget | null;
   /** The item's kind word for people who cannot read it ("Can't see this card"). */
   noun?: string;
+  /** Show picked people as "@Name" in the box while `value` keeps the stored syntax (D1733). */
+  friendlyMentions?: boolean;
 };
+
+/** What a friendly box shows for a stored text, its tokens, and the stored text it stands for. */
+type Shown = { text: string; tokens: MentionToken[]; stored: string };
+const showStored = (stored: string): Shown => ({ ...displayMentions(stored, null), stored });
+/** The stored text of a box's text and tokens (the same syntax a pick has always written). */
+const storeShown = (text: string, tokens: readonly MentionToken[]) => storedMentions(text, tokens, { channelId: "" });
 
 // The caret helpers live in ../caretPopover (shared with the emoji list); re-exported for older imports.
 export { caretRect, popoverPlace } from "../caretPopover";
 
-export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function MentionTextarea({ value, onValueChange, target, noun = "item", onKeyDown, onSelect, onBlur, ...rest }, forwarded) {
+export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function MentionTextarea({ value: storedValue, onValueChange: onStoredChange, target, noun = "item", friendlyMentions = false, onKeyDown, onSelect, onBlur, ...rest }, forwarded) {
+  // D1733: a friendly box keeps what it shows apart from the stored value; a new stored value from
+  // the host (cleared after posting, a draft restored, another comment opened) is shown afresh.
+  const [shownState, setShown] = useState<Shown>(() => showStored(storedValue));
+  let shown = shownState;
+  if (friendlyMentions && storedValue !== shownState.stored) {
+    shown = showStored(storedValue);
+    setShown(shown);
+  }
+  const value = friendlyMentions ? shown.text : storedValue;
+  const onValueChange = (text: string) => {
+    if (!friendlyMentions) { onStoredChange(text); return; }
+    const element = ref.current;
+    const caret = element && element.selectionStart === element.selectionEnd && element.value === text ? element.selectionEnd : null;
+    const tokens = rebaseTokens(shown.tokens, shown.text, text, caret);
+    const stored = storeShown(text, tokens);
+    setShown({ text, tokens, stored });
+    onStoredChange(stored);
+  };
   const ref = useRef<HTMLTextAreaElement | null>(null);
   useImperativeHandle(forwarded, () => ref.current!, []);
   const listId = useId();
@@ -56,9 +90,11 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     if (!element || !target || element.selectionStart !== element.selectionEnd) { setTrigger(null); return; }
     const found = findMentionTrigger(text, element.selectionStart);
     if (found && found.start === dismissed.current) { setTrigger(null); return; }
+    // A name already picked ("@Priya Patel " with the caret after it) is not a new "@query".
+    if (found && friendlyMentions && liveTokens(text, shown.tokens).has(found.start)) { setTrigger(null); return; }
     if (!found) dismissed.current = null;
     setTrigger((current) => current && found && current.start === found.start && current.query === found.query ? current : found);
-  }, [target]);
+  }, [target, friendlyMentions, shown.tokens]);
 
   // People for the query, a moment after the last keystroke.
   useEffect(() => {
@@ -99,6 +135,23 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   const pick = (person: MentionCandidate) => {
     const element = ref.current;
     if (!element || !trigger || !person.canRead) return;
+    if (friendlyMentions) {
+      // "@Name " in the box, a token for its place, and the stored syntax for the host (D1733).
+      const name = `@${person.displayName.replace(/[\n\r]+/g, " ").trim()}`;
+      const after = value.slice(element.selectionStart);
+      const insert = after.startsWith(" ") ? name : `${name} `;
+      const text = `${value.slice(0, trigger.start)}${insert}${after}`;
+      const token: MentionToken = { text: name, kind: "user", id: person.id.toLowerCase(), at: trigger.start };
+      const tokens = tokensAfterPick(shown.tokens, value, element.selectionStart, { text, token });
+      const stored = storeShown(text, tokens);
+      const caret = trigger.start + insert.length + (after.startsWith(" ") ? 1 : 0);
+      setShown({ text, tokens, stored });
+      onStoredChange(stored);
+      dismissed.current = trigger.start;
+      setTrigger(null);
+      requestAnimationFrame(() => { element.focus(); element.setSelectionRange(caret, caret); });
+      return;
+    }
     const next = insertMention(value, trigger, element.selectionStart, person);
     onValueChange(next.text);
     setTrigger(null);

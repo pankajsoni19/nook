@@ -828,7 +828,7 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
                 </header>
                 {!commentReadOnly && editingComment?.id === comment.id
                   ? <div className="task-comment-edit" data-attach-zone="edit">
-                    <MentionTextarea target={{ kind: "card", id: card.id }} noun="card" value={editingComment.body} onValueChange={(body) => setEditingComment({ id: comment.id, body })} onKeyDown={(event) => {
+                    <MentionTextarea target={{ kind: "card", id: card.id }} noun="card" friendlyMentions value={editingComment.body} onValueChange={(body) => setEditingComment({ id: comment.id, body })} onKeyDown={(event) => {
                       if (event.key === "Escape") { event.preventDefault(); cancelEditingComment(); }
                       composerKey(event, () => { void saveComment(); });
                     }} aria-label="Edit comment" placeholder={commentFiles.length ? "Add text, or leave it empty to show only the files" : undefined} autoFocus rows={3} />
@@ -851,11 +851,11 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
             {commentReadOnly
               ? <p className="task-comment-empty" role="note">{roleReadOnly ? "View only: your Team role can read comments but not post them." : "View only: you can read this board's comments but not post them."}</p>
               : <div className="task-comment-composer" data-attach-zone="comment">
-              <MentionTextarea ref={composerRef} target={{ kind: "card", id: card.id }} noun="card" value={composer} onValueChange={setComposer} onKeyDown={(event) => composerKey(event, () => { void post(); })} placeholder={pendingFiles.length ? "Add a comment, or post the files alone" : composerPlaceholder} aria-label="Write a comment" rows={2} disabled={posting} />
+              <MentionTextarea ref={composerRef} target={{ kind: "card", id: card.id }} noun="card" friendlyMentions value={composer} onValueChange={setComposer} onKeyDown={(event) => composerKey(event, () => { void post(); })} placeholder={pendingFiles.length ? "Add a comment, or post the files alone" : composerPlaceholder} aria-label="Write a comment" rows={2} disabled={posting} />
               {stagedList(pendingFiles, unstage(setPendingFiles))}
               <UploadRows rows={commentUploads.rows} label="Uploading for your comment" />
               <span className="task-composer-actions">
-                <EmojiInsertButton textareaRef={composerRef} value={composer} onValueChange={setComposer} disabled={posting} className="secondary-button task-small-button" />
+                <EmojiInsertButton textareaRef={composerRef} value={composer} onValueChange={setComposer} throughInput disabled={posting} className="secondary-button task-small-button" />
                 <button className="secondary-button task-small-button" onClick={() => setSheet("comment")} aria-haspopup="dialog" disabled={posting}><Paperclip />{commentUploads.busy ? "Uploading…" : "Attach"}</button>
                 <button className="primary-button" onClick={() => { void post(); }} disabled={posting || commentUploads.busy || (!composer.trim() && pendingFiles.length === 0)}>{posting ? "Posting…" : "Comment"}</button>
               </span>
