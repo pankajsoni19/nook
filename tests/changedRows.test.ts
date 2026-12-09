@@ -121,10 +121,10 @@ const CHANGED_ROWS_ARG_ALLOWLIST: Record<string, string> = {};
 
 describe("row-count guard (D1723)", () => {
   const root = join(import.meta.dir, "..", "server");
-  test("no `changes` read in server/ outside changedRows() (server/messages excluded)", async () => {
+  test("no `changes` read in server/ outside changedRows() (server/messages included)", async () => {
     const offenders: string[] = [];
     for await (const path of new Glob("**/*.ts").scan({ cwd: root })) {
-      if (path.startsWith("messages/") || path in CHANGES_ALLOWLIST) continue;
+      if (path in CHANGES_ALLOWLIST) continue;
       const code = withoutComments(await Bun.file(join(root, path)).text());
       code.split("\n").forEach((line, index) => {
         if (readsChanges(line)) offenders.push(`server/${path}:${index + 1}`);

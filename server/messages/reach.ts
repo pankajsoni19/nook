@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import {
   MESSAGE_LIMITS, isDmKind,
   type ChannelBrief, type ChannelView, type FollowedThread, type MentionHit, type MentionableResponse, type MentionablePerson, type MentionsPage, type MessageBrief, type MessageView,
@@ -77,7 +77,7 @@ export function openDm(userId: string, userIds: readonly string[]): { channel: C
     const existing = find();
     if (existing) {
       // Re-opening a closed one puts it back where it was just opened (`activitySeq`, D1562).
-      if (db.query("UPDATE channel_members SET hidden = 0, opened_seq = (SELECT value FROM message_seq WHERE id = 1) WHERE channel_id = ? AND user_id = ? AND hidden = 1").run(existing.id, me.id).changes) {
+      if (changedRows(db.query("UPDATE channel_members SET hidden = 0, opened_seq = (SELECT value FROM message_seq WHERE id = 1) WHERE channel_id = ? AND user_id = ? AND hidden = 1"), existing.id, me.id)) {
         events.push({ channelId: existing.id, type: "read.updated", actorId: me.id, targetUserId: me.id });
       }
       return existing.id;
@@ -119,7 +119,7 @@ export function hideConversation(ref: string, userId: string): { hidden: true } 
   const { channel } = requireChannel(ref, userId, "post");
   if (!isDmKind(channel.kind)) throw invalid("Only direct messages can be closed; leave a channel instead", "NOT_A_DM");
   write((events) => {
-    if (db.query("UPDATE channel_members SET hidden = 1 WHERE channel_id = ? AND user_id = ? AND hidden = 0").run(channel.id, userId).changes) {
+    if (changedRows(db.query("UPDATE channel_members SET hidden = 1 WHERE channel_id = ? AND user_id = ? AND hidden = 0"), channel.id, userId)) {
       events.push({ channelId: channel.id, type: "read.updated", actorId: userId, targetUserId: userId });
     }
   });
@@ -208,8 +208,8 @@ export function markThreadRead(messageId: string, userId: string, seq: number): 
   const { root, channel, level } = threadRoot(messageId, userId);
   write((events) => {
     const value = threadReadValue(root.id, root.seq, seq);
-    const changed = db.query(`INSERT INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 0, ?)
-      ON CONFLICT (root_id, user_id) DO UPDATE SET last_read_seq = excluded.last_read_seq WHERE last_read_seq < excluded.last_read_seq`).run(root.id, userId, value).changes;
+    const changed = changedRows(db.query(`INSERT INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 0, ?)
+      ON CONFLICT (root_id, user_id) DO UPDATE SET last_read_seq = excluded.last_read_seq WHERE last_read_seq < excluded.last_read_seq`), root.id, userId, value);
     clearBell(userId, [`messages:t:${root.id}`]);
     if (changed && levelAtLeast(level, "post")) events.push({ channelId: channel.id, type: "read.updated", messageId: root.id, actorId: userId, targetUserId: userId });
   });

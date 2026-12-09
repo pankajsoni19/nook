@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { logger } from "../log";
 import { toolResultEnd, toolResultMarker } from "../../shared/agents";
 import { extractAgentMention, MESSAGE_LIMITS, type AgentFailureCode, type AgentLimitWindow, type AgentRefusalCode, type ChannelLevel, type MentionableAgent } from "../../shared/messages";
@@ -486,7 +486,7 @@ export function sweepOrphanedAgentReplies(): number {
   write((events) => {
     for (const row of orphans) {
       // The failure sentence counts as unread like any failure (D1595).
-      if (!db.query("UPDATE messages SET agent_state = 'failed', agent_error = 'INTERRUPTED', activity_seq = ? WHERE id = ? AND agent_state = 'running'").run(nextSeq(), row.id).changes) continue;
+      if (!changedRows(db.query("UPDATE messages SET agent_state = 'failed', agent_error = 'INTERRUPTED', activity_seq = ? WHERE id = ? AND agent_state = 'running'"), nextSeq(), row.id)) continue;
       if (row.agent_run_id) db.query("UPDATE agent_runs SET status = 'interrupted', finished_at = ? WHERE id = ? AND status IN ('queued','running','awaiting_confirmation')").run(now(), row.agent_run_id);
       events.push({ channelId: row.channel_id, type: "message.updated", messageId: row.id, actorId: null });
       if (row.thread_root_id) events.push({ channelId: row.channel_id, type: "thread.updated", messageId: row.thread_root_id, actorId: null });

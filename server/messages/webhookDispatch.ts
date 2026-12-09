@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { db } from "../db";
+import { changedRows, db } from "../db";
 import { egressFetch, EgressError } from "../agents/egress";
 import { logger } from "../log";
 import { notify } from "../notify";
@@ -90,7 +90,7 @@ function retry(id: string, nextMs: number, outcome: { lastStatus?: number | null
 const hold = (id: string, nextMs: number) => db.query("UPDATE message_webhook_deliveries SET status = 'queued', claimed_at = NULL, next_at = ? WHERE id = ?").run(iso(nextMs), id);
 
 function pause(webhook: WebhookRow, reason: "gone" | "failures", nowMs: number) {
-  const changed = db.query("UPDATE message_webhooks SET paused_at = ?, pause_reason = ?, updated_at = ? WHERE id = ? AND paused_at IS NULL").run(iso(nowMs), reason, iso(nowMs), webhook.id).changes;
+  const changed = changedRows(db.query("UPDATE message_webhooks SET paused_at = ?, pause_reason = ?, updated_at = ? WHERE id = ? AND paused_at IS NULL"), iso(nowMs), reason, iso(nowMs), webhook.id);
   if (!changed) return;
   // The banner loses this host (D1575).
   outgoingChanged(webhook.channel_id, null);
@@ -195,7 +195,7 @@ async function send(delivery: DeliveryRow, webhook: WebhookRow, nowMs: number): 
 
 /** Claims left by a crash go back to the queue (the delivery id, its `webhook-id`, stays the same). */
 export function releaseStaleWebhookClaims(nowMs = Date.now()) {
-  return db.query("UPDATE message_webhook_deliveries SET status = 'queued', claimed_at = NULL WHERE status = 'sending' AND (claimed_at IS NULL OR claimed_at < ?)").run(iso(nowMs - CLAIM_TIMEOUT_MS)).changes;
+  return changedRows(db.query("UPDATE message_webhook_deliveries SET status = 'queued', claimed_at = NULL WHERE status = 'sending' AND (claimed_at IS NULL OR claimed_at < ?)"), iso(nowMs - CLAIM_TIMEOUT_MS));
 }
 
 let ticking = false;
@@ -282,7 +282,7 @@ export async function runWebhookDispatch(options: { nowMs?: number } = {}): Prom
             if (!webhook?.url) continue;
             const wait = capWait(webhook.id, nowMs);
             if (wait > 0) { hold(head.id, nowMs + wait); counts.held += 1; moved = true; continue; }
-            if (db.query("UPDATE message_webhook_deliveries SET status = 'sending', claimed_at = ? WHERE id = ? AND status = 'queued'").run(iso(nowMs), head.id).changes !== 1) continue;
+            if (changedRows(db.query("UPDATE message_webhook_deliveries SET status = 'sending', claimed_at = ? WHERE id = ? AND status = 'queued'"), iso(nowMs), head.id) !== 1) continue;
             sendTimes.get(webhook.id)!.push(nowMs);
             moved = true;
             inFlight.total += 1;
@@ -329,7 +329,7 @@ export async function runWebhookDispatch(options: { nowMs?: number } = {}): Prom
 
 /** Deliveries older than the 7-day log go (any state). */
 export function sweepWebhookDeliveries(nowMs = Date.now()) {
-  return db.query("DELETE FROM message_webhook_deliveries WHERE created_at < ?").run(iso(nowMs - DELIVERY_RETENTION_DAYS * 86_400_000)).changes;
+  return changedRows(db.query("DELETE FROM message_webhook_deliveries WHERE created_at < ?"), iso(nowMs - DELIVERY_RETENTION_DAYS * 86_400_000));
 }
 
 /** Tests only. */

@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { config } from "../config";
 import { avatarUrlFor } from "../avatars";
 import { canWriteContent } from "../team/userRole";
@@ -955,7 +955,7 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
       if (!root || broadcast) {
         db.query("UPDATE channels SET last_seq = ? WHERE id = ?").run(seq, channel.id);
         // Posting reads the channel up to here (Slack), on every device.
-        if (db.query("UPDATE channel_members SET last_read_seq = ? WHERE channel_id = ? AND user_id = ? AND last_read_seq < ?").run(seq, channel.id, actor.userId, seq).changes) {
+        if (changedRows(db.query("UPDATE channel_members SET last_read_seq = ? WHERE channel_id = ? AND user_id = ? AND last_read_seq < ?"), seq, channel.id, actor.userId, seq)) {
           events.push({ channelId: channel.id, type: "read.updated", actorId: actor.userId, targetUserId: actor.userId });
         }
       }

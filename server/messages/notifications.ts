@@ -1,4 +1,4 @@
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 import { notify } from "../notify";
 import { WINDOW_MS } from "../mail/outbox";
 import { layout, paragraph } from "../mail/layout";
@@ -129,8 +129,7 @@ export function notifyMessage(input: { channel: ChannelRow; row: PostedRow; auth
 /** Marks the person's unread Messages bell rows with these keys read (reading or posting in the conversation or thread). */
 export function clearBell(userId: string, keys: readonly string[]) {
   if (!keys.length) return 0;
-  return db.query("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND module = 'messages' AND dedupe_key IN (SELECT value FROM json_each(?))")
-    .run(now(), userId, JSON.stringify(keys)).changes;
+  return changedRows(db.query("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND module = 'messages' AND dedupe_key IN (SELECT value FROM json_each(?))"), now(), userId, JSON.stringify(keys));
 }
 
 // ---------------------------------------------------------------- mail

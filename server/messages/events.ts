@@ -1,4 +1,4 @@
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 import { logger } from "../log";
 import { MESSAGE_LIMITS, type MessageEventType } from "../../shared/messages";
 
@@ -111,7 +111,7 @@ const RETENTION_MS = MESSAGE_LIMITS.eventRetentionDays * 86_400_000;
 
 /** Deletes events older than the retention (7 days); returns how many went. */
 export function sweepMessageEvents(time = Date.now()) {
-  return db.query("DELETE FROM message_events WHERE created_at < ?").run(new Date(time - RETENTION_MS).toISOString()).changes;
+  return changedRows(db.query("DELETE FROM message_events WHERE created_at < ?"), new Date(time - RETENTION_MS).toISOString());
 }
 
 let sweeper: ReturnType<typeof setInterval> | null = null;
