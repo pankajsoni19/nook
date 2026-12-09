@@ -21,6 +21,7 @@ Messages: ask Nook's agents in a channel, and see previews of Nook links.
 - **Agent limits say how long.** When you have asked agents too often, the note under your message now says about how long to wait ("Try again in about 2 minutes."), worked out from the limit itself instead of always "a minute".
 - **Searching pinned messages** (`has:pin`) finds them all at once: no more pages that come back empty with "Search older messages".
 - **Search finds file names.** Searching messages also matches the names of the files on them, so `q3-report` finds a message that only carries `q3-report.pdf`; a file you remove or put in the Bin stops matching, and only people who can read the message ever find it.
+- **Removing a file before sending cleans up.** A file you upload in the message box and then remove (its ×) goes to your Bin at once, instead of waiting a day in Files › Attachments; restore it from the Bin if you change your mind.
 
 ## v0.54.1 — 2026-12-08
 

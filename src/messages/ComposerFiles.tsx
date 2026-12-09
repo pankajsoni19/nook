@@ -6,6 +6,7 @@ import { kindIcon } from "../files/format";
 import { uploadForHost } from "../ui/attachments/uploadForHost";
 import { addToQueue, busyUpload, forgetLocalPreview, isImageMime, messageUploads, nameParts, oversizeText, patchQueued, rememberLocalPreview, removeFromQueue, retryQueued, uploadLimit, uploadRetryDelay, withoutPeriod, type QueuedFile } from "./attachModel";
 import { Menu } from "./Menu";
+import { discardUpload } from "./api";
 
 /** Files › "From Files" (the attach kit's picker of your own files), loaded when first opened. */
 const FromFilesSheet = lazy(() => import("../ui/attachments/AttachSheet").then((module) => ({ default: module.FromFilesSheet })));
@@ -178,7 +179,10 @@ export function useAttachQueue({ canAttach, role }: { canAttach: boolean; role?:
     halt(key);
     const item = queueRef.current.find((entry) => entry.key === key);
     // A removed upload's local preview goes too (B7); a picked Files document never had one.
-    if (item?.source === "upload" && item.documentId) forgetLocalPreview(item.documentId);
+    if (item?.source === "upload" && item.documentId) {
+      forgetLocalPreview(item.documentId);
+      discardUpload(item.documentId);
+    }
     sources.current.delete(key);
     keys.current.delete(key);
     attempts.current.delete(key);

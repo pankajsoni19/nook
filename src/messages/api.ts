@@ -46,6 +46,8 @@ export const loadPins = (channel: string) => api<PinsPage>(`${base}/channels/${r
 export const forwardMessage = (id: string, targets: string[], comment: string, confirmFiles = false) =>
   api<ForwardResult>(`${base}/messages/${ref(id)}/forward`, json("POST", { targets, ...(comment.trim() ? { comment } : {}), ...(confirmFiles ? { confirmFiles: true } : {}) }));
 export const archiveChannel = (channel: string, on: boolean) => api<{ channel: ChannelView }>(`${base}/channels/${ref(channel)}/${on ? "archive" : "unarchive"}`, json("POST"));
+/** T807: a removed chip's own upload goes to the Bin now (fire and forget; the sweeper is the fallback). */
+export const discardUpload = (id: string) => void api(`${base}/uploads/${ref(id)}`, { method: "DELETE" }).catch(() => {});
 export const binChannel = (channel: string) => api<{ deleted: true; purgeAfter: string }>(`${base}/channels/${ref(channel)}`, { method: "DELETE" });
 export const convertChannel = (channel: string, body: { to: "public" | "private"; name?: string; confirmName?: string }) => api<ConvertResult>(`${base}/channels/${ref(channel)}/convert`, json("POST", body));
 export const updateMembership = (channel: string, patch: MembershipPatch) => api<MembershipState>(`${base}/channels/${ref(channel)}/membership`, json("PATCH", patch));

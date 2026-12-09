@@ -4,7 +4,7 @@ import type { AppEnv } from "../auth";
 import { parseJson } from "../validation";
 import type { ModuleRouter } from "../workspaceRegistry";
 import { CREATABLE_CHANNEL_KINDS, MEMBER_ROLES, MESSAGE_LIMITS, NOTIFY_LEVELS } from "../../shared/messages";
-import { FileRefusal, prepareFiles } from "./files";
+import { discardDraftUpload, FileRefusal, prepareFiles } from "./files";
 import { binChannel, convertChannel, forwardMessage, listPins, setArchived, setPin, updateMembership } from "./manage";
 import { suggestValues } from "./operators";
 import { memberChannelsForPicker, memberDmsForPicker } from "./access";
@@ -21,7 +21,7 @@ import { OUTGOING_EVENTS, WEBHOOK_DIRECTIONS } from "../../shared/messageWebhook
 import { ACTION_ID, BLOCK_LIMITS } from "../../shared/messageBlocks";
 import {
   addableUsers, addMembers, bootstrap, unreadCounts, browseChannels, createChannel, deleteMessage, editMessage, joinChannel, leaveChannel, listMembers, markRead, markUnread,
-  MessagesError, postMessage, readChannel, readMessage, removeMember, requirePostable, setMemberRole, thread, timeline, updateChannel
+  MessagesError, notFound, postMessage, readChannel, readMessage, removeMember, requirePostable, setMemberRole, thread, timeline, updateChannel
 } from "./service";
 
 /**
@@ -177,11 +177,18 @@ export const MESSAGES_READ_ONLY_WRITES = [
   // MSG-D (docs/plan/MESSAGES.md §9.1, D1570): a card's button is answered by members who may post there.
   { method: "POST" as const, path: "/api/messages/messages/:id/actions", why: "click a card's button where they may post (D1570)" },
   // MSG-E (docs/plan/MESSAGES.md §10.1, D1586): stop an agent's answer they asked for (or, as a manager, any in the conversation).
-  { method: "POST" as const, path: "/api/messages/messages/:id/agent/cancel", why: "stop an agent's answer they started where they may post (D1586)" }
+  { method: "POST" as const, path: "/api/messages/messages/:id/agent/cancel", why: "stop an agent's answer they started where they may post (D1586)" },
+  // MSG-F (T807): bin their own draft upload when its chip is removed (a viewer has none: always 404).
+  { method: "DELETE" as const, path: "/api/messages/uploads/:id", why: "discard their own upload made for a draft (T807)" }
 ];
 
 export function registerMessagesRoutes(router: ModuleRouter) {
   router.get("/api/messages/bootstrap", handle((c) => bootstrap(userId(c))));
+  // MSG-F (T807): a removed chip's own draft upload goes to the Bin at once; 404 for everything else.
+  router.delete("/api/messages/uploads/:id", handle(async (c) => {
+    if (!(await discardDraftUpload(c.req.param("id") ?? "", userId(c)))) throw notFound();
+    return { deleted: true };
+  }));
   router.get("/api/messages/events", (c) => eventStream(c));
   // The sidebar badge outside Messages (D1536): your own counts, polled like the bell.
   router.get("/api/messages/unread", handle((c) => {
