@@ -13,6 +13,10 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - **The phone menu keeps Search and Home at the top.** They stay in view however far the menu scrolls, and the menu opens at the top unless the app you are in would be out of sight, in which case it scrolls just far enough to show it.
 - In a card comment, typing right after Ctrl+Z (or Ctrl+Shift+Z) now adds to the text it brought back, a restored @mention included, instead of replacing it.
 
+**Files**
+
+- **Files tells you when its text search stopped looking, and can look further.** When the best matches for your filter are all files with the word in their name, the page now says how many matches it checked instead of showing nothing, and **Check more matches** looks through the next hundred, up to about a thousand. "No matches" no longer says that no file text matches when the search had not looked that far.
+
 ## v0.55.1 — 2026-12-09
 
 Fixes on top of v0.55.0: faster search previews in every app, Files finds files that match only in their text, @Name mentions in card comments, and smaller fixes in Tasks, the phone menu and row counts.

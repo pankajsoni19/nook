@@ -156,8 +156,12 @@ export const SEARCH_RATE_LIMIT = 20;
 export const SEARCH_RATE_WINDOW_MS = 10_000;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
-/** The deepest Files page a search may ask for (D1727): the Files page asks for at most 20 + 50 + 50. */
-export const MAX_FILES_OFFSET = 200;
+/**
+ * The deepest Files page a search may ask for (D1727, D1749): the Files page reads 20 + 50 + 50 on its
+ * own, then two pages of 50 per "Check more matches". The ranked query matches every
+ * row whatever the offset; skipping rows adds little (D1749: 10,000 matches, offset 0 / 1,000: 57 / 86 ms).
+ */
+export const MAX_FILES_OFFSET = 1_000;
 
 const searchRequests = new Map<string, number[]>();
 

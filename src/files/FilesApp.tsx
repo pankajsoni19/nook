@@ -29,6 +29,7 @@ import {
   filesEmptyState,
   filterDocuments,
   textOnlyHit,
+  fileTextCappedCopy,
   isDocumentDrag,
   isSystemFolder,
   isOsFileDrag,
@@ -326,6 +327,15 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
     heading.scrollIntoView?.({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     heading.focus({ preventScroll: true });
   };
+  // D1749: after a capped text search, one press reads up to two more pages (the server allows offsets up to 1,000).
+  const textSearchMore = textSearch.canMore || textSearch.moreStatus !== "idle"
+    ? <span className="file-text-more">
+      {textSearch.moreStatus === "error" && <span role="alert">Couldn’t check more matches.</span>}
+      {textSearch.canMore && <button type="button" className="secondary-button" onClick={textSearch.loadMore} disabled={textSearch.moreStatus === "loading"}>
+        {textSearch.moreStatus === "loading" ? "Checking more matches…" : textSearch.moreStatus === "error" ? <><RotateCcw aria-hidden="true" />Try again</> : "Check more matches"}
+      </button>}
+    </span>
+    : null;
   const textCount = fileCountParts(visible.length, inFolder.length, textHits.length, textTruncated);
   const folderTitle = folder === "all" ? "All files" : folder === "shared" ? "Shared with me" : currentFolder?.name ?? "Folder";
   const pendingUploads = queue.items.filter((item) => item.status === "queued" || item.status === "uploading").length;
@@ -1038,6 +1048,11 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
           <h2 ref={textHeadingRef} tabIndex={-1} className="file-text-hits-title">In file text</h2>
           <FileSearchResults results={textHits} truncated={textTruncated} relativeTime={relativeTime} onOpen={openTextHit} label="Files whose text matches" />
         </div>}
+        {/* D1749: the search stopped at its page cap with no file that matches only in its text: say how far it looked, not nothing. */}
+        {data && (visible.length > 0 || textHits.length > 0) && textSearch.active && textSearch.status === "ready" && textSearch.capped && (textHits.length === 0 || textSearch.canMore) && <div role="listitem" className="file-text-hits file-text-status file-text-capped">
+          {textHits.length === 0 && <p className="file-text-hits-title" role="status">{fileTextCappedCopy(textSearch.results.length, textSearch.canMore)}</p>}
+          {textSearchMore}
+        </div>}
         {/* D1739: while the text search runs, a quiet line where its list will be; a failed one says so (never "No matches"). */}
         {data && inFolder.length > 0 && textSearch.active && textSearch.status === "loading" && <div role="listitem" className="file-text-hits file-text-status">
           <p className="file-text-hits-title" role="status">Searching file text…</p>
@@ -1047,7 +1062,7 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
           <button type="button" className="secondary-button" onClick={textSearch.retry}><RotateCcw aria-hidden="true" />Try again</button>
         </div>}
         {data && inFolder.length > 0 && !visible.length && !textHits.length && (textSearch.status === "idle" || textSearch.status === "ready") && <div className="empty-state"><div><Search /></div><h2>No matches</h2>
-          <p>{textSearch.status === "ready" ? <>No file names or file text here match “{query.trim()}”.</> : <>No file names here match “{query.trim()}”.</>}</p><button onClick={() => setQuery("")}>Clear filter</button></div>}
+          <p>{textSearch.status === "ready" && textSearch.capped ? <>No file names here match “{query.trim()}”. {fileTextCappedCopy(textSearch.results.length, textSearch.canMore)}</> : textSearch.status === "ready" ? <>No file names or file text here match “{query.trim()}”.</> : <>No file names here match “{query.trim()}”.</>}</p>{textSearch.status === "ready" && textSearch.capped && textSearchMore}<button onClick={() => setQuery("")}>Clear filter</button></div>}
         {data && !inFolder.length && <div className="empty-state"><div><Files /></div><h2>{emptyCopy.title}</h2><p>{emptyCopy.body}</p>{canUpload && <button onClick={() => fileInputRef.current?.click()}>Upload files</button>}</div>}
         {!data && loadError && <div className="empty-state file-load-error" role="alert"><div><TriangleAlert /></div><h2>Could not load your files</h2><p>{loadError}</p><button onClick={() => setLoadAttempt((attempt) => attempt + 1)}><RotateCcw />Try again</button></div>}
         {!data && !loadError && <p className="file-preview-note" role="status">Loading files…</p>}

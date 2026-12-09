@@ -40,7 +40,7 @@ test("later pages are read until 20 text-only hits, at most three requests; with
   asked.length = 0;
   const single = await fileSearchPages(fetchPage);
   expect(asked).toEqual([[20, 0]]);
-  expect(single).toEqual({ results: ranked.slice(0, 20), truncated: true });
+  expect(single).toEqual({ results: ranked.slice(0, 20), truncated: true, capped: false, canMore: false });
   // Never more than FILE_SEARCH_PAGES requests, even when nothing counts.
   asked.length = 0;
   const many = Array.from({ length: 500 }, (_, index) => hit(`review-${index}.txt`, true));

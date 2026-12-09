@@ -265,10 +265,17 @@
 .file-text-error .file-text-hits-title { margin-bottom: 0; color: #c9c9ce; }
 .file-text-error .secondary-button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; font-size: .8rem; }
 .file-text-error .secondary-button svg { width: 15px; height: 15px; }
+/* D1749: a capped text search says how far it looked and offers "Check more matches". */
+.file-text-capped { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-right: 14px; }
+.file-text-capped .file-text-hits-title { margin-bottom: 0; color: #c9c9ce; }
+.file-text-more { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-left: 14px; font-size: .8rem; color: #c9c9ce; }
+.empty-state .file-text-more { margin: 0 0 12px; justify-content: center; }
+.file-text-more .secondary-button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; font-size: .8rem; }
+.file-text-more .secondary-button svg { width: 15px; height: 15px; }
 /* "2 in text" in the count: a link to the "In file text" list. */
 .file-count-text { border: 0; border-radius: 5px; padding: 0 2px; background: transparent; color: var(--yellow-strong, #f5cf79); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .file-count-text:focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
 @media (max-width: 760px) {
   .file-count-text { min-height: 44px; padding: 0 6px; }
-  .file-text-error .secondary-button { min-height: 44px; }
+  .file-text-error .secondary-button, .file-text-more .secondary-button { min-height: 44px; }
 }

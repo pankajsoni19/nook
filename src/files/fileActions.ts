@@ -172,6 +172,15 @@ export function fileCountParts(shown: number, total: number, textHits = 0, moreT
   return { names: fileCountLabel(shown, total), text: `${hits} in text` };
 }
 
+/**
+ * D1749: what the Files page says when its text search read its last page and still found no file
+ * that matches only in its text: how many matches it looked at, and, when it may not look further
+ * ("Check more matches" is gone at the server's offset limit), what to do.
+ */
+export function fileTextCappedCopy(checked: number, canMore = false) {
+  return `Checked the best ${checked} matches: all match by file name.${canMore ? "" : " Add words to find files that match in their text."}`;
+}
+
 export type FolderNameCheck = { ok: true; name: string; changed: boolean } | { ok: false; error: string };
 
 /** Mirrors the server's folder rules: 1 to 120 characters after trimming, and not "Default". */
