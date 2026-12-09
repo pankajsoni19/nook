@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { queryPlan } from "./support/queryPlan";
 
 const { registeredMigrations } = await import("../server/migrations");
 const { MENTION_COUNT_SQL, MENTION_COUNTS_CTE, MENTION_COUNTS_JOIN } = await import("../server/messages/mentionCount");
@@ -90,7 +89,7 @@ describe("mention count in one pass (MSG-F)", () => {
 
   test("the plan reads the person's mention rows by index once, not each conversation's messages", () => {
     const db = fixture(20, 20, 0.2, 5);
-    const plan = queryPlan(db, newSql, " | ", { userId: uuid(1) } as never);
+    const plan = (db.query(`EXPLAIN QUERY PLAN ${newSql}`).all({ userId: uuid(1) } as never) as Array<{ detail: string }>).map((row) => row.detail).join(" | ");
     expect(plan).toContain("MATERIALIZE mention_counts");
     expect(plan).toContain("message_mentions_user");
     expect(plan).not.toContain("messages_channel_seq");

@@ -2,7 +2,6 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { db, type Session } from "./support/harness";
 import { api, newChannel, person, type Json } from "./support/messagesKit";
 import { HEAVY_TEST_TIMEOUT_MS } from "./support/cpuTime";
-import { queryPlan } from "./support/queryPlan";
 
 const { searchRows, indexMessage } = await import("../server/messages/search");
 const { parseSearch, resolveOperators } = await import("../server/messages/operators");
@@ -102,8 +101,8 @@ describe("has:pin starts from the pins", () => {
   }, HEAVY_TEST_TIMEOUT_MS);
 
   test("the plan starts from message_pins and checks words by rowid", () => {
-    const plan = queryPlan(db, `SELECT m.id FROM message_pins p CROSS JOIN messages m ON m.id = p.message_id CROSS JOIN channels c ON c.id = m.channel_id
-      CROSS JOIN message_fts ON message_fts.rowid = m.seq AND message_fts MATCH '"abc"*' ORDER BY m.seq DESC LIMIT 21`, " | ");
+    const plan = (db.query(`EXPLAIN QUERY PLAN SELECT m.id FROM message_pins p CROSS JOIN messages m ON m.id = p.message_id CROSS JOIN channels c ON c.id = m.channel_id
+      CROSS JOIN message_fts ON message_fts.rowid = m.seq AND message_fts MATCH '"abc"*' ORDER BY m.seq DESC LIMIT 21`).all() as Array<{ detail: string }>).map((row) => row.detail).join(" | ");
     expect(plan.split(" | ")[0]).toMatch(/^SCAN p\b/);
     expect(plan).toContain("VIRTUAL TABLE INDEX");
   });

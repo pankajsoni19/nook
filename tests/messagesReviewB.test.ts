@@ -2,7 +2,6 @@ import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { db, type Session } from "./support/harness";
 import { api, bareUser, channelMention, mention, newChannel, openDm, openStream, person, post, type Json } from "./support/messagesKit";
 import { cpuMs, HEAVY_TEST_TIMEOUT_MS } from "./support/cpuTime";
-import { queryPlan } from "./support/queryPlan";
 
 const { resetMessagePostLimit, UNREAD_POLLS_PER_MINUTE } = await import("../server/messages/routes");
 const { resetMessageSearchLimit, searchRows, matchQuery, SEARCH_CANDIDATES } = await import("../server/messages/search");
@@ -321,8 +320,8 @@ describe("T775 search cost", () => {
   }, HEAVY_TEST_TIMEOUT_MS);
 
   test("the plan reads the index newest first: no sort of every match", () => {
-    const plan = queryPlan(db, `SELECT m.id FROM message_fts JOIN messages m ON m.seq = message_fts.rowid
-      WHERE message_fts MATCH '"alpha"*' ORDER BY message_fts.rowid DESC LIMIT 21`, " | ");
+    const plan = (db.query(`EXPLAIN QUERY PLAN SELECT m.id FROM message_fts JOIN messages m ON m.seq = message_fts.rowid
+      WHERE message_fts MATCH '"alpha"*' ORDER BY message_fts.rowid DESC LIMIT 21`).all() as Array<{ detail: string }>).map((row) => row.detail).join(" | ");
     expect(plan).not.toContain("TEMP B-TREE");
     expect(open.id).toBeDefined();
   });
