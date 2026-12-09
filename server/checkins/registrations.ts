@@ -146,7 +146,7 @@ export function planStandupsScope(userId: string, q: string, limit: number) {
       FROM checkins_fts f JOIN responses r ON r.id = f.response_id JOIN checkin_rounds rd ON rd.id = r.subject_id JOIN checkins c ON c.id = r.host_id LEFT JOIN users u ON u.id = r.respondent_user_id
       WHERE checkins_fts MATCH $q AND c.anonymous = 0 AND ${readableCheckinSql("c")}
         AND (c.private_answers = 0 OR r.respondent_user_id = $userId OR ${readableContainerSql("checkin", "c", { minLevel: "manage" })})
-      ORDER BY rank LIMIT $limit`,
+      ORDER BY rank, f.rowid LIMIT $limit`,
     params: { q: words, userId, limit: fetch },
     page: { limit: Math.max(0, limit - names.length), source: CHECKIN_TEXT, query: words, style: PLAIN_MODULE_SNIPPETS }
   };

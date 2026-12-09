@@ -181,7 +181,7 @@ export function planFormsScope(userId: string, q: string, limit: number): Search
   if (!match) return null;
   return {
     sql: `SELECT f.*, forms_fts.rowid AS fts_rowid FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id
-      WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank LIMIT $limit`,
+      WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank, forms_fts.rowid LIMIT $limit`,
     params: { match, userId, limit: limit + 1 },
     page: { limit, source: FORM_TEXT, query: match, style: PLAIN_MODULE_SNIPPETS, skip: { column: "kind", values: ["poll", "time_poll"] } }
   };
@@ -209,7 +209,7 @@ export function planForms(userId: string, q: string, limit = 20): SearchTask | n
   const match = ftsQuery(q);
   if (!match) return null;
   return {
-    sql: `SELECT f.* FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank LIMIT $limit`,
+    sql: `SELECT f.* FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank, forms_fts.rowid LIMIT $limit`,
     params: { match, userId, limit }
   };
 }

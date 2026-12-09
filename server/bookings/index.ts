@@ -99,7 +99,7 @@ registerWorkspaceModule({
       const match = needle.replace(/["*^:()]/g, " ").split(/\s+/).filter(Boolean).map((word) => `"${word}"*`).join(" ");
       // T860: the full-text step runs in a search executor (server/searchPool.ts), its access check in the query.
       const bookings = match ? (await runSearch({
-        sql: `SELECT b.* FROM bookings_fts f JOIN bookings b ON b.rowid = f.rowid WHERE bookings_fts MATCH $match AND ${readableBookingSql("b")} ORDER BY b.start_utc DESC LIMIT $take`,
+        sql: `SELECT b.* FROM bookings_fts f JOIN bookings b ON b.rowid = f.rowid WHERE bookings_fts MATCH $match AND ${readableBookingSql("b")} ORDER BY b.start_utc DESC, f.rowid LIMIT $take`,
         params: { userId, match, take: take + 1 }
       }, userId)).rows as BookingRow[] : [];
       const results = [

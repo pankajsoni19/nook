@@ -29,7 +29,7 @@ export function planGoalsScope(userId: string, q: string, limit: number): Search
   if (!terms) return null;
   return {
     sql: `SELECT g.id, g.title, g.short_id, g.updated_at, f.rowid AS fts_rowid FROM goals_fts f JOIN goals g ON g.id = f.goal_id
-        WHERE goals_fts MATCH $terms AND ${readableGoalSql("g")} ORDER BY rank LIMIT $limit`,
+        WHERE goals_fts MATCH $terms AND ${readableGoalSql("g")} ORDER BY rank, f.rowid LIMIT $limit`,
     params: { terms, userId, limit: limit + 1 },
     page: { limit, source: GOAL_TEXT, query: terms, style: PLAIN_MODULE_SNIPPETS }
   };

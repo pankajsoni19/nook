@@ -225,7 +225,7 @@ const searchSql = (folderFilter: string) => `
           AND ${readableNotePredicate})
     )
     ${folderFilter}
-  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC
+  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC, note_fts.rowid
   LIMIT $limit
 `;
 
@@ -312,7 +312,7 @@ const publishedSearchSql = (keyCondition: string) => `
     AND ${readableNotePredicate}
     AND ($folderId IS NULL OR ${folderIdExpression} = $folderId)
     AND ${keyCondition}
-  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC
+  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC, note_fts.rowid
   LIMIT $limit
 `;
 const publishedSql = publishedSearchSql("1");

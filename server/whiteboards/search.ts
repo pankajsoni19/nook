@@ -61,7 +61,7 @@ const searchSqlText = `
   JOIN users u ON u.id = d.owner_id
   WHERE whiteboard_fts MATCH $query AND ${readableDocumentPredicate}
     AND ($ids IS NULL OR d.id IN (SELECT value FROM json_each($ids)))
-  ORDER BY bm25(whiteboard_fts, 8.0, 1.0), d.updated_at DESC
+  ORDER BY bm25(whiteboard_fts, 8.0, 1.0), d.updated_at DESC, whiteboard_fts.rowid
   LIMIT $limit OFFSET $offset
 `;
 

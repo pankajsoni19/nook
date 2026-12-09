@@ -62,6 +62,40 @@ describe("inline and executor answers are identical", () => {
     }, 30_000);
   }
 
+  test("every ranked query the pool runs orders by a unique key last, so exact ties come back in one order on every connection", async () => {
+    // A connection's plan depends on the statistics (sqlite_stat1) it loaded when it opened: an
+    // executor that opened after an ANALYZE elsewhere (a PRAGMA optimize at another process's start)
+    // can read the rows in another order than the server's connection, and ties then differ.
+    pool.configureSearchPoolForTests({ workers: 0 });
+    const term = word("ok");
+    for (const kind of KINDS) kind.seed(me.userId, `Ordered ${kind.name}`, `${term} ordered`);
+    const seen = new Map<string, string>();
+    pool.observeSearchTasksForTests((task) => {
+      const tail = task.sql.slice(task.sql.lastIndexOf("ORDER BY") + "ORDER BY".length).replace(/\s+LIMIT[\s\S]*$/, "").trim();
+      seen.set(task.sql.replace(/\s+/g, " ").slice(0, 60), tail);
+    });
+    try {
+      for (const kind of KINDS) await kind.search(me.userId, term, 5);
+      for (const scope of ["notes", "files", "whiteboards", "collections", "forms", "goals", "standups", "contacts", "time", "bookings"]) {
+        resetSearchRateLimit();
+        expect((await request(`/search?${new URLSearchParams({ q: term, scope })}`, {}, me)).status).toBe(200);
+      }
+      await searchWhiteboards(me.userId, term, 2, { offset: 2 });
+      const key = createApiKey(me.userId, { name: "Ordered", surfaces: "both", grants: ["crm", "forms"].map((module) => ({ module, permission: "read", resourceKind: null, resourceId: null })), expiresInDays: 30 } as Parameters<typeof createApiKey>[1]);
+      for (const [name, args] of [["search_crm", { q: term }], ["search_forms", { q: term }]] as Array<[string, Json]>) {
+        resetMcpLimits();
+        await invokeMcpToolForTests(name, args, key.id);
+      }
+      const { keywordTop } = await import("../server/knowledge/search");
+      await keywordTop([crypto.randomUUID()], term, 5, me.userId);
+    } finally {
+      pool.observeSearchTasksForTests(null);
+    }
+    expect(seen.size).toBeGreaterThanOrEqual(14);
+    const notTotal = [...seen].filter(([, tail]) => !/(\browid|\.id)( (ASC|DESC))?$/.test(tail)).map(([sql, tail]) => `${sql} … ORDER BY ${tail}`);
+    expect(notTotal).toEqual([]);
+  });
+
   test("notes: one folder, shared notes, another person's notes shared with everyone, an API key's chosen notes", async () => {
     const term = word("nf");
     const folder = (db.query("SELECT id FROM folders WHERE owner_id = ? LIMIT 1").get(me.userId) as { id: string } | null)?.id ?? null;

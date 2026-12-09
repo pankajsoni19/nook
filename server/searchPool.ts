@@ -123,6 +123,8 @@ let respawnAt = 0;
 let respawnTimer: ReturnType<typeof setTimeout> | null = null;
 /** The last thousand executors started, by pid (tests: none may outlive the pool). */
 const started: number[] = [];
+/** Tests only: sees every task the pool is given. */
+let taskObserver: ((task: SearchTask) => void) | null = null;
 /** Tests only: another executor script (one that exits or starts slowly). */
 let executorOverride: string | null = null;
 
@@ -444,6 +446,7 @@ function drainInline() {
  * signal of the request being served) drops or stops the search when it aborts.
  */
 export function runSearch(task: SearchTask, owner: string, options: { signal?: AbortSignal | null } = {}): Promise<SearchTaskResult> {
+  taskObserver?.(task);
   if (inlineNow()) {
     try { return Promise.resolve(runSearchTask(db, task)); } catch (error) { return Promise.reject(error); }
   }
@@ -542,6 +545,11 @@ export const searchPoolSettingsForTests = (): TestSettings => ({ ...settings, li
 /** Test hook: the clock for cooldowns, strikes and executor time; null for the real one. */
 export function setSearchPoolClockForTests(clock: (() => number) | null) {
   now = clock ?? (() => Date.now());
+}
+
+/** Test hook: a function that sees every task the pool is given; null for none. */
+export function observeSearchTasksForTests(observer: ((task: SearchTask) => void) | null) {
+  taskObserver = observer;
 }
 
 /** Test hook: start a different executor script; null for the real one. */

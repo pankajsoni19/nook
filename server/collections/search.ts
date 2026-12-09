@@ -136,7 +136,7 @@ const searchSql = (collectionFilter: string) => `
   JOIN collection_rows r ON r.id = s.row_id AND r.deleted_at IS NULL
   JOIN collections c ON c.id = r.collection_id
   WHERE collection_row_fts MATCH $query AND ${readableCollectionPredicate} ${collectionFilter}
-  ORDER BY bm25(collection_row_fts, 8.0, 1.0), r.updated_at DESC
+  ORDER BY bm25(collection_row_fts, 8.0, 1.0), r.updated_at DESC, collection_row_fts.rowid
   LIMIT $limit
 `;
 const rowSql = { all: searchSql(""), one: searchSql("AND c.id = $collectionId") };

@@ -238,7 +238,7 @@ export function planContactsScope(userId: string, q: string, limit: number): Sea
       LEFT JOIN deals d ON s.kind = 'deal' AND d.id = s.item_id AND d.deleted_at IS NULL
       LEFT JOIN interactions i ON s.kind = 'interaction' AND i.id = s.item_id
       WHERE crm_fts MATCH $match AND ${readableBooksSql("b")} AND (c.id IS NOT NULL OR co.id IS NOT NULL OR d.id IS NOT NULL OR i.id IS NOT NULL)
-      ORDER BY CASE s.kind WHEN 'contact' THEN 0 WHEN 'company' THEN 1 WHEN 'deal' THEN 2 ELSE 3 END, bm25(crm_fts) LIMIT $limit`,
+      ORDER BY CASE s.kind WHEN 'contact' THEN 0 WHEN 'company' THEN 1 WHEN 'deal' THEN 2 ELSE 3 END, bm25(crm_fts), crm_fts.rowid LIMIT $limit`,
     params: { match, userId, limit: limit + 1 },
     page: { limit, source: CRM_TEXT, query: match, style: PLAIN_MODULE_SNIPPETS }
   };
@@ -274,7 +274,7 @@ export function planCrm(userId: string, q: string, entity: CrmEntity | null, lim
         AND NOT EXISTS (SELECT 1 FROM contacts x WHERE s.kind = 'contact' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM companies x WHERE s.kind = 'company' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM deals x WHERE s.kind = 'deal' AND x.id = s.item_id AND x.deleted_at IS NOT NULL)
-      ORDER BY bm25(crm_fts) LIMIT $limit`,
+      ORDER BY bm25(crm_fts), crm_fts.rowid LIMIT $limit`,
     params: { match, userId, limit: Math.min(limit, 50), ...(entity ? { entity } : {}), ...(keyBooks ? { books: JSON.stringify(keyBooks) } : {}) },
     page: { limit: Math.min(limit, 50), source: CRM_TEXT, query: match, style: PLAIN_MODULE_SNIPPETS }
   };

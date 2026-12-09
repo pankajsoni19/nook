@@ -162,7 +162,7 @@ export const searchScope: SearchScopeDef = {
     // T860: the full-text step runs in a search executor (server/searchPool.ts), its access check in the query.
     const entries = match ? (await runSearch({
       sql: `SELECT e.id, e.description, e.started_at, e.duration_s FROM time_entry_fts f JOIN time_entries e ON e.id = f.entry_id LEFT JOIN time_projects p ON p.id = e.project_id
-        WHERE time_entry_fts MATCH $match AND ${visibleEntrySql()} ORDER BY e.started_at DESC LIMIT $limit`,
+        WHERE time_entry_fts MATCH $match AND ${visibleEntrySql()} ORDER BY e.started_at DESC, f.rowid LIMIT $limit`,
       params: { userId, match, limit: limit + 1 }
     }, userId)).rows as Array<{ id: string; description: string; started_at: string; duration_s: number | null }> : [];
     const results = [
