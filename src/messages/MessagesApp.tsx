@@ -8,13 +8,14 @@ import { EmptyState } from "../ui/EmptyState";
 import { notify } from "../ui/notify";
 import { useConfirm } from "../ui/useConfirm";
 import { useIsPhone } from "../ui/Listbox";
-import { HistoryDialogReopen } from "../ui/useHistoryDialogGuard";
+import { HistoryDialogReopen, useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
+import { editIsBackTarget } from "./editDraftModel";
 import { selfAvatarNow } from "../ui/selfAvatar";
 import { toggleAggregate } from "../tasks/reactionsModel";
 import type { RenderContext } from "../chat/markdown/render";
 import { ChannelList, DmAvatar, type ListView } from "./ChannelList";
 import { Composer } from "./Composer";
-import { emojiLoading, FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
+import { emojiLoading, forgetEditDrafts, FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
 import { dragHasFiles, useFileDrop } from "../ui/attachments/useFileDrop";
 import { BellMenu } from "./ChannelSettings";
 import type { SettingsState } from "./settingsModel";
@@ -625,6 +626,14 @@ type ChannelRoute = Extract<MessagesRoute, { view: "channel" }>;
  * closes (its save would only be refused, again and again), and files waiting in the composer go with
  * a quiet note (the composer itself is gone).
  */
+/**
+ * MSG-G (D1607): at phone width an open edit is a history layer: Back closes it (its words stay as the
+ * message's draft, see editDraftModel) and keeps the conversation; Forward never reopens it.
+ */
+function useEditBackTarget(phone: boolean, active: boolean, editingId: string | null, close: () => void) {
+  useHistoryDialogGuard(editIsBackTarget({ phone, active, editingId }), close, { reopen: null });
+}
+
 function usePostingEnded(canPost: boolean, pendingFiles: { current: number }, closeEditors: () => void) {
   const could = useRef(canPost);
   useEffect(() => {
@@ -824,6 +833,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   const archived = Boolean(view?.archivedAt);
   const pendingFiles = useRef(0);
   usePostingEnded(Boolean(view?.you.canPost) && !archived, pendingFiles, () => setEditingId(null));
+  useEditBackTarget(phone, active, editingId, () => setEditingId(null));
   // Review C B8: every drag of files over the open pane is caught (the browser never opens the file in
   // place of the app); where files cannot go, the overlay says why and the drop does nothing.
   const dropNo = dropRefusal({ archived, canPost: Boolean(view?.you.canPost), canJoin: Boolean(view?.you.canJoin), canAttach: Boolean(view?.you.canAttach), loaded: Boolean(view), role: shared.role });
@@ -1036,7 +1046,7 @@ function StreamBar({ state }: { state: StreamState }) {
  */
 const cameFrom = new Map<string, string>();
 /** Tests: forget this module's tab-level state (where each address was opened from). */
-export function resetMessagesAppForTests() { cameFrom.clear(); }
+export function resetMessagesAppForTests() { cameFrom.clear(); forgetEditDrafts(); }
 /** Tests: how many addresses remember where they were opened from. */
 export const cameFromSizeForTests = () => cameFrom.size;
 
@@ -1089,6 +1099,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   const canCompose = channel.you.canPost && !channel.archivedAt;
   const pendingFiles = useRef(0);
   usePostingEnded(canCompose, pendingFiles, () => setEditingId(null));
+  useEditBackTarget(shared.phone, active, editingId, () => setEditingId(null));
   const dropNo = dropRefusal({ archived: Boolean(channel.archivedAt), canPost: channel.you.canPost, canAttach: Boolean(channel.you.canAttach), gone: Boolean(thread?.gone), role: shared.role });
   const drop = useFileDrop((files) => { if (!dropNo) attachRef.current?.(files); }, { enabled: active });
   // The thread's own drop zone: a drop it caught never reaches the channel's (one it left alone does: B8).

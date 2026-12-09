@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { installDom } from "./support/dom";
-import { emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
+import { browser, emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
+import { draftOnClose, editIsBackTarget } from "../src/messages/editDraftModel";
 import { CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import { resetLazyParts } from "../src/messages/lazyPart";
 import { setMentionListImportForTests } from "../src/messages/useComposerMentions";
 import { setAttachEngineImportForTests } from "../src/messages/ComposerFiles";
 import { searchToTake, typesIntoSearch } from "../src/messages/pickerSearch";
+import { messageUploads } from "../src/messages/attachQueueModel";
 
 /**
  * MSG-G (D1608): the parts moved out of the Messages chunk keep the keystroke rule: the @ list's rows
@@ -119,11 +121,81 @@ describe("the phone emoji picker takes typed keys into its search (D1608)", () =
   });
 });
 
+describe("an open edit is a Back target at phone width (D1607)", () => {
+  test("editIsBackTarget: phone, the pane on screen, an edit open", () => {
+    expect(editIsBackTarget({ phone: true, active: true, editingId: "m1" })).toBe(true);
+    expect(editIsBackTarget({ phone: false, active: true, editingId: "m1" })).toBe(false);
+    expect(editIsBackTarget({ phone: true, active: false, editingId: "m1" })).toBe(false);
+    expect(editIsBackTarget({ phone: true, active: true, editingId: null })).toBe(false);
+  });
+
+  test("draftOnClose: Save or Cancel keep nothing; unchanged keeps nothing; changed words or a file marked keep the stored words", () => {
+    const stored = () => "Hi @[Priya](user:p)";
+    expect(draftOnClose({ finished: true, original: "Hi", current: "Hi there", stored, removeFileIds: [] })).toBeNull();
+    expect(draftOnClose({ finished: false, original: "Hi", current: "Hi", stored, removeFileIds: [] })).toBeNull();
+    expect(draftOnClose({ finished: false, original: "Hi", current: "Hi @Priya", stored, removeFileIds: [] })).toEqual({ markdown: "Hi @[Priya](user:p)", error: null, removeFileIds: [] });
+    expect(draftOnClose({ finished: false, original: "Hi", current: "Hi", stored: () => "Hi", removeFileIds: ["f1"] })).toEqual({ markdown: "Hi", error: null, removeFileIds: ["f1"] });
+  });
+
+  async function editFromSheet(view: Awaited<ReturnType<typeof open>>["view"]) {
+    await view.click(rowWith("My own words")!.querySelector<HTMLElement>(".msg-row-more")!);
+    const sheet = await view.waitFor(() => q(".msg-action-sheet"));
+    await view.click([...sheet.querySelectorAll<HTMLElement>("button")].find((button) => button.textContent?.includes("Edit message"))!);
+    await view.waitFor(() => !q(".msg-action-sheet"));
+    return await view.waitFor(() => q(`${ACTIVE} .msg-edit-input`) as HTMLTextAreaElement | null);
+  }
+
+  test("sheet → Edit → type → Back closes it and keeps the conversation; Forward does not reopen; Edit again shows the words; Cancel clears them", async () => {
+    const { view } = await open({ phone: true });
+    const path = window.location.pathname;
+    const length = window.history.length;
+    const box = await editFromSheet(view);
+    await typeInto(box, "My own words, changed");
+    await browser(view, "back");
+    await view.waitFor(() => !q(`${ACTIVE} .msg-edit-input`));
+    expect(window.location.pathname).toBe(path);
+    expect(rowWith("My own words")).not.toBeNull();
+    await browser(view, "forward");
+    await wait(30);
+    expect(q(`${ACTIVE} .msg-edit-input`)).toBeNull();
+    expect(window.location.pathname).toBe(path);
+    const again = await editFromSheet(view);
+    expect(again.value).toBe("My own words, changed");
+    await view.click([...document.querySelectorAll<HTMLElement>(`${ACTIVE} .msg-edit-actions button`)].find((button) => button.textContent === "Cancel")!);
+    await view.waitFor(() => !q(`${ACTIVE} .msg-edit-input`));
+    expect(window.location.pathname).toBe(path);
+    expect(window.history.length).toBeLessThanOrEqual(length + 1);
+    const third = await editFromSheet(view);
+    expect(third.value).toBe("My own words");
+  });
+
+  test("Save clears the draft and leaves no entry: Back after it goes where it went before the edit", async () => {
+    emulate({ phone: true });
+    const server = fakeServer(data());
+    const view = await mountMessages({ role: "admin", path: [] });
+    const link = await view.waitFor(() => qa("a.msg-channel-row").find((row) => row.getAttribute("href")?.includes(SEGMENT)) ?? null);
+    await view.click(link);
+    await view.waitFor(() => rowWith("My own words"));
+    const box = await editFromSheet(view);
+    await typeInto(box, "Saved words");
+    await browser(view, "back");
+    const again = await editFromSheet(view);
+    expect(again.value).toBe("Saved words");
+    await view.click(q(`${ACTIVE} .msg-edit-actions button[type='submit']`)!);
+    await view.waitFor(() => !q(`${ACTIVE} .msg-edit-input`));
+    expect(server.calls.some((call) => call.method === "PATCH")).toBe(true);
+    expect(window.location.pathname).toBe(`/messages/${SEGMENT}`);
+    await browser(view, "back");
+    await view.waitFor(() => q(".msg-app")?.getAttribute("data-pane") === "list");
+    expect(window.location.pathname).toBe("/messages");
+  });
+});
+
 describe("files given before the upload work is in (D1608)", () => {
   test("two pastes while it loads: both chips appear, in order, once it is there; nothing is refused", async () => {
     const saved = (globalThis as any).XMLHttpRequest;
-    // Uploads that never finish: the chips stay in the box.
-    (globalThis as any).XMLHttpRequest = class { upload = {}; open() {} setRequestHeader() {} send() {} abort() {} };
+    // Uploads that never finish (the chips stay in the box) until the box goes: an abort frees the tab's upload line for the next file.
+    (globalThis as any).XMLHttpRequest = class { upload = {}; onabort: (() => void) | null = null; open() {} setRequestHeader() {} send() {} abort() { this.onabort?.(); } };
     try {
       const held = gate(() => import("../src/messages/attachEngine"));
       setAttachEngineImportForTests(held.load);
@@ -141,6 +213,9 @@ describe("files given before the upload work is in (D1608)", () => {
       await view.waitFor(() => qa(`${ACTIVE} .msg-chip`).length === 2);
       expect(qa(`${ACTIVE} .msg-chip`).map((chip) => chip.textContent?.includes("first") ? "first" : chip.textContent?.includes("second") ? "second" : "?")).toEqual(["first", "second"]);
       expect(q(`${ACTIVE} .msg-chips-notice`)).toBeNull();
+      // The box goes: its uploads are aborted, so the tab's line is free for the next test file.
+      await view.unmount();
+      expect(messageUploads.running()).toEqual([]);
     } finally { (globalThis as any).XMLHttpRequest = saved; }
   });
 });

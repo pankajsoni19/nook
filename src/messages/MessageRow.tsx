@@ -284,6 +284,8 @@ export const takeEditDraft = (messageId: string) => {
   editDrafts.delete(messageId);
   return draft;
 };
+/** Tests (and a different person on the tab): no edit drafts. */
+export const forgetEditDrafts = () => editDrafts.clear();
 
 /** Fits a textarea to its content up to `max` (`border` adds the element's own border, which scrollHeight leaves out). */
 export function grow(element: HTMLTextAreaElement, max = 320, border = 2) {
