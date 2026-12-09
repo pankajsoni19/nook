@@ -166,7 +166,7 @@ export function AuditLog({ route, role, phone, go, back, context }: AuditLogProp
       {/* On the list alone this is the in-app Back (history parity); beside an open run it goes to the chats. */}
       <button type="button" className="chat-link audit-back-link" onClick={() => { if (runId) go(chatRoute()); else back(); }}><ChevronLeft aria-hidden="true" />Chats</button>
       <h2 className="audit-title"><ScrollText aria-hidden="true" />Audit log</h2>
-      <p className="chat-muted">Runs of your agents through API keys and MCP, kept for a limited time. They never appear as chats.{admin ? " As an admin you see every key's runs as metadata; their content only for your own keys." : ""}</p>
+      <p className="chat-muted">Runs of your agents through API keys and MCP, and their answers in Messages (as metadata), kept for a limited time; none of them appear as chats.{admin ? " As an admin you see every key's runs as metadata; their content only for your own keys." : ""}</p>
       <div className="audit-actions">
         <button type="button" className="secondary-button" onClick={() => setFiltering(true)} aria-haspopup="dialog"><Filter aria-hidden="true" />Filters{count ? ` (${count})` : ""}</button>
         <a className="secondary-button" href={auditExportUrl(filter)} download title="Your own runs that match the filters, up to 1,000, as JSON"><Download aria-hidden="true" />Export</a>

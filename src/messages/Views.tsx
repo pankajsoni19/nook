@@ -109,7 +109,7 @@ function BriefMessage({ message: loaded, shared, small = false, channel = null }
       {message.deleted ? <p className="msg-tombstone">This message was deleted.</p>
         : message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={shared.context} host={host} choiceId={message.id} updatedAt={message.updatedAt ?? null} />
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
-          : message.agent && message.agent.state !== "done" ? <p className="msg-muted msg-brief-agent">{message.agent.state === "running" ? "Thinking…" : message.agent.state === "cancelled" ? "Cancelled." : `Couldn't answer: ${agentErrorText(message.agent.error, message.author?.runBy?.name)}`}</p>
+          : message.agent && message.agent.state !== "done" ? <p className="msg-muted msg-brief-agent">{message.agent.state === "running" ? "Thinking…" : message.agent.state === "cancelled" ? "Cancelled." : `Couldn't answer: ${agentErrorText(message.agent.error, message.author?.runBy?.name, message.agent.owner)}`}</p>
           : <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={shared.me} context={shared.context} /></div>}
       {message.editedAt && !message.deleted && <span className="msg-edited">(edited)</span>}
     </div>

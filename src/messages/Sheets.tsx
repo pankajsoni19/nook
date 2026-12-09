@@ -211,6 +211,9 @@ export function ActionSheet({ message, me, canPost, canManage, inThread, viaLong
 /** The external-link sheet (Chat's, T304): the full address before it is followed. MSG-F: loaded with the sheets (the chunk budget). */
 export function ExternalLinkSheet({ href, onClose, onCopy }: { href: string; onClose: () => void; onCopy: (href: string) => void }) {
   useHistoryDialogGuard(true, onClose);
+  // D1604: focus starts on Open (the dialog's own effect, which runs first, would leave it on the icon-only ×): Enter opens, Escape cancels.
+  const openRef = useRef<HTMLAnchorElement>(null);
+  useEffect(() => { openRef.current?.focus({ preventScroll: true }); }, []);
   let host = href;
   try { host = new URL(href).host; } catch { /* shown as is */ }
   return <ModalDialog title="Open this link?" eyebrow={host} onClose={onClose} className="msg-dialog msg-link-sheet">
@@ -219,7 +222,7 @@ export function ExternalLinkSheet({ href, onClose, onCopy }: { href: string; onC
     <footer className="file-dialog-actions">
       <button type="button" className="secondary-button" onClick={() => onCopy(href)}>Copy link</button>
       <button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
-      <a className="primary-button msg-link-open" href={href} target="_blank" rel="noopener noreferrer" onClick={onClose}>Open</a>
+      <a className="primary-button msg-link-open" href={href} target="_blank" rel="noopener noreferrer" onClick={onClose} ref={openRef}>Open</a>
     </footer>
   </ModalDialog>;
 }

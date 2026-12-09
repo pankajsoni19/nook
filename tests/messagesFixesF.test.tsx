@@ -262,3 +262,32 @@ describe("removing a file chip (M4)", () => {
     expect(document.activeElement).toBe(q(".msg-composer-input"));
   });
 });
+
+// ---------------------------------------------------------------- the small ones
+
+describe("small fixes (review F, low)", () => {
+  test("the link sheet opens with focus on Open (never the icon-only ×)", async () => {
+    const { ExternalLinkSheet } = await import("../src/messages/Sheets");
+    await render(<ExternalLinkSheet href="https://example.com/a/b" onClose={() => undefined} onCopy={() => undefined} />);
+    await wait(0);
+    expect(document.activeElement?.textContent).toBe("Open");
+    expect(document.activeElement?.classList.contains("msg-link-open")).toBe(true);
+  });
+
+  test("an agent's model error reads the same on a Threads card as in the thread pane (the owner named when known)", async () => {
+    const ROOT = messageId(1);
+    const agent = { id: "0a6e0000-0000-4000-8000-000000000001", name: "Research Agent", avatarUrl: null, kind: "agent", icon: "🔎", color: "#5b5bd6", runBy: { id: ME.id, name: ME.name } } as never;
+    const failed = message(2, { threadRootId: ROOT, author: agent, markdown: "", agent: { state: "failed", error: "MODEL_ERROR", owner: "Ada Admin", canCancel: false } });
+    const root = message(1, { markdown: "Root question", following: true, replyCount: 1 });
+    const brief = { id: CHANNEL_ID, shortId: SHORT_ID, kind: "public", name: "engineering", title: "engineering", people: [], href: `/messages/${SEGMENT}` } as never;
+    const fake = data();
+    fake.messages[CHANNEL_ID] = [root];
+    fake.threads[ROOT] = [failed];
+    fake.b = { mentionable: [], threads: [{ root, latestReplies: [failed], unread: 0, channel: brief }] } as never;
+    emulate();
+    fakeServer(fake);
+    const view = await mountMessages({ role: "admin", path: ["threads"] });
+    const line = await view.waitFor(() => q(".msg-thread-card .msg-brief-agent"));
+    expect(line.textContent).toBe("Couldn't answer: the AI model returned an error. Ask again; if it keeps failing, tell the agent's owner (Ada Admin).");
+  });
+});
