@@ -261,3 +261,54 @@ test("Forward onto the drawer's entry after the window widened does not open it,
     (window as unknown as { innerWidth: number }).innerWidth = width;
   }
 });
+
+test("closing the palette puts focus back where it was, else on the ☰ (phone) or the sidebar's Search, never the body", async () => {
+  quietApi();
+  const width = window.innerWidth;
+  (window as unknown as { innerWidth: number }).innerWidth = 390;
+  const frame = async () => { await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(() => resolve(null))); await Bun.sleep(20); }); };
+  try {
+    startOnBoard();
+    const view = await render(<AppFrame tree={tree()} displayName="Ada" onNavigate={noop} onAccount={noop} onSignOut={noop}><Page routes={[]} /></AppFrame>);
+    const menu = view.container.querySelector<HTMLButtonElement>(".shell-menu-button")!;
+    // Phone: ☰ → Search → Escape: focus is on the ☰.
+    await view.click(menu);
+    await view.click(document.querySelector<HTMLButtonElement>("#app-drawer .app-sidebar-search")!);
+    await act(async () => { await Bun.sleep(80); });
+    await key(document.querySelector('.palette input[role="combobox"]')!, { key: "Escape" });
+    await frame();
+    expect(document.querySelector(".palette")).toBeNull();
+    expect(document.activeElement).toBe(menu);
+    // Back closes it the same way.
+    await view.click(menu);
+    await view.click(document.querySelector<HTMLButtonElement>("#app-drawer .app-sidebar-search")!);
+    await act(async () => { await Bun.sleep(80); });
+    expect(document.querySelector(".palette")).not.toBeNull();
+    await browser(view, "back");
+    await frame();
+    expect(document.querySelector(".palette")).toBeNull();
+    expect(document.activeElement).toBe(menu);
+    await view.unmount();
+  } finally {
+    (window as unknown as { innerWidth: number }).innerWidth = width;
+  }
+  // A computer: the opener gets focus back; when it has gone, the sidebar's Search.
+  await view2();
+  async function view2() {
+    startOnBoard();
+    const holder = document.createElement("button");
+    holder.textContent = "Somewhere";
+    document.body.append(holder);
+    const view = await render(<AppFrame tree={tree()} displayName="Ada" onNavigate={noop} onAccount={noop} onSignOut={noop}><Page routes={[]} /></AppFrame>);
+    holder.focus();
+    await key(holder, { key: "k", ctrlKey: true });
+    await key(document.querySelector('.palette input[role="combobox"]')!, { key: "Escape" });
+    await frame();
+    expect(document.activeElement).toBe(holder);
+    await key(holder, { key: "k", ctrlKey: true });
+    holder.remove();
+    await key(document.querySelector('.palette input[role="combobox"]')!, { key: "Escape" });
+    await frame();
+    expect(document.activeElement).toBe(view.container.querySelector(".app-sidebar .app-sidebar-search"));
+  }
+});

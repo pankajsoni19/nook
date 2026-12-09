@@ -81,6 +81,10 @@ export function isShortcutSheetKey(event: Pick<KeyboardEvent, "key" | "metaKey" 
 }
 
 /** A modal of the page (a dialog, a sheet) is open; the phone drawer and the palette are the frame's own. */
+/** On screen (not display: none, nor inside a hidden ancestor). */
+const isShown = (element: Element) => typeof element.checkVisibility !== "function" || element.checkVisibility();
+/** The first element matching `selector` that is shown. */
+const shownElement = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].find(isShown) ?? null;
 const pageModalOpen = () => typeof document !== "undefined" && document.querySelector('[aria-modal="true"]:not(#app-drawer):not(.palette)') !== null;
 
 /**
@@ -102,6 +106,8 @@ export function AppFrame({ tree, displayName, avatarUrl, onNavigate, onAccount, 
   }, []);
   const railForced = railHolds > 0 && sidebar.mode !== "drawer";
   const mode = railForced ? "rail" : sidebar.mode;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const leaveGuardRef = useRef<LeaveGuard | null>(null);
   const inboxShown = tree.primary.some((item) => item.kind === "inbox");
   const notificationsShown = tree.primary.some((item) => item.kind === "notifications");
@@ -150,13 +156,33 @@ export function AppFrame({ tree, displayName, avatarUrl, onNavigate, onAccount, 
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const rememberFocus = () => {
     const active = typeof document === "undefined" ? null : document.activeElement;
-    if (active instanceof HTMLElement && !active.closest(".palette, #app-drawer")) returnFocusRef.current = active;
+    if (!(active instanceof HTMLElement) || active === document.body) { returnFocusRef.current = null; return; }
+    if (active.closest(".palette")) return;
+    // The phone drawer closes as the palette opens: focus comes back to the ☰ that opened the drawer.
+    returnFocusRef.current = active.closest("#app-drawer") ? shownElement(".shell-menu-button") : active;
   };
-  const restoreFocus = () => {
+  /**
+   * After the palette or a sheet closed without going anywhere: back to what had focus when it opened,
+   * while it is still on the page and shown; else the ☰ (phone) or the sidebar's Search; never the body.
+   */
+  const restorePendingRef = useRef(false);
+  const restoreFocus = () => { restorePendingRef.current = true; };
+  // Once the layer has gone from the page (Back closes it from a popstate, which renders later).
+  useEffect(() => {
+    if (paletteOpen || sheet || !restorePendingRef.current) return undefined;
+    restorePendingRef.current = false;
     const element = returnFocusRef.current;
     returnFocusRef.current = null;
-    if (element?.isConnected) window.requestAnimationFrame(() => element.focus({ preventScroll: true }));
-  };
+    const frame = window.requestAnimationFrame(() => {
+      // Another layer opened as this one closed and holds focus: leave it there.
+      const active = document.activeElement;
+      if (active instanceof Element && active !== document.body && active.isConnected && active.closest('[aria-modal="true"]')) return;
+      const fallback = modeRef.current === "drawer" ? shownElement(".shell-menu-button") : shownElement(".app-sidebar .app-sidebar-search");
+      const target = element && element.isConnected && isShown(element) ? element : fallback;
+      target?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [paletteOpen, sheet]);
   const openPalette = useCallback(() => { rememberFocus(); closeDrawer(); setSheet(null); setPaletteOpen(true); }, [closeDrawer]);
   const openSheet = useCallback((which: "shortcuts" | "customize") => { if (!returnFocusRef.current) rememberFocus(); closeDrawer(); setPaletteOpen(false); setSheet(which); }, [closeDrawer]);
   const closePalette = () => { setPaletteOpen(false); restoreFocus(); };
