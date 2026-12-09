@@ -328,6 +328,39 @@ describe("finding 6: a change of access mid-run stops the run", () => {
     }
   }, 30_000);
 
+  test("docs/OPERATIONS.md 'Turning it off' as built (MSG-F): an answer under way stops, a new mention is refused at once, posted answers stay", async () => {
+    const { runWatch } = await import("../server/agents/loop");
+    const before = runWatch.intervalMs;
+    runWatch.intervalMs = 50;
+    const setSwitch = async (on: boolean) => {
+      const current = await api(admin, "GET", "/workspace/settings");
+      expect((await api(admin, "PUT", "/workspace/settings", { settings: { messagesAgents: on }, revision: current.body.revision })).status).toBe(200);
+    };
+    try {
+      const room = await newChannel(asha);
+      const done = await mentionAgent(asha, room.id, `${helperMention()} quick`);
+      const answered = await waitDone(done.body.agent.messageId);
+      const underWay = await mentionAgent(asha, room.id, `${helperMention()} INJECT slow`);
+      expect(underWay.body.agent.started).toBe(true);
+      await setSwitch(false);
+      try {
+        // Under way: stops (it does not finish), with "this is no longer allowed here".
+        expect(await waitDone(underWay.body.agent.messageId)).toMatchObject({ agent_state: "failed", agent_error: "NO_LONGER_ALLOWED" });
+        // New: refused at once (the message posts; the mention stays text).
+        const refused = await mentionAgent(asha, room.id, `${helperMention()} after`);
+        expect(refused.status).toBe(201);
+        expect(refused.body.agent).toEqual({ refused: "AGENTS_OFF" });
+        // Posted: stays as it was.
+        expect(answered?.agent_state).toBe("done");
+        expect(stateOf(done.body.agent.messageId)).toEqual(answered);
+      } finally {
+        await setSwitch(true);
+      }
+    } finally {
+      runWatch.intervalMs = before;
+    }
+  }, 30_000);
+
   test("an agent in the Bin is no live chip: its mention reads as text with the typed name", async () => {
     const binned = await api(asha, "POST", "/agents", { name: uniqueName("Binned"), providerId });
     const binnedId = binned.body.agent.id as string;
