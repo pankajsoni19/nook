@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { withResourceLock } from "../storage";
 import { format, parse, scopedBoardId } from "../../shared/taskQuery";
 import { LANE_MODES, laneModeOfKey, normalizeCollapsedLanes, NONE_LANE, type LaneMode } from "../../shared/taskLanes";
@@ -238,17 +238,17 @@ export function patchView(userId: string, viewId: string, input: ViewPatchInput)
     db.transaction(() => {
       const timestamp = now();
       applyRenumber("task_views", plan?.renumbered ?? null);
-      const updated = db.query(`UPDATE task_views SET name = COALESCE($name, name), query = COALESCE($query, query),
+      const updated = changedRows(db.query(`UPDATE task_views SET name = COALESCE($name, name), query = COALESCE($query, query),
           display_json = COALESCE($display, display_json), position = COALESCE($position, position),
           revision = revision + 1, updated_at = $timestamp
-        WHERE id = $viewId AND revision = $revision`).run({
+        WHERE id = $viewId AND revision = $revision`), {
         name: input.name ?? null,
         query: query ?? null,
         display: display ? JSON.stringify(display) : null,
         position: plan?.position ?? null,
         timestamp, viewId, revision: input.revision
       });
-      if (updated.changes !== 1) throw new Error("Concurrent view update detected");
+      if (updated !== 1) throw new Error("Concurrent view update detected");
       // A pin lasts only while the view is on that board (D658): a filter edited onto other boards drops it.
       if (query !== undefined) {
         const onBoard = viewBoardId(query);

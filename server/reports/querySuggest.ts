@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { blockKeys, REPORT_LIMITS, type ReportBlock, type ReportSpec } from "../../shared/reports";
 import { INSTRUCTION_LIMITS, type ReportInstruction } from "../../shared/reportsEdit";
 import { QUERY_EDIT_LIMITS, type PreviewBlockCheck, type QueryEditPreview } from "../../shared/reportsQueryEdit";
@@ -206,7 +206,7 @@ type SuggestionRow = InstructionRow & { suggested_query?: string | null };
 
 const fail = (row: SuggestionRow, reason: string) => {
   const at = now();
-  const changed = db.query("UPDATE report_instructions SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'queued'").run(reason, at, at, row.id).changes;
+  const changed = changedRows(db.query("UPDATE report_instructions SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'queued'"), reason, at, at, row.id);
   if (changed) audit(row.author_id, null, "reports.query.suggest_stale", { reportId: row.report_id, instructionId: row.id, queryKey: row.suggested_query });
 };
 

@@ -77,6 +77,40 @@ test("the sticky title column paints over scrolled cells, avatar stacks included
   expect(zIndex(".task-table thead .task-table-title")).toBeGreaterThan(zIndex(".task-table .task-table-title"));
 });
 
+test("at 390 px the first view holds the title, the column and the whole assignee stack (D1730)", () => {
+  const css = readFileSync(new URL("../src/tasks/boardViews.css", import.meta.url), "utf8");
+  const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
+  const value = (selector: string, property: string) => Number(new RegExp(`  ${selector.replace(/[.*]/g, "\\$&")} \\{[^}]*?\\b${property}: (-?\\d+)px`).exec(phone)?.[1] ?? NaN);
+  const title = value(".task-table .task-table-title", "width");
+  const face = value(".task-table-people .task-avatar", "width");
+  const overlap = -value(".task-table-people .task-avatar", "margin-left");
+  // Three faces and "+N" (FACE_PEOPLE), each overlapping the one before.
+  const stack = 4 * face - 3 * overlap;
+  // A 390 px phone: 16 px page padding on each side, the "Column" column (about 97 px with its sort
+  // button), and the assignee cell's 10 px padding before the stack.
+  const visible = 390 - 32 - title - 97 - 10;
+  expect(stack).toBeLessThanOrEqual(visible);
+  expect(title).toBeGreaterThanOrEqual(170);
+});
+
+test("at 390 px a table row's title cell is the key over a two-line title in one open button; ⋯ and the copy-key button are left to the card (D1738)", () => {
+  const keyed = boardData({ columns: [column(todo, "To do", 1)], tags: [], cards: [card("k1", { title: "Prepare the public launch announcement", key: "LAP-1" })] });
+  const markup = renderToStaticMarkup(<BoardTable board={keyed} cards={keyed.cards} sort={null} today={context.today} filtered={false} onSort={noop} onOpenCard={noop} onCardMenu={noop} />);
+  expect(markup).toContain('data-open-card="k1"><span class="task-table-open-key">LAP-1 </span><span class="task-table-open-title">Prepare the public launch announcement</span></button>');
+  // Wider screens keep the copy-key button and ⋯.
+  expect(markup).toContain('aria-label="LAP-1: copy a link to this card"');
+  expect(markup).toContain("task-table-more");
+  const css = readFileSync(new URL("../src/tasks/boardViews.css", import.meta.url), "utf8");
+  expect(css).toContain("\n.task-table-open-key { display: none; }");
+  const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
+  expect(phone).toContain(".task-table-title-cell > .task-table-key, .task-table-title-cell > .task-table-more { display: none; }");
+  expect(phone).toContain(".task-table-open { min-height: 44px; display: grid;");
+  // A wrapping title would let the table squeeze the sticky column to its longest word: it keeps its width.
+  expect(phone).toContain(".task-table .task-table-title { width: 178px; min-width: 178px; max-width: 178px; }");
+  expect(phone).toMatch(/\.task-table-open-key \{ display: block;/);
+  expect(phone).toMatch(/\.task-table-open-title \{ display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2;/);
+});
+
 test("an empty table says whether filters hide the cards", () => {
   expect(renderToStaticMarkup(<BoardTable board={board} cards={[]} sort={null} today={context.today} filtered onSort={noop} onOpenCard={noop} onCardMenu={noop} />)).toContain("No cards match these filters.");
 });

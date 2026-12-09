@@ -1,6 +1,7 @@
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 import { buildFtsQuery, cleanIndexText, HIT_END, HIT_START, toSegments, type Segment } from "../search";
 import { readableCollectionPredicate } from "./access";
+import { MARKED_SNIPPETS, pageSnippets, type FtsTextSource } from "../searchSnippets";
 import { parseStoredSchema, readValues, type CollectionSchema, type FieldDefinition, type RowValues } from "./schema";
 import { logger } from "../log";
 
@@ -82,8 +83,8 @@ export const RECONCILE_BATCH = 500;
 export function reconcileCollectionSearchIndex(): CollectionSearchCounts {
   const counts: CollectionSearchCounts = { indexed: 0, removed: 0 };
   db.transaction(() => {
-    counts.removed += db.query("DELETE FROM collection_row_fts WHERE rowid NOT IN (SELECT id FROM collection_row_search)").run().changes;
-    counts.removed += db.query("DELETE FROM collection_row_search WHERE id NOT IN (SELECT rowid FROM collection_row_fts)").run().changes;
+    counts.removed += changedRows(db.query("DELETE FROM collection_row_fts WHERE rowid NOT IN (SELECT id FROM collection_row_search)"));
+    counts.removed += changedRows(db.query("DELETE FROM collection_row_search WHERE id NOT IN (SELECT rowid FROM collection_row_fts)"));
   })();
   // Stale rows are read in keyset batches of RECONCILE_BATCH, each indexed in its own
   // transaction, so a large backlog never loads every id at once.
@@ -121,11 +122,12 @@ export function reconcileCollectionSearchIndex(): CollectionSearchCounts {
 
 export type RowSearchHit = { rowId: string; collectionId: string; collectionName: string; title: Segment[]; snippet: Segment[]; updated_at: string };
 
-const SNIPPET_TOKENS = 16;
+/** Where row texts are (migration 012): previews are built for the returned page only (D1721). */
+export const COLLECTION_ROW_TEXT: FtsTextSource = Object.freeze({ table: "collection_row_fts", title: "title", body: "body", bodyIndex: 1 });
 const searchSql = (collectionFilter: string) => `
   SELECT r.id AS rowId, c.id AS collectionId, c.name AS collectionName,
          highlight(collection_row_fts, 0, $hitStart, $hitEnd) AS title_marked,
-         snippet(collection_row_fts, 1, $hitStart, $hitEnd, '…', ${SNIPPET_TOKENS}) AS snippet_marked,
+         collection_row_fts.rowid AS fts_rowid,
          r.updated_at
   FROM collection_row_fts
   JOIN collection_row_search s ON s.id = collection_row_fts.rowid
@@ -137,16 +139,21 @@ const searchSql = (collectionFilter: string) => `
 `;
 const queries = { all: db.query(searchSql("")), one: db.query(searchSql("AND c.id = $collectionId")) };
 
-/** Rows the caller can read that match `q`. The ACL is part of the query, before LIMIT (T60). */
+/**
+ * Rows the caller can read that match `q`. The ACL is part of the query, before LIMIT (T60); the
+ * page's previews are built afterwards from the rows it returned (server/searchSnippets.ts).
+ */
 export function searchCollectionRows(userId: string, q: string, options: { collection: "all" | string; limit: number }) {
   const query = buildFtsQuery(q);
   if (query === null) return { results: [] as RowSearchHit[], truncated: false };
   const params = { userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: options.limit + 1 };
-  const rows = (options.collection === "all" ? queries.all.all(params) : queries.one.all({ ...params, collectionId: options.collection })) as Array<Omit<RowSearchHit, "title" | "snippet"> & { title_marked: string; snippet_marked: string }>;
-  const results = rows.slice(0, options.limit).map(({ title_marked, snippet_marked, ...row }): RowSearchHit => ({
+  const rows = (options.collection === "all" ? queries.all.all(params) : queries.one.all({ ...params, collectionId: options.collection })) as Array<Omit<RowSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number }>;
+  const page = rows.slice(0, options.limit);
+  const snippets = pageSnippets(COLLECTION_ROW_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
+  const results = page.map(({ title_marked, fts_rowid, ...row }, index): RowSearchHit => ({
     ...row,
     title: toSegments(title_marked),
-    snippet: toSegments(snippet_marked)
+    snippet: toSegments(snippets[index]!)
   }));
   return { results, truncated: rows.length > options.limit };
 }

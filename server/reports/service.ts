@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { purgeAfterFrom } from "../bin";
 import { EMPTY_SPEC, REPORT_LIMITS, REPORT_PAGE_SIZE, upgradeSpec, type QueryOutcome, type ReportDetail, type ReportListFilter, type ReportListPage, type ReportSpec, type ReportSummary } from "../../shared/reports";
 import { ownedReport, ownsReportSql, readableReport, readableReportSql, reportLevelSql, type ReportRow } from "./access";
@@ -195,12 +195,12 @@ export function setFavorite(userId: string, id: string, favorite: boolean, via: 
   const meta = { id, ...(via.keyId ? { via: "mcp", keyId: via.keyId } : {}) };
   if (favorite) {
     readableReport(id, userId);
-    const added = db.query("INSERT OR IGNORE INTO report_favorites (user_id, report_id, created_at) VALUES (?, ?, ?)").run(userId, id, now()).changes > 0;
+    const added = changedRows(db.query("INSERT OR IGNORE INTO report_favorites (user_id, report_id, created_at) VALUES (?, ?, ?)"), userId, id, now()) > 0;
     if (added) audit(userId, null, "reports.report.star", meta);
     return { favorite: true };
   }
   // Unstarring needs no access: it only removes the caller's own row, and says nothing about the report.
-  const removed = db.query("DELETE FROM report_favorites WHERE user_id = ? AND report_id = ?").run(userId, id).changes > 0;
+  const removed = changedRows(db.query("DELETE FROM report_favorites WHERE user_id = ? AND report_id = ?"), userId, id) > 0;
   if (removed) audit(userId, null, "reports.report.unstar", meta);
   return { favorite: false };
 }

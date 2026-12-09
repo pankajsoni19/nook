@@ -1,4 +1,4 @@
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 
 /**
  * The two places outside the inbox that touch routines, kept free of other imports so the MCP
@@ -19,5 +19,5 @@ export function countRunToolCall(keyId: string, nowMs = Date.now()) {
 
 /** D152: a user demoted to a read-only role has their routines paused (they can resume after a promotion). */
 export function pauseRoutinesOf(userId: string) {
-  return db.query("UPDATE routines SET enabled = 0, revision = revision + 1, updated_at = ? WHERE owner_id = ? AND enabled = 1").run(now(), userId).changes;
+  return changedRows(db.query("UPDATE routines SET enabled = 0, revision = revision + 1, updated_at = ? WHERE owner_id = ? AND enabled = 1"), now(), userId);
 }

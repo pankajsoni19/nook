@@ -34,6 +34,8 @@
 .task-table-title-cell { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .task-table-open { flex: 1; min-width: 0; min-height: 36px; overflow: hidden; border: 0; border-radius: 7px; padding: 0 4px; background: transparent; color: #ededee; font: inherit; font-size: .86rem; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .task-table-open:focus-visible { outline: 2px solid var(--yellow); outline-offset: 0; }
+/* The key inside the open button is for phones (D1738); wider screens show the copy-key button before it. */
+.task-table-open-key { display: none; }
 .task-table-more { flex: none; width: 30px; height: 30px; opacity: .6; }
 .task-table-more svg { width: 15px; }
 .task-table tr:hover .task-table-more, .task-table-more:focus-visible { opacity: 1; }
@@ -63,7 +65,9 @@
 .task-group-open { flex: 1; min-width: 0; min-height: 44px; display: grid; gap: 4px; border: 0; border-radius: 9px; padding: 8px 10px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .task-group-open:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
 .task-group-title { display: flex; align-items: center; gap: 6px; min-width: 0; color: #ededee; font-size: .88rem; font-weight: 600; }
-.task-group-title > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The title, not the last child: an archived card ends in its Archived chip, which keeps its size. */
+.task-group-title > .task-row-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-group-title > .task-archived-chip { flex: none; }
 .task-group-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; color: #85858c; font-size: .74rem; }
 .task-group-meta .task-due-chip { justify-self: auto; }
 .task-group-also { color: #85858c; font-style: italic; }
@@ -101,9 +105,19 @@
   .task-board-controls:has(.task-filter-editor) > .task-filter-bar { flex: 1 1 100%; flex-wrap: wrap; }
   .task-view-body { padding: 4px 16px calc(24px + env(safe-area-inset-bottom)); }
   .task-table { min-width: 760px; }
-  .task-table .task-table-title { width: 190px; max-width: 190px; }
+  /* D1730: the first view at 390 px shows the title, the column and the whole assignee stack (up to
+     three faces and "+N", 73 px at 22 px each); the names follow when the table is scrolled. */
+  .task-table .task-table-title { width: 178px; min-width: 178px; max-width: 178px; }
+  .task-table-people .task-avatar { width: 22px; height: 22px; margin-left: -5px; font-size: .56rem; }
+  .task-table-people .task-avatar:first-child { margin-left: 0; }
   .task-table-more, .task-group-more { width: 44px; height: 44px; opacity: 1; }
-  .task-table-open { min-height: 44px; }
+  /* D1738: the title cell is the key on a small first line and the title on up to two lines, in the
+     one open button (the copy-key button and ⋯ are left out: the card it opens has both, Copy link and
+     Move card, and a tap on the row opens it). */
+  .task-table-title-cell > .task-table-key, .task-table-title-cell > .task-table-more { display: none; }
+  .task-table-open { min-height: 44px; display: grid; align-content: center; gap: 1px; padding: 5px 4px; white-space: normal; }
+  .task-table-open-key { display: block; overflow: hidden; color: #85858c; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .68rem; font-weight: 600; letter-spacing: .02em; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+  .task-table-open-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.25; overflow-wrap: break-word; }
   .task-group-toggle { min-height: 44px; }
   .task-table-sort { min-height: 40px; }
 }
@@ -201,7 +215,8 @@ span.task-filter-chip-body { cursor: default; }
 .task-cal-row-open:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
 .task-cal-row-time { grid-row: span 2; color: #9a9aa1; font-size: .76rem; font-variant-numeric: tabular-nums; }
 .task-cal-row-title { min-width: 0; display: flex; align-items: center; gap: 6px; color: #ededee; font-size: .86rem; font-weight: 600; }
-.task-cal-row-title > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-cal-row-title > .task-row-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-cal-row-title > .task-archived-chip { flex: none; }
 .task-cal-row-open small { color: #85858c; font-size: .72rem; }
 .task-cal-row-due { flex: none; width: 36px; height: 36px; }
 .task-cal-row-due svg { width: 16px; }

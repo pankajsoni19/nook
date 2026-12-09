@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { recordAccessEvent } from "../access/events";
 import { notifyAccess } from "../access/notices";
 import { presentItems } from "../access/batchItems";
@@ -181,10 +181,9 @@ export function patchGroup(actorId: string, groupId: string, input: { name?: str
       const row = groupRow(groupId);
       if (!row) throw notFound();
       if (row.revision !== input.revision) throw changed(row.revision);
-      const updated = db.query(`UPDATE user_groups SET name = COALESCE(?, name), description = CASE WHEN ? THEN ? ELSE description END,
-        updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ?`)
-        .run(input.name ?? null, input.description !== undefined ? 1 : 0, input.description || null, now(), groupId, input.revision);
-      if (updated.changes !== 1) throw changed(row.revision);
+      const updated = changedRows(db.query(`UPDATE user_groups SET name = COALESCE(?, name), description = CASE WHEN ? THEN ? ELSE description END,
+        updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ?`), input.name ?? null, input.description !== undefined ? 1 : 0, input.description || null, now(), groupId, input.revision);
+      if (updated !== 1) throw changed(row.revision);
       recordAccessEvent({ actorId, via: "web", action: "group.updated", groupId, meta: { renamed: input.name !== undefined && input.name !== row.name } });
     })();
   } catch (error) {

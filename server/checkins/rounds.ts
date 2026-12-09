@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { notifyMentions } from "../activity/mentions";
 import { cancelSchedules, upsertSchedule } from "../schedules/service";
 import { notify } from "../notify";
@@ -96,8 +96,7 @@ export function createRound(row: CheckinRow, date: string, nowMs: number, manual
   if (!manual && closes <= nowMs) return null;
   const id = Bun.randomUUIDv7();
   const timestamp = iso(nowMs);
-  const inserted = db.query(`INSERT OR IGNORE INTO checkin_rounds (id, checkin_id, round_date, opens_at, closes_at, status, manual, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?)`)
-    .run(id, row.id, date, iso(Math.min(...plan.map((entry) => entry.opens))), iso(closes), manual ? 1 : 0, timestamp).changes;
+  const inserted = changedRows(db.query(`INSERT OR IGNORE INTO checkin_rounds (id, checkin_id, round_date, opens_at, closes_at, status, manual, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?)`), id, row.id, date, iso(Math.min(...plan.map((entry) => entry.opens))), iso(closes), manual ? 1 : 0, timestamp);
   if (inserted !== 1) return null;
   const insert = db.query("INSERT INTO checkin_round_participants (round_id, user_id, status, opens_at, deadline_at) VALUES (?, ?, ?, ?, ?)");
   for (const entry of plan) insert.run(id, entry.userId, entry.status, iso(entry.opens), iso(entry.deadline));

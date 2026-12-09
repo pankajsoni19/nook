@@ -7,7 +7,7 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { ZodError } from "zod";
 import { config, DEFAULT_APP_NAME, googleAuthEnabled, isEmailAllowed, isOriginAllowed, passwordAuthEnabled } from "./config";
-import { audit, db, now, type NoteRow, type UserRow } from "./db";
+import { audit, changedRows, db, now, type NoteRow, type UserRow } from "./db";
 import { createAccount, RegistrationClosedError } from "./accounts";
 import { hashPassword, verifyPassword } from "./passwords";
 import { avatarUrlFor, registerAvatarRoute } from "./avatars";
@@ -532,9 +532,8 @@ app.post("/api/auth/totp/enable", async (c) => {
   const recoveryCodes = createRecoveryCodes();
   const encryptedRecoveryCodes = encryptRecoveryCodes(recoveryCodes, config.totpEncryptionKey!, user.id);
   const enabled = db.transaction(() => {
-    const result = db.query("UPDATE users SET totp_enabled_at = ?, totp_recovery_codes = ? WHERE id = ? AND totp_enabled_at IS NULL AND totp_secret = ? AND totp_last_counter = ?")
-      .run(timestamp, encryptedRecoveryCodes, user.id, user.totp_secret, acceptedCounter);
-    if (result.changes !== 1) return false;
+    const result = changedRows(db.query("UPDATE users SET totp_enabled_at = ?, totp_recovery_codes = ? WHERE id = ? AND totp_enabled_at IS NULL AND totp_secret = ? AND totp_last_counter = ?"), timestamp, encryptedRecoveryCodes, user.id, user.totp_secret, acceptedCounter);
+    if (result !== 1) return false;
     db.query("DELETE FROM sessions WHERE user_id = ? AND id != ?").run(user.id, c.get("sessionId"));
     mailTwoFactor(user.id, "enabled");
     return true;
@@ -596,9 +595,8 @@ app.delete("/api/auth/totp", async (c) => {
   const reauth = await checkReauth(user.id, secondFactorInput(body), "totp_disable", c.get("sessionId"), { secondFactor: true });
   if (!reauth.ok) return c.json({ error: reauth.error, code: reauth.code }, 400);
   db.transaction(() => {
-    const result = db.query("UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_counter = NULL, totp_recovery_codes = NULL WHERE id = ? AND totp_secret = ? AND totp_enabled_at IS NOT NULL")
-      .run(user.id, user.totp_secret);
-    if (result.changes !== 1) throw new Error("Concurrent authenticator update detected");
+    const result = changedRows(db.query("UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_counter = NULL, totp_recovery_codes = NULL WHERE id = ? AND totp_secret = ? AND totp_enabled_at IS NOT NULL"), user.id, user.totp_secret);
+    if (result !== 1) throw new Error("Concurrent authenticator update detected");
     db.query("DELETE FROM sessions WHERE user_id = ? AND id != ?").run(user.id, c.get("sessionId"));
     mailTwoFactor(user.id, "disabled");
   })();
@@ -660,13 +658,13 @@ app.delete("/api/folders/:id", (c) => {
   if (isSystemFolder(id) && db.query("SELECT 1 FROM folders WHERE id = ? AND owner_id = ?").get(id, userId)) return c.json(SYSTEM_FOLDER_BODY, 400);
   const notesIn = (db.query("SELECT id FROM notes WHERE folder_id = ?").all(id) as Array<{ id: string }>).map((row) => row.id);
   const filesIn = (db.query("SELECT id FROM documents WHERE folder_id = ?").all(id) as Array<{ id: string }>).map((row) => row.id);
-  const result = db.query("DELETE FROM folders WHERE id = ? AND owner_id = ? AND is_default = 0").run(id, userId);
-  if (result.changes) {
+  const result = changedRows(db.query("DELETE FROM folders WHERE id = ? AND owner_id = ? AND is_default = 0"), id, userId);
+  if (result) {
     // Wave 44 fixes (M1): notes and files that used its access may no longer be readable by a knowledge base's owner.
     sourceAccessChangedHook({ kind: "note", ids: notesIn });
     sourceAccessChangedHook({ kind: "document", ids: filesIn });
   }
-  return result.changes ? c.json({ ok: true }) : c.json({ error: "Folder not found" }, 404);
+  return result ? c.json({ ok: true }) : c.json({ error: "Folder not found" }, 404);
 });
 
 app.get("/api/folders/:id/sharing", (c) => {
@@ -898,9 +896,8 @@ app.post("/api/notes/:id/versions/:version/restore", async (c) => {
     const revision = (note.draft_revision ?? 0) + 1;
     db.transaction(() => {
       // The restored text is the owner's choice, so the draft is no longer an MCP key's.
-      const result = db.query("UPDATE notes SET title = ?, draft_revision = ?, draft_checksum = ?, draft_mcp_key_id = NULL, updated_at = ? WHERE id = ? AND owner_id = ? AND draft_revision IS ?")
-        .run(metadata.title, revision, restoredChecksum, now(), id, userId, note.draft_revision);
-      if (result.changes === 1) {
+      const result = changedRows(db.query("UPDATE notes SET title = ?, draft_revision = ?, draft_checksum = ?, draft_mcp_key_id = NULL, updated_at = ? WHERE id = ? AND owner_id = ? AND draft_revision IS ?"), metadata.title, revision, restoredChecksum, now(), id, userId, note.draft_revision);
+      if (result === 1) {
         indexNote(id, "draft", metadata.title, restored, restoredChecksum);
         recordDraftReferences(id, restoredChecksum, restored);
         // The restored text replaces an agent's draft, so its note_draft proposal is superseded (D149).

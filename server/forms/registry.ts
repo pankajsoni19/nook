@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { logger } from "../log";
 import { withResourceLock } from "../storage";
 import { SWEEP_BATCH_SIZE, SWEEP_RESUME_BATCH_SIZE, type BinItem, type BinProvider, type BinSweepCounts, type PurgeOutcome, type PurgeReason, type RestoreOutcome } from "../bin";
@@ -15,6 +15,7 @@ import { currentSet, summarize } from "../questions/service";
 import { formIdOf, formRow, formRowById, levelOf, listItem, respondableSql, syncSchedules, type FormRow } from "./service";
 import { formPath } from "../../shared/forms";
 import { WORK_KIND_ICONS } from "../../shared/workRefs";
+import { pageSnippets, PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
 
 const slog = logger("forms");
 
@@ -71,9 +72,8 @@ const defaults = { size_bytes: null, board_id: null, board_name: null, attachmen
 function purgeNow(id: string, options: { reason: PurgeReason; actorId: string | null; dueBy?: string }): PurgeOutcome {
   return db.transaction((): PurgeOutcome => {
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const marked = db.query(`UPDATE forms SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const marked = changedRows(db.query(`UPDATE forms SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return "not_found";
     // Triggers (090) clear links, activity, members, grants, schedules, public links, sets, and responses.
     db.query("DELETE FROM forms WHERE id = ?").run(id);
     audit(options.actorId, null, "forms.purge", { formId: id, reason: options.reason });
@@ -170,16 +170,22 @@ export const formsTodayProviders: Array<{ name: string; provider: TodayProvider 
 // ---------------------------------------------------------------- search
 
 const ftsQuery = (q: string) => q.trim().split(/\s+/).filter(Boolean).slice(0, 8).map((word) => `"${word.replace(/"/g, "")}"*`).join(" ");
+/** Where form texts are (migration 091): previews are built for the returned page only (D1721). */
+export const FORM_TEXT: FtsTextSource = Object.freeze({ table: "forms_fts", title: "title", body: "body", bodyIndex: 2 });
 
 export const formsSearchScope: SearchScopeDef = {
   scope: "forms", label: "Forms", module: "forms", roles: ["admin", "member", "viewer", "guest"],
   search: ({ userId, q, limit }) => {
     const match = ftsQuery(q);
     if (!match) return { results: [], truncated: false };
-    const rows = db.query(`SELECT f.*, snippet(forms_fts, 2, '', '', '…', 12) AS snip FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id
-      WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank LIMIT $limit`).all({ match, userId, limit: limit + 1 }) as Array<FormRow & { snip: string }>;
+    const rows = db.query(`SELECT f.*, forms_fts.rowid AS fts_rowid FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id
+      WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank LIMIT $limit`).all({ match, userId, limit: limit + 1 }) as Array<FormRow & { fts_rowid: number }>;
+    // Previews for the returned page only, and only where one is shown (polls show their kind).
+    const page = rows.slice(0, limit);
+    const previewed = page.filter((row) => row.kind !== "poll" && row.kind !== "time_poll");
+    const snips = new Map(pageSnippets(FORM_TEXT, match, previewed.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS).map((snip, index) => [previewed[index]!.id, snip]));
     return {
-      results: rows.slice(0, limit).map((row) => ({ kind: "form" as const, id: row.id, title: row.title, snippet: (row.kind === "poll" ? "Poll" : row.kind === "time_poll" ? "Find a time" : row.snip || "Form").slice(0, 200), href: formPath(row.title, row.short_id), updatedAt: row.updated_at })),
+      results: page.map((row) => ({ kind: "form" as const, id: row.id, title: row.title, snippet: (row.kind === "poll" ? "Poll" : row.kind === "time_poll" ? "Find a time" : snips.get(row.id) || "Form").slice(0, 200), href: formPath(row.title, row.short_id), updatedAt: row.updated_at })),
       truncated: rows.length > limit
     };
   }

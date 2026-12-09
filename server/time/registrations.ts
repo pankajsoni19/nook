@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { readableContainerSql } from "../access/workspaceItems";
 import { anchorBySql } from "../keyResources";
 import { each, type WorkKindAdapter } from "../links/adapters";
@@ -75,9 +75,8 @@ type Binned = { id: string; owner_id: string; name: string; short_id: string; de
 function purgeProject(id: string, options: { reason: PurgeReason; actorId: string | null; dueBy?: string }): PurgeOutcome {
   return db.transaction((): PurgeOutcome => {
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const marked = db.query(`UPDATE time_projects SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const marked = changedRows(db.query(`UPDATE time_projects SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return "not_found";
     db.query("DELETE FROM time_projects WHERE id = ?").run(id);
     audit(options.actorId, null, "time.project_purge", { projectId: id, reason: options.reason });
     return "purged";

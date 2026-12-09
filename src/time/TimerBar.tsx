@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Play, Square } from "lucide-react";
 import { ModalDialog } from "../files/Dialog";
-import { elapsedSeconds, TimerChip } from "../ui/time/Duration";
+import { TimerChip } from "../ui/time/Duration";
 import { notify } from "../ui/notify";
 import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
 import { useRole } from "../team/roleAccess";
@@ -17,7 +17,7 @@ import { currentTimer, errorText, setRunning, startTimer, stopTimer, timeChanged
  * The timer in every app header (§D.2 "Timer chip", D870): idle it is one click to start; running it
  * shows what it tracks and the live time with Stop, and its details open the timer sheet
  * (description, project, work item, billable, tags, start time, and recent entries to continue).
- * ⌥T (Alt+T) starts or stops it anywhere. On phones the chip is the dot, the time, and Stop.
+ * ⌥T (Alt+T) starts or stops it anywhere.
  */
 
 const isPhone = () => typeof window !== "undefined" && window.matchMedia?.("(max-width: 760px)").matches;
@@ -42,44 +42,20 @@ export function TimerTopBar() {
   const { entry, busy, loaded } = useTimer();
   const { role } = useRole();
   const [open, setOpen] = useState(false);
-  const [compact, setCompact] = useState(isPhone);
-  useEffect(() => {
-    const query = window.matchMedia?.("(max-width: 760px)");
-    if (!query) return;
-    const update = () => setCompact(query.matches);
-    query.addEventListener?.("change", update);
-    return () => query.removeEventListener?.("change", update);
-  }, []);
   useTimerShortcut(role !== "viewer");
   if (role === "viewer" || !loaded) return null;
-  // Phones (§D.2): the running chip is the dot and the time in one button that opens the timer sheet
-  // (which has Stop), so the header's account row keeps one line.
-  if (compact && entry) return <span className="time-topbar" data-time-running="true">
-    <button type="button" className="ui-timer running compact time-topbar-phone" onClick={() => setOpen(true)} aria-label={`Timer running on ${entryLabel(entry) || "no description"}. Open the timer`}>
-      <span className="ui-timer-dot" aria-hidden="true" /><PhoneElapsed startedAt={entry.startedAt} />
-    </button>
-    {open && createPortal(<TimerSheet entry={entry} onClose={() => setOpen(false)} />, document.body)}
-  </span>;
+  // The chip lives in the sidebar's footer (D1270): with its label in the expanded sidebar and in the
+  // phone drawer (D1728), shrunk to its icon (idle) or its dot and Stop (running) by the rail's styles.
   return <span className="time-topbar" data-time-running={entry ? "true" : "false"}>
-    <TimerChip compact={compact} disabled={busy} shortcut="Alt+T"
+    <TimerChip disabled={busy} shortcut="Alt+T"
       running={entry ? { startedAt: entry.startedAt, label: entryLabel(entry) || "No description" } : null}
-      onStart={() => { void startTimer({}).then((started) => { if (started && !compact) setOpen(true); }); }}
+      // On a phone a start leaves the drawer as it is; on a computer the details open to fill in.
+      onStart={() => { void startTimer({}).then((started) => { if (started && !isPhone()) setOpen(true); }); }}
       onStop={() => { void stopTimer().then((stopped) => { if (stopped) notify.success(`Logged ${formatDuration(stopped.durationS)}`); }); }} />
     {entry && <button type="button" className="time-topbar-more" onClick={() => setOpen(true)} aria-label="Timer details" title="Timer details"><ChevronDown aria-hidden="true" /></button>}
     {/* To the body: the sticky header's backdrop filter would hold a fixed sheet inside it. */}
     {open && createPortal(<TimerSheet entry={entry} onClose={() => setOpen(false)} />, document.body)}
   </span>;
-}
-
-/** The phone chip's live time (TimerChip's own format and tick: once a second while visible). */
-function PhoneElapsed({ startedAt }: { startedAt: string }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => { if (document.visibilityState === "visible") setNow(Date.now()); }, 1000);
-    return () => window.clearInterval(id);
-  }, []);
-  // H:MM on phones: the header's account row has room for about 70 px here.
-  return <time className="ui-timer-elapsed ui-tabular">{formatDuration(elapsedSeconds(startedAt, now), "colon", { seconds: true }).replace(/:\d\d$/, "")}</time>;
 }
 
 const targetOf = (entry: TimeEntry | null): PickedTarget => entry?.target && !("hidden" in entry.target) ? { kind: entry.target.kind, id: entry.target.id, summary: entry.target } : null;

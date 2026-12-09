@@ -1,4 +1,4 @@
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 import { EXTERNAL_BOUNDS, RUN_STATUSES, type AgentApiUsage, type AuditFacets, type AuditRunDetail, type AuditRunSummary, type AuditStepView, type AuditVia, type RunStatus, type TokenUsage } from "../../shared/agents";
 import { readAgentSettings } from "./settings";
 import { AgentError, agentsStatus } from "./status";
@@ -314,8 +314,8 @@ function sweepConversationRuns(cutoff: string): number {
   const before = cutoff < floor ? cutoff : floor;
   let total = 0;
   for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
-    const removed = db.query(`DELETE FROM agent_runs WHERE id IN (SELECT id FROM agent_runs WHERE via = 'chat' AND chat_id IS NULL AND label = 'messages'
-      AND queued_at < ? AND status NOT IN ('queued','running','awaiting_confirmation') ORDER BY queued_at LIMIT ${RETENTION_BATCH})`).run(before).changes;
+    const removed = changedRows(db.query(`DELETE FROM agent_runs WHERE id IN (SELECT id FROM agent_runs WHERE via = 'chat' AND chat_id IS NULL AND label = 'messages'
+      AND queued_at < ? AND status NOT IN ('queued','running','awaiting_confirmation') ORDER BY queued_at LIMIT ${RETENTION_BATCH})`), before);
     total += removed;
     if (removed < RETENTION_BATCH) break;
   }

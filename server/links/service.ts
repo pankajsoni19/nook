@@ -1,4 +1,4 @@
-import { audit, auditVia, db, now } from "../db";
+import { audit, auditVia, changedRows, db, now } from "../db";
 import { config } from "../config";
 import { LEVEL_RANK } from "../access/levels";
 import { recordCardActivity } from "../tasks/activity";
@@ -98,8 +98,7 @@ export function createLink(input: { a: WorkRef; b: WorkRef; relation: LinkRelati
   return db.transaction(() => {
     const id = Bun.randomUUIDv7();
     const timestamp = now();
-    const inserted = db.query(`INSERT OR IGNORE INTO work_links (id, a_kind, a_id, b_kind, b_id, relation, created_by, created_via, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, input.a.kind, input.a.id, input.b.kind, input.b.id, input.relation, input.actorId, input.via ?? viaNow(), timestamp).changes;
+    const inserted = changedRows(db.query(`INSERT OR IGNORE INTO work_links (id, a_kind, a_id, b_kind, b_id, relation, created_by, created_via, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`), id, input.a.kind, input.a.id, input.b.kind, input.b.id, input.relation, input.actorId, input.via ?? viaNow(), timestamp);
     if (inserted !== 1) throw new LinkError(409, "EXISTS", "These items are already linked that way");
     recordLinkActivity(input.a, input.b, input.relation, input.actorId, true);
     recordLinkActivity(input.b, input.a, input.relation, input.actorId, true);

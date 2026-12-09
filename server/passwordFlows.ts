@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { AppEnv } from "./auth";
 import { revokeUserPushSubscriptions } from "./calendar/push";
 import { isEmailAllowed, isOriginAllowed } from "./config";
-import { audit, db, now, type UserRow } from "./db";
+import { audit, changedRows, db, now, type UserRow } from "./db";
 import { addressHash, mailEnabled } from "./mail";
 import { kickMailDispatch } from "./mail/dispatcher";
 import { enqueueMail } from "./mail/outbox";
@@ -208,11 +208,11 @@ export function registerPasswordResetRoutes(app: Hono<AppEnv>) {
     const done = db.transaction(() => {
       const at = now();
       // Single use: a second completion (or a race) finds the token already claimed.
-      const claimed = db.query("UPDATE auth_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?").run(at, token.id, at);
-      if (claimed.changes !== 1) return null;
+      const claimed = changedRows(db.query("UPDATE auth_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?"), at, token.id, at);
+      if (claimed !== 1) return null;
       db.query("UPDATE users SET password_hash = ? WHERE id = ?").run(passwordHash, user.id);
       db.query("DELETE FROM auth_tokens WHERE user_id = ? AND purpose = 'password_reset' AND used_at IS NULL").run(user.id);
-      const sessions = db.query("DELETE FROM sessions WHERE user_id = ?").run(user.id).changes;
+      const sessions = changedRows(db.query("DELETE FROM sessions WHERE user_id = ?"), user.id);
       revokeUserPushSubscriptions(user.id, "password_reset");
       // Outbound email §B.2: a reset also voids every unsubscribe link mailed so far (T221).
       bumpUnsubscribeEpoch(user.id);
@@ -255,7 +255,7 @@ export function registerPasswordChangeRoute(app: Hono<AppEnv>) {
       db.query("UPDATE users SET password_hash = ? WHERE id = ?").run(passwordHash, current.id);
       // A pending reset link stops working once the password has changed.
       db.query("DELETE FROM auth_tokens WHERE user_id = ? AND purpose = 'password_reset' AND used_at IS NULL").run(current.id);
-      const sessions = db.query("DELETE FROM sessions WHERE user_id = ? AND id != ?").run(current.id, c.get("sessionId")).changes;
+      const sessions = changedRows(db.query("DELETE FROM sessions WHERE user_id = ? AND id != ?"), current.id, c.get("sessionId"));
       audit(current.id, null, "auth.password_changed", { sessions });
       mailPasswordChanged(current.id, "changed");
       return sessions;

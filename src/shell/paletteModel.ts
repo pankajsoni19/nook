@@ -38,6 +38,8 @@ export type PaletteEntry = {
   icon: LucideIcon;
   /** Shown on the right: "Section", a shortcut. */
   hint?: string;
+  /** A search result's hint as the hit's segments: drawn with the matched words marked (text only). */
+  hintSegments?: ReadonlyArray<{ text: string; hit: boolean }>;
   /** Listed before anything is typed (sections only show for a query). */
   browse: boolean;
   /** Extra words it is found by. */

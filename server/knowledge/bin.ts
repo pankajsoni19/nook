@@ -1,5 +1,5 @@
 import { registerBinProvider, SWEEP_BATCH_SIZE, SWEEP_RESUME_BATCH_SIZE, type BinItem, type BinSweepCounts, type PurgeOutcome, type PurgeReason, type RestoreOutcome } from "../bin";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { withResourceLock } from "../storage";
 import { readAgentSettings } from "../agents/settings";
 import { forgetKnowledgeVectors } from "./search";
@@ -25,9 +25,8 @@ type Binned = { id: string; owner_id: string; title: string; deleted_at: string 
 function purgeNow(id: string, options: { reason: PurgeReason; actorId: string | null; dueBy?: string }): PurgeOutcome {
   const outcome = db.transaction((): PurgeOutcome => {
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const marked = db.query(`UPDATE knowledge_bases SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const marked = changedRows(db.query(`UPDATE knowledge_bases SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return "not_found";
     db.query("DELETE FROM knowledge_bases WHERE id = ?").run(id);
     audit(options.actorId, null, "knowledge.purge", { kbId: id, reason: options.reason });
     return "purged";
@@ -71,8 +70,8 @@ registerBinProvider("knowledge_base", {
       const live = (db.query("SELECT COUNT(*) AS count FROM knowledge_bases WHERE owner_id = ? AND deleted_at IS NULL").get(userId) as { count: number }).count;
       const limit = readAgentSettings().kbsPerUser;
       if (live >= limit) return { status: "limit_reached", message: `You can have up to ${limit} knowledge bases` };
-      const restored = db.query("UPDATE knowledge_bases SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL").run(now(), id);
-      if (restored.changes !== 1) return { status: "purging" };
+      const restored = changedRows(db.query("UPDATE knowledge_bases SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL"), now(), id);
+      if (restored !== 1) return { status: "purging" };
       audit(userId, null, "knowledge.restore", { kbId: id });
       // Work that waited while it was binned resumes.
       scheduleKnowledge(id);

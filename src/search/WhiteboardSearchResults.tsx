@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { PenTool, Users } from "lucide-react";
 import { api } from "../api";
 import { isSearchable, searchErrorMessage, SEARCH_DEBOUNCE_MS, SEARCH_MAX_CHARS, type SearchSegment } from "./searchApi";
+import { Marked } from "./Marked";
 import "./search.css";
 
 /**
@@ -33,11 +34,6 @@ export function useWhiteboardSearch(query: string, enabled: boolean) {
   }, [active, key]);
   const current = loaded && loaded.key === key ? loaded : null;
   return { active, status: !active ? "idle" as const : current?.status ?? "loading" as const, results: current?.results ?? [], truncated: current?.truncated ?? false, error: current?.error ?? "" };
-}
-
-function Marked({ segments, fallback }: { segments: SearchSegment[]; fallback: string }) {
-  if (!segments.length) return <>{fallback}</>;
-  return <>{segments.map((segment, index) => segment.hit ? <mark key={index}>{segment.text}</mark> : <span key={index}>{segment.text}</span>)}</>;
 }
 
 export function WhiteboardSearchResults({ results, truncated, relativeTime, onOpen }: {

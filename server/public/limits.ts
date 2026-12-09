@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { db } from "../db";
+import { changedRows, db } from "../db";
 import { keyedHash, sign, signatureMatches } from "./secret";
 import { HONEYPOT_FIELD, MIN_FILL_MS } from "../../shared/publicPages";
 
@@ -189,7 +189,7 @@ export function checkSubmission(input: {
     return { ok: false, outcome: "too_fast", status: 400 };
   }
   db.query("DELETE FROM public_nonces WHERE expires_at < ?").run(new Date(nowMs).toISOString());
-  const used = db.query("INSERT OR IGNORE INTO public_nonces (nonce_hash, expires_at) VALUES (?, ?)").run(keyedHash("nonce", nonce.id), new Date(nonce.renderedAt + NONCE_TTL_MS).toISOString()).changes;
+  const used = changedRows(db.query("INSERT OR IGNORE INTO public_nonces (nonce_hash, expires_at) VALUES (?, ?)"), keyedHash("nonce", nonce.id), new Date(nonce.renderedAt + NONCE_TTL_MS).toISOString());
   if (used !== 1) {
     log("replay");
     return { ok: false, outcome: "replay", status: 400 };
@@ -199,9 +199,9 @@ export function checkSubmission(input: {
 
 /** Sweeper step: the submissions log and used nonces past their 30 days / expiry. */
 export function sweepPublicLog(nowMs = Date.now()) {
-  const log = db.query("DELETE FROM public_submissions_log WHERE created_at < ?").run(new Date(nowMs - 30 * 86_400_000).toISOString()).changes;
-  const nonces = db.query("DELETE FROM public_nonces WHERE expires_at < ?").run(new Date(nowMs).toISOString()).changes;
-  const verifications = db.query("DELETE FROM public_verifications WHERE expires_at < ?").run(new Date(nowMs - 86_400_000).toISOString()).changes;
-  const usage = db.query("DELETE FROM public_link_usage WHERE hour < ?").run(new Date(nowMs - 2 * 86_400_000).toISOString().slice(0, 13)).changes;
+  const log = changedRows(db.query("DELETE FROM public_submissions_log WHERE created_at < ?"), new Date(nowMs - 30 * 86_400_000).toISOString());
+  const nonces = changedRows(db.query("DELETE FROM public_nonces WHERE expires_at < ?"), new Date(nowMs).toISOString());
+  const verifications = changedRows(db.query("DELETE FROM public_verifications WHERE expires_at < ?"), new Date(nowMs - 86_400_000).toISOString());
+  const usage = changedRows(db.query("DELETE FROM public_link_usage WHERE hour < ?"), new Date(nowMs - 2 * 86_400_000).toISOString().slice(0, 13));
   return { log, nonces, verifications, usage };
 }

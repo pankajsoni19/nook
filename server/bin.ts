@@ -1,4 +1,4 @@
-import { audit, db, ensureDefaultFolder, now } from "./db";
+import { audit, changedRows, db, ensureDefaultFolder, now } from "./db";
 import { WORKSPACE_BIN_TYPES, type WorkspaceBinType } from "../shared/workspaceModules";
 import { removeObject } from "./documentStorage";
 import { storage, withResourceLock } from "./storage";
@@ -73,9 +73,8 @@ export async function purgeLocked(type: CoreBinType, id: string, options: { reas
   // again since the run's snapshot has a fresh purge_after and must survive.
   const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
   const owner = options.ownerId === undefined ? "" : " AND owner_id = $ownerId";
-  const marked = db.query(`UPDATE ${table} SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${owner}${retention}`)
-    .run({ startedAt, id, ...(options.ownerId === undefined ? {} : { ownerId: options.ownerId }), ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-  if (marked.changes === 0) return "not_found";
+  const marked = changedRows(db.query(`UPDATE ${table} SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${owner}${retention}`), { startedAt, id, ...(options.ownerId === undefined ? {} : { ownerId: options.ownerId }), ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+  if (marked === 0) return "not_found";
 
   try {
     await binStorage.removeBytes(type, id);
@@ -85,8 +84,8 @@ export async function purgeLocked(type: CoreBinType, id: string, options: { reas
   }
 
   db.transaction(() => {
-    const removed = db.query(`DELETE FROM ${table} WHERE id = ? AND purge_started_at IS NOT NULL`).run(id);
-    if (removed.changes) {
+    const removed = changedRows(db.query(`DELETE FROM ${table} WHERE id = ? AND purge_started_at IS NOT NULL`), id);
+    if (removed) {
       audit(options.actorId, null, `${type}.purge`, type === "note" ? { noteId: id, reason: options.reason } : { documentId: id, reason: options.reason });
     }
   })();
@@ -214,10 +213,9 @@ export function restoreItem(type: BinType, id: string, ownerId: string): Promise
     }
     return db.transaction((): RestoreOutcome => {
       const folder = restoreKeptFolder(type, id, row.folder_id, ownerId) ?? ownedFolder(ensureDefaultFolder(ownerId), ownerId)!;
-      const restored = db.query(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, folder_id = ?, updated_at = ?
-        WHERE id = ? AND owner_id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`)
-        .run(folder.id, now(), id, ownerId);
-      if (restored.changes !== 1) return { status: "purging" };
+      const restored = changedRows(db.query(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, folder_id = ?, updated_at = ?
+        WHERE id = ? AND owner_id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`), folder.id, now(), id, ownerId);
+      if (restored !== 1) return { status: "purging" };
       if (type === "note") audit(ownerId, id, "note.restore", { folderId: folder.id });
       else audit(ownerId, null, "document.restore", { documentId: id, folderId: folder.id });
       const visibility = row.sharing_override ? row.visibility : folder.visibility;

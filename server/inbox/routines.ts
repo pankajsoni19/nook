@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { keyFilter } from "../keyResources";
 import { emitNotifications } from "../calendar/reminders";
 import { mailProposalsAwaiting } from "../mail/triggers";
@@ -271,13 +271,12 @@ export function updateRoutine(ownerId: string, routineId: string, patch: Routine
   const timestamp = new Date(nowMs).toISOString();
   try {
     db.transaction(() => {
-      const result = db.query(`UPDATE routines SET key_id = ?, name = ?, name_fold = ?, instructions = ?, output_kinds = ?, targets = ?, scope_hints = ?, cadence = ?,
+      const result = changedRows(db.query(`UPDATE routines SET key_id = ?, name = ?, name_fold = ?, instructions = ?, output_kinds = ?, targets = ?, scope_hints = ?, cadence = ?,
           at_time = ?, weekday = ?, tz = ?, schedule_note = ?, max_proposals = ?, expire_days = ?, enabled = ?, next_due_at = ?, revision = revision + 1, updated_at = ?
-        WHERE id = ? AND owner_id = ? AND revision = ?`)
-        .run(value.keyId, value.name, value.nameFold, value.instructions, JSON.stringify(value.outputKinds), value.targets ? JSON.stringify(value.targets) : null,
+        WHERE id = ? AND owner_id = ? AND revision = ?`), value.keyId, value.name, value.nameFold, value.instructions, JSON.stringify(value.outputKinds), value.targets ? JSON.stringify(value.targets) : null,
           value.scopeHints, value.cadence, value.atTime, value.weekday, value.tz, value.scheduleNote, value.maxProposals, value.expireDays, value.enabled ? 1 : 0,
           nextDue, timestamp, row.id, ownerId, row.revision);
-      if (result.changes !== 1) throw new InboxError(409, "This routine was changed elsewhere. Review it and try again.", "ROUTINE_CHANGED");
+      if (result !== 1) throw new InboxError(409, "This routine was changed elsewhere. Review it and try again.", "ROUTINE_CHANGED");
       const event = value.enabled !== (row.enabled === 1) ? (value.enabled ? "routine.resumed" : "routine.paused") : "routine.updated";
       audit(ownerId, null, event, { routineId: row.id, scheduleChanged });
     })();
@@ -478,8 +477,7 @@ export function checkRunKind(open: OpenRun, kind: ProposalKind) {
  * then fails, so `proposals_count` ends as the number actually saved.
  */
 export function reserveRunSlot(open: OpenRun) {
-  const reserved = db.query("UPDATE routine_runs SET proposals_count = proposals_count + 1 WHERE id = ? AND status = 'running' AND proposals_count < ?")
-    .run(open.run.id, open.routine.max_proposals).changes === 1;
+  const reserved = changedRows(db.query("UPDATE routine_runs SET proposals_count = proposals_count + 1 WHERE id = ? AND status = 'running' AND proposals_count < ?"), open.run.id, open.routine.max_proposals) === 1;
   if (!reserved) {
     db.query("UPDATE routine_runs SET capped = 1 WHERE id = ?").run(open.run.id);
     throw new McpToolError("LIMIT_REACHED", `This run reached its limit of ${open.routine.max_proposals} proposals. Finish the run.`);
@@ -563,9 +561,8 @@ export function finishRun(key: McpKeyContext, input: { runId: string; status: "s
   let notificationId: string | undefined;
   let finished: RunRow | null = null;
   db.transaction(() => {
-    const result = db.query("UPDATE routine_runs SET status = ?, finished_at = ?, summary = ?, error = ? WHERE id = ? AND status = 'running'")
-      .run(input.status, finishedAt, summary, errorText, open.run.id);
-    if (result.changes !== 1) throw new McpToolError("INVALID", "This run is no longer open");
+    const result = changedRows(db.query("UPDATE routine_runs SET status = ?, finished_at = ?, summary = ?, error = ? WHERE id = ? AND status = 'running'"), input.status, finishedAt, summary, errorText, open.run.id);
+    if (result !== 1) throw new McpToolError("INVALID", "This run is no longer open");
     db.query("UPDATE routines SET last_run_at = ?, last_run_status = ?, next_due_at = ? WHERE id = ?").run(finishedAt, input.status, nextDue, routine.id);
     finished = db.query("SELECT * FROM routine_runs WHERE id = ?").get(open.run.id) as RunRow;
     notificationId = notifyRun(finished, finishedAt);
@@ -597,7 +594,7 @@ export function abandonExpiredRuns(nowMs = Date.now(), ownerId?: string) {
   const mailOwners = new Set<string>();
   db.transaction(() => {
     for (const run of expired) {
-      const changed = db.query("UPDATE routine_runs SET status = 'abandoned', finished_at = lease_expires_at WHERE id = ? AND status = 'running'").run(run.id).changes;
+      const changed = changedRows(db.query("UPDATE routine_runs SET status = 'abandoned', finished_at = lease_expires_at WHERE id = ? AND status = 'running'"), run.id);
       if (!changed) continue;
       db.query("UPDATE routines SET last_run_at = ?, last_run_status = 'abandoned' WHERE id = ?").run(run.lease_expires_at, run.routine_id);
       const notificationId = notifyRun(run, timestamp);
@@ -614,6 +611,6 @@ export function abandonExpiredRuns(nowMs = Date.now(), ownerId?: string) {
 /** Hourly: abandon runs past their lease, and delete finished runs older than 180 days (T133). */
 export function sweepRuns(nowMs = Date.now()) {
   const abandoned = abandonExpiredRuns(nowMs);
-  const purged = db.query("DELETE FROM routine_runs WHERE status <> 'running' AND started_at <= ?").run(new Date(nowMs - RUN_RETENTION_MS).toISOString()).changes;
+  const purged = changedRows(db.query("DELETE FROM routine_runs WHERE status <> 'running' AND started_at <= ?"), new Date(nowMs - RUN_RETENTION_MS).toISOString());
   return { abandoned, purged };
 }

@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { upgradeSpec } from "../../shared/reports";
 import { INSTRUCTION_LIMITS, type InstructionDocView, type InstructionKind, type InstructionsView, type ProposalView, type ReportInstruction } from "../../shared/reportsEdit";
 import { REPORT_DOC_LIMITS, type DocInput } from "../../shared/reportsGenerate";
@@ -228,8 +228,7 @@ export function proposalStaleReason(row: Pick<InstructionRow, "base_spec_sha256"
 /** Rejects a proposal that is out of date, with its reason, so the queue moves on. True when it did. */
 function rejectStale(row: InstructionRow, reason: string): boolean {
   const at = now();
-  const changed = db.query("UPDATE report_instructions SET status = 'rejected', error = ?, decided_at = ?, updated_at = ? WHERE id = ? AND status = 'proposed'")
-    .run(reason.slice(0, 1000), at, at, row.id).changes;
+  const changed = changedRows(db.query("UPDATE report_instructions SET status = 'rejected', error = ?, decided_at = ?, updated_at = ? WHERE id = ? AND status = 'proposed'"), reason.slice(0, 1000), at, at, row.id);
   if (changed) audit(null, null, "reports.instruction.stale", { reportId: row.report_id, instructionId: row.id });
   return changed === 1;
 }
@@ -352,9 +351,8 @@ export function applyProposal(userId: string, reportId: string, instructionId: s
     // D517: the docs the instruction carried join the report's docs (before it is marked applied, which clears their text).
     const docs = joinInstructionDocs(reportId, instructionId, row.author_id);
     const at = now();
-    const marked = db.query("UPDATE report_instructions SET status = 'applied', applied_version = ?, auto_applied = ?, decided_by = ?, decided_at = ?, updated_at = ? WHERE id = ? AND status = 'proposed'")
-      .run(committed.version, options.auto ? 1 : 0, userId, at, at, instructionId);
-    if (marked.changes !== 1) throw new ReportError(409, "INVALID", "This proposal was already decided");
+    const marked = changedRows(db.query("UPDATE report_instructions SET status = 'applied', applied_version = ?, auto_applied = ?, decided_by = ?, decided_at = ?, updated_at = ? WHERE id = ? AND status = 'proposed'"), committed.version, options.auto ? 1 : 0, userId, at, at, instructionId);
+    if (marked !== 1) throw new ReportError(409, "INVALID", "This proposal was already decided");
     return { ...committed, docs };
   })();
   releaseInstructionDocs(instructionId);
@@ -370,8 +368,8 @@ export function rejectProposal(userId: string, reportId: string, instructionId: 
   if (!isReportOwner(report.id, userId) && row.author_id !== userId) throw new ReportError(404, "NOT_FOUND", "Instruction not found");
   storedProposal(row);
   const at = now();
-  const marked = db.query("UPDATE report_instructions SET status = 'rejected', decided_by = ?, decided_at = ?, updated_at = ? WHERE id = ? AND status = 'proposed'").run(userId, at, at, instructionId);
-  if (marked.changes !== 1) throw new ReportError(409, "INVALID", "This proposal was already decided");
+  const marked = changedRows(db.query("UPDATE report_instructions SET status = 'rejected', decided_by = ?, decided_at = ?, updated_at = ? WHERE id = ? AND status = 'proposed'"), userId, at, at, instructionId);
+  if (marked !== 1) throw new ReportError(409, "INVALID", "This proposal was already decided");
   releaseInstructionDocs(instructionId);
   audit(userId, null, "reports.instruction.reject", { reportId, instructionId, ...(via.keyId ? { via: "mcp", keyId: via.keyId } : {}) });
   kick(reportId);
@@ -465,7 +463,7 @@ export function sweepInstructions(): number {
 /** Boot: instructions a stopped server left running fail (their runs are abandoned by wave 47's boot pass). */
 export function failInstructionsAtBoot(): number {
   const at = now();
-  return db.query("UPDATE report_instructions SET status = 'failed', error = 'The server restarted during the edit', finished_at = ?, updated_at = ? WHERE status = 'running'").run(at, at).changes;
+  return changedRows(db.query("UPDATE report_instructions SET status = 'failed', error = 'The server restarted during the edit', finished_at = ?, updated_at = ? WHERE status = 'running'"), at, at);
 }
 
 /**
@@ -487,5 +485,13 @@ export function startInstructionSweep() {
     try { sweepInstructions(); } catch (error) { slog.error("Reports: the instruction sweep failed", error); }
   }, INSTRUCTION_SWEEP_MS);
   (timer as { unref?: () => void }).unref?.();
+}
+
+/** Tests only: no sweep runs until the returned function starts it again (a stale proposal stays proposed until read). */
+export function holdInstructionSweepForTests() {
+  const wasRunning = timer !== null;
+  if (timer) clearInterval(timer);
+  timer = null;
+  return () => { if (wasRunning) startInstructionSweep(); };
 }
 

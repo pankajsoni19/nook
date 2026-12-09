@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { config } from "./config";
@@ -118,6 +118,34 @@ export type DocumentRow = {
 };
 
 export const now = () => new Date().toISOString();
+
+const lastChanges = db.query<{ count: number }, []>("SELECT changes() AS count");
+/** Statements changedRows() has already checked are writes (the check runs once per statement). */
+const checkedWrites = new WeakSet<object>();
+const WRITE_SQL = /^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:INSERT|UPDATE|DELETE|REPLACE|WITH)\b/i;
+
+/**
+ * Runs an INSERT, UPDATE or DELETE on `db` and returns the rows that statement itself wrote (D1723).
+ * bun:sqlite's `.run().changes` also counts the rows its triggers write and the rows an ON DELETE
+ * CASCADE or SET NULL reaches, so `changes === 1` failed for a row with children or a search
+ * trigger. SQLite's changes() counts the statement's own rows only. Every row count in server/
+ * goes through here (tests/changedRows.test.ts).
+ *
+ * The statement MUST be built on this module's `db` (`db.query(...)` / `db.prepare(...)`, inline or a
+ * constant assigned from one) and MUST be a write: changes() is per connection and is not reset by a
+ * statement that writes nothing by kind, so a statement of another Database, or a SELECT, DDL or
+ * SAVEPOINT, would return the PREVIOUS write's count (a not-found would read as success). The guard
+ * test checks the first rule at every call site; the second is checked here, once per statement (its
+ * SQL must start with INSERT, UPDATE, DELETE, REPLACE or WITH).
+ */
+export function changedRows<Params extends SQLQueryBindings[]>(statement: Statement<unknown, Params>, ...params: Params): number {
+  if (!checkedWrites.has(statement)) {
+    if (!WRITE_SQL.test(statement.toString())) throw new Error("changedRows() needs an INSERT, UPDATE, DELETE, REPLACE or WITH statement");
+    checkedWrites.add(statement);
+  }
+  statement.run(...params);
+  return lastChanges.get()!.count;
+}
 
 export function ensureDefaultFolder(userId: string) {
   const current = db.query("SELECT id FROM folders WHERE owner_id = ? AND is_default = 1").get(userId) as { id: string } | null;

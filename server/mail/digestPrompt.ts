@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { isValidTimeZone } from "../calendar/recurrence";
 import { mailEnabled } from "../mail";
 import { readEmailPrefs, writeEmailPrefs } from "./prefs";
@@ -41,7 +41,7 @@ export function digestPromptVisible(userId: string, nowMs = Date.now()) {
  * with its defaults when there is none, as an unsubscribe link does. Idempotent: the first time wins.
  */
 export function markDigestPromptSettled(userId: string, at = now()) {
-  const updated = db.query("UPDATE email_prefs SET digest_prompt_at = COALESCE(digest_prompt_at, ?) WHERE user_id = ?").run(at, userId).changes;
+  const updated = changedRows(db.query("UPDATE email_prefs SET digest_prompt_at = COALESCE(digest_prompt_at, ?) WHERE user_id = ?"), at, userId);
   if (!updated) db.query("INSERT OR IGNORE INTO email_prefs (user_id, updated_at, digest_prompt_at) VALUES (?, ?, ?)").run(userId, at, at);
 }
 

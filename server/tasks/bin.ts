@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { binUnlinkedAttachments, cardAttachmentIds, notifyBinnedFiles } from "./attachments";
 import { hostLinksGone } from "../attachments/undoTickets";
 import { planInsert } from "./boardOrder";
@@ -126,9 +126,8 @@ export async function restoreTaskItem(type: TaskBinType, id: string, userId: str
       const live = (db.query("SELECT COUNT(*) AS count FROM boards WHERE owner_id = ? AND deleted_at IS NULL").get(userId) as { count: number }).count;
       if (live >= LIMITS.boardsPerOwner) return { status: "limit" };
       return db.transaction((): TaskRestoreOutcome => {
-        const restored = db.query("UPDATE boards SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL")
-          .run(now(), id);
-        if (restored.changes !== 1) return { status: "purging" };
+        const restored = changedRows(db.query("UPDATE boards SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL"), now(), id);
+        if (restored !== 1) return { status: "purging" };
         audit(userId, null, "task.board_restore", { boardId: id });
         return { status: "restored", boardId: id, boardName: board.name, columnId: null, columnName: null };
       })();
@@ -172,12 +171,12 @@ export async function restoreTaskItem(type: TaskBinType, id: string, userId: str
       const timestamp = now();
       // Back on the board in view (D605): never archived, and in a done column its done clock starts now (D603).
       const doneAt = "CASE WHEN (SELECT state FROM board_columns WHERE id = cards.column_id) = 'done' THEN updated_at ELSE NULL END";
-      const restored = db.query(`UPDATE cards SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, column_id = ?, position = ?, updated_at = ?,
+      const restored = changedRows(db.query(`UPDATE cards SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, column_id = ?, position = ?, updated_at = ?,
           parent_card_id = CASE WHEN ? THEN NULL ELSE parent_card_id END
-        WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`).run(column.id, plan.position, timestamp, detached ? 1 : 0, id);
+        WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`), column.id, plan.position, timestamp, detached ? 1 : 0, id);
       const resetClock = db.query(`UPDATE cards SET archived_at = NULL, done_at = ${doneAt} WHERE id = ?`);
-      if (restored.changes === 1) resetClock.run(id);
-      if (restored.changes !== 1) return { status: "purging" };
+      if (restored === 1) resetClock.run(id);
+      if (restored !== 1) return { status: "purging" };
       // The group comes back in its old columns (or the first one), at the bottom, in its old order.
       const firstColumn = db.query("SELECT id FROM board_columns WHERE board_id = ? ORDER BY position, id LIMIT 1").get(card.board_id) as { id: string };
       const restoreMember = db.query(`UPDATE cards SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, bin_root_id = NULL, column_id = ?, position = ?, updated_at = ?
@@ -211,9 +210,8 @@ export function purgeTaskLocked(type: TaskBinType, id: string, options: { actorI
   const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
   const binnedFiles: string[] = [];
   const purged = db.transaction(() => {
-    const marked = db.query(`UPDATE ${table} SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return false;
+    const marked = changedRows(db.query(`UPDATE ${table} SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return false;
     const boardId = type === "board" ? id : boardOfCard(id)!;
     // A card's Bin group goes with it (D129): its descendants first, then the root.
     const members = type === "card"

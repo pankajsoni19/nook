@@ -150,7 +150,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.55.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.55.1 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -162,11 +162,11 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.55.0):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.55.1):
 
-- **Ask an agent in Messages**: @mention one of your Chat agents in a channel or your notes-to-self and it answers in the thread, marked **AI** and "run by" you and paid from your AI budget; it sees only that thread and has no tools. Behind the admin switch **Agents in Messages** in Settings → Workspace, off by default.
-- **Previews of Nook links**: up to three links to notes, files, tasks, channels, messages and other items get a small card for readers who can open them; nothing is fetched from the internet and links to other sites stay plain.
-- Migration 177 runs on the first boot; back up first. No new settings.
+- **Files finds text matches**: the Files page now lists files that match only in their text, with a "N in text" jump, and says when it is still searching or could not search instead of "No matches"; every app's search builds previews after ranking, with the same results in the same order, and ⌘K highlights the matched words.
+- **Tasks and phone fixes**: @mentions in card comments read as @Name and act as one piece, undo included; the card header and table titles read whole on phones; deleting a reminder that already rang works, and sign-out counts are right.
+- No migration and no new settings; upgrading needs no steps.
 
 ## Documentation
 

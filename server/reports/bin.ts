@@ -1,5 +1,5 @@
 import { registerBinProvider, SWEEP_BATCH_SIZE, SWEEP_RESUME_BATCH_SIZE, type BinItem, type BinSweepCounts, type PurgeOutcome, type PurgeReason, type RestoreOutcome } from "../bin";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { withResourceLock } from "../storage";
 import { REPORTS_PER_USER } from "./service";
 import { isReportOwner } from "./access";
@@ -22,9 +22,8 @@ const select = "SELECT id, owner_id, title, deleted_at, purge_after, purge_start
 function purgeNow(id: string, options: { reason: PurgeReason; actorId: string | null; dueBy?: string }): PurgeOutcome {
   return db.transaction((): PurgeOutcome => {
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const marked = db.query(`UPDATE reports SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
-    if (marked.changes === 0) return "not_found";
+    const marked = changedRows(db.query(`UPDATE reports SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
+    if (marked === 0) return "not_found";
     db.query("DELETE FROM reports WHERE id = ?").run(id);
     audit(options.actorId, null, "reports.report.purge", { id, reason: options.reason });
     return "purged";
@@ -66,8 +65,8 @@ registerBinProvider("report", {
       if (row.deleted_at === null) return { status: "already_restored", folderId: id, folderName: FOLDER };
       const live = (db.query("SELECT COUNT(*) AS count FROM reports WHERE owner_id = ? AND deleted_at IS NULL").get(userId) as { count: number }).count;
       if (live >= REPORTS_PER_USER) return { status: "limit_reached", message: `You can have up to ${REPORTS_PER_USER} reports` };
-      const restored = db.query("UPDATE reports SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL").run(now(), id);
-      if (restored.changes !== 1) return { status: "purging" };
+      const restored = changedRows(db.query("UPDATE reports SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL"), now(), id);
+      if (restored !== 1) return { status: "purging" };
       audit(userId, null, "reports.report.restore", { id });
       return { status: "restored", folderId: id, folderName: FOLDER, visibility: row.visibility };
     });

@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { isValidDate, isValidTimeZone } from "../../shared/calendarRecurrence";
 import { slugify } from "../../shared/friendlyUrls";
 import { DEFAULT_WEEKLY, HANDLE_PATTERN, normalizeWeekly, rangesProblem, RESERVED_HANDLES, type TimeRange, type WeeklyRules } from "../../shared/bookings";
@@ -102,7 +102,7 @@ export function profileByHandle(handle: string, nowIso = now()): ProfileRow | nu
 export function resetHandle(adminId: string, userId: string) {
   db.transaction(() => {
     db.query("DELETE FROM booking_handle_aliases WHERE user_id = ?").run(userId);
-    const deleted = db.query("DELETE FROM booking_profiles WHERE user_id = ?").run(userId).changes;
+    const deleted = changedRows(db.query("DELETE FROM booking_profiles WHERE user_id = ?"), userId);
     if (!deleted) throw notFound("Profile");
     audit(adminId, null, "bookings.handle_reset", { userId });
   })();

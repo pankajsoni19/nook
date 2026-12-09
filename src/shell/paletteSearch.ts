@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import type { SearchSection } from "../../shared/workspaceSearch";
+import type { SearchSegment } from "../search/searchApi";
 import type { SearchRendererDef } from "../workspaceModules/types";
 import { workspaceModules } from "../workspaceModules/registry";
 import type { NavTree } from "./navModel";
@@ -14,7 +15,11 @@ import type { PaletteEntry, PaletteGroup } from "./paletteModel";
  * results); the server has already applied each scope's read check (T681).
  */
 
-export type ResultRow = { key: string; title: string; meta?: string; href: string; icon?: LucideIcon };
+/**
+ * `metaSegments`: the meta line as the hit's text segments when it carries a highlighted snippet, so
+ * the row marks the matched words as the search pages do (`meta` is the same text, plain).
+ */
+export type ResultRow = { key: string; title: string; meta?: string; metaSegments?: SearchSegment[]; href: string; icon?: LucideIcon };
 /**
  * `label`: the group's heading when it is not the app's name (a module's scope, such as Messages'
  * "Channels", which keeps it apart from a later scope of the same app); absent, the app's label.
@@ -40,23 +45,59 @@ const itemOf = (result: Record<string, unknown>) => {
   return typeof value.kind === "string" && typeof value.id === "string" ? { kind: value.kind, id: value.id } : null;
 };
 const join = (...parts: unknown[]) => parts.map(text).filter(Boolean).join(" · ") || undefined;
+/** A hit's segments ({ text, hit } objects only; anything else is dropped). */
+const segmentsOf = (value: unknown): SearchSegment[] => Array.isArray(value)
+  ? value.flatMap((segment) => segment && typeof segment === "object" && typeof (segment as { text?: unknown }).text === "string" ? [{ text: (segment as { text: string }).text, hit: (segment as { hit?: unknown }).hit === true }] : [])
+  : [];
+/**
+ * The meta line of a hit with a snippet: the plain `meta` (the parts and the snippet, joined by " · ")
+ * and, when the snippet marks a word, the same text as segments with the snippet's marks.
+ */
+const withSnippet = (parts: unknown[], snippet: unknown): Pick<ResultRow, "meta" | "metaSegments"> => {
+  const meta = join(...parts, segmentsText(snippet));
+  const segments = segmentsOf(snippet);
+  if (!segments.some((segment) => segment.hit)) return { meta };
+  const lead = join(...parts);
+  return { meta, metaSegments: leadToFirstMark([...(lead ? [{ text: `${lead} · `, hit: false }] : []), ...segments]) };
+};
+
+/** How much text a ⌘K hint keeps before its first marked word (D1740): the row shows about 20 characters at 390 px. */
+export const HINT_LEAD_CHARS = 16;
+/**
+ * D1740: a ⌘K row's hint is one line cut with "…" at its end, so a marked word past its width never
+ * showed ("…agreed to review the launch checklist o…" for "press kit"). The hint now starts a word or
+ * two before the first mark, at most HINT_LEAD_CHARS characters, after a leading "…".
+ */
+export function leadToFirstMark(segments: readonly SearchSegment[], maxLead = HINT_LEAD_CHARS): SearchSegment[] {
+  const first = segments.findIndex((segment) => segment.hit);
+  if (first <= 0) return [...segments];
+  const before = segments.slice(0, first).map((segment) => segment.text).join("");
+  if (before.length <= maxLead) return [...segments];
+  // The last whole words that fit, cut at a space (no word starts mid-way).
+  const tail = before.slice(before.length - maxLead);
+  const space = tail.search(/\s/);
+  const kept = (space >= 0 ? tail.slice(space) : "").replace(/^[\s·]+/, "");
+  return [{ text: `…${kept}`, hit: false }, ...segments.slice(first)];
+}
 const day = (value: string) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : new Date(value);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 };
-const row = (meta: (result: Record<string, unknown>) => string | undefined) => (result: Record<string, unknown>): ResultRow | null => {
+const row = (meta: (result: Record<string, unknown>) => string | undefined | Pick<ResultRow, "meta" | "metaSegments">) => (result: Record<string, unknown>): ResultRow | null => {
   const item = ref(result);
-  return item ? { key: `${item.kind}:${item.id}`, title: item.title, meta: meta(result), href: item.href } : null;
+  if (!item) return null;
+  const drawn = meta(result);
+  return { key: `${item.kind}:${item.id}`, title: item.title, ...(typeof drawn === "object" ? drawn : { meta: drawn }), href: item.href };
 };
 
 /** The built-in scopes' rows, by scope, with the app (sidebar id) each belongs to. */
 export const CORE_RESULT_RENDERERS: readonly ResultRenderer[] = [
-  { scope: "notes", app: "notes", row: row((hit) => join(hit.source === "draft" ? "Draft" : "", hit.is_owner === 0 ? `by ${text(hit.owner_name)}` : "", segmentsText(hit.snippet))) },
+  { scope: "notes", app: "notes", row: row((hit) => withSnippet([hit.source === "draft" ? "Draft" : "", hit.is_owner === 0 ? `by ${text(hit.owner_name)}` : ""], hit.snippet)) },
   { scope: "cards", app: "tasks", row: row((hit) => join(hit.key, hit.board_name, hit.column_name)) },
   { scope: "events", app: "calendar", row: row((hit) => join(hit.calendarName, day(text(hit.start)), hit.recurring === true ? "Repeats" : "")) },
-  { scope: "files", app: "files", row: row((hit) => join(hit.is_owner === 0 ? `by ${text(hit.owner_name)}` : "", segmentsText(hit.snippet))) },
-  { scope: "whiteboards", app: "whiteboards", row: row((hit) => join(hit.is_owner === 0 ? `by ${text(hit.owner_name)}` : "", segmentsText(hit.snippet))) },
-  { scope: "collections", app: "collections", row: row((hit) => hit.kind === "collection" ? "Collection" : join(hit.collectionName, segmentsText(hit.snippet))) },
+  { scope: "files", app: "files", row: row((hit) => withSnippet([hit.is_owner === 0 ? `by ${text(hit.owner_name)}` : ""], hit.snippet)) },
+  { scope: "whiteboards", app: "whiteboards", row: row((hit) => withSnippet([hit.is_owner === 0 ? `by ${text(hit.owner_name)}` : ""], hit.snippet)) },
+  { scope: "collections", app: "collections", row: row((hit) => hit.kind === "collection" ? "Collection" : withSnippet([hit.collectionName], hit.snippet)) },
   { scope: "reports", app: "reports", row: row(() => "Report") },
   { scope: "chats", app: "chat", row: row((hit) => join(hit.agentName)) }
 ];
@@ -112,7 +153,7 @@ export function resultGroups(sections: readonly SearchSection[], renderers: read
       if (!drawn || seen.has(drawn.key)) return [];
       seen.add(drawn.key);
       const named = itemOf(result as Record<string, unknown>);
-      return [{ id: `result:${section.scope}:${drawn.key}`, group: "results", label: drawn.title || "Untitled", context: app.label, icon: drawn.icon ?? renderer.icon ?? app.icon, hint: drawn.meta, browse: false, ...(named ? { item: named } : {}), action: { kind: "path", href: drawn.href } } satisfies PaletteEntry];
+      return [{ id: `result:${section.scope}:${drawn.key}`, group: "results", label: drawn.title || "Untitled", context: app.label, icon: drawn.icon ?? renderer.icon ?? app.icon, hint: drawn.meta, ...(drawn.metaSegments?.length ? { hintSegments: drawn.metaSegments } : {}), browse: false, ...(named ? { item: named } : {}), action: { kind: "path", href: drawn.href } } satisfies PaletteEntry];
     }).slice(0, PALETTE_RESULTS_PER_APP);
     // A renderer with its own results page ends its group with "See all…" for the query (when it found something).
     const seeAll = renderer.seeAll && query.trim() && entries.length ? renderer.seeAll.href(query.trim()) : null;

@@ -1,5 +1,5 @@
 import { purgeAfterFrom } from "../bin";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import {
   calendarLevel,
   calendarLevels,
@@ -185,9 +185,8 @@ export function deleteCalendar(userId: string, calendarId: string) {
   ownedCalendar(calendarId, userId);
   const deletedAt = new Date();
   const purgeAfter = purgeAfterFrom(deletedAt);
-  const result = db.query("UPDATE calendars SET deleted_at = ?, deleted_by = ?, purge_after = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL")
-    .run(deletedAt.toISOString(), userId, purgeAfter, calendarId, userId);
-  if (result.changes !== 1) throw calendarNotFound();
+  const result = changedRows(db.query("UPDATE calendars SET deleted_at = ?, deleted_by = ?, purge_after = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL"), deletedAt.toISOString(), userId, purgeAfter, calendarId, userId);
+  if (result !== 1) throw calendarNotFound();
   audit(userId, null, "calendar.delete", { calendarId });
   return { ok: true as const, purgeAfter };
 }
@@ -221,9 +220,8 @@ export function putCalendarSharing(userId: string, calendarId: string, input: { 
       // "Shared with you" mail (outbound email #23/#25).
       mailShared(userId, "calendar", calendarId, before, uniqueIds);
     }
-    const updated = db.query("UPDATE calendars SET visibility = ?, share_role = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL")
-      .run(input.visibility, input.shareRole, now(), calendarId, userId);
-    if (updated.changes !== 1) throw calendarNotFound();
+    const updated = changedRows(db.query("UPDATE calendars SET visibility = ?, share_role = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL"), input.visibility, input.shareRole, now(), calendarId, userId);
+    if (updated !== 1) throw calendarNotFound();
   })();
   audit(userId, null, "calendar.sharing_changed", { calendarId, visibility: input.visibility, shareRole: input.shareRole, recipientCount: input.visibility === "selected" ? uniqueIds.length : 0 });
   return { ok: true as const };
@@ -477,13 +475,12 @@ const changed = (event: EventRow) => new CalendarError(409, "This event was chan
 function applyChange(event: EventRow, userId: string, baseRevision: number, values: Partial<Snapshot>, eventType: string, metadata: Record<string, unknown> = {}, keyId: string | null = null) {
   const next = { ...snapshotOf(event), ...values };
   const timestamp = now();
-  const result = db.query(`UPDATE events SET title = $title, description = $description, location = $location, all_day = $all_day,
+  const result = changedRows(db.query(`UPDATE events SET title = $title, description = $description, location = $location, all_day = $all_day,
       start_date = $start_date, end_date = $end_date, start_local = $start_local, tz = $tz, duration_minutes = $duration_minutes,
       start_utc = $start_utc, series_end_utc = $series_end_utc, rrule_json = $rrule_json, exdates_json = $exdates_json,
       prev_json = $prev, prev_revision = revision, revision = revision + 1, updated_by = $userId, updated_via_key_id = $keyId, updated_at = $timestamp
-    WHERE id = $id AND revision = $revision AND deleted_at IS NULL`)
-    .run({ ...next, prev: JSON.stringify(snapshotOf(event)), userId, keyId, timestamp, id: event.id, revision: baseRevision });
-  if (result.changes !== 1) throw changed(eventById(event.id));
+    WHERE id = $id AND revision = $revision AND deleted_at IS NULL`), { ...next, prev: JSON.stringify(snapshotOf(event)), userId, keyId, timestamp, id: event.id, revision: baseRevision });
+  if (result !== 1) throw changed(eventById(event.id));
   refreshNextOccurrence(eventById(event.id));
   audit(userId, null, eventType, { eventId: event.id, ...metadata });
   return eventById(event.id);
@@ -523,13 +520,12 @@ export function undoEvent(userId: string, eventId: string, revision: number) {
   if (event.prev_json === null) throw new CalendarError(409, "There is nothing to undo", "NOTHING_TO_UNDO");
   const previous = JSON.parse(event.prev_json) as Snapshot;
   const timestamp = now();
-  const result = db.query(`UPDATE events SET title = $title, description = $description, location = $location, all_day = $all_day,
+  const result = changedRows(db.query(`UPDATE events SET title = $title, description = $description, location = $location, all_day = $all_day,
       start_date = $start_date, end_date = $end_date, start_local = $start_local, tz = $tz, duration_minutes = $duration_minutes,
       start_utc = $start_utc, series_end_utc = $series_end_utc, rrule_json = $rrule_json, exdates_json = $exdates_json,
       prev_json = NULL, prev_revision = NULL, revision = revision + 1, updated_by = $userId, updated_via_key_id = NULL, updated_at = $timestamp
-    WHERE id = $id AND revision = $revision AND deleted_at IS NULL AND prev_json IS NOT NULL`)
-    .run({ ...previous, userId, timestamp, id: eventId, revision });
-  if (result.changes !== 1) throw changed(eventById(eventId));
+    WHERE id = $id AND revision = $revision AND deleted_at IS NULL AND prev_json IS NOT NULL`), { ...previous, userId, timestamp, id: eventId, revision });
+  if (result !== 1) throw changed(eventById(eventId));
   refreshNextOccurrence(eventById(eventId));
   audit(userId, null, "event.undo", { eventId });
   mailEventChanged(userId, event, eventById(eventId));
@@ -562,9 +558,8 @@ export function deleteEvent(userId: string, eventId: string) {
   const deletedAt = new Date();
   const purgeAfter = purgeAfterFrom(deletedAt);
   db.transaction(() => {
-    const result = db.query("UPDATE events SET deleted_at = ?, deleted_by = ?, purge_after = ? WHERE id = ? AND deleted_at IS NULL")
-      .run(deletedAt.toISOString(), userId, purgeAfter, eventId);
-    if (result.changes !== 1) throw eventNotFound();
+    const result = changedRows(db.query("UPDATE events SET deleted_at = ?, deleted_by = ?, purge_after = ? WHERE id = ? AND deleted_at IS NULL"), deletedAt.toISOString(), userId, purgeAfter, eventId);
+    if (result !== 1) throw eventNotFound();
     // "Event cancelled" mail to readers with a reminder on it (outbound email #24).
     mailEventChanged(userId, event, null);
   })();
@@ -590,8 +585,8 @@ export function addEventLink(userId: string, eventId: string, targetType: LinkTa
 
 export function removeEventLink(userId: string, eventId: string, targetType: LinkTargetType, targetId: string) {
   writableEvent(eventId, userId);
-  const result = db.query("DELETE FROM event_links WHERE event_id = ? AND target_type = ? AND target_id = ?").run(eventId, targetType, targetId);
-  if (result.changes !== 1) throw new CalendarError(404, "Link not found");
+  const result = changedRows(db.query("DELETE FROM event_links WHERE event_id = ? AND target_type = ? AND target_id = ?"), eventId, targetType, targetId);
+  if (result !== 1) throw new CalendarError(404, "Link not found");
   audit(userId, null, "event.unlink", { eventId, targetType, targetId });
   return { ok: true as const };
 }

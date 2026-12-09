@@ -1,4 +1,4 @@
-import { db, now } from "../db";
+import { changedRows, db, now } from "../db";
 import { purgeAfterFrom } from "../bin";
 import {
   atLeast, envLevel, requireEnvGrant, requireEnvLevel, requireOwner, requireUnlocked, requireVault, readableVaultIds, roleCap, vaultAccess, vaultGrant,
@@ -80,7 +80,7 @@ export const VAULT_EVENT_RETENTION_DAYS = 90;
 export function sweepVaultEvents(nowMs = Date.now()): number {
   // Never past the trigger's own clock: a cutoff after its "now - 90 days" would hit APPEND_ONLY.
   const cutoff = new Date(Math.min(nowMs, Date.now()) - VAULT_EVENT_RETENTION_DAYS * 86_400_000).toISOString();
-  return db.query("DELETE FROM vault_events WHERE created_at < ?").run(cutoff).changes;
+  return changedRows(db.query("DELETE FROM vault_events WHERE created_at < ?"), cutoff);
 }
 
 /**
@@ -196,9 +196,9 @@ export function updateVault(actor: VaultActor, vaultId: string, input: { name?: 
   requireOwner(access);
   chargeActor(actor, "write");
   db.transaction(() => {
-    const result = db.query(`UPDATE vaults SET name = COALESCE(?, name), description = COALESCE(?, description), revision = revision + 1, updated_at = ?
-      WHERE id = ? AND revision = ? AND deleted_at IS NULL`).run(input.name ?? null, input.description ?? null, now(), vaultId, input.expectedRevision);
-    if (result.changes !== 1) throw revisionChanged(access.vault.revision);
+    const result = changedRows(db.query(`UPDATE vaults SET name = COALESCE(?, name), description = COALESCE(?, description), revision = revision + 1, updated_at = ?
+      WHERE id = ? AND revision = ? AND deleted_at IS NULL`), input.name ?? null, input.description ?? null, now(), vaultId, input.expectedRevision);
+    if (result !== 1) throw revisionChanged(access.vault.revision);
     recordVaultEvent(vaultId, actor, "vault.update");
   })();
   return getVault(actor, vaultId);
@@ -265,8 +265,8 @@ export function reorderEnvironments(actor: VaultActor, vaultId: string, ids: str
   }
   chargeActor(actor, "write");
   db.transaction(() => {
-    const bumped = db.query("UPDATE vaults SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?").run(now(), vaultId, expectedRevision);
-    if (bumped.changes !== 1) throw revisionChanged(access.vault.revision);
+    const bumped = changedRows(db.query("UPDATE vaults SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?"), now(), vaultId, expectedRevision);
+    if (bumped !== 1) throw revisionChanged(access.vault.revision);
     ids.forEach((id, index) => db.query("UPDATE vault_environments SET position = ? WHERE id = ? AND vault_id = ?").run(index, id, vaultId));
     recordVaultEvent(vaultId, actor, "env.reorder", { count: ids.length });
   })();
@@ -487,16 +487,14 @@ export function updateSecret(actor: VaultActor, vaultId: string, secretId: strin
   const grant = vaultGrant(access, "write");
   db.transaction(() => enforceQuota(vaultId, actor.userId, () => {
     const comment = input.comment === undefined ? null : sealSecretComment(grant, secretId, input.comment);
-    const result = db.query(`UPDATE vault_secrets SET name = COALESCE(?, name), type = COALESCE(?, type),
+    const result = changedRows(db.query(`UPDATE vault_secrets SET name = COALESCE(?, name), type = COALESCE(?, type),
         comment_ct = CASE WHEN ? THEN ? ELSE comment_ct END, comment_generation = CASE WHEN ? THEN ? ELSE comment_generation END,
         tags = COALESCE(?, tags), revision = revision + 1, updated_by = ?, updated_at = ?
-      WHERE id = ? AND revision = ? AND deleted_at IS NULL`).run(
-      input.name ?? null, input.type ?? null,
+      WHERE id = ? AND revision = ? AND deleted_at IS NULL`), input.name ?? null, input.type ?? null,
       comment ? 1 : 0, comment?.commentCt ?? null, comment ? 1 : 0, comment?.generation ?? null,
-      input.tags ? JSON.stringify(input.tags) : null, actor.userId, now(), secretId, input.expectedRevision
-    );
-    // `changes` also counts 037's byte trigger on `vaults`: zero means the revision moved.
-    if (result.changes === 0) throw revisionChanged(row.revision);
+      input.tags ? JSON.stringify(input.tags) : null, actor.userId, now(), secretId, input.expectedRevision);
+    // The secret's own row only (changedRows, D1723; 037's byte trigger on `vaults` is not counted): zero means the revision moved.
+    if (result === 0) throw revisionChanged(row.revision);
     recordVaultEvent(vaultId, actor, "secret.update", { secretId });
   }))();
   return writtenSecret(actor, vaultId, secretId);

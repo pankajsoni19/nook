@@ -1,7 +1,7 @@
 import { editableNote, ownedNote } from "./access";
 import { notifyMentions } from "./activity/mentions";
 import { purgeAfterFrom, purgeLocked } from "./bin";
-import { audit, db, ensureDefaultFolder, now, type NoteRow } from "./db";
+import { audit, changedRows, db, ensureDefaultFolder, now, type NoteRow } from "./db";
 import { config } from "./config";
 import { recordNoteDraftProposal, rejectEffectFor, resolveNoteDraftProposals, type DraftBase, type ProposalBaseRow, type RejectEffect } from "./inbox/noteDraftProposals";
 import { indexNote, unindexNote } from "./searchIndex";
@@ -57,11 +57,11 @@ export async function writeDraftLocked(note: NoteRow, userId: string, input: str
   let proposalId: string | undefined;
   const saved = db.transaction(() => {
     const result = mcpKeyId === undefined
-      ? db.query("UPDATE notes SET title = ?, draft_revision = ?, draft_checksum = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND draft_revision IS ?")
-        .run(title, nextRevision, draftChecksum, savedAt, note.id, note.owner_id, note.draft_revision)
-      : db.query("UPDATE notes SET title = ?, draft_revision = ?, draft_checksum = ?, draft_mcp_key_id = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND draft_revision IS ?")
-        .run(title, nextRevision, draftChecksum, mcpKeyId, savedAt, note.id, note.owner_id, note.draft_revision);
-    if (result.changes !== 1) return false;
+      ? changedRows(db.query("UPDATE notes SET title = ?, draft_revision = ?, draft_checksum = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND draft_revision IS ?"),
+        title, nextRevision, draftChecksum, savedAt, note.id, note.owner_id, note.draft_revision)
+      : changedRows(db.query("UPDATE notes SET title = ?, draft_revision = ?, draft_checksum = ?, draft_mcp_key_id = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND draft_revision IS ?"),
+        title, nextRevision, draftChecksum, mcpKeyId, savedAt, note.id, note.owner_id, note.draft_revision);
+    if (result !== 1) return false;
     indexNote(note.id, "draft", title, markdown, draftChecksum);
     // Review L2: the orphan sweep's reference index learns this draft as it commits.
     recordDraftReferences(note.id, draftChecksum, markdown);
@@ -141,9 +141,8 @@ export function moveNoteToBin(note: NoteRow, userId: string) {
   const deletedAt = new Date();
   const purgeAfter = purgeAfterFrom(deletedAt);
   db.transaction(() => {
-    const result = db.query("UPDATE notes SET deleted_at = ?, deleted_by = ?, purge_after = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL")
-      .run(deletedAt.toISOString(), userId, purgeAfter, note.id, userId);
-    if (result.changes !== 1) throw new Error("Concurrent note update detected");
+    const result = changedRows(db.query("UPDATE notes SET deleted_at = ?, deleted_by = ?, purge_after = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL"), deletedAt.toISOString(), userId, purgeAfter, note.id, userId);
+    if (result !== 1) throw new Error("Concurrent note update detected");
     audit(userId, note.id, "note.delete");
   })();
   // Wave 44 fixes (M1): a binned note's passages leave every knowledge base at once.
@@ -154,9 +153,8 @@ export function moveNoteToBin(note: NoteRow, userId: string) {
 /** D12: blank never-published notes skip the Bin and are purged at once. Call under the note lock. */
 export async function purgeBlankNote(note: NoteRow, userId: string) {
   const timestamp = now();
-  const result = db.query("UPDATE notes SET deleted_at = ?, deleted_by = ?, purge_after = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL")
-    .run(timestamp, userId, timestamp, note.id, userId);
-  if (result.changes !== 1) throw new Error("Concurrent note update detected");
+  const result = changedRows(db.query("UPDATE notes SET deleted_at = ?, deleted_by = ?, purge_after = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL"), timestamp, userId, timestamp, note.id, userId);
+  if (result !== 1) throw new Error("Concurrent note update detected");
   const outcome = await purgeLocked("note", note.id, { reason: "blank", actorId: userId, ownerId: userId });
   // A pending purge is already unreadable; the sweeper finishes removing it.
   return outcome === "pending" ? { ok: true as const, purged: true as const, pending: true as const } : { ok: true as const, purged: true as const };
@@ -254,9 +252,8 @@ export async function publishDraftLocked(userId: string, noteId: string, revisio
   db.transaction(() => {
     db.query("INSERT INTO note_versions (id, note_id, version_number, title, checksum, author_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .run(versionId, noteId, nextVersion, note.title, checksum(markdown), userId, timestamp);
-    const updated = db.query("UPDATE notes SET current_version = ?, draft_revision = NULL, draft_checksum = NULL, draft_mcp_key_id = NULL, updated_at = ? WHERE id = ? AND owner_id = ? AND current_version = ? AND draft_revision = ?")
-      .run(nextVersion, timestamp, noteId, note.owner_id, note.current_version, note.draft_revision);
-    if (updated.changes !== 1) throw new Error("Concurrent note update detected");
+    const updated = changedRows(db.query("UPDATE notes SET current_version = ?, draft_revision = NULL, draft_checksum = NULL, draft_mcp_key_id = NULL, updated_at = ? WHERE id = ? AND owner_id = ? AND current_version = ? AND draft_revision = ?"), nextVersion, timestamp, noteId, note.owner_id, note.current_version, note.draft_revision);
+    if (updated !== 1) throw new Error("Concurrent note update detected");
     indexNote(noteId, "published", note.title, markdown, note.draft_checksum!);
     recordVersionReferences(noteId, nextVersion, markdown);
     unindexNote(noteId, "draft");

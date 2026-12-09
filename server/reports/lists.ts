@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { purgeAfterFrom } from "../bin";
 import { AUDIENCE_ALL_USERS } from "../team/roles";
 import { REPORT_LIST_ITEMS_MAX, REPORT_LIST_SHARES_MAX, REPORT_LISTS_PER_USER, type ReportListChoice, type ReportListLevel, type ReportListShare, type ReportListSharing, type ReportListSummary, type ReportListVisibility } from "../../shared/reports";
@@ -150,7 +150,7 @@ export function addToList(userId: string, listId: string, reportId: string, via:
 export function removeFromList(userId: string, listId: string, reportId: string): { removed: boolean; list: ReportListSummary } {
   return db.transaction(() => {
     curatedList(listId, userId);
-    const removed = db.query("DELETE FROM report_list_items WHERE list_id = ? AND report_id = ?").run(listId, reportId).changes > 0;
+    const removed = changedRows(db.query("DELETE FROM report_list_items WHERE list_id = ? AND report_id = ?"), listId, reportId) > 0;
     if (removed) {
       db.query("UPDATE report_lists SET updated_at = ? WHERE id = ?").run(now(), listId);
       audit(userId, null, "reports.list.remove", { id: listId, reportId });

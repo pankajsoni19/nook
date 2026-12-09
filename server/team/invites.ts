@@ -12,7 +12,7 @@
  */
 import { createHash } from "node:crypto";
 import { isEmailAllowed, isReservedEmail } from "../config";
-import { audit, db, now, type TeamInviteRow } from "../db";
+import { audit, changedRows, db, now, type TeamInviteRow } from "../db";
 import { mailEnabled, sendMail, type MailOutcome } from "../mail";
 import { inviteEmail } from "./inviteEmail";
 import { logSentMail } from "../mail/outbox";
@@ -261,8 +261,8 @@ export async function resendInviteEmail(actor: Actor, inviteId: string, origin: 
   const outcome = await emailInvite(actor, row, inviteUrl(origin, token));
   if (outcome.sent) {
     const at = now();
-    const result = db.query(`UPDATE team_invites SET token_hash = ?, token_prefix = ? WHERE id = ? AND ${LIVE_WHERE}`).run(hashInviteToken(token), token.slice(0, 6), inviteId, at);
-    if (result.changes !== 1) throw new InviteError(409, "INVITE_NOT_LIVE", "This invite was used or revoked while the email was sent");
+    const result = changedRows(db.query(`UPDATE team_invites SET token_hash = ?, token_prefix = ? WHERE id = ? AND ${LIVE_WHERE}`), hashInviteToken(token), token.slice(0, 6), inviteId, at);
+    if (result !== 1) throw new InviteError(409, "INVITE_NOT_LIVE", "This invite was used or revoked while the email was sent");
   }
   return { ...present(), email: outcome };
 }
@@ -278,8 +278,8 @@ export function revokeInvite(actor: Actor, inviteId: string) {
     if (!row) throw new InviteError(404, "NOT_FOUND", "Invite not found");
     const status = inviteStatus(row, at);
     if (status === "live") {
-      const result = db.query(`UPDATE team_invites SET revoked_at = ?, revoked_by = ? WHERE id = ? AND ${LIVE_WHERE}`).run(at, actor.id, row.id, at);
-      if (result.changes !== 1) throw new InviteError(409, "INVITE_NOT_LIVE", "This invite was used or expired meanwhile");
+      const result = changedRows(db.query(`UPDATE team_invites SET revoked_at = ?, revoked_by = ? WHERE id = ? AND ${LIVE_WHERE}`), at, actor.id, row.id, at);
+      if (result !== 1) throw new InviteError(409, "INVITE_NOT_LIVE", "This invite was used or expired meanwhile");
       audit(actor.id, null, "team.invite_revoke", { inviteId: row.id, role: row.role });
     } else if (status !== "revoked") {
       throw new InviteError(409, "INVITE_NOT_LIVE", status === "used" ? "This invite was already used" : "This invite has expired");
@@ -327,8 +327,8 @@ export function inviteForRegistration(tokenHash: string, email: string, at: stri
 
 /** Marks the invite used by `userId`. One guarded UPDATE: a lost race throws INVITE_INVALID (T141). */
 export function claimInvite(inviteId: string, userId: string, at: string) {
-  const result = db.query(`UPDATE team_invites SET used_at = ?, used_by = ? WHERE id = ? AND ${LIVE_WHERE}`).run(at, userId, inviteId, at);
-  if (result.changes !== 1) throw invalid();
+  const result = changedRows(db.query(`UPDATE team_invites SET used_at = ?, used_by = ? WHERE id = ? AND ${LIVE_WHERE}`), at, userId, inviteId, at);
+  if (result !== 1) throw invalid();
 }
 
 /** How an account joined, for Team Activity (D165): derived from `team_invites.used_by`. */
@@ -347,7 +347,7 @@ export function joinedWithInvite(userId: string) {
 /** Deletes invites dead for longer than the retention (D169). Live invites are never swept. */
 export function sweepInvites(nowMs = Date.now()) {
   const cutoff = new Date(nowMs - INVITE_RETENTION_MS).toISOString();
-  return db.query(`DELETE FROM team_invites WHERE (used_at IS NOT NULL AND used_at < $cutoff)
+  return changedRows(db.query(`DELETE FROM team_invites WHERE (used_at IS NOT NULL AND used_at < $cutoff)
     OR (revoked_at IS NOT NULL AND revoked_at < $cutoff)
-    OR (used_at IS NULL AND revoked_at IS NULL AND expires_at < $cutoff)`).run({ cutoff }).changes;
+    OR (used_at IS NULL AND revoked_at IS NULL AND expires_at < $cutoff)`), { cutoff });
 }

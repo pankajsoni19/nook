@@ -25,6 +25,10 @@
 .palette-option-context { color: #85858c; }
 .palette-option.active .palette-option-context { color: #b8a774; }
 .palette-option-hint { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #77777e; font-size: .76rem; }
+/* A result's matched words, marked as on the search pages (search.css .search-result mark). Each mark is
+   one inline block (D1740), so a mark the row cuts goes whole and the row's "…" is drawn on the row, never
+   inside the amber box. */
+.palette-option-hint mark { display: inline-block; vertical-align: baseline; border-radius: 3px; padding: 0 1px; background: #5a4315; color: #ffe2a0; }
 .palette-empty { margin: 14px 12px; color: #8f8f96; font-size: .88rem; }
 /* D1340: "Searching your apps…", the rate limit, or an outage, under the list (never an option). */
 .palette-status { flex: none; margin: 0; border-top: 1px solid #26262b; padding: 7px 14px; color: #9d9da4; font-size: .76rem; }

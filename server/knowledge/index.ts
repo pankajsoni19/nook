@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { checksum, storage } from "../storage";
 import { DocumentIntegrityError, openObjectForRead } from "../documentStorage";
 import { StorageUnavailableError } from "../objectStore";
@@ -242,11 +242,11 @@ async function readContent(kb: KbRow, source: SourceRow): Promise<Content | null
 export const embeddingInput = (chunk: Chunk) => chunk.heading ? `${chunk.heading}\n\n${chunk.text}` : chunk.text;
 
 const setState = (sourceId: string, status: string, error: string | null, from: string = "indexing") =>
-  db.query("UPDATE kb_sources SET status = ?, error = ? WHERE id = ? AND status = ?").run(status, error, sourceId, from).changes > 0;
+  changedRows(db.query("UPDATE kb_sources SET status = ?, error = ? WHERE id = ? AND status = ?"), status, error, sourceId, from) > 0;
 
 /** One source: read, hash, chunk, embed, and swap its chunks in one transaction. */
 async function indexSource(kb: KbRow, source: SourceRow): Promise<"done" | "paused" | "requeued"> {
-  if (!db.query("UPDATE kb_sources SET status = 'indexing' WHERE id = ? AND status = 'pending'").run(source.id).changes) return "requeued";
+  if (!changedRows(db.query("UPDATE kb_sources SET status = 'indexing' WHERE id = ? AND status = 'pending'"), source.id)) return "requeued";
   let content: Content | null;
   try {
     content = await readContent(kb, source);
@@ -342,8 +342,7 @@ async function indexSource(kb: KbRow, source: SourceRow): Promise<"done" | "paus
       setState(source.id, "error", `The model returned ${dims} dimensions; this knowledge base's vectors have ${kb.dims}`);
       return false;
     }
-    const finished = db.query("UPDATE kb_sources SET status = 'ready', error = NULL, content_hash = ?, indexed_at = ?, chunk_count = ?, title = ?, bytes = ? WHERE id = ? AND status = 'indexing'")
-      .run(hash, now(), chunks.length, content.title.slice(0, 255), content.bytes, source.id).changes;
+    const finished = changedRows(db.query("UPDATE kb_sources SET status = 'ready', error = NULL, content_hash = ?, indexed_at = ?, chunk_count = ?, title = ?, bytes = ? WHERE id = ? AND status = 'indexing'"), hash, now(), chunks.length, content.title.slice(0, 255), content.bytes, source.id);
     if (!finished) return false;
     if (dims !== kb.dims) db.query("UPDATE knowledge_bases SET dims = ? WHERE id = ?").run(dims, kb.id);
     db.query("DELETE FROM kb_chunks WHERE source_id = ?").run(source.id);
@@ -361,7 +360,7 @@ async function indexSource(kb: KbRow, source: SourceRow): Promise<"done" | "paus
 function markUnavailable(kbId: string, sourceId: string, purgedTitle?: string) {
   db.transaction(() => {
     db.query("UPDATE kb_sources SET status = 'unavailable', error = NULL, content_hash = NULL, chunk_count = 0, title = COALESCE(?, title) WHERE id = ?").run(purgedTitle ?? null, sourceId);
-    const removed = db.query("DELETE FROM kb_chunks WHERE source_id = ?").run(sourceId).changes;
+    const removed = changedRows(db.query("DELETE FROM kb_chunks WHERE source_id = ?"), sourceId);
     if (removed) refreshKbCounts(kbId);
     else refreshKbStatus(kbId);
   })();
@@ -387,7 +386,7 @@ export function reindexAll(actor: { userId: string }, kb: KbRow) {
   const at = Date.now();
   assertReindexAllowed(kb, at);
   recordReindex(kb.id, at);
-  const changed = db.query("UPDATE kb_sources SET status = 'pending', error = NULL, content_hash = NULL WHERE kb_id = ? AND status <> 'indexing'").run(kb.id).changes;
+  const changed = changedRows(db.query("UPDATE kb_sources SET status = 'pending', error = NULL, content_hash = NULL WHERE kb_id = ? AND status <> 'indexing'"), kb.id);
   // A source being embedded right now finishes, then runs again with the hash cleared.
   db.query("UPDATE kb_sources SET content_hash = NULL WHERE kb_id = ? AND status = 'indexing'").run(kb.id);
   refreshKbStatus(kb.id);
@@ -469,7 +468,7 @@ export function changeEmbeddingModel(actor: { userId: string }, kb: KbRow, input
     const live = liveKb(kb.id);
     if (!live || modelChanged(kb, live)) throw new AgentError(409, "KB_CHANGED", "This knowledge base changed meanwhile; reload and try again");
     db.query("UPDATE knowledge_bases SET provider_id = ?, embedding_model = ?, dims = ?, updated_at = ? WHERE id = ?").run(provider?.id ?? null, model, dims, now(), kb.id);
-    const sources = db.query("UPDATE kb_sources SET status = 'pending', error = NULL, content_hash = NULL WHERE kb_id = ? AND status <> 'unavailable'").run(kb.id).changes;
+    const sources = changedRows(db.query("UPDATE kb_sources SET status = 'pending', error = NULL, content_hash = NULL WHERE kb_id = ? AND status <> 'unavailable'"), kb.id);
     // Chunks are replaced, never updated (042's trigger): copies without a vector keep keyword search, then the originals go.
     const last = (db.query("SELECT COALESCE(MAX(id), 0) AS id FROM kb_chunks").get() as { id: number }).id;
     db.query(`INSERT INTO kb_chunks (kb_id, source_id, ord, heading, text, embedding) SELECT kb_id, source_id, ord, heading, text, X'' FROM kb_chunks WHERE kb_id = ? AND id <= ? ORDER BY id`).run(kb.id, last);
@@ -637,7 +636,7 @@ onKnowledgeProviderEvent(onProviderEvent);
 
 /** Boot: sources a previous process left `indexing` go back to `pending`, and every base with work is queued. */
 export function resumeKnowledgeIndexing(log: (line: string) => void = (line) => slog.info(line)) {
-  const reset = db.query("UPDATE kb_sources SET status = 'pending' WHERE status = 'indexing'").run().changes;
+  const reset = changedRows(db.query("UPDATE kb_sources SET status = 'pending' WHERE status = 'indexing'"));
   const bases = wakeKnowledge();
   if (reset || bases) log(`Knowledge: ${bases} ${bases === 1 ? "base has" : "bases have"} sources waiting to be indexed${reset ? ` (${reset} interrupted)` : ""}.`);
   return { reset, bases };
@@ -680,7 +679,7 @@ export async function sweepKnowledge() {
       continue;
     }
     if (contentHash(row, row.provider_url, seen.format, seen.fingerprint) !== row.content_hash && row.status !== "error") {
-      if (db.query("UPDATE kb_sources SET status = 'pending', error = NULL WHERE id = ? AND status = ?").run(row.id, row.status).changes) changed += 1;
+      if (changedRows(db.query("UPDATE kb_sources SET status = 'pending', error = NULL WHERE id = ? AND status = ?"), row.id, row.status)) changed += 1;
     }
   }
   const bases = basesWithWork();

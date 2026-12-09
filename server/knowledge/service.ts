@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { purgeAfterFrom } from "../bin";
 import { readableNotePredicate } from "../access";
 import { readableDocumentPredicate } from "../documentAccess";
@@ -336,7 +336,7 @@ export function addSource(actor: { userId: string }, kbId: string, input: Source
 export function removeSource(actor: { userId: string }, kbId: string, sourceId: string) {
   const { kb } = manageableKb(kbId, actor.userId);
   db.transaction(() => {
-    const removed = db.query("DELETE FROM kb_sources WHERE id = ? AND kb_id = ?").run(sourceId, kbId).changes;
+    const removed = changedRows(db.query("DELETE FROM kb_sources WHERE id = ? AND kb_id = ?"), sourceId, kbId);
     if (!removed) throw new AgentError(404, "NOT_FOUND", "Not found");
     refreshKbCounts(kbId);
     audit(actor.userId, null, "knowledge.source.remove", { kbId, sourceId, ...(kb.owner_id !== actor.userId ? { asManager: true } : {}) });
