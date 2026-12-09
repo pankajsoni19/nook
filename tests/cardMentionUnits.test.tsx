@@ -217,3 +217,11 @@ test("A3: a pick goes through the browser's editing, so its undo takes the pick 
   expect(stored).toBe("Hi ");
   expect(history.at(-1)).toBe("Hi @Ada");
 });
+
+test("D1736: a mention glued to what is left after a removal goes too, never a token stored as plain text", () => {
+  const id = "00000002-0000-4000-8000-00000000000b";
+  const shown = showStored(`${at("a)b(", id)}${at("a)b(", id)}`);
+  expect(shown.text).toBe("@a)b(@a)b(");
+  const next = settleEdit(shown.text, shown.tokens, `Ada${shown.text.slice(3)}`, 3);
+  expect(next).toEqual({ text: "Ada", tokens: [], caret: 3 });
+});

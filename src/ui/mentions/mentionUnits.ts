@@ -57,34 +57,13 @@ export function showStored(stored: string): Shown {
 
 type Range = [number, number];
 
-/**
- * The box after its text changed from `before` to `after` (caret after the edit when known). A token
- * that stood whole before and no longer does is removed as a unit (what is left of its name goes; the
- * text the edit put in stays). `keepBroken` (an undo or redo of the browser's own history): the edit is
- * taken as it is and such a token only stops being a mention. `caret` is set only when text was removed.
- */
-export function settleEdit(before: string, tokens: readonly MentionToken[], after: string, caret: number | null, keepBroken = false): Shown & { caret: number | null } {
-  const edit = textEdit(before, after, caret);
-  if (!edit) return { text: after, tokens: rebaseTokens(tokens, before, after, caret), caret: null };
-  const delta = edit.newEnd - edit.oldEnd;
-  const liveBefore = liveTokens(before, tokens);
-  const kept: MentionToken[] = [];
-  const ranges: Range[] = [];
-  for (const token of tokens) {
-    const moved = rebaseTokens([token], before, after, caret)[0];
-    const wasLive = liveBefore.get(token.at) === token;
-    if (moved && (!wasLive || liveTokens(after, [moved]).size)) { kept.push(moved); continue; }
-    if (!wasLive) continue;
-    if (keepBroken) { if (moved) kept.push(moved); continue; }
-    if (moved) { ranges.push([moved.at, moved.at + moved.text.length]); continue; }
-    const end = token.at + token.text.length;
-    if (token.at < edit.start) ranges.push([token.at, Math.min(end, edit.start)]);
-    if (end > edit.oldEnd) ranges.push([Math.max(token.at, edit.oldEnd) + delta, end + delta]);
-  }
-  if (!ranges.length) return { text: after, tokens: kept, caret: null };
-  ranges.sort((left, right) => left[0] - right[0]);
+/** A token and whether it stood whole before the edit (only such a token is removed as a unit). */
+type Held = { token: MentionToken; wasLive: boolean };
+
+/** `text` without `ranges` (merged where they overlap), with the tokens and the caret moved to match. */
+function cut(text: string, held: readonly Held[], ranges: readonly Range[], caret: number) {
   const merged: Range[] = [];
-  for (const range of ranges) {
+  for (const range of [...ranges].sort((left, right) => left[0] - right[0])) {
     const previous = merged[merged.length - 1];
     if (previous && range[0] <= previous[1]) previous[1] = Math.max(previous[1], range[1]);
     else merged.push([...range]);
@@ -97,13 +76,58 @@ export function settleEdit(before: string, tokens: readonly MentionToken[], afte
     }
     return moved;
   };
-  let text = "";
+  let out = "";
   let last = 0;
-  for (const [start, end] of merged) { text += after.slice(last, start); last = end; }
-  text += after.slice(last);
+  for (const [start, end] of merged) { out += text.slice(last, start); last = end; }
+  out += text.slice(last);
   const inside = (at: number) => merged.some(([start, end]) => at < end && at + 1 > start);
-  const survivors = kept.filter((token) => !inside(token.at)).map((token) => ({ ...token, at: shift(token.at) })).filter((token) => text.startsWith(token.text, token.at));
-  return { text, tokens: survivors, caret: shift(caret ?? edit.newEnd) };
+  const kept = held.filter(({ token }) => !inside(token.at))
+    .map(({ token, wasLive }) => ({ token: { ...token, at: shift(token.at) }, wasLive }))
+    .filter(({ token }) => out.startsWith(token.text, token.at));
+  return { text: out, held: kept, caret: shift(caret) };
+}
+
+/**
+ * Removes `ranges`, then (D1736 again) every mention that stood whole and no longer does once they are
+ * gone (a neighbour now glued to what was left), until each token that stood whole still does.
+ */
+function cutUntilWhole(text: string, held: readonly Held[], ranges: readonly Range[], caret: number): Shown & { caret: number } {
+  let state = { text, held: [...held], caret };
+  let pending = ranges;
+  while (pending.length) {
+    state = cut(state.text, state.held, pending, state.caret);
+    const live = liveTokens(state.text, state.held.map(({ token }) => token));
+    pending = state.held.filter(({ token, wasLive }) => wasLive && live.get(token.at) !== token).map(({ token }): Range => [token.at, token.at + token.text.length]);
+  }
+  return { text: state.text, tokens: state.held.map(({ token }) => token), caret: state.caret };
+}
+
+/**
+ * The box after its text changed from `before` to `after` (caret after the edit when known). A token
+ * that stood whole before and no longer does is removed as a unit (what is left of its name goes; the
+ * text the edit put in stays). `keepBroken` (an undo or redo of the browser's own history): the edit is
+ * taken as it is and such a token only stops being a mention. `caret` is set only when text was removed.
+ */
+export function settleEdit(before: string, tokens: readonly MentionToken[], after: string, caret: number | null, keepBroken = false): Shown & { caret: number | null } {
+  const edit = textEdit(before, after, caret);
+  if (!edit) return { text: after, tokens: rebaseTokens(tokens, before, after, caret), caret: null };
+  const delta = edit.newEnd - edit.oldEnd;
+  const liveBefore = liveTokens(before, tokens);
+  const held: Held[] = [];
+  const ranges: Range[] = [];
+  for (const token of tokens) {
+    const moved = rebaseTokens([token], before, after, caret)[0];
+    const wasLive = liveBefore.get(token.at) === token;
+    if (moved && (!wasLive || liveTokens(after, [moved]).size)) { held.push({ token: moved, wasLive }); continue; }
+    if (!wasLive) continue;
+    if (keepBroken) { if (moved) held.push({ token: moved, wasLive: false }); continue; }
+    if (moved) { ranges.push([moved.at, moved.at + moved.text.length]); continue; }
+    const end = token.at + token.text.length;
+    if (token.at < edit.start) ranges.push([token.at, Math.min(end, edit.start)]);
+    if (end > edit.oldEnd) ranges.push([Math.max(token.at, edit.oldEnd) + delta, end + delta]);
+  }
+  if (!ranges.length) return { text: after, tokens: held.map(({ token }) => token), caret: null };
+  return cutUntilWhole(after, held, ranges, caret ?? edit.newEnd);
 }
 
 /**
