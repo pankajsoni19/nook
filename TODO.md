@@ -66,6 +66,10 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] D1745: files uploaded for a comment that is never posted stay in the person's Files (as before); the draft keeps them only for the tab's life.
 - [ ] D1746: Forward reopens ⌘K empty (the query is not kept), as the drawer's Search and ⌘K always open.
 - [ ] D1743: Whiteboards and Collections were checked in code only (their popstate listeners have stable dependencies), not walked in a browser; no seeded whiteboard on the BACKLOG QA server.
+- [ ] MentionTextarea hosts without `friendlyMentions` (goal comments and check-ins, CRM notes; checked in Chrome at 1280 and 390 in bl3c): after Ctrl+Z Chrome selects the restored "@Pri", so the next key replaces it; D1748 collapses it for card boxes only.
+- [ ] Not walked in a browser after BL-2's pick-through-the-browser change: the standup answer box (`QuestionInput` with a mention target) and the ItemTimeline boxes of forms, Town hall and Bookings (same component and code path as the goal comments that were walked).
+- [ ] Button lint at 1280 (bl3c): 8 "padding" findings on the Bin's row actions ("Restore attach-ux.txt", "Delete attach-test.txt forever") once the QA Bin holds files; 0 in bl3's run with an empty Bin. Not investigated; no Bin code changed in bl3c.
+- [ ] D1749: past offset 1,000 the Files page can only say "Add words"; a text-only file ranked below about 1,050 name matches is reachable only with more words.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 
