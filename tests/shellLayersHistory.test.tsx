@@ -7,9 +7,10 @@ import { withHistoryDepth } from "../src/appShellNavigation";
 import { PageHeader } from "../src/shell/PageHeader";
 
 /**
- * D1744: the phone drawer is a history layer, as sheets are. Back closes the drawer only (the page
- * stays), Forward opens it again, Escape (or a tap outside) leaves no dead entry, and a move made
- * from it pushes from the page's own entry, so Back returns to the page it was opened on.
+ * D1744, D1746: the phone drawer and the ⌘K palette are history layers, as sheets are. Back closes
+ * the layer only (the page stays), Forward opens it again, Escape (or a tap outside) leaves no dead
+ * entry, and a move made from one pushes from the page's own entry, so Back returns to the page the
+ * layer was opened on.
  */
 installDom("http://nook.test/tasks/LAP");
 const { act } = await import("react");
@@ -90,6 +91,62 @@ test("phone drawer: Back closes it only, Forward opens it again; Escape leaves n
     await browser(view, "back");
     expect(window.location.pathname).toBe("/tasks");
     expect(routes).toEqual(["/tasks"]);
+  } finally {
+    (window as unknown as { innerWidth: number }).innerWidth = width;
+  }
+});
+
+test("palette: Back closes it and keeps the page; a pick moves from the page's own entry", async () => {
+  quietApi();
+  startOnBoard();
+  const routes: string[] = [];
+  const moves: Array<{ id: string; sentinel: boolean; path: string }> = [];
+  const view = await render(<AppFrame tree={tree()} displayName="Ada" onAccount={noop} onSignOut={noop}
+    onNavigate={(item: NavItem) => moves.push({ id: item.id, sentinel: isDialogSentinelState(window.history.state), path: window.location.pathname })}><Page routes={routes} /></AppFrame>);
+  const palette = () => document.querySelector<HTMLInputElement>('.palette input[role="combobox"]');
+  await key(window, { key: "k", ctrlKey: true });
+  expect(palette()).not.toBeNull();
+  await browser(view, "back");
+  expect(palette()).toBeNull();
+  expect(window.location.pathname).toBe("/tasks/LAP");
+  expect(routes).toEqual([]);
+  await browser(view, "forward");
+  expect(palette()).not.toBeNull();
+  expect(palette()!.value).toBe("");
+  // Escape: closed, its entry popped.
+  await key(palette()!, { key: "Escape" });
+  await settle();
+  expect(palette()).toBeNull();
+  expect(isDialogSentinelState(window.history.state)).toBe(false);
+  // A pick: the move runs once the palette's entry is gone.
+  await key(window, { key: "k", ctrlKey: true });
+  await act(async () => {
+    const input = palette()!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "calendar");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await key(palette()!, { key: "Enter" });
+  await view.waitFor(() => moves.length === 1);
+  expect(moves[0]).toEqual({ id: "calendar", sentinel: false, path: "/tasks/LAP" });
+  expect(routes).toEqual([]);
+});
+
+test("the drawer's Search opens the palette with the typing box focused (the drawer gives focus back to nothing)", async () => {
+  quietApi();
+  const width = window.innerWidth;
+  (window as unknown as { innerWidth: number }).innerWidth = 390;
+  try {
+    startOnBoard();
+    const view = await render(<AppFrame tree={tree()} displayName="Ada" onNavigate={noop} onAccount={noop} onSignOut={noop}><Page routes={[]} /></AppFrame>);
+    await view.click(view.container.querySelector<HTMLButtonElement>(".shell-menu-button")!);
+    await view.click(document.querySelector<HTMLButtonElement>("#app-drawer .app-sidebar-search")!);
+    await act(async () => { await Bun.sleep(80); });
+    expect(document.getElementById("app-drawer")).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector('.palette input[role="combobox"]'));
+    // The palette took over the drawer's entry: Back closes it, and the page stays.
+    await browser(view, "back");
+    expect(document.querySelector(".palette")).toBeNull();
+    expect(window.location.pathname).toBe("/tasks/LAP");
   } finally {
     (window as unknown as { innerWidth: number }).innerWidth = width;
   }

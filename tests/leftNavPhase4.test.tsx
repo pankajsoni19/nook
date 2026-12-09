@@ -351,6 +351,8 @@ test("⌘K opens the palette anywhere in the frame; Enter goes through the leave
   await type(input, "contacts deals");
   await key(input, { key: "Enter" });
   expect(document.querySelector(".palette")).toBeNull();
+  // The palette's history entry goes first (D1746), then the move asks the guards.
+  await view.waitFor(() => steps.length > 0);
   expect(steps).toEqual(["app guard"]);
   (release as unknown as () => void)();
   expect(steps).toEqual(["app guard", "open crm:deals"]);
@@ -366,6 +368,7 @@ test("⌘K opens the palette anywhere in the frame; Enter goes through the leave
   await type(document.querySelector<HTMLInputElement>('.palette input')!, "budget");
   const options = [...document.querySelectorAll<HTMLElement>('.palette [role="option"]')];
   await view.click(options.find((option) => option.textContent?.includes("Search notes for"))!);
+  await view.waitFor(() => steps.length > 2);
   (release as unknown as () => void)();
   expect(steps.at(-1)).toBe("search budget");
 });

@@ -114,7 +114,12 @@ export function useReturnFocus(open: boolean, fallback: string | null = null) {
     shownRef.current = false;
     const opener = openerRef.current;
     window.requestAnimationFrame(() => {
-      openerTarget(opener, (selector) => document.querySelector<HTMLElement>(selector))?.focus();
+      const target = openerTarget(opener, (selector) => document.querySelector<HTMLElement>(selector));
+      // Another dialog opened as this one closed (the drawer's Search opens the palette) and holds
+      // focus: leave it there, unless the opener is inside that dialog.
+      const holder = document.activeElement instanceof Element ? document.activeElement.closest('[aria-modal="true"]') : null;
+      if (holder && !(target && holder.contains(target))) return;
+      target?.focus();
     });
   }, [open]);
 }

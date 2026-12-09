@@ -111,8 +111,8 @@ export function AppFrame({ tree, displayName, avatarUrl, onNavigate, onAccount, 
 
   const guardRef = useRef(guard);
   guardRef.current = guard;
-  // D1744: the phone drawer is a history layer (an entry of its own, as sheets have), so a move made
-  // from it waits until that entry is gone and pushes from the page's own.
+  // D1744, D1746: the phone drawer and the palette are history layers (an entry of their own, as
+  // sheets have), so a move made from one waits until that entry is gone and pushes from the page's own.
   const frameLayerRef = useRef(false);
   /** App's guard, then the page's, then the move; the drawer closes first so a confirm is not under it. */
   const guarded = useCallback((action: () => void) => {
@@ -160,11 +160,12 @@ export function AppFrame({ tree, displayName, avatarUrl, onNavigate, onAccount, 
   const openPalette = useCallback(() => { rememberFocus(); closeDrawer(); setSheet(null); setPaletteOpen(true); }, [closeDrawer]);
   const openSheet = useCallback((which: "shortcuts" | "customize") => { if (!returnFocusRef.current) rememberFocus(); closeDrawer(); setPaletteOpen(false); setSheet(which); }, [closeDrawer]);
   const closePalette = () => { setPaletteOpen(false); restoreFocus(); };
-  // D1744: Back closes the phone drawer only (the page stays) and Forward opens it again, as the
-  // other layers do.
+  // D1746: Back closes the palette only (the page stays) and Forward opens it again, empty, as the
+  // other layers do. D1744: the same for the phone drawer.
   const drawerShown = mode === "drawer" && drawerOpen;
-  frameLayerRef.current = drawerShown;
+  frameLayerRef.current = drawerShown || paletteOpen;
   useHistoryDialogGuard(drawerShown, closeDrawer, { reopen: openDrawer });
+  useHistoryDialogGuard(paletteOpen, closePalette, { reopen: openPalette });
   const closeSheet = () => { setSheet(null); restoreFocus(); };
 
   const toggleRef = useRef(sidebar.toggle);
