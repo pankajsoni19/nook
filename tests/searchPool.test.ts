@@ -259,3 +259,50 @@ describe("no executor outlives the pool", () => {
     expect(await waitGone([child])).toEqual([]);
   });
 });
+
+describe("over HTTP", () => {
+  test("a request that waits for the pool keeps its connection past the server's idle limit and hears its 503; a waiting search is refused after 3 s", async () => {
+    const { serveRequest } = await import("../server/longRequests");
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 6_000 });
+    await searchPoolReadyForTests();
+    // Bun closes a connection silent for its idle limit (checked every few seconds): here 1 s, so ~4 s.
+    const server = Bun.serve({
+      port: 0,
+      idleTimeout: 1,
+      fetch: (request, bun) => serveRequest(request, bun, async () => {
+        const owner = new URL(request.url).searchParams.get("owner")!;
+        try {
+          await runSearch(owner === "hostile" ? HOSTILE : ordinary(1), owner);
+          return Response.json({ ok: true });
+        } catch (error) {
+          if (!(error instanceof SearchPoolError)) throw error;
+          return Response.json({ code: error.code }, { status: error.status });
+        }
+      }, 1)
+    });
+    const answer = async (owner: string) => {
+      const started = performance.now();
+      try {
+        const response = await fetch(`http://127.0.0.1:${server.port}/?owner=${owner}`);
+        return { status: response.status, code: ((await response.json()) as { code?: string }).code, ms: performance.now() - started };
+      } catch (error) {
+        return { status: 0, code: (error as Error).message, ms: performance.now() - started };
+      }
+    };
+    try {
+      const hostile = answer("hostile");
+      await Bun.sleep(100);
+      const waiting = await answer("someone");
+      expect(waiting.status).toBe(503);
+      expect(waiting.code).toBe("SEARCH_BUSY");
+      expect(waiting.ms).toBeGreaterThanOrEqual(2_900);
+      expect(waiting.ms).toBeLessThan(3_600);
+      const stopped = await hostile;
+      expect(stopped.code).toBe("SEARCH_TOO_SLOW");
+      expect(stopped.status).toBe(503);
+      expect(stopped.ms).toBeGreaterThanOrEqual(5_900);
+    } finally {
+      server.stop(true);
+    }
+  }, 20_000);
+});

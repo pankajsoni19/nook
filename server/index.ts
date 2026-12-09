@@ -49,7 +49,7 @@ import { registerWhiteboardRoutes } from "./whiteboards/routes";
 import { WHITEBOARD_IMPORT_MAX_BYTES } from "./whiteboards/import";
 import { registerVaultRoutes } from "./vault/routes";
 import { registerAgentRoutes } from "./agents/routes";
-import { noteServer, SERVER_IDLE_TIMEOUT_SECONDS } from "./longRequests";
+import { serveRequest, SERVER_IDLE_TIMEOUT_SECONDS } from "./longRequests";
 import { publicShareHeaders, registerPublicChatShareApi } from "./agents/publicRoutes";
 import { agentsFeature, agentsStatus, chatRoleOff, initAgentsStatus } from "./agents/status";
 import { chatAuditFeature } from "./agents/audit";
@@ -1213,11 +1213,9 @@ export default {
   port: config.port,
   hostname: "0.0.0.0",
   // Bun's server goes to server/longRequests.ts, so the SSE streams and the calls that wait for an
-  // agent's answer can lift the idle timeout for themselves (QA D1); every other request keeps it.
-  fetch: (request: Request, server: unknown) => {
-    noteServer(server);
-    return app.fetch(request, server);
-  },
+  // agent's answer can lift the idle timeout for themselves (QA D1), and a request that waits for a
+  // search executor can raise it to the search's longest answer time; every other request keeps it.
+  fetch: (request: Request, server: unknown) => serveRequest(request, server, () => app.fetch(request, server)),
   idleTimeout: SERVER_IDLE_TIMEOUT_SECONDS,
   // Uploads need a larger transport cap; JSON and MCP bodies are bounded separately while reading.
   // Whiteboard scenes are read through their own 4 MiB bounded reader (413 SCENE_TOO_LARGE), and

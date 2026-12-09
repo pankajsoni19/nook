@@ -489,9 +489,11 @@ export const config = {
   minFreeDiskBytes: integerEnv("MIN_FREE_DISK_BYTES", 1_073_741_824, 0, Number.MAX_SAFE_INTEGER),
   /**
    * Full-text searches (server/searchPool.ts): how many executor processes run them (0 = on the
-   * server's own connection, with no deadline) and how long one may run before it is stopped.
+   * server's own connection, with no deadline) and how long one may run before it is stopped. A
+   * request waiting for a search stays open for its queue wait (3 s at most) plus the deadline plus
+   * 5 s, and Bun's longest idle limit for one request is 255 s: hence at most 240 s.
    */
-  search: { workers: integerEnv("SEARCH_WORKERS", 2, 0, 8), deadlineMs: integerEnv("SEARCH_DEADLINE_MS", 10_000, 100, 300_000) },
+  search: { workers: integerEnv("SEARCH_WORKERS", 2, 0, 8), deadlineMs: integerEnv("SEARCH_DEADLINE_MS", 10_000, 100, 240_000) },
   /** Where file bytes live (STORAGE_BACKEND and the S3_* settings); server/objectStore.ts. Never logged. */
   storage: storageConfig,
   /** Online backups (BACKUP_*; server/backup). Never logged: the S3 part holds credentials. Tests switch these in process. */

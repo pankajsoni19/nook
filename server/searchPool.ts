@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { config } from "./config";
 import { db } from "./db";
 import { logger } from "./log";
+import { allowRequestIdle } from "./longRequests";
 import { runSearchTask, type SearchTask, type SearchTaskResult } from "./searchTask";
 
 const slog = logger("search");
@@ -22,16 +23,22 @@ const slog = logger("search");
  * - **Read-your-writes.** An executor's connection reads the database file in WAL mode: it sees
  *   every commit made before the search was dispatched.
  * - **Saturation.** Per person, one search runs and at most `perPerson` more wait; at most
- *   `queuedTotal` wait in all; a waiting search is dropped after the deadline (`queueWaitMs` when set); people take turns
+ *   `queuedTotal` wait in all; a waiting search is dropped after 3 s (the deadline when shorter;
+ *   `queueWaitMs` when set), so a refused search hears so quickly; people take turns
  *   (the one served longest ago goes first). After a `SEARCH_TOO_SLOW` that person's waiting
  *   searches are dropped and new ones refused for `cooldownMs`. Refusals are `SEARCH_BUSY` (429 for
  *   the person's own limit or cooldown, 503 for a full or slow pool; retry in `retryAfterS`).
  * - **Start failures.** An executor not ready within `readyMs` (or that exits first) is a start
  *   failure; after three in a row the error is logged, searches run inline, `searchPoolHealth()` says
  *   so (`GET /api/health`), and starting is tried again every `retryMs`.
+ * - **HTTP.** A request that waits for the pool may stay silent for the queue wait plus the deadline:
+ *   its idle limit is raised to that plus `idleMarginMs` (server/longRequests.ts), so Bun never closes
+ *   it before it hears its answer, `SEARCH_BUSY` and `SEARCH_TOO_SLOW` included.
  * - **Logs** never hold a query or its words: counts and codes only.
  */
-export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2 });
+export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, idleMarginMs: 5_000, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2 });
+
+const QUEUE_WAIT_MS = 3_000;
 
 export const SEARCH_TOO_SLOW_MESSAGE = "This search took too long and was stopped. Try more specific words.";
 export const SEARCH_BUSY_MESSAGE = "Too many searches are running. Try again in a moment.";
@@ -89,6 +96,9 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
 const started: number[] = [];
 /** Tests only: another executor script (one that exits or starts slowly). */
 let executorOverride: string | null = null;
+
+/** How long a search may wait for an executor: 3 s, the deadline when shorter, `queueWaitMs` when set. */
+const queueWaitMs = () => limits.queueWaitMs || Math.min(QUEUE_WAIT_MS, settings.deadlineMs);
 
 const inMemory = () => db.filename === "" || db.filename === ":memory:";
 const inlineNow = () => settings.workers === 0 || settings.forceInline || degraded || db.inTransaction || inMemory();
@@ -289,6 +299,8 @@ export function runSearch(task: SearchTask, owner: string): Promise<SearchTaskRe
   }
   if ((queues.get(owner)?.length ?? 0) >= limits.perPerson) return Promise.reject(busy(429));
   if (queued >= limits.queuedTotal) return Promise.reject(busy(503));
+  // The longest this search can take to answer: the request that waits for it stays open that long.
+  allowRequestIdle(queueWaitMs() + settings.deadlineMs + limits.idleMarginMs);
   fill();
   return new Promise<SearchTaskResult>((resolve, reject) => {
     const job: Job = { id: ++nextId, owner, task, resolve, reject, timer: null };
@@ -296,7 +308,7 @@ export function runSearch(task: SearchTask, owner: string): Promise<SearchTaskRe
     if (queue) queue.push(job);
     else queues.set(owner, [job]);
     queued += 1;
-    job.timer = setTimeout(() => { job.timer = null; if (dequeue(job)) reject(busy(503)); }, limits.queueWaitMs || settings.deadlineMs);
+    job.timer = setTimeout(() => { job.timer = null; if (dequeue(job)) reject(busy(503)); }, queueWaitMs());
     pump();
   });
 }
