@@ -3,7 +3,8 @@ import { readableNotePredicate, visibleNoteFolderIdExpression } from "./access";
 import type { AppEnv } from "./auth";
 import { db } from "./db";
 import { buildFtsQuery, HIT_END, HIT_START, MAX_QUERY_LENGTH, toSegments, type Segment } from "./search";
-import { MARKED_SNIPPETS, pageSnippets, type FtsTextSource } from "./searchSnippets";
+import { MARKED_SNIPPETS, type FtsTextSource } from "./searchSnippets";
+import { runSearchTask, type SearchTask, type SearchTaskResult } from "./searchTask";
 import { searchCollectionRows, type RowSearchHit } from "./collections/search";
 import { searchWhiteboards, type WhiteboardSearchHit } from "./whiteboards/search";
 import { searchDocuments, type DocumentSearchHit } from "./documentSearch";
@@ -221,10 +222,10 @@ const searchSql = (folderFilter: string) => `
   LIMIT $limit
 `;
 
-const queries = {
-  all: db.query(searchSql("")),
-  shared: db.query(searchSql("AND n.owner_id <> $userId")),
-  folder: db.query(searchSql(`AND ${folderIdExpression} = $folderId`))
+const noteSql = {
+  all: searchSql(""),
+  shared: searchSql("AND n.owner_id <> $userId"),
+  folder: searchSql(`AND ${folderIdExpression} = $folderId`)
 };
 
 type SearchRow = Omit<NoteSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number };
@@ -234,34 +235,38 @@ export const NOTE_TEXT: FtsTextSource = Object.freeze({ table: "note_fts", title
 /** `search_notes` previews: the same 16 words, without markers. */
 const PLAIN_NOTE_SNIPPETS = Object.freeze({ tokens: 16, start: "", end: "" });
 
+type NoteSearchOptions = { folder: "all" | "shared" | string; limit: number };
+
 /**
  * Stage 1 is the ranked, access-checked query above (the ACL before LIMIT); it selects the index
  * rowid where it selected snippet() (D1721): the page's previews are built afterwards from those
- * rows only (server/searchSnippets.ts).
+ * rows only (server/searchSnippets.ts). Null when the query has nothing searchable.
  */
-export function searchNotes(userId: string, q: string, options: { folder: "all" | "shared" | string; limit: number }) {
+export function planNotes(userId: string, q: string, options: NoteSearchOptions): SearchTask | null {
   const query = buildFtsQuery(q);
-  if (query === null) return { results: [] as NoteSearchHit[], truncated: false };
-  const params = {
-    userId,
-    query,
-    hitStart: HIT_START,
-    hitEnd: HIT_END,
-    limit: options.limit + 1
-  };
-  const rows = (options.folder === "all"
-    ? queries.all.all(params)
-    : options.folder === "shared"
-      ? queries.shared.all(params)
-      : queries.folder.all({ ...params, folderId: options.folder })) as SearchRow[];
-  const page = rows.slice(0, options.limit);
-  const snippets = pageSnippets(db, NOTE_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
-  const results = page.map(({ title_marked, fts_rowid, ...row }, index): NoteSearchHit => ({
+  if (query === null) return null;
+  const params = { userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: options.limit + 1 };
+  const page = { limit: options.limit, source: NOTE_TEXT, query, style: MARKED_SNIPPETS };
+  if (options.folder === "all") return { sql: noteSql.all, params, page };
+  if (options.folder === "shared") return { sql: noteSql.shared, params, page };
+  return { sql: noteSql.folder, params: { ...params, folderId: options.folder }, page };
+}
+
+/** The search page's and ⌘K's hits from a run of `planNotes`. */
+export function shapeNotes(found: SearchTaskResult, options: NoteSearchOptions) {
+  const rows = found.rows as SearchRow[];
+  const results = rows.slice(0, options.limit).map(({ title_marked, fts_rowid, ...row }, index): NoteSearchHit => ({
     ...row,
     title: toSegments(title_marked),
-    snippet: toSegments(snippets[index]!)
+    snippet: toSegments(found.texts[index]!.marked)
   }));
   return { results, truncated: rows.length > options.limit };
+}
+
+export function searchNotes(userId: string, q: string, options: NoteSearchOptions) {
+  const task = planNotes(userId, q, options);
+  if (task === null) return { results: [] as NoteSearchHit[], truncated: false };
+  return shapeNotes(runSearchTask(db, task), options);
 }
 
 /** An MCP search hit (D32): published text only, plain strings, no scores. */
@@ -303,32 +308,40 @@ const publishedSearchSql = (keyCondition: string) => `
   ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC
   LIMIT $limit
 `;
-const publishedSearch = db.query(publishedSearchSql("1"));
+const publishedSql = publishedSearchSql("1");
+
+type PublishedSearchOptions = { folderId: string | null; limit: number; keyScope?: SqlFilter };
 
 /**
  * `keyScope` (Wave 34): an API key limited to chosen notes or folders passes its filter over
  * `n.id` and `n.folder_id`, applied before the LIMIT so results and `truncated` only count them.
  */
-export function searchPublishedNotes(userId: string, q: string, options: { folderId: string | null; limit: number; keyScope?: SqlFilter }) {
+export function planPublishedNotes(userId: string, q: string, options: PublishedSearchOptions): SearchTask | null {
   const query = buildFtsQuery(q);
-  if (query === null) return { results: [] as PublishedSearchHit[], truncated: false };
+  if (query === null) return null;
   const scope = options.keyScope ?? NO_FILTER;
-  const statement = scope.sql === "1" ? publishedSearch : db.query(publishedSearchSql(scope.sql));
-  const rows = statement.all({
-    ...scope.params,
-    userId,
-    query,
-    folderId: options.folderId,
-    limit: options.limit + 1
-  }) as Array<Omit<PublishedSearchHit, "snippet"> & { fts_rowid: number }>;
-  const page = rows.slice(0, options.limit);
-  const snippets = pageSnippets(db, NOTE_TEXT, query, page.map((row) => row.fts_rowid), PLAIN_NOTE_SNIPPETS);
-  const results = page.map(({ fts_rowid, ...row }, index): PublishedSearchHit => {
+  return {
+    sql: scope.sql === "1" ? publishedSql : publishedSearchSql(scope.sql),
+    params: { ...scope.params, userId, query, folderId: options.folderId, limit: options.limit + 1 },
+    page: { limit: options.limit, source: NOTE_TEXT, query, style: PLAIN_NOTE_SNIPPETS }
+  };
+}
+
+/** `search_notes` hits from a run of `planPublishedNotes`. */
+export function shapePublishedNotes(found: SearchTaskResult, options: { limit: number }) {
+  const rows = found.rows as Array<Omit<PublishedSearchHit, "snippet"> & { fts_rowid: number }>;
+  const results = rows.slice(0, options.limit).map(({ fts_rowid, ...row }, index): PublishedSearchHit => {
     // The columns in the order the tool has always listed them.
     const { id, title, version, ...rest } = row;
-    return { id, title, version, snippet: snippets[index]!, ...rest };
+    return { id, title, version, snippet: found.texts[index]!.marked, ...rest };
   });
   return { results, truncated: rows.length > options.limit };
+}
+
+export function searchPublishedNotes(userId: string, q: string, options: PublishedSearchOptions) {
+  const task = planPublishedNotes(userId, q, options);
+  if (task === null) return { results: [] as PublishedSearchHit[], truncated: false };
+  return shapePublishedNotes(runSearchTask(db, task), options);
 }
 
 const invalid = (detail: string) => ({ error: "Invalid request", details: [detail] });
