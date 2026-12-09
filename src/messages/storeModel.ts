@@ -89,7 +89,7 @@ const LIVE_MAX = 200;
 export type PinEntry = PinsPage["pins"][number];
 
 /** `agent` (MSG-E, D1584): why the message's agent mention started nothing, told to the poster only. */
-/** `agentRetryAfterS` (MSG-F): the wait the server computed from the limiter's own state, said as "Try again in about 2 minutes." */
+/** `agentRetryAfterS` (MSG-F): the wait the server computed from the limiter's own state, said as "Try again in about a minute." (up to 90 s, MSG-G) or "… about 25 minutes." */
 export type PostNotice = { notInChannel: MessageAuthor[]; warnings: PostWarning[]; agent?: AgentRefusalCode | null; agentWindow?: AgentLimitWindow | null; agentRetryAfterS?: number | null };
 
 /** The notice a post's answer leaves under your own message (D1538; MSG-E refusals with their window and wait). */

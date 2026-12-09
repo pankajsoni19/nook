@@ -5,6 +5,8 @@ import { retireUsersAfterFile } from "./support/retireUsers";
 
 const { readValueWithin } = await import("../server/messages/reach");
 const { agentReplyState } = await import("../server/messages/agentState");
+const agentRunsModule = await import("../server/messages/agentRuns");
+const { aboutMinutes } = await import("../shared/messages");
 
 /**
  * MSG-G (review L2, T813): a thread read may carry the highest activity mark the reader's screen drew
@@ -115,6 +117,27 @@ describe("L2: an answer that lands inside the read timer stays unread", () => {
     expect([withMark.status, without.status, madeUp.status]).toEqual([404, 404, 404]);
     expect(withMark.body).toEqual(madeUp.body);
     expect(readRow(rootId, cy)).toBeNull();
+  });
+});
+
+describe("the limit note's wait in words (MSG-G, D1608)", () => {
+  test("about a minute up to 90 s (the whole range after a second ask: 30–90 s), then minutes to the nearest, an hour from 59.5 minutes", () => {
+    for (const seconds of [1, 30, 45, 60, 61, 89, 90]) expect(aboutMinutes(seconds)).toBe("about a minute");
+    expect(aboutMinutes(91)).toBe("about 2 minutes");
+    expect(aboutMinutes(149)).toBe("about 2 minutes");
+    expect(aboutMinutes(150)).toBe("about 3 minutes");
+    expect(aboutMinutes(1_500)).toBe("about 25 minutes");
+    expect(aboutMinutes(3_569)).toBe("about 59 minutes");
+    expect(aboutMinutes(3_570)).toBe("about an hour");
+    expect(aboutMinutes(10_000)).toBe("about an hour");
+  });
+
+  test("the waits a second ask can give, early to late in the clock's minute, all read the same", () => {
+    const { slidingWaitMs } = agentRunsModule;
+    const start = Date.UTC(2032, 0, 1, 10, 0, 0);
+    const words = new Set<string>();
+    for (let at = 0; at < 60_000; at += 1_000) words.add(aboutMinutes(Math.ceil(slidingWaitMs(2, 60_000, start, 2, 0, start + at) / 1000)));
+    expect([...words]).toEqual(["about a minute"]);
   });
 });
 

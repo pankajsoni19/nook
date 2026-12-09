@@ -110,7 +110,7 @@ describe("finding 1 (T800): one member cannot shut agents out of a conversation"
     expect(owner.body.agent).toEqual({ started: true, messageId: expect.any(String) });
     await waitDone(owner.body.agent.messageId);
     // MSG-E fixes (B7): worded for the window that refused.
-    expect(agentRefusalText("YOUR_LIMIT", "minute")).toBe("You've just asked agents here twice. Try again in about 2 minutes.");
+    expect(agentRefusalText("YOUR_LIMIT", "minute")).toBe("You've just asked agents here twice. Try again in about a minute.");
     expect(agentRefusalText("YOUR_LIMIT", "minute", 45)).toBe("You've just asked agents here twice. Try again in about a minute.");
     expect(agentRefusalText("YOUR_LIMIT", "hour")).toBe("You've asked agents here 8 times in the last hour. Try again later.");
     expect(AGENT_REFUSAL_TEXT.YOUR_LIMIT).toBe("You've asked agents here 8 times in the last hour. Try again later.");
