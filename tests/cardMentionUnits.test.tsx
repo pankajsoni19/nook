@@ -476,3 +476,26 @@ test("a pick the browser wrote differently is written as expected", async () => 
   expect(stored).toBe(`Hi ${at("Ada")} `);
   expect(changes.at(-1)).toBe(`Hi ${at("Ada")} `);
 });
+
+test("after Ctrl+Z brings a mention back, the browser's selection over it collapses to its end, so the next key adds to it", async () => {
+  mockApi(people());
+  standInBrowser();
+  await render(<Host />);
+  const element = box();
+  await type(element, "Hi @ad");
+  await pick(element);
+  await act(async () => { setNative(element, "Hi @Ada", 7, "deleteContentBackward"); });
+  await backspace(element);
+  expect(element.value).toBe("Hi ");
+  // Chrome's undo: the text comes back selected.
+  await act(async () => {
+    element.dispatchEvent(new InputEvent("beforeinput", { inputType: "historyUndo", bubbles: true, cancelable: true }));
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(element, "Hi @Ada");
+    element.setSelectionRange(3, 7);
+    element.dispatchEvent(new InputEvent("input", { inputType: "historyUndo", bubbles: true }));
+  });
+  expect(stored).toBe(`Hi ${at("Ada")}`);
+  expect([element.selectionStart, element.selectionEnd]).toEqual([7, 7]);
+  await type(element, " ok");
+  expect(stored).toBe(`Hi ${at("Ada")} ok`);
+});
