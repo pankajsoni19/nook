@@ -162,12 +162,23 @@ function operatorRows(ops: OperatorFilter, filters: string, params: Record<strin
  * `before`; with words, each pinned message is checked against the index by rowid (and the snippet is
  * the index's, as for any word search). The hits are exactly those of the windowed paths, in the same
  * order; a page is short only at the end.
+ *
+ * Review F (M1, D1603): only the pins of conversations the person can read are ever visited. With `in:`
+ * (one conversation) the pins are that conversation's, by `message_pins_recent`; otherwise the loop
+ * starts from the conversations, each checked by the readable-channel rule first, and joins only a
+ * readable one's pins (by the primary key's `channel_id` prefix).
  */
 function pinnedRows(match: string, filters: string, params: Record<string, unknown>, limit: number) {
-  const rows = db.query(`SELECT m.id, m.seq, m.channel_id, ${match ? "''" : "substr(m.text_fallback, 1, 400)"} AS snippet
-    FROM message_pins p CROSS JOIN messages m ON m.id = p.message_id CROSS JOIN channels c ON c.id = m.channel_id
+  // The readable conversations are materialized first: SQLite would otherwise check the rule (a
+  // correlated subquery) only after joining each pin.
+  const source = params.channelId
+    ? "message_pins p CROSS JOIN messages m ON m.id = p.message_id CROSS JOIN channels c ON c.id = m.channel_id"
+    : "readable_channels rc CROSS JOIN message_pins p ON p.channel_id = rc.id CROSS JOIN messages m ON m.id = p.message_id CROSS JOIN channels c ON c.id = m.channel_id";
+  const rows = db.query(`${params.channelId ? "" : `WITH readable_channels AS MATERIALIZED (SELECT c.id FROM channels c WHERE ${readableChannelSql("c")})`}
+    SELECT m.id, m.seq, m.channel_id, ${match ? "''" : "substr(m.text_fallback, 1, 400)"} AS snippet
+    FROM ${source}
       ${match ? "CROSS JOIN message_fts ON message_fts.rowid = m.seq AND message_fts MATCH $match" : ""}
-    WHERE p.channel_id = m.channel_id AND ($before IS NULL OR m.seq < $before) AND ${filters}
+    WHERE p.channel_id = m.channel_id AND ${params.channelId ? "p.channel_id = $channelId AND " : ""}($before IS NULL OR m.seq < $before) AND ${filters}
     ORDER BY m.seq DESC LIMIT $limit`).all({ ...params, ...(match ? { match } : {}) } as Record<string, string | number | null>) as SearchRow[];
   if (!match) for (const row of rows) row.snippet = snippetOf(row.snippet);
   const page = pageOf(rows, limit, null);
