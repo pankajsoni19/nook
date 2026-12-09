@@ -70,7 +70,9 @@ describe("inline and executor answers are identical", () => {
     const term = word("ok");
     for (const kind of KINDS) kind.seed(me.userId, `Ordered ${kind.name}`, `${term} ordered`);
     const seen = new Map<string, string>();
+    const sqls: string[] = [];
     pool.observeSearchTasksForTests((task) => {
+      sqls.push(task.sql);
       const tail = task.sql.slice(task.sql.lastIndexOf("ORDER BY") + "ORDER BY".length).replace(/\s+LIMIT[\s\S]*$/, "").trim();
       seen.set(task.sql.replace(/\s+/g, " ").slice(0, 60), tail);
     });
@@ -92,6 +94,9 @@ describe("inline and executor answers are identical", () => {
       pool.observeSearchTasksForTests(null);
     }
     expect(seen.size).toBeGreaterThanOrEqual(14);
+    // And each is one SELECT the executors accept (they refuse anything else).
+    const { refusedSearchSql } = await import("../server/searchTask");
+    expect(sqls.filter((sql) => refusedSearchSql(sql) !== null)).toEqual([]);
     const notTotal = [...seen].filter(([, tail]) => !/(\browid|\.id)( (ASC|DESC))?$/.test(tail)).map(([sql, tail]) => `${sql} … ORDER BY ${tail}`);
     expect(notTotal).toEqual([]);
   });

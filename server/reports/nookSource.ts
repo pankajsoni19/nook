@@ -106,8 +106,11 @@ export const nookCatalog = (): CatalogTool[] => catalog.map((tool) => ({ ...tool
 // T860: a search stopped at its deadline or refused says so in its own words.
 const errorOutcome = (error: unknown): McpCallOutcome => ({ text: error instanceof ReportError || error instanceof SearchPoolError ? error.message : "That could not be read", isError: true });
 
-/** Nook as a browse source for one report: every call as its owner. */
-export function nookBrowseSource(ownerId: string): BrowseSource {
+/**
+ * Nook as a browse source for one report: every call as its owner. A search counts against the search
+ * executor time of `payerId` (T861): the person whose instruction started the run, else the owner.
+ */
+export function nookBrowseSource(ownerId: string, payerId: string = ownerId): BrowseSource {
   return {
     id: NOOK_SOURCE_ID,
     name: config.appName,
@@ -119,7 +122,7 @@ export function nookBrowseSource(ownerId: string): BrowseSource {
           const query = typeof args.query === "string" ? args.query.slice(0, 200) : "";
           if (!query.trim()) return { text: "query is required", isError: true };
           const limit = typeof args.limit === "number" && Number.isInteger(args.limit) ? Math.min(20, Math.max(1, args.limit)) : 10;
-          return { text: JSON.stringify(await searchPublishedNotes(ownerId, query, { folderId: null, limit })), isError: false };
+          return { text: JSON.stringify(await searchPublishedNotes(ownerId, query, { folderId: null, limit, payer: payerId })), isError: false };
         }
         const id = String(tool === "read_note" ? args.noteId ?? "" : tool === "read_document_text" ? args.documentId ?? "" : "");
         if (!/^[0-9a-f-]{36}$/i.test(id)) return { text: "Give the id of a note or file", isError: true };

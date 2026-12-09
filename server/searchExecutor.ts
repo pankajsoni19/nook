@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { snippetIndexRowsForTests } from "./searchSnippets";
-import { runSearchTask, type SearchTask } from "./searchTask";
+import { refusedSearchSql, runSearchTask, type SearchTask } from "./searchTask";
 
 /**
  * A search executor: a child process of the server that runs full-text searches the server planned
@@ -10,20 +10,32 @@ import { runSearchTask, type SearchTask } from "./searchTask";
  *
  * Messages from the server, one at a time:
  * - `{ open, path }`: opens `path` read-only (`query_only`, a 1 s busy timeout); replies `{ opened }`.
- * - `{ run, task }`: runs the task in one read transaction (its ranked rows and their previews see
- *   one snapshot); replies `{ id, ok, value }` or `{ id, ok: false, error }`.
+ * - `{ run, task, deadlineMs }`: runs the task in one read transaction (its ranked rows and their
+ *   previews see one snapshot); replies `{ id, ok, value }` or `{ id, ok: false, error, name, code,
+ *   errno }` (SQLite's error code kept). A task whose SQL is not one SELECT (or WITH) statement, or
+ *   that names PRAGMA, VACUUM, ATTACH or DETACH, is refused (the server only sends its own SQL: this
+ *   is defence in depth).
  * - `{ probe }`: tests only: this process's CPU time, the rows left in its private tables, its environment's names.
  *
  * The server kills it (SIGKILL) when a search passes its deadline: bun:sqlite has no interrupt, so
- * that is the only way to stop a running statement. When the server goes away, it exits.
+ * that is the only way to stop a running statement. When the server goes away, it exits; while a
+ * statement runs it cannot hear that, so a watchdog thread (server/searchWatchdog.ts) kills it when
+ * the server is gone or the search is 2 s past its deadline.
  */
 type Inbound =
   | { kind: "open"; path: string }
-  | { kind: "run"; id: number; task: SearchTask }
+  | { kind: "run"; id: number; task: SearchTask; deadlineMs?: number }
   | { kind: "probe"; id: number };
 
 let conn: Database | null = null;
 const send = (message: unknown) => { process.send?.(message); };
+
+// The watchdog: `[started, deadlineMs]` of the search running now, shared with its thread.
+const running = new Float64Array(new SharedArrayBuffer(16));
+const watchdog = new Worker(new URL("./searchWatchdog.ts", import.meta.url));
+watchdog.postMessage({ shared: running.buffer, ppid: process.ppid, pid: process.pid });
+// It never keeps the executor alive by itself.
+(watchdog as unknown as { unref?: () => void }).unref?.();
 
 // The listener first: a message sent before it exists is lost, so the server waits for `ready`.
 process.on("message", (message: Inbound) => {
@@ -46,11 +58,22 @@ process.on("message", (message: Inbound) => {
   if (message.kind === "run") {
     try {
       if (!conn) throw new Error("The search executor has no database open");
+      const refused = refusedSearchSql(message.task.sql);
+      if (refused) throw Object.assign(new Error(refused), { name: "SearchTaskRefused" });
       const reader = conn;
+      running[1] = message.deadlineMs ?? 0;
+      running[0] = Date.now();
       const value = reader.transaction(() => runSearchTask(reader, message.task))();
+      running[0] = 0;
       send({ kind: "reply", id: message.id, ok: true, value });
     } catch (error) {
-      send({ kind: "reply", id: message.id, ok: false, error: error instanceof Error ? error.message : String(error), name: error instanceof Error ? error.name : "Error" });
+      running[0] = 0;
+      const { code, errno } = error as { code?: unknown; errno?: unknown };
+      send({
+        kind: "reply", id: message.id, ok: false,
+        error: error instanceof Error ? error.message : String(error), name: error instanceof Error ? error.name : "Error",
+        ...(typeof code === "string" ? { code } : {}), ...(typeof errno === "number" ? { errno } : {})
+      });
     }
   }
 });

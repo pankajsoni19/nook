@@ -38,7 +38,7 @@ import { scheduleDocumentIndex } from "./documentSearch";
 import { createDraftNote, discardDraft, DraftActionError, hasDraftDelta, isBlankNote, moveNoteToBin, publishDraft, purgeBlankNote, writeDraftLocked } from "./noteDrafts";
 import { resolveNoteDraftProposals } from "./inbox/noteDraftProposals";
 import { registerSearchRoutes } from "./searchRoutes";
-import { searchPoolHealth, stopSearchPool } from "./searchPool";
+import { stopSearchPool } from "./searchPool";
 import { registerTaskRoutes } from "./tasks/routes";
 import { registerReactionRoutes } from "./reactions/routes";
 import { registerSprintRoutes } from "./tasks/sprintRoutes";
@@ -207,9 +207,8 @@ app.use("/api/*", async (c, next) => {
   } catch { /* a response with immutable headers keeps its own */ }
 });
 
-// T860: `searchExecutors: "unavailable"` while search executors cannot start (searches then run on the
-// server's own connection, with no deadline; the log says so too). Nothing else about searches.
-app.get("/api/health", (c) => c.json({ status: "ok", ...(searchPoolHealth().degraded ? { searchExecutors: "unavailable" } : {}) }));
+// Public: says nothing about the server's insides (T860: whether search executors run is in the log only).
+app.get("/api/health", (c) => c.json({ status: "ok" }));
 // Update notice: the build this server serves, for a tab coming back to focus. Public (it names a
 // build, nothing else) and never cached (the /api/* no-store above).
 app.get("/api/build", (c) => c.json({ build: currentBuildId() }));

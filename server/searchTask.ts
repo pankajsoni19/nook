@@ -29,6 +29,21 @@ export type SearchRow = Record<string, unknown>;
 /** Stage 1's rows, in order, and each row's preview (null where none was built). */
 export type SearchTaskResult = { rows: SearchRow[]; texts: Array<PreviewText | null> };
 
+/**
+ * Why a search executor refuses `sql`, or null: it must be one statement that starts with SELECT or
+ * WITH and names none of PRAGMA, VACUUM, ATTACH, DETACH (outside quotes and comments).
+ */
+export function refusedSearchSql(sql: string): string | null {
+  const bare = sql
+    .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]/g, " ")
+    .replace(/--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g, " ")
+    .trim();
+  if (!/^(SELECT|WITH)\b/i.test(bare)) return "A search runs only a SELECT";
+  if (/\b(PRAGMA|VACUUM|ATTACH|DETACH)\b/i.test(bare)) return "A search runs only a SELECT";
+  if (/;\s*\S/.test(bare)) return "A search runs only one statement";
+  return null;
+}
+
 /** Runs `task` on `conn`: the server's own connection (inline), or an executor's read-only one. */
 export function runSearchTask(conn: Database, task: SearchTask): SearchTaskResult {
   const rows = conn.query(task.sql).all(task.params) as SearchRow[];

@@ -2,7 +2,7 @@ import type { Subprocess } from "bun";
 import { fileURLToPath } from "node:url";
 import { config } from "./config";
 import { db } from "./db";
-import { logger } from "./log";
+import { logger, shortId, withLogContext } from "./log";
 import { allowRequestIdle, currentRequestSignal } from "./longRequests";
 import { runSearchTask, type SearchTask, type SearchTaskResult } from "./searchTask";
 
@@ -45,8 +45,9 @@ const slog = logger("search");
  *   `busyDeaths` such deaths in a row (no search answered in between) the next executor starts only
  *   after `respawnBackoffMs`, doubling each time up to `respawnBackoffMaxMs`.
  * - **Start failures.** An executor not ready within `readyMs` (or that exits first) is a start
- *   failure; after three in a row the error is logged, searches run inline, `searchPoolHealth()` says
- *   so (`GET /api/health`), and starting is tried again every `retryMs`.
+ *   failure; after three in a row the error is logged (once per try), searches run inline,
+ *   `searchPoolHealth()` says so (not on the public `GET /api/health`), and starting is tried again
+ *   every `retryMs`.
  * - **HTTP.** A request that waits for the pool may stay silent for the queue wait plus the deadline:
  *   its idle limit is raised to that plus `idleMarginMs` (server/longRequests.ts), so Bun never closes
  *   it before it hears its answer, `SEARCH_BUSY` and `SEARCH_TOO_SLOW` included.
@@ -124,7 +125,7 @@ let respawnTimer: ReturnType<typeof setTimeout> | null = null;
 /** The last thousand executors started, by pid (tests: none may outlive the pool). */
 const started: number[] = [];
 /** Tests only: sees every task the pool is given. */
-let taskObserver: ((task: SearchTask) => void) | null = null;
+let taskObserver: ((task: SearchTask, owner: string) => void) | null = null;
 /** Tests only: another executor script (one that exits or starts slowly). */
 let executorOverride: string | null = null;
 
@@ -161,7 +162,8 @@ function startFailed(slot: Slot) {
   kill(slot);
   startFailures += 1;
   if (startFailures < limits.startFailures) { fill(); return; }
-  if (!degraded) slog.error(`Search executors could not be started (${startFailures} tries in a row): searches run on the server's own connection, with no deadline, until one starts. Trying again every ${Math.round(limits.retryMs / 1000)} s.`);
+  // Once per try (the retry below logs it again if it fails again), with no request's context.
+  if (!degraded) withLogContext({}, () => slog.error(`Search executors could not be started (${startFailures} tries in a row): searches run on the server's own connection, with no deadline, until one starts. Trying again every ${Math.round(limits.retryMs / 1000)} s.`));
   degraded = true;
   for (const each of slots.filter((one) => one.state === "starting")) kill(each);
   drainInline();
@@ -176,7 +178,7 @@ function startFailed(slot: Slot) {
   retryTimer.unref?.();
 }
 
-type Outbound = { kind: string; ok?: boolean; id?: number; value?: unknown; error?: string; name?: string };
+type Outbound = { kind: string; ok?: boolean; id?: number; value?: unknown; error?: string; name?: string; code?: string; errno?: number };
 
 function onMessage(slot: Slot, message: Outbound) {
   if (message.kind === "ready") {
@@ -207,7 +209,8 @@ function onMessage(slot: Slot, message: Outbound) {
   finished(job);
   if (message.ok) job.resolve(message.value as SearchTaskResult);
   else {
-    const error = new Error(message.error ?? "Search failed");
+    // As the executor threw it: its name and SQLite's code and errno (an SQLiteError's).
+    const error = Object.assign(new Error(message.error ?? "Search failed"), message.code === undefined ? {} : { code: message.code }, message.errno === undefined ? {} : { errno: message.errno });
     error.name = message.name ?? "Error";
     job.reject(error);
   }
@@ -282,7 +285,8 @@ function stopped(job: Job, message: string) {
     if (waiting.timer) clearTimeout(waiting.timer);
     waiting.reject(busy(429));
   }
-  slog.warn(message, { deadlineMs: settings.deadlineMs });
+  // Under the search's own person, never the request that happened to start the timer; never the query.
+  withLogContext({ user: shortId(job.owner) }, () => slog.warn(message, { deadlineMs: settings.deadlineMs }));
   job.reject(tooSlow());
   fill();
   pump();
@@ -409,7 +413,7 @@ function dispatch(slot: Slot, job: Job) {
     kill(slot);
     stopped(job, "A search passed its deadline and was stopped");
   }, settings.deadlineMs);
-  if (send(slot, { kind: "run", id: job.id, task: job.task })) return;
+  if (send(slot, { kind: "run", id: job.id, task: job.task, deadlineMs: settings.deadlineMs })) return;
   // The executor died before it got the search: the search goes back to the head of its person's
   // line (with a new wait), the executor is replaced, and the next ready one may take it.
   clearTimeout(job.timer);
@@ -446,7 +450,7 @@ function drainInline() {
  * signal of the request being served) drops or stops the search when it aborts.
  */
 export function runSearch(task: SearchTask, owner: string, options: { signal?: AbortSignal | null } = {}): Promise<SearchTaskResult> {
-  taskObserver?.(task);
+  taskObserver?.(task, owner);
   if (inlineNow()) {
     try { return Promise.resolve(runSearchTask(db, task)); } catch (error) { return Promise.reject(error); }
   }
@@ -548,7 +552,7 @@ export function setSearchPoolClockForTests(clock: (() => number) | null) {
 }
 
 /** Test hook: a function that sees every task the pool is given; null for none. */
-export function observeSearchTasksForTests(observer: ((task: SearchTask) => void) | null) {
+export function observeSearchTasksForTests(observer: ((task: SearchTask, owner: string) => void) | null) {
   taskObserver = observer;
 }
 

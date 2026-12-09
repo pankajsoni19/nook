@@ -42,9 +42,11 @@ describe("search executors", () => {
     const [probe] = await probeSearchExecutorsForTests();
     expect(probe!.envKeys).toEqual([]);
     // Read-only and query_only: a write fails in the executor, and nothing was written.
-    const write = await codeOf(runSearch({ sql: "CREATE TABLE executor_wrote (x)", params: {} }, "a"));
+    // (A WITH … INSERT passes the executor's SELECT-only check: the connection stops it.)
+    db.exec("CREATE TABLE IF NOT EXISTS executor_wrote (x)");
+    const write = await codeOf(runSearch({ sql: "WITH v(x) AS (SELECT 1) INSERT INTO executor_wrote SELECT x FROM v", params: {} }, "a"));
     expect(write).toMatch(/^error .*(readonly|read-only|query_only|attempt to write)/i);
-    expect(db.query("SELECT count(*) AS n FROM sqlite_master WHERE name = 'executor_wrote'").get()).toEqual({ n: 0 });
+    expect(db.query("SELECT count(*) AS n FROM executor_wrote").get()).toEqual({ n: 0 });
   });
 
   test("the executor reads every commit made before the search was sent", async () => {
@@ -71,6 +73,9 @@ describe("search executors", () => {
     };
     const serverDir = fileURLToPath(new URL("../server/", import.meta.url));
     visit(join(serverDir, "searchExecutor.ts"));
+    // Its watchdog thread is loaded by URL, not imported: it imports nothing at all.
+    expect(readFileSync(join(serverDir, "searchExecutor.ts"), "utf8")).toContain('new Worker(new URL("./searchWatchdog.ts", import.meta.url))');
+    expect(transpiler.scanImports(readFileSync(join(serverDir, "searchWatchdog.ts"), "utf8"))).toEqual([]);
     const files = [...seen].map((file) => file.slice(serverDir.length)).sort();
     expect(files).toEqual(["search.ts", "searchExecutor.ts", "searchSnippets.ts", "searchTask.ts"]);
     for (const file of seen) for (const entry of transpiler.scanImports(readFileSync(file, "utf8"))) {
@@ -241,7 +246,8 @@ describe("search executors", () => {
       const until = Date.now() + 5_000;
       while (!searchPoolHealth().degraded && Date.now() < until) await Bun.sleep(10);
       expect(searchPoolHealth()).toEqual({ workers: 1, degraded: true });
-      expect(await (await request("/health")).json()).toEqual({ status: "ok", searchExecutors: "unavailable" });
+      // The public health check says nothing about it; the log does (once per try).
+      expect(await (await request("/health")).json()).toEqual({ status: "ok" });
       expect((await runSearch(ordinary(6), "a")).rows).toEqual([{ value: 6 }]);
       expect(logs.lines.some((entry) => entry.level === "error" && /could not be started/.test(entry.line))).toBe(true);
       expect(logs.text()).not.toContain("value");
@@ -258,6 +264,72 @@ describe("search executors", () => {
 });
 
 const SEARCH_DEFAULTS = pool.SEARCH_POOL_LIMITS;
+
+describe("defence in depth and what the pool says", () => {
+  test("the executor refuses SQL that is not one SELECT (or WITH), or that names PRAGMA, VACUUM, ATTACH or DETACH", async () => {
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000 });
+    const dir = mkdtempSync(join(tmpdir(), "nook-refuse-"));
+    const refused = [
+      "ATTACH ':memory:' AS m", `ATTACH '${join(dir, "new.db")}' AS n2`, "DETACH m", "CREATE TEMP TABLE tt(a)", "CREATE TABLE m.z(a)",
+      "PRAGMA writable_schema = ON", "PRAGMA query_only = OFF", "INSERT INTO pool_refused VALUES (2)", `VACUUM INTO '${join(dir, "copy.db")}'`,
+      "PRAGMA journal_mode = DELETE", "PRAGMA wal_checkpoint(TRUNCATE)", "SELECT 1 AS x; PRAGMA query_only = OFF",
+      "  /* a comment */ pragma optimize", "WITH a AS (SELECT 1) SELECT * FROM a; VACUUM"
+    ];
+    for (const sql of refused) {
+      const outcome = await runSearch({ sql, params: {} }, "a").then(() => "ran", (error: Error) => `${error.name}: ${error.message}`);
+      expect({ sql, outcome }).toEqual({ sql, outcome: expect.stringMatching(/^SearchTaskRefused: A search runs only/) });
+    }
+    expect(existsSync(join(dir, "copy.db")) || existsSync(join(dir, "new.db"))).toBe(false);
+    // Its own SQL passes: SELECT and WITH, words like these inside quotes, comments or names.
+    for (const sql of ["SELECT 'pragma vacuum' AS x", "WITH a(x) AS (SELECT 1) SELECT x FROM a", "select \"attach\" from (select 1 as \"attach\") -- detach\n"]) {
+      expect({ sql, outcome: await codeOf(runSearch({ sql, params: {} }, "a")) }).toEqual({ sql, outcome: "ok" });
+    }
+  });
+
+  test("an error from the executor keeps SQLite's name, code and errno, as inline", async () => {
+    const bad = { sql: "SELECT * FROM no_such_table_here", params: {} };
+    const describe = (error: unknown) => { const { name, message, code, errno } = error as { name: string; message: string; code?: string; errno?: number }; return { name, message, code, errno }; };
+    configureSearchPoolForTests({ workers: 0 });
+    const inline = await runSearch(bad, "a").then(() => null, describe);
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000 });
+    const executed = await runSearch(bad, "a").then(() => null, describe);
+    expect(inline).toEqual({ name: "SQLiteError", message: "no such table: no_such_table_here", code: "SQLITE_ERROR", errno: 1 });
+    expect(executed).toEqual(inline);
+  });
+
+  test("the deadline warning names the search's own person, no request, and never the query", async () => {
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 150, limits: { heavyMs: 60_000 } });
+    await searchPoolReadyForTests();
+    const { captureLogs, withLogContext } = await import("../server/log");
+    const logs = captureLogs({ level: "info", format: "json" });
+    try {
+      // The search is sent from another person's request: its timer must not log under that request.
+      const slow = withLogContext({ req: "req-of-someone", user: "someone" }, () => codeOf(runSearch(HOSTILE, "owner-1234567890")));
+      expect(await slow).toBe("SEARCH_TOO_SLOW 503");
+      const warned = logs.lines.filter((entry) => /passed its deadline/.test(entry.line)).map((entry) => JSON.parse(entry.line) as Record<string, unknown>);
+      expect(warned).toHaveLength(1);
+      expect(warned[0]!.user).toBe("owner-12");
+      expect(warned[0]!.req).toBeUndefined();
+      expect(logs.text()).not.toContain("RECURSIVE");
+    } finally {
+      logs.restore();
+    }
+  });
+
+  test("Reports: a search a report's instruction runs counts against the person who asked, read as the owner", async () => {
+    const { nookBrowseSource } = await import("../server/reports/nookSource");
+    configureSearchPoolForTests({ workers: 0 });
+    const owners: string[] = [];
+    pool.observeSearchTasksForTests((_, owner) => { owners.push(owner); });
+    try {
+      await nookBrowseSource("report-owner", "instruction-author").call("search_notes", { query: "quarterly" });
+      await nookBrowseSource("report-owner").call("search_notes", { query: "quarterly" });
+    } finally {
+      pool.observeSearchTasksForTests(null);
+    }
+    expect(owners).toEqual(["instruction-author", "report-owner"]);
+  });
+});
 
 describe("no executor outlives the pool", () => {
   test("200 searches stopped at their deadline: live executors stay within the pool size, descriptors and memory flat, none alive after stopSearchPool", async () => {
@@ -283,6 +355,49 @@ describe("no executor outlives the pool", () => {
     stopSearchPool();
     expect(await waitGone(searchPoolStateForTests().started)).toEqual([]);
   }, 60_000);
+
+  /** A stand-in server: starts a real executor, opens a database, sends it a never-ending search with `deadlineMs`, prints its pid. */
+  async function busyExecutor(deadlineMs: number) {
+    const dir = mkdtempSync(join(tmpdir(), "nook-watchdog-"));
+    const script = join(dir, "parent.ts");
+    const executor = fileURLToPath(new URL("../server/searchExecutor.ts", import.meta.url));
+    writeFileSync(script, `import { Database } from "bun:sqlite";
+const path = ${JSON.stringify(join(dir, "w.db"))};
+new Database(path, { create: true }).exec("PRAGMA journal_mode = WAL; CREATE TABLE t (x)");
+const child = Bun.spawn([process.execPath, ${JSON.stringify(executor)}], { env: {}, stdio: ["ignore", "ignore", "inherit"], ipc: (message) => {
+  if (message.kind === "ready") child.send({ kind: "open", path });
+  if (message.kind === "opened") { child.send({ kind: "run", id: 1, task: ${JSON.stringify(HOSTILE)}, deadlineMs: ${deadlineMs} }); console.log(child.pid); }
+} });
+await Bun.sleep(60_000);
+`);
+    const parent = Bun.spawn([process.execPath, script], { stdout: "pipe", stderr: "inherit" });
+    const { value } = await parent.stdout.getReader().read();
+    return { parent, child: Number(new TextDecoder().decode(value).trim()) };
+  }
+
+  test("an executor inside a statement exits within ~1 s when the server process is killed (its watchdog thread)", async () => {
+    const { parent, child } = await busyExecutor(60_000);
+    await Bun.sleep(300);
+    expect(alive(child)).toBe(true);
+    parent.kill("SIGKILL");
+    await parent.exited;
+    const killed = performance.now();
+    expect(await waitGone([child], 3_000)).toEqual([]);
+    expect(performance.now() - killed).toBeLessThan(1_500);
+  });
+
+  test("an executor whose search runs 2 s past its deadline kills itself, even when the server cannot", async () => {
+    const { parent, child } = await busyExecutor(200);
+    const started = performance.now();
+    try {
+      expect(await waitGone([child], 5_000)).toEqual([]);
+      const took = performance.now() - started;
+      expect(took).toBeGreaterThan(2_000);
+      expect(took).toBeLessThan(3_500);
+    } finally {
+      parent.kill("SIGKILL");
+    }
+  });
 
   test("an idle executor exits when the server process is killed", async () => {
     const dir = mkdtempSync(join(tmpdir(), "nook-parent-"));

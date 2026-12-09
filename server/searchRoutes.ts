@@ -317,7 +317,8 @@ const publishedSearchSql = (keyCondition: string) => `
 `;
 const publishedSql = publishedSearchSql("1");
 
-type PublishedSearchOptions = { folderId: string | null; limit: number; keyScope?: SqlFilter };
+/** `payer`: whose search executor time it counts against (T861), when not `userId`'s: access stays `userId`'s. */
+type PublishedSearchOptions = { folderId: string | null; limit: number; keyScope?: SqlFilter; payer?: string };
 
 /**
  * `keyScope` (Wave 34): an API key limited to chosen notes or folders passes its filter over
@@ -348,7 +349,7 @@ export function shapePublishedNotes(found: SearchTaskResult, options: { limit: n
 export async function searchPublishedNotes(userId: string, q: string, options: PublishedSearchOptions) {
   const task = planPublishedNotes(userId, q, options);
   if (task === null) return { results: [] as PublishedSearchHit[], truncated: false };
-  return shapePublishedNotes(await runSearch(task, userId), options);
+  return shapePublishedNotes(await runSearch(task, options.payer ?? userId), options);
 }
 
 const invalid = (detail: string) => ({ error: "Invalid request", details: [detail] });
