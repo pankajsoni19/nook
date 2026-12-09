@@ -6,7 +6,8 @@ import { keepRequestOpen, SSE_TIMING } from "../longRequests";
 import { reactionAggregates } from "../reactions/service";
 import { MESSAGE_LIMITS, type MessageEventData } from "../../shared/messages";
 import { account } from "./access";
-import { cursorState, lastEventId, subscribeStreams, takeStreamSlot, type EventRow } from "./events";
+import { cursorState, lastEventId, subscribeStreams, takeStreamSlot, wakeStreams, type EventRow } from "./events";
+import { mentionablesVersion, setMentionablesWaker } from "./mentionables";
 import { channelSummary, memberCount, memberView, messageRow, messageView, readUpdate } from "./service";
 
 /**
@@ -19,6 +20,8 @@ import { channelSummary, memberCount, memberView, messageRow, messageView, readU
  * more than 1,000 events, gets `event: reset` and the client refetches. `block_action` rows (a card
  * button click, D1570) are never sent here: they are for the card's author's keys (server/messages/keyFeed.ts).
  */
+
+setMentionablesWaker(wakeStreams);
 
 /** The rows after `after` that `userId` may receive now (membership checked in the query, at send time). */
 const DELIVERABLE = `FROM message_events e WHERE e.id > $after AND e.type <> 'block_action' AND (
@@ -114,6 +117,7 @@ export function eventStream(c: Context<AppEnv>) {
       await stream.write(frame(cursor, "reset", { lastEventId: cursor }));
     };
     let cursor = start ?? lastEventId();
+    let mentionables = mentionablesVersion();
     try {
       await stream.write(": open\n\n");
       if (start !== null && (cursorState(start) === "reset" || tooFarBehind(userId, start, MESSAGE_LIMITS.replayMax))) await reset();
@@ -139,6 +143,11 @@ export function eventStream(c: Context<AppEnv>) {
             }
             if (rows.length < 200) { cursor = Math.max(cursor, head); break; }
             if (stream.aborted) break;
+          }
+          // T809: one content-free frame however many changes came together (no id: not a log row).
+          if (mentionables !== mentionablesVersion()) {
+            mentionables = mentionablesVersion();
+            await stream.write("event: mentionables.changed\ndata: {}\n\n");
           }
           continue;
         }

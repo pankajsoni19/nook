@@ -10,6 +10,7 @@ import { roleMayUseDatasource } from "./dataSources";
 import { serversAvailableTo } from "./toolServers";
 import { agentChangeMask, notifyAccess } from "../access/notices";
 import { effectiveModelOf, providerNameOf, visionFor } from "./providers";
+import { mentionablesChanged } from "../messages/mentionables";
 
 /**
  * Agents (plan §5.1, D355, D356). Create needs the `create_roles` policy. Wave 43 (AC-D) shares
@@ -206,5 +207,6 @@ export function deleteAgent(actor: { userId: string }, id: string) {
   const timestamp = now();
   db.query("UPDATE agents SET deleted_at = ?, deleted_by = ?, purge_after = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").run(timestamp, actor.userId, purgeAfterFrom(new Date(timestamp)), timestamp, id);
   audit(actor.userId, null, "agents.agent.delete", { agentId: id });
+  mentionablesChanged(); // T809: Messages' @ lists refresh.
   return { ok: true as const, purgeAfter: purgeAfterFrom(new Date(timestamp)) };
 }

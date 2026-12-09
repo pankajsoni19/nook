@@ -35,6 +35,9 @@ let cacheOwner: string | null = null;
 /** Tests, and a different person signing in on this tab: forget cached lists, names and pictures. */
 export const resetMentionableCache = () => { cache.clear(); knownNames.clear(); cacheOwner = null; };
 
+/** T809: who can be mentioned changed (the stream's `mentionables.changed`): the next @ asks again. */
+export const forgetMentionables = () => cache.clear();
+
 /** Everything cached belongs to one person: another one starts empty (an in-app sign-out keeps the page). */
 export function claimMentionCaches(userId: string) {
   if (cacheOwner === userId) return;

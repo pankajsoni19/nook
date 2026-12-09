@@ -23,6 +23,7 @@ Messages: ask Nook's agents in a channel, and see previews of Nook links.
 - **Search finds file names.** Searching messages also matches the names of the files on them, so `q3-report` finds a message that only carries `q3-report.pdf`; a file you remove or put in the Bin stops matching, and only people who can read the message ever find it.
 - **Removing a file before sending cleans up.** A file you upload in the message box and then remove (its ×) goes to your Bin at once, instead of waiting a day in Files › Attachments; restore it from the Bin if you change your mind.
 - **Agent answers in Messages show in the Audit log.** Each one is listed, marked **In Messages**, with who asked, which agent, when, the tokens and the outcome; the question and the answer stay in the conversation, which the log never names.
+- **The @ list keeps up with agent changes.** When an agent is shared or deleted, a provider is added or removed, or the roles allowed to use agents change, open conversations fetch the @ list anew the next time you type @.
 
 ## v0.54.1 — 2026-12-08
 

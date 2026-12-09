@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { MESSAGE_EVENT_TYPES, type MessageEventData } from "../../shared/messages";
 import { eventsUrl } from "./api";
 import type { MessagesStore } from "./store";
+import { forgetMentionables } from "./useComposerMentions";
 
 /**
  * The live stream (docs/plan/MESSAGES.md §5.4, D1507): one EventSource per tab, opened after the
@@ -63,6 +64,7 @@ export function useMessageStream(store: MessagesStore, enabled: boolean, onReset
         if (id) store.lastEventId = id;
         onReset();
       });
+      source.addEventListener("mentionables.changed", forgetMentionables);
       source.addEventListener("gone", () => { closed = true; source?.close(); setState("gone"); });
       source.addEventListener("error", () => {
         if (closed) return;

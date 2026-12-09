@@ -3,6 +3,7 @@ import { audit, db, now } from "../db";
 import { AGENT_ROLE_OPTIONS, DEFAULT_AGENT_SETTINGS, type AgentRole, type AgentSettings } from "../../shared/agents";
 import { AgentError } from "./status";
 import { knowledgeProviderHook } from "../knowledge/hooks";
+import { mentionablesChanged } from "../messages/mentionables";
 
 /**
  * Instance policy (plan §4.1): one `agent_settings` row per key, each with its own revision. The
@@ -75,6 +76,7 @@ export function writeAgentSettings(actorId: string, patch: SettingsPatch, expect
   })();
   // Wave 44 fixes (QA LOW-3): a budget changed wakes knowledge sources paused on it (still over it, they pause again at no cost).
   if (written.dailyTokensUser !== before.dailyTokensUser || written.dailyTokensInstance !== before.dailyTokensInstance) knowledgeProviderHook({ kind: "budget" });
+  if (written.chatRoles.join() !== before.chatRoles.join()) mentionablesChanged(); // T809: Messages' @ lists refresh.
   return written;
 }
 
