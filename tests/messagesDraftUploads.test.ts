@@ -60,6 +60,17 @@ describe("T807 a removed chip's upload", () => {
     for (const id of [theirs, filesItem.id, held, old]) expect(binned(id)).toBe(false);
   });
 
+  test("L1 (D1603): a fresh unlinked upload made for another host (note, event, card, row, chat, comment, whiteboard) is 404 and stays", async () => {
+    const reference = await discard(alice, crypto.randomUUID());
+    for (const host of ["note", "event", "card", "row", "chat_message", "item_comment", "whiteboard"]) {
+      const uploaded = await upload(alice, `${host}.txt`, "made for another host", { attachTo: host });
+      expect(uploaded.status).toBe(201);
+      const answer = await discard(alice, uploaded.id);
+      expect({ host, status: answer.status, body: answer.body }).toEqual({ host, status: 404, body: reference.body });
+      expect(binned(uploaded.id)).toBe(false);
+    }
+  });
+
   test("sending and removing the chip at once: a message with the file, or no message; never a message pointing at nothing", async () => {
     const outcomes = new Set<string>();
     for (let round = 0; round < 12; round += 1) {

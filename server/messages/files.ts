@@ -3,6 +3,7 @@ import { setMessageHostAccess } from "../attachments/hosts";
 import { ATTACHMENTS_FOLDER_KIND, binIfOrphanedAttachment } from "../attachments/service";
 import { isReferencedNow, referencedDocuments } from "../attachments/references";
 import { UNLINKED_GRACE_MS } from "../attachments/sweep";
+import { forgetMessageUpload, madeForMessages } from "./draftUploads";
 import { sourceAccessChangedHook } from "../knowledge/hooks";
 import { linkChanged } from "../attachments/undoTickets";
 import { keyMayLinkAttachment } from "../attachments/keyLinks";
@@ -185,13 +186,15 @@ export function unlinkFiles(messageId: string, documentIds?: readonly string[]) 
 // ---------------------------------------------------------------- a removed chip's upload (MSG-F, T807)
 
 /**
- * The person's own draft upload, as the attachment sweeper would bin it a day later: a live document
- * they own in their Attachments folder (where `?attachTo=` uploads go; a Files item picked "From Files"
+ * The person's own draft upload, as the attachment sweeper would bin it a day later: a document they
+ * uploaded for a message (`?attachTo=message`, noted by draftUploads.ts), live, in their Attachments folder (where `?attachTo=` uploads go; a Files item picked "From Files"
  * lives in another folder and never qualifies), uploaded within the sweeper's grace period, that nothing
  * links anywhere (no message holds it yet, nor any other host).
  */
 function draftUpload(documentId: string, userId: string): boolean {
   if (!isUuid(documentId)) return false;
+  // Review F (L1): only an upload the message box made (`?attachTo=message`), never one for another host.
+  if (!madeForMessages(documentId.toLowerCase(), userId, UNLINKED_GRACE_MS)) return false;
   return Boolean(db.query(`SELECT 1 FROM documents d JOIN folders f ON f.id = d.folder_id AND f.system_kind = '${ATTACHMENTS_FOLDER_KIND}'
     WHERE d.id = ? AND d.owner_id = ? AND d.deleted_at IS NULL AND d.purge_started_at IS NULL AND d.created_at >= ?
       AND NOT EXISTS (SELECT 1 FROM attachment_links l WHERE l.document_id = d.id)
@@ -216,7 +219,7 @@ export async function discardDraftUpload(documentId: string, userId: string): Pr
   const id = documentId.toLowerCase();
   if ((await referencedDocuments([id])).has(id)) return false;
   const binned = db.transaction(() => draftUpload(id, userId) && !isReferencedNow(id) && binIfOrphanedAttachment(id, userId, { notify: false }))();
-  if (binned) sourceAccessChangedHook({ kind: "document", ids: [id] });
+  if (binned) { forgetMessageUpload(id); sourceAccessChangedHook({ kind: "document", ids: [id] }); }
   return binned;
 }
 
