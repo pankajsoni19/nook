@@ -14,7 +14,7 @@ import { isTouchDevice } from "./composerModel";
 import { echoPainted } from "./perf";
 import { MessageMarkdown } from "./MessageText";
 import { MessageReactions } from "./MessageReactions";
-import { NO_MENTIONS, type ChannelMentionRule } from "../ui/mentions/mentionTokensModel";
+import { displayMentions, NO_MENTIONS, type ChannelMentionRule } from "../ui/mentions/mentionTokensModel";
 import { needsCatalog, reactionCapReached, reactionGlyphOf, reactionKeyForGlyph } from "./reactionModel";
 import { useMessagesState, type MessagesStore } from "./store";
 import { summaryTiles, thinkingName } from "./storeModel";
@@ -22,7 +22,7 @@ import { droppedText, fullTimeLabel, hasKnownBlock, lastReplyLabel, repliesLabel
 import { MessageFiles, NotSharedFiles } from "./MessageFiles";
 import { forwardSourceLabel } from "./forwardModel";
 import { AgentAvatar } from "./agentAvatar";
-import { lazyPart, preloadPart } from "./lazyPart";
+import { lazyPart, onIntent, warmLater, warmOn } from "./lazyPart";
 
 /**
  * MSG-E: an agent's "Thinking…" block and the refusal sentence (AgentParts), and previews of Nook links
@@ -36,13 +36,90 @@ const loadPreviews = () => import("./PreviewCards");
 const PreviewCards = lazyPart("previewcards", () => loadPreviews().then((module) => module.PreviewCards), { quiet: true });
 /** MSG-F (the chunk budget, D1594): the inline edit box, fetched with the others (the row shows the message until it is there).
  * The full reaction picker's glue and the note under your own message after a post (D1538) travel with it. */
-export const loadRowParts = () => import("./RowParts");
-const EditBox = lazyPart("rowparts", () => loadRowParts().then((module) => module.EditBox));
+let rowPartsImport = () => import("./RowParts");
+export const loadRowParts = () => rowPartsImport();
+/** Test hook: how the row's parts are imported (null restores it). */
+export const setRowPartsImportForTests = (load: typeof rowPartsImport | null) => { rowPartsImport = load ?? (() => import("./RowParts")); };
+/** MSG-F review (H1, D1604): until the box's code is there, a stand-in of the same shape takes the focus and the keys. */
+const EditBox = lazyPart("rowparts", () => loadRowParts().then((module) => module.EditBox), false, (props: { message: MessageView }) => <EditStandIn {...props} />);
 const PostNoticeBar = lazyPart("rowparts", () => loadRowParts().then((module) => module.PostNoticeBar));
-export const FullReactionPicker = lazyPart("rowparts", () => loadRowParts().then((module) => module.FullReactionPicker));
+type PickerProps = Parameters<typeof import("./RowParts").FullReactionPicker>[0];
+export const FullReactionPicker = lazyPart("rowparts", () => loadRowParts().then((module) => module.FullReactionPicker), false, (props: PickerProps) => <PickerStandIn sheet={props.sheet ?? false} onClose={props.onClose} />);
 /** The full picker's place while its code loads (normally fetched long before): its own loading line. */
 export const emojiLoading = (sheet: boolean) => <div className={`msg-emoji-loading${sheet ? " msg-emoji-loading-sheet" : ""}`} role="status"><LoaderCircle className="msg-spin" aria-hidden="true" /><span>Loading emoji…</span></div>;
-if (typeof window !== "undefined") window.setTimeout(() => { preloadPart("previewcards", loadPreviews); preloadPart("agentparts", loadAgentParts); preloadPart("rowparts", loadRowParts); }, 0);
+// Fetched at idle once Messages has painted, and at once on intent: a pointer on a row (its edit box, picker,
+// post notice), focus in a composer (ArrowUp edits), a pointer on Add reaction (the emoji set as well).
+warmLater(PreviewCards.preload, AgentState.preload, AgentRefusal.preload, EditBox.preload, FullReactionPicker.preload, PostNoticeBar.preload);
+onIntent("row", EditBox.preload, FullReactionPicker.preload);
+onIntent("composer", EditBox.preload);
+onIntent("react", FullReactionPicker.preload, preloadEmojiPicker);
+
+/**
+ * The edit box's stand-in (H1): the same form, textarea and rows, holding the message's text; it takes
+ * the focus at once, and the box, when it mounts, takes over its text, selection and focus
+ * (`takeStandIn`), so nothing typed is lost or lands in the composer, and nothing moves.
+ */
+let standIn: { id: string; element: HTMLTextAreaElement } | null = null;
+export function takeStandIn(id: string) {
+  const element = standIn?.id === id ? standIn.element : null;
+  return element ? { value: element.value, start: element.selectionStart, end: element.selectionEnd, focused: document.activeElement === element } : null;
+}
+function EditStandIn({ message }: { message: MessageView }) {
+  const actions = useRowActions();
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const [text] = useState(() => displayMentions(editDrafts.get(message.id)?.markdown ?? message.markdown, message.mentions).text);
+  useLayoutEffect(() => {
+    const element = ref.current!;
+    standIn = { id: message.id, element };
+    element.focus({ preventScroll: true });
+    element.setSelectionRange(text.length, text.length);
+    grow(element);
+    return () => { if (standIn?.element === element) standIn = null; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return <form className="msg-edit" noValidate onSubmit={(event) => event.preventDefault()}>
+    <textarea ref={ref} className="msg-edit-input" defaultValue={text} rows={1} aria-label="Edit message" onInput={(event) => grow(event.currentTarget)}
+      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); actions.onCancelEdit(); } else if (event.key === "Enter" && !event.shiftKey) event.preventDefault(); }} />
+    <div className="msg-format-wrap msg-format-loading" aria-hidden="true"><div className="msg-format-bar" /></div>
+    <div className="msg-edit-actions"><span className="msg-edit-hint">Escape to cancel · Enter to save</span>
+      <button type="button" className="msg-button" onClick={actions.onCancelEdit}>Cancel</button><button type="submit" className="msg-button msg-button-primary">Save</button></div>
+  </form>;
+}
+
+/**
+ * M2 (D1604): printable keys typed while the full picker loads are held (they reach nothing else) and go
+ * into its search field once it is there (`takeHeldKeys`). Held while any picker place is mounted; one
+ * that closes for good drops them.
+ */
+let held: string | null = null;
+let holders = 0;
+const holdKey = (event: KeyboardEvent) => {
+  if (held === null || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+  if (event.key.length === 1) held += event.key;
+  else if (event.key === "Backspace") held = held.slice(0, -1);
+  else return;
+  event.preventDefault();
+  event.stopPropagation();
+};
+export function takeHeldKeys() {
+  const text = held ?? "";
+  held = null;
+  window.removeEventListener("keydown", holdKey, true);
+  return text;
+}
+export function holdKeys() {
+  if (held === null) { held = ""; window.addEventListener("keydown", holdKey, true); }
+  holders += 1;
+  return () => { holders -= 1; window.setTimeout(() => { if (holders === 0) takeHeldKeys(); }, 0); };
+}
+function PickerStandIn({ sheet, onClose }: { sheet: boolean; onClose: () => void }) {
+  useLayoutEffect(holdKeys, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return emojiLoading(sheet);
+}
 
 /** A preview card is 52 px with 6 px between (previewCards.css): what the row reserves while their code loads. */
 export const previewsHeight = (count: number) => count * 52 + (count - 1) * 6;
@@ -274,9 +351,9 @@ function Toolbar({ message, own, onReactOpen, reactRef, onPin }: { message: Mess
     ...(((own || runnerOf(message) === actions.me) && actions.canPost) || actions.canManage ? [{ id: "delete", label: "Delete message…", icon: Trash2, danger: true, onSelect: () => actions.onDelete(message) }] : [])
   ];
   return <div className="msg-toolbar" role="toolbar" aria-label="Message actions">
-    {actions.canPost && <button ref={reactRef} type="button" className="msg-tool" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog" onClick={onReactOpen}><SmilePlus /></button>}
+    {actions.canPost && <button ref={reactRef} type="button" className="msg-tool" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog" onClick={onReactOpen} onPointerEnter={() => warmOn("react")} onFocus={() => warmOn("react")}><SmilePlus /></button>}
     {actions.canPost && !actions.inThread && <button type="button" className="msg-tool" aria-label="Reply in thread" title="Reply in thread" onClick={() => actions.onOpenThread(message)}><MessageSquareText /></button>}
-    {own && actions.canPost && !message.blocks && <button type="button" className="msg-tool" aria-label="Edit message" title="Edit" onClick={() => actions.onStartEdit(message)}><Pencil /></button>}
+    {own && actions.canPost && !message.blocks && <button type="button" className="msg-tool" aria-label="Edit message" title="Edit" onFocus={() => warmOn("row")} onClick={() => actions.onStartEdit(message)}><Pencil /></button>}
     <MoreMenu label="More message actions" items={items} className="msg-tool-menu" />
   </div>;
 }
@@ -390,7 +467,7 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
     data-key={rowKey} data-anchor="1" data-message-id={message.id} tabIndex={focusable ? 0 : -1}
     aria-label={message.deleted ? "Deleted message" : `${message.author?.name ?? "Unknown"}${message.author?.kind === "webhook" ? ` (${webhookByline(message.author)})` : message.author?.kind === "agent" ? ` (AI agent${message.author.runBy ? `, run by ${message.author.runBy.name}` : ""})` : ""}, ${timeLabel(message.createdAt)}${mentionsMe ? ", mentions you" : ""}`}
     onContextMenu={(event) => { if (isTouchDevice() && !message.deleted) { event.preventDefault(); actions.onActionSheet(message); } }}
-    {...longPress}>
+    onPointerEnter={() => warmOn("row")} {...longPress}>
     <div className="msg-gutter">
       {showCompact && pinnedBy && <span className="msg-pin-gutter" title={pinnedBy} role="img" aria-label={pinnedBy}><Pin aria-hidden="true" /></span>}
       {showCompact ? <span className="msg-hover-time">{time}</span>

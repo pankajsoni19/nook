@@ -1,17 +1,17 @@
-import { useContext, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { CircleAlert, UserPlus } from "lucide-react";
 import type { MessageView } from "../../shared/messages";
 import { useSheet } from "../ui/Listbox";
 import { EMOJI_LOAD_FAILED, emojiCatalogIfLoaded, loadEmojiCatalog } from "../ui/emojiData";
-import { LazyEmojiPickerPanel } from "../ui/emojiPickerLazy";
+import { EmojiPickerPanel } from "../ui/EmojiPicker";
 import { failureText } from "./api";
 import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
 import { FormatBar, formatTextarea } from "./FormatBar";
 import { formatShortcut, isMac } from "./formatKeys";
 import { useComposerSuggest } from "./useComposerMentions";
-import { authorActivity, channelMentionAsks, displayMentions, notInChannelText } from "../ui/mentions/mentionTokensModel";
+import { authorActivity, channelMentionAsks, displayMentions, notInChannelText, rebaseTokens } from "../ui/mentions/mentionTokensModel";
 import { MessageFiles } from "./MessageFiles";
-import { emojiLoading, grow, reactionKeyWhenReady, RowActionsContext, takeEditDraft } from "./MessageRow";
+import { emojiLoading, grow, holdKeys, reactionKeyWhenReady, RowActionsContext, takeEditDraft, takeHeldKeys, takeStandIn } from "./MessageRow";
 import type { PostNotice } from "./storeModel";
 
 /**
@@ -27,18 +27,21 @@ export function EditBox({ message }: { message: MessageView }) {
   const [kept] = useState(() => takeEditDraft(message.id));
   // The box shows mentions as @Name (D1545): the stored syntax goes back in on save.
   const [opened] = useState(() => displayMentions(kept?.markdown ?? message.markdown, message.mentions));
-  const [value, setValue] = useState(opened.text);
+  // H1 (D1604): what was typed into the stand-in while this code loaded, with its selection and focus.
+  const [held] = useState(() => takeStandIn(message.id));
+  const [value, setValue] = useState(held?.value ?? opened.text);
   const ref = useRef<HTMLTextAreaElement>(null);
   const initial = useRef(opened.text);
   const unchanged = useRef(kept ? null : opened.text);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    // No scroll from focus: the timeline brings the whole edit box into view itself (B1).
-    element.focus({ preventScroll: true });
-    element.setSelectionRange(element.value.length, element.value.length);
+    // No scroll from focus: the timeline brings the whole edit box into view itself (B1). In the same
+    // commit as the mount (a layout effect), so a key typed right after never finds the focus gone.
+    if (!held || held.focused) element.focus({ preventScroll: true });
+    element.setSelectionRange(held?.start ?? element.value.length, held?.end ?? element.value.length);
     grow(element);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // MSG-C: your own files on the message can be removed here (removeFileIds); the text may then be empty while files or a forward remain.
   const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set(kept?.removeFileIds ?? []));
   const files = message.files ?? [];
@@ -61,7 +64,7 @@ export function EditBox({ message }: { message: MessageView }) {
   };
   const asking = useRef(false);
   const emoji = useComposerSuggest({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); }, channelId: message.channelId, userId: actions.me,
-    canMentionChannel: actions.canMentionChannel, initialTokens: opened.tokens, activity: () => authorActivity(actions.store.state.caches[message.channelId]?.messages ?? []) });
+    canMentionChannel: actions.canMentionChannel, initialTokens: held ? rebaseTokens(opened.tokens, opened.text, held.value, held.end) : opened.tokens, activity: () => authorActivity(actions.store.state.caches[message.channelId]?.messages ?? []) });
   // MSG-F: the formatting row and its shortcuts, as in the composer (Ctrl/⌘+Shift+U asks for a link with or
   // without a selection; Ctrl/⌘+K only over one). The row arrives with this part (one lazy load).
   const [linkRequest, setLinkRequest] = useState(0);
@@ -85,7 +88,7 @@ export function EditBox({ message }: { message: MessageView }) {
   };
   return <form className="msg-edit" noValidate onSubmit={(event) => { event.preventDefault(); save(); }}>
     {/* Uncontrolled (see Composer): a stable defaultValue, so typing never rewrites the textarea's child text. */}
-    <textarea ref={ref} className="msg-edit-input" defaultValue={initial.current} rows={1} aria-label="Edit message" {...emoji.props} onKeyDown={onKeyDown} />
+    <textarea ref={ref} className="msg-edit-input" defaultValue={held?.value ?? initial.current} rows={1} aria-label="Edit message" {...emoji.props} onKeyDown={onKeyDown} />
     {emoji.list}
     <FormatBar textRef={ref} write={emoji.write} linkRequest={linkRequest} />
     {own && files.length > 0 && <MessageFiles files={files} removing={removing} onRemove={(file) => setRemoving((current) => {
@@ -120,8 +123,19 @@ export function FullReactionPicker({ anchorRef, containerRef, onPick, onFail, on
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [ready, onClose]);
+  // M2 (D1604): keys typed while the picker loaded go into its search field (rendered with this, not lazily).
+  useLayoutEffect(() => {
+    if (!ready) return holdKeys();
+    const text = takeHeldKeys();
+    const search = document.querySelector<HTMLInputElement>(".emoji-picker-head input");
+    if (text && search) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, search.value + text);
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return undefined;
+  }, [ready]);
   if (!ready) return emojiLoading(sheet);
-  return <LazyEmojiPickerPanel insert sheet={sheet} anchorRef={anchorRef} containerRef={containerRef} title="Add reaction" history={history}
+  return <EmojiPickerPanel insert sheet={sheet} anchorRef={anchorRef} containerRef={containerRef} title="Add reaction" history={history}
     onPick={(glyph) => { onClose(); reactionKeyWhenReady(glyph, onPick, onFail, onWaiting); }} onClose={onClose} returnFocus={() => anchorRef.current?.focus({ preventScroll: true })} />;
 }
 

@@ -13,14 +13,14 @@ import { channelMentionAsks, channelMentionNote, displayMentions, type ChannelMe
 import { pendingFileView, sendGate } from "./attachModel";
 import { AttachButton, chipHelpers, useAttachQueue } from "./ComposerFiles";
 import { formatShortcut, isMac, readFormatBar, writeFormatBar } from "./formatKeys";
-import { lazyPart, preloadPart } from "./lazyPart";
+import { lazyPart, warmLater, warmOn } from "./lazyPart";
 
 /** MSG-E: the first-use note about asking an agent (AgentParts, loaded on first use). */
 const AgentFirstUse = lazyPart("agentparts", () => import("./AgentParts").then((module) => module.AgentFirstUse));
 /** MSG-F (the chunk budget, D1594): the file chips load outside the Messages chunk, fetched once a composer is on screen. */
 const loadComposerParts = () => import("./ComposerParts");
 const FileChips = lazyPart("composerparts", () => loadComposerParts().then((module) => module.FileChips));
-if (typeof window !== "undefined") window.setTimeout(() => preloadPart("composerparts", loadComposerParts), 0);
+warmLater(FileChips.preload);
 
 /**
  * The formatting row and what its buttons and shortcuts write load with the row or the first shortcut
@@ -248,7 +248,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
         page on each key (40-70 ms with 450 rows mounted; QA trace). The state mirrors the box for Send and the hint.
       */}
       <textarea ref={textRef} className="msg-composer-input" defaultValue={initial} rows={1} aria-label={label} placeholder={placeholder}
-        enterKeyHint={touch ? "enter" : "send"} {...emoji.props} onKeyDown={onKeyDown} onFocus={preloadFormat} />
+        enterKeyHint={touch ? "enter" : "send"} {...emoji.props} onKeyDown={onKeyDown} onFocus={() => { preloadFormat(); warmOn("composer"); }} />
       {emoji.list}
       <div ref={pickerRoot} className="msg-composer-tools">
         {canAttach && <AttachButton files={files} />}

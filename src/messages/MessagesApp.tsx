@@ -45,7 +45,7 @@ import { unreadCountsOf } from "./badgeModel";
 import { forgetLiveUnread, publishLiveUnread } from "./sidebarBadge";
 import { claimMentionCaches, useComposerSuggest } from "./useComposerMentions";
 import { claimLocalPreviews, dropRefusal } from "./attachModel";
-import { lazyPart, preloadPart } from "./lazyPart";
+import { lazyPart, onIntent, startWarming, warmLater } from "./lazyPart";
 import "../files/files.css";
 import "./messages.css";
 
@@ -78,7 +78,8 @@ const CreateChannelDialog = lazyPart("sheets", () => loadSheets().then((module) 
 const ActionSheet = lazyPart("sheets", () => loadSheets().then((module) => module.ActionSheet), true);
 const ExternalLinkSheet = lazyPart("sheets", () => loadSheets().then((module) => module.ExternalLinkSheet), true);
 const RowSettingsSheet = lazyPart("sheets", () => loadSheets().then((module) => module.RowSettingsSheet), true);
-if (typeof window !== "undefined") window.setTimeout(() => preloadPart("sheets", loadSheets), 0);
+warmLater(ActionSheet.preload, ExternalLinkSheet.preload, RowSettingsSheet.preload, ThreadsView.preload, MentionsView.preload, SearchView.preload, PinsPane.preload);
+onIntent("row", ActionSheet.preload, ExternalLinkSheet.preload);
 
 /**
  * Messages (docs/plan/MESSAGES.md §5.6, §7.1, D1514–D1518, D1534, D1535): channels | timeline | thread.
@@ -279,8 +280,9 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   // The views' code arrives while the list is idle, so opening one never waits for it.
   useEffect(() => {
     if (!ready) return undefined;
-    const timer = window.setTimeout(() => preloadPart("views", loadViews), 1500);
-    return () => window.clearTimeout(timer);
+    // H1 (D1604): the parts a click or a key opens are fetched at idle from here (lazyPart's warmLater).
+    const frame = window.requestAnimationFrame(() => startWarming());
+    return () => window.cancelAnimationFrame(frame);
   }, [ready]);
   // The Threads row's count: the bootstrap's exact number (MSG-F), moved by the threads the first page and frames make known (D1540).
   useEffect(() => { if (ready) void store.loadThreadBadges().catch(() => undefined); }, [ready, store]);

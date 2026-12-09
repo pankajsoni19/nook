@@ -1,0 +1,131 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { act, Suspense } from "react";
+import { installDom, render } from "./support/dom";
+import { emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
+import { CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
+import { lazyPart, resetLazyParts } from "../src/messages/lazyPart";
+import { setRowPartsImportForTests } from "../src/messages/MessageRow";
+
+/**
+ * The UX review of MSG-F, fixed (D1604): the lazy parts a key opens are there at once and nothing typed
+ * while one loads is lost or lands elsewhere (H1, M2).
+ */
+
+installDom("http://nook.test/messages");
+useMessagesHarnessCleanup();
+afterEach(() => setRowPartsImportForTests(null));
+
+const SEGMENT = `engineering-${SHORT_ID}`;
+const ACTIVE = '.msg-channel-pane[data-active="true"]';
+const q = (selector: string) => document.querySelector(selector) as HTMLElement | null;
+const qa = (selector: string) => [...document.querySelectorAll(selector)] as HTMLElement[];
+const composer = () => q(`${ACTIVE} > .msg-composer-slot .msg-composer-input`) as HTMLTextAreaElement;
+const rowWith = (text: string) => qa(`${ACTIVE} .msg-rows > .msg-row`).find((row) => row.textContent?.includes(text)) ?? null;
+
+function data(): FakeData {
+  return {
+    channels: [summary()],
+    views: [channelView()],
+    messages: { [CHANNEL_ID]: [message(1, { markdown: "Latest from Priya" }), message(2, { author: ME, markdown: "My own words" })] },
+    members: { [CHANNEL_ID]: [{ user: ME, role: "owner", joinedAt: "" }, { user: PRIYA, role: "member", joinedAt: "" }] },
+    threads: {},
+    b: { mentionable: [{ ...PRIYA, member: true }], canMentionChannel: false }
+  };
+}
+
+async function open(fake = data()) {
+  emulate();
+  const server = fakeServer(fake);
+  const view = await mountMessages({ role: "admin", path: [SEGMENT] });
+  await view.waitFor(() => rowWith("My own words"));
+  return { view, server };
+}
+
+/** The row's parts held back until `release()` (the code not there yet on first use). */
+async function holdRowParts() {
+  const real = await import("../src/messages/RowParts");
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  setRowPartsImportForTests(() => gate.then(() => real));
+  resetLazyParts();
+  return () => act(async () => { release(); await wait(10); });
+}
+
+describe("a lazy part (H1)", () => {
+  test("one already fetched renders at once, never through its Suspense fallback", async () => {
+    const Part = lazyPart("testready", async () => function Loaded() { return <p className="loaded">here</p>; });
+    await Part.preload();
+    const view = await render(<main><Suspense fallback={<p className="waiting" />}><Part /></Suspense></main>);
+    expect(q(".waiting")).toBeNull();
+    expect(q(".loaded")?.textContent).toBe("here");
+    await view.unmount();
+  });
+
+  test("a part with a stand-in shows it while loading (no fallback), then the part", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const Part = lazyPart("testhold", async () => { await gate; return function Loaded({ word }: { word: string }) { return <p className="loaded">{word}</p>; }; }, false, ({ word }) => <p className="standin">{word}…</p>);
+    const view = await render(<main><Suspense fallback={<p className="waiting" />}><Part word="hello" /></Suspense></main>);
+    expect(q(".standin")?.textContent).toBe("hello…");
+    expect(q(".waiting")).toBeNull();
+    await act(async () => { release(); await wait(5); });
+    await view.waitFor(() => q(".loaded")?.textContent === "hello");
+    expect(q(".standin")).toBeNull();
+  });
+});
+
+describe("the edit box on first use (H1)", () => {
+  test("ArrowUp while its code loads: a stand-in takes the focus and the keys; the box takes them over", async () => {
+    const { view, server } = await open();
+    const release = await holdRowParts();
+    composer().focus();
+    await key(composer(), { key: "ArrowUp" });
+    const standIn = q(".msg-edit-input") as HTMLTextAreaElement;
+    expect(standIn).not.toBeNull();
+    // The stand-in: the same form, its format row a blank of the same height.
+    expect(q(".msg-edit .msg-format-loading")).not.toBeNull();
+    expect(document.activeElement).toBe(standIn);
+    expect(standIn.value).toBe("My own words");
+    await typeInto(standIn, "My own words, typed at once");
+    expect(composer().value).toBe("");
+    await release();
+    await view.waitFor(() => q(".msg-edit") && !q(".msg-edit .msg-format-loading"));
+    const box = q(".msg-edit-input") as HTMLTextAreaElement;
+    expect(box.value).toBe("My own words, typed at once");
+    expect(document.activeElement).toBe(box);
+    expect(box.selectionStart).toBe(box.value.length);
+    await key(box, { key: "Enter" });
+    await view.waitFor(() => server.callsTo("PATCH", /\/messages\/messages\//).length === 1);
+    expect(server.callsTo("PATCH", /\/messages\/messages\//)[0]!.body.markdown).toBe("My own words, typed at once");
+    expect(composer().value).toBe("");
+  });
+
+  test("Escape in the stand-in cancels the edit", async () => {
+    await open();
+    await holdRowParts();
+    composer().focus();
+    await key(composer(), { key: "ArrowUp" });
+    await key(q(".msg-edit-input")!, { key: "Escape" });
+    expect(q(".msg-edit-input")).toBeNull();
+    expect(rowWith("My own words")).not.toBeNull();
+  });
+});
+
+describe("the full reaction picker on first use (M2)", () => {
+  test("keys typed while it loads go into its search field, and nowhere else", async () => {
+    const { view } = await open();
+    const release = await holdRowParts();
+    const row = rowWith("My own words")!;
+    await act(async () => { (row.querySelector("button[aria-label='Add reaction']") as HTMLButtonElement).click(); });
+    await wait(0);
+    const more = await view.waitFor(() => qa("button, [role='menuitem']").find((item) => item.textContent?.includes("More emoji")) ?? null);
+    await act(async () => { more.click(); });
+    await wait(0);
+    expect(q(".msg-emoji-loading")).not.toBeNull();
+    for (const letter of "thu") await key(document.activeElement ?? document.body, { key: letter });
+    expect(composer().value).toBe("");
+    await release();
+    const search = await view.waitFor(() => q(".emoji-picker-head input") as HTMLInputElement | null, 4000);
+    await view.waitFor(() => search.value === "thu");
+  });
+});
