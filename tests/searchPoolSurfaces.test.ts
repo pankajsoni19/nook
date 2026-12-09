@@ -138,6 +138,27 @@ describe("inline and executor answers are identical", () => {
     expect(JSON.parse(executed).body.items.length).toBe(4);
   });
 
+  test("the standup feed skips an answer deleted between the search and the page (200, the others; no 500)", async () => {
+    const term = word("sd");
+    const standups = KINDS.find((kind) => kind.name === "standups")!;
+    for (let at = 0; at < 3; at += 1) standups.seed(me.userId, `Gone ${at}`, `${term} answer ${at}`);
+    const ids = (db.query("SELECT response_id AS id FROM checkins_fts WHERE checkins_fts MATCH ?").all(`"${term}"*`) as Array<{ id: string }>).map((row) => row.id);
+    expect(ids).toHaveLength(3);
+    // Inline, the search answers at once; the delete runs after it read its rows and before the page is built.
+    pool.configureSearchPoolForTests({ workers: 0 });
+    pool.observeSearchTasksForTests((task) => {
+      if (task.params.q === `"${term}"*`) queueMicrotask(() => { db.query("DELETE FROM responses WHERE id = ?").run(ids[1]!); });
+    });
+    try {
+      const response = await request(`/checkins/feed?${new URLSearchParams({ q: term })}`, {}, me);
+      expect(response.status).toBe(200);
+      const items = ((await response.json()) as { items: Array<{ id?: string; responseId?: string }> }).items;
+      expect(items).toHaveLength(2);
+    } finally {
+      pool.observeSearchTasksForTests(null);
+    }
+  });
+
   test("notes: one folder, shared notes, another person's notes shared with everyone, an API key's chosen notes", async () => {
     const term = word("nf");
     const folder = (db.query("SELECT id FROM folders WHERE owner_id = ? LIMIT 1").get(me.userId) as { id: string } | null)?.id ?? null;

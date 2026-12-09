@@ -311,9 +311,12 @@ export async function feed(userId: string, options: { checkin?: string | null; p
   const page = rows.slice(0, limit);
   const items: FeedEntry[] = [];
   for (const entry of page) {
-    const row = checkinRow(entry.host_id)!;
-    const round = roundRow(entry.subject_id)!;
-    const response = getResponse(entry.id)!;
+    // Read again now: with a word filter the rows came from a search executor's snapshot, and the
+    // answer, its round or its standup may have been deleted since (it is then left out).
+    const row = checkinRow(entry.host_id);
+    const round = roundRow(entry.subject_id);
+    const response = getResponse(entry.id);
+    if (!row || !round || !response) continue;
     const late = (db.query("SELECT 1 FROM checkin_round_participants WHERE round_id = ? AND response_id = ? AND status = 'late'").get(round.id, entry.id)) !== null;
     const [view] = answerViews(row, [response], userId, late ? new Set([entry.id]) : new Set());
     const blockers = (db.query("SELECT COUNT(*) AS count FROM checkin_blockers WHERE response_id = ?").get(entry.id) as { count: number }).count;
