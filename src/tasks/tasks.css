@@ -780,9 +780,15 @@ svg.task-column-status.done { color: #6fbf85; }
   .task-card-view-header .task-card-dialog-heading { display: contents; }
   .task-card-view-header .task-card-dialog-heading > * { order: 1; flex: 1 0 100%; min-width: 0; }
   .task-card-view-header .task-card-dialog-heading > .task-card-eyebrow { order: 0; flex: 1 1 0; display: flex; align-items: center; min-width: 0; white-space: nowrap; }
-  .task-card-eyebrow-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-  .task-card-view-header .task-card-key-eyebrow { flex: none; }
+  /* D1729: the key first and whole, then the column name, which wraps at a word onto a second line
+     (the row is as tall as the icon buttons) and only then ends in "…". */
+  .task-card-eyebrow-text { order: 2; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; line-height: 1.3; overflow-wrap: normal; }
+  .task-card-view-header .task-card-key-eyebrow { flex: none; order: 0; }
+  .task-card-eyebrow-sep { flex: none; order: 1; white-space: pre; }
+  /* "In" is left out beside the key, so a short column name fits on one line: "LAP-1 · TO DO". */
+  .task-card-eyebrow-in { display: none; }
 }
+.task-card-eyebrow-sep { white-space: pre; }
 .task-card-eyebrow .task-card-key-eyebrow { min-height: 20px; margin-left: -4px; padding: 0 4px; font-size: .72rem; font-weight: 700; color: inherit; vertical-align: baseline; }
 .task-table-key { flex: none; font-size: .72rem; color: #85858c; }
 .task-board-code-input { max-width: 14ch; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-transform: uppercase; letter-spacing: .04em; }
@@ -847,7 +853,8 @@ svg.task-column-status.done { color: #6fbf85; }
 .tasks-intro > div { min-width: 0; display: flex; align-items: baseline; gap: 12px; }
 .tasks-intro .eyebrow { display: none; }
 .tasks-intro h1 { flex: none; margin: 0; font-size: 1.25rem; letter-spacing: -.02em; line-height: 1.3; }
-.tasks-intro p { min-width: 0; overflow: hidden; font-size: .84rem; text-overflow: ellipsis; white-space: nowrap; }
+/* D1732: the summary takes the whole line up to the button (the old 560 px cap cut it with room to spare). */
+.tasks-intro p { min-width: 0; max-width: none; overflow: hidden; font-size: .84rem; text-overflow: ellipsis; white-space: nowrap; }
 .tasks-intro .tasks-new-button { min-height: 36px; }
 @media (max-width: 760px) {
   .tasks-content { padding-top: 14px; }

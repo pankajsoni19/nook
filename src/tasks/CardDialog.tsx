@@ -685,9 +685,11 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
       {drop.dragging && <div className="task-card-drop" aria-hidden="true"><Paperclip />Drop files to attach them</div>}
       <header className="task-card-dialog-header task-card-view-header">
         <div className="task-card-dialog-heading">
-          {/* On phones the eyebrow sits on one line beside the actions (the column name truncates, the key
-              stays whole) and the title takes the full width below them: tasks.css, .task-card-view-header. */}
-          <span className="eyebrow task-card-eyebrow"><span className="task-card-eyebrow-text">{[card && hierarchy ? levelEyebrow(hierarchy.structure, levelOf(card)) : null, column ? columnEyebrow(column.name) : "Card"].filter(Boolean).join(" · ")}{card?.key && " · "}</span>
+          {/* On phones the eyebrow sits beside the actions with the key first and whole, and the column
+              name after it wraps at a word onto a second line (D1729); the title takes the full width
+              below them: tasks.css, .task-card-view-header. */}
+          <span className="eyebrow task-card-eyebrow"><span className="task-card-eyebrow-text">{card && hierarchy && levelEyebrow(hierarchy.structure, levelOf(card)) ? `${levelEyebrow(hierarchy.structure, levelOf(card))} · ` : null}{column ? <ColumnEyebrow name={column.name} /> : "Card"}</span>
+            {card?.key && <span className="task-card-eyebrow-sep"> · </span>}
             {/* The card's key (D713), click to copy: "IN DOING · MYT-12". */}
             {card?.key && <CardKeyButton cardKey={card.key} notify={notify} className="task-card-key-eyebrow" />}</span>
           {card && hierarchy && <CardBreadcrumb card={card} context={hierarchy} />}
@@ -890,4 +892,14 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
     {unlinking && <ConfirmDialog title="Remove this attachment?" message={unlinkConfirmMessage(unlinking.removed ? null : unlinking.name, unlinking.linked_by === userId)} confirmLabel="Remove" danger busy={deleteBusy} onConfirm={() => { void unlink(unlinking); }} onCancel={closeSubDialog} />}
     {deletingComment && <ConfirmDialog title="Delete this comment?" message="The comment is deleted for everyone. This cannot be undone." confirmLabel="Delete comment" danger busy={deleteBusy} onConfirm={() => { void removeComment(deletingComment); }} onCancel={closeSubDialog} />}
   </>;
+}
+
+/**
+ * The column in the card's eyebrow: "In Doing" (a name that starts with "In" as it is). On phones the
+ * "In" is left out (D1729), so a short name fits beside the key on one line: "LAP-1 · TO DO".
+ */
+function ColumnEyebrow({ name }: { name: string }) {
+  const shown = columnEyebrow(name);
+  const prefixed = shown !== name.trim();
+  return prefixed ? <><span className="task-card-eyebrow-in">In </span>{name.trim()}</> : <>{shown}</>;
 }
