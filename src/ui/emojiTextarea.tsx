@@ -22,7 +22,8 @@ import { mentionKeyAction } from "./mentions/mentionModel";
 type Options = {
   ref: RefObject<HTMLTextAreaElement | null>;
   value: string;
-  onValueChange: (value: string) => void;
+  /** The new text; from the textarea's own change, with its event (its native inputType and isComposing). */
+  onValueChange: (value: string, event?: ChangeEvent<HTMLTextAreaElement>) => void;
   /** Where another picker's trigger starts (the @mention one): the nearer trigger to the caret wins. */
   competingStart?: number | null;
   /**
@@ -174,7 +175,7 @@ export function useEmojiTextarea({ ref, value, onValueChange, competingStart = n
   const bind = (handlers: EmojiTextareaHandlers = {}): EmojiTextareaProps => ({
     ref,
     value,
-    onChange: (event) => { const text = change(event); onValueChange(text); handlers.onChange?.(text, event); },
+    onChange: (event) => { const text = change(event); onValueChange(text, event); handlers.onChange?.(text, event); },
     onSelect: (event) => { read(event.currentTarget.value); handlers.onSelect?.(event); },
     onKeyDown: (event) => { if (!keyDown(event)) handlers.onKeyDown?.(event); },
     onBlur: (event) => { close(); handlers.onBlur?.(event); },

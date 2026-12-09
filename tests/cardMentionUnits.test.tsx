@@ -110,11 +110,12 @@ describe("settleEdit: an edit that breaks a mention removes it whole", () => {
 const person = (id: string, displayName: string): MentionCandidate => ({ id, displayName, avatarUrl: null, canRead: true });
 const peoplePath = (q: string) => `/people/mentionable?${new URLSearchParams({ kind: "card", id: "k1", limit: String(MENTIONABLE_LIMIT_DEFAULT), q })}`;
 const people = () => ({ [`GET ${peoplePath("ad")}`]: () => ({ people: [person(ada, "Ada")] }), [`GET ${peoplePath("le")}`]: () => ({ people: [person(lena, "Lena Fisch")] }) });
-const setNative = (element: HTMLTextAreaElement, text: string, caret: number, inputType = "insertText") => {
-  element.dispatchEvent(new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true }));
+/** A native edit as the browser makes it: its text and caret, then an input event of `inputType`. */
+const setNative = (element: HTMLTextAreaElement, text: string, caret: number, inputType = "insertText", isComposing = false) => {
+  element.dispatchEvent(new InputEvent("beforeinput", { inputType, isComposing, bubbles: true, cancelable: true }));
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(element, text);
   element.setSelectionRange(caret, caret);
-  element.dispatchEvent(new Event("input", { bubbles: true }));
+  element.dispatchEvent(new InputEvent("input", { inputType, isComposing, bubbles: true }));
 };
 async function type(element: HTMLTextAreaElement, text: string) {
   for (const char of text) await act(async () => {
@@ -262,6 +263,49 @@ function standInBrowser(change: (insert: string, element: HTMLTextAreaElement) =
     redo: (element: HTMLTextAreaElement) => step(element, "historyRedo")
   };
 }
+test("a beforeinput of an undo with no input after it does not make the next keystroke an undo", async () => {
+  mockApi(people());
+  await render(<Host initial={`a ${at("Ada")} b`} />);
+  const element = box();
+  await act(async () => { element.dispatchEvent(new InputEvent("beforeinput", { inputType: "historyUndo", bubbles: true, cancelable: true })); });
+  await caretAt(element, 4);
+  // An input with no beforeinput of its own (the emoji button's insert is one): "x" inside the name.
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(element, "a @Axda b");
+    element.setSelectionRange(5, 5);
+    element.dispatchEvent(new InputEvent("input", { inputType: "insertText", bubbles: true }));
+  });
+  expect(element.value).toBe("a x b");
+  expect(stored).toBe("a x b");
+});
+
+test("IME: nothing is settled while composing; at compositionend the edit is settled once", async () => {
+  mockApi(people());
+  await render(<Host initial={`a ${at("Ada")} b`} />);
+  const element = box();
+  const compose = (text: string, caret: number) => act(async () => { setNative(element, text, caret, "insertCompositionText", true); });
+  // Composing glued to the name: the box follows the text as it is, the stored value waits.
+  await compose("a @Adaś b", 7);
+  expect(element.value).toBe("a @Adaś b");
+  expect(stored).toBe(`a ${at("Ada")} b`);
+  await compose("a @Adaśc b", 8);
+  expect(element.value).toBe("a @Adaśc b");
+  await act(async () => { element.dispatchEvent(new Event("compositionend", { bubbles: true })); });
+  expect(element.value).toBe("a śc b");
+  expect(stored).toBe("a śc b");
+});
+
+test("IME away from a mention keeps it; the stored text follows at compositionend", async () => {
+  mockApi(people());
+  await render(<Host initial={`${at("Ada")} b`} />);
+  const element = box();
+  await act(async () => { setNative(element, "@Ada bに", 7, "insertCompositionText", true); });
+  expect(stored).toBe(`${at("Ada")} b`);
+  await act(async () => { element.dispatchEvent(new Event("compositionend", { bubbles: true })); });
+  expect(element.value).toBe("@Ada bに");
+  expect(stored).toBe(`${at("Ada")} bに`);
+});
+
 // ---- A box without friendlyMentions (note comments, goals, CRM, questions) ----
 
 const changes: string[] = [];
