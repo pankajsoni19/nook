@@ -49,6 +49,22 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] Card comment drafts are not kept when the card dialog closes (no draft store), so a half-written comment with mentions is lost; D1733 had nothing to restore.
 - [ ] The Files page reads at most three pages (20 + 50 + 50 hits, D1727) for text-only matches; with more than 120 better-ranked name matches the "In file text" list can still be empty.
 - [ ] The phone drawer's footer is 12 px taller with the labelled timer chip (D1728), so one less row shows before the drawer scrolls.
+- [ ] For lane MESSAGES: Messages' composer shares the mention model, so there a mention edited after picking still turns into plain text without a sign (the card boxes remove it whole since D1736).
+- [ ] For lane MESSAGES: the pure mention model (`src/messages/messageMentionsModel.ts`) would be better in a neutral module (`src/ui/mentions/` or `shared/`) with Messages re-exporting it: shared UI (`src/ui/mentions/MentionTextarea.tsx`, `mentionUnits.ts`) now imports a Messages file.
+- [ ] Card comment boxes (D1736): names of picked people get the browser's spell-check underline; a textarea's `spellcheck` is per element, so it cannot be turned off for the names alone (a rich editor would be needed).
+- [ ] D1736: after Ctrl+Z takes back a pick, the "@query" it restores does not reopen the @ list until a new "@" is typed (the query is remembered as closed).
+- [ ] D1737: the card dialog's column name is clamped at two lines with the browser's line clamp, which may cut the second line's last word with "…" rather than ending at a word (needs a column name of about 70 characters at 390).
+- [ ] The button lint cannot tell a by-design child ellipsis from real overflow (both are "overflow"), so D1735's entries are per seeded label; a rule flag for "the button does not scroll, a child ends in …" would let one entry per selector be safe.
+- [ ] Boards at 390: a board name longer than about 15 characters ends in "…" beside the three row icons ("Customer onbo…"); it could wrap to two lines.
+- [ ] Pre-existing (UX review), Files at 390 and desktop: open a file, press Back: the URL is /files but the preview stays open.
+- [ ] Pre-existing (UX review), at 390: open the drawer, press Back: the drawer closes AND the page goes back one entry.
+- [ ] Pre-existing (UX review): type a comment in a card, close the card with Back or Escape, reopen it: the typed draft is gone.
+- [ ] Pre-existing (UX review): open ⌘K, press Back: the page underneath changes (⌘K is not a history entry); see also the 390 item above.
+- [ ] Pre-existing (UX review), at 390: open the drawer on a page lower in the list (Tasks): it opens scrolled to the active app, so Search and Home are out of view.
+- [ ] Pre-existing (UX review), at 390: start a timer, stop it from the drawer: the "Logged 0m" toast covers Settings.
+- [ ] Pre-existing (UX review): avatar tooltips (D1731) are native `title`s only: nothing on touch or for keyboard focus.
+- [ ] Pre-existing (UX review): in ⌘K a file whose title matches the query has no highlight in its title (only the preview line is marked, D1734).
+- [ ] Pre-existing (UX review): `bun --no-env-file test ./tests/timeClient.test.tsx ./tests/tasksCardFace.test.tsx` (with the `./`) fails 4 of 18 in one process, reported at 42d62910 and 2b8122c5 and seen again after this round (a time-badge registry leaks between the files); without the `./`, or each alone, they pass.
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 

@@ -452,6 +452,7 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Decision:** the drawer's rows, tree toggles, "new" and "…" buttons are 44 px (`src/shell/sidebar.css`, under `.app-drawer` only, so the desktop sidebar is unchanged). `TimerTopBar` always renders the full chip ("Start timer", or the running card and time) and the drawer shows its label with 44 px buttons; on phones Start still opens the drawer's own flow rather than the desktop sheet. The rail (collapsed desktop sidebar) still shrinks the chip with CSS as before.
 - **Alternatives:** *a phone-only compact chip with a label* (a second component to keep in step); *leave the rows at 40 px* (below the 44 px target the rest of the phone UI uses).
 - **Fit:** Messages' drawer screen was compared before and after at 390: only the timer chip changed (icon → "Start timer").
+- **Amended 2026-12-09** (code review): "on phones Start still opens the drawer's own flow" is not what the code does: on a phone, Start (`src/time/TimerBar.tsx`, `TimerTopBar`'s `onStart`) starts the timer and opens nothing (the drawer stays as it is); on a computer it opens the details sheet. The drawer has no flow of its own. The "Customize sidebar" button beside Apps was 44×36 in the drawer and is now 44×44 (`.app-drawer .app-sidebar-heading-action`, checked by `tests/drawerTargets.test.ts`).
 - **Status:** final.
 
 ## D1729: at 390 the card dialog's eyebrow keeps the key whole and wraps the column at a word
@@ -492,6 +493,7 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
   - *A wrapper inside Tasks* around the textarea. Cons: duplicates the caret and @-list handling `MentionTextarea` already owns.
   - *Turn it on for every `MentionTextarea`.* Cons: changes Notes and other boxes in a Tasks fix; each host should opt in after its own QA.
   - *Copy the model into `src/ui/mentions`.* Cons: two models of the same syntax drifting apart; Messages files are not to be edited, and importing them is allowed.
+- **Amended 2026-12-09 by D1736** (code and UX reviews): "an existing comment opens with names and saves with the same ids" did not hold for a mention that does not stand on a word boundary (`@[Ada](user:…)s`, `x@[Ada](user:…)`, `cc:@[Ada](user:…)`, a quoted one): the box showed "@Ada…", and after an unrelated edit the saved text had no mention, because the model writes back only tokens that pass its boundary checks. Such a mention is now shown in its stored form, and an unedited comment saves exactly as stored. "An edit inside one turns it into plain text, as in Messages" is replaced: in the card boxes a mention is one unit (D1736).
 - **Status:** final.
 
 ## D1734: ⌘K rows highlight the matched words in their preview
@@ -507,4 +509,50 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Context:** with the BACKLOG QA seed (42 files, a card with a long title assigned to the signed-in person) the lint found `button.file-row` wrapping on Files (×42) and `button.task-group-open` overflowing on My tasks at 390 (×1), on 42d62910 and after this wave alike; a fresh instance has neither.
 - **Decision:** both are allowed in `scripts/buttonLint.allow.json` for that screen, selector and rule only: a file row is a two-line list item (name over size and time) like the Boards and My tasks rows, and a card title longer than its row ends in "…" with the whole title in the dialog it opens.
 - **Alternatives:** *a one-line file row* (loses the size and time, or cuts the name sooner); *wrapping long card titles* (rows of uneven height in a list meant to be scanned).
+- **Amended 2026-12-09** (code review): the `task-group-open` "overflow" entry allowed the rule for every label, so it would also have hidden a real overflow, and there was one: the title's ellipsis rule was on the row title's last child, which on an archived card is its Archived chip, so an archived card's long title wrapped and pushed the chip out of the row (seen at 390 on the seeded "Archived: collect the beta feedback…"; the same in the list and calendar views). The rule now names the title (`.task-row-title-text`) and the chip keeps its size. Measured after the fix, each remaining finding is the title span's own ellipsis (`span.task-row-title-text` wider than its box; the button's own scrollWidth equals its clientWidth), so the entry is replaced by one entry per seeded label, with the measured widths in the reason; the same for a new seeded board, "Customer onboarding" (CUSTOMERON), whose name ends in "…" on Boards at 390 (`button.task-board-open`). The allow format has no "child ellipsis only" switch, so a label is the narrowest it goes.
+- **Status:** final.
+
+## D1736: in the card comment boxes a picked mention is one unit
+
+- **Date:** 2026-12-09. **Decided by:** feature director after the UX review (logged by worker BACKLOG).
+- **Context:** with D1733 a picked mention that was edited quietly became plain text: "@Lena Fisch" with "er" typed after it read "@Lena Fischer", looked linked, notified nobody, and the box looked the same. Separately (code review), an existing comment whose mention was glued to a word (`@[Ada](user:…)s`, `x@[Ada](user:…)`, `cc:@[Ada](user:…)`, `"@[Ada](user:…)"`) showed "@Ada…" and lost the mention on any later edit, and Ctrl+Z after a pick did nothing.
+- **Decision:** in `MentionTextarea` with `friendlyMentions` (the two card comment boxes), through `src/ui/mentions/mentionUnits.ts` (Messages' model used as it is, not changed):
+  - A mention is one unit. An edit after which a mention that stood whole no longer does (Backspace right after it or Delete right before it, a cut or selection over part of it, typing or pasting inside its name, IME text replacing part of it, a letter glued to either end) removes the whole "@Name" and its token; the typed text stays and the caret lands where the mention was. Two adjacent mentions are handled independently. A name typed by hand without picking stays plain text, as before.
+  - Opening stored text checks each mention's round trip: one whose "@Name" would not be written back exactly as stored (not on a word boundary, an upper-case id, a label with line breaks) stays in its stored form in the box, so saving an unedited comment always sends back exactly what was stored.
+  - A pick, and a Backspace/Delete of a whole mention, go through the browser's own editing (`document.execCommand("insertText"/"delete")` on the focused box, with the old direct write as fallback where the command is missing), so Ctrl/⌘+Z takes a pick back as one step; an undo or redo (`historyUndo`/`historyRedo`) is taken as it comes and never removes text.
+- **Alternatives:** *leave it as in Messages* (a picked mention quietly becomes plain text when edited: nobody is notified and the box looks the same); *warn on send* (the person learns only at the end, and must find which name lost its link); *whole-unit deletion* (chosen: the box never shows a name that looks linked but is not).
+- **Not done:** spell-check marks under names: a textarea's `spellcheck` is per element, not per word, so names stay underlined (TODO). Messages' own composer shares the model and still turns an edited mention into plain text without a sign (lane MESSAGES, TODO).
+- **Tests:** `tests/cardMentionUnits.test.tsx` (every stored case above and a clean one, Backspace after, Delete before, a mention at 0 and at the end, a cut over half, typing inside, an IME-style replace, two adjacent, "@Lena Fisch" + "er", the post body holding exactly the survivors, a pick undone through the browser's history); `tests/cardCommentMentions.test.tsx` updated (Backspace now takes the whole mention). They fail on 2b8122c5.
+- **Status:** final.
+
+## D1737: on phones the card dialog's key · column line has its own row
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** at 390 the eyebrow shared the top row with six icons: 104 px, so "LAP-6 · WAITIN / FOR…" was cut mid-letter and with a 10-letter board code the column name vanished.
+- **Decision:** at 760 px and below the header's actions have the top row to themselves (right-aligned, close last); the eyebrow and then the title each take the full width below (`order: 1; flex: 1 0 100%`). The key stays first and whole; the column name wraps at a word and is clamped at two lines. Desktop is unchanged ("IN TO DO · LAP-1"). Checked at 390 with "Waiting for customer review" on LAP and on a CUSTOMERON board, and at 390×700 with the body scrolled (the header stays).
+- **Alternatives:** *eyebrow above the icons* (the icons would drop to a second row under a text line, away from the corner people reach for close); *a smaller font* (still cut with a long name).
+- **Status:** final.
+
+## D1738: at 390 the table's title cell is the key over a two-line title
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** after D1730 the sticky title cell held the copy-key button, the title and a 44 px ⋯, so a title showed about four letters ("Prep…").
+- **Decision:** at 760 px and below the open button holds the key on a small first line and the title on up to two lines; the copy-key button and ⋯ are not shown there. ⋯ opens "Move to…" (column, position, parent, another board, Copy link, Archive); every one of those is in the card a tap on the row opens (Move card opens the same sheet; Copy link; Archive/Restore). The sticky column stays 178 px (`min-width` too, as a wrapping title would let the table shrink it), so D1730's first view (title, a short column name and the whole assignee stack) still holds; rows grow to about 56 px with a two-line title.
+- **Alternatives:** *widen the column to 210–220 px and keep ⋯* (the title gets about the same room, and the assignee stack leaves the first view); *keep ⋯ and wrap* (about 90 px of title, three short lines).
+- **Status:** final.
+
+## D1739: the Files page's text search says when it is searching or failed, and spends fewer requests
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** (UX review) a 429 on page 2 or 3 threw away page 1's hits; a rate-limited or failed search showed "No matches" ("No file names here match", untrue once text is searched); typing "review tools", deleting it and typing "launch" at 300 ms a key reached the search limit (20 in 10 s) and ended with nothing listed (`scratchpad/backlog/logs/typing-load-before.txt`: 6 of 13 answers were 429); the text hits were 41 Tabs away.
+- **Decision:** a later page is asked for only when the page before was truncated and the text-only hits are still short (as before), after 450 ms that a keystroke cancels; if it fails, the hits read so far are kept, marked truncated, and paging stops. The Files page searches file text after a 450 ms pause (the shared 300 ms searched on every key at 300 ms a key). A 429 on the first page waits its Retry-After (at most 5 s, cancelled by typing) and retries once (`ApiError` now carries Retry-After). While the text search runs, "Searching file text…" stands where its heading will be; a failure says "Couldn't search file text." with Try again; "No matches" shows only when the name filter and a completed text search both found nothing, worded "No file names or file text here match …" (one letter is not searched in text and keeps the names-only wording). "N in text" in the count is a button that scrolls to and focuses the "In file text" heading, and is the next Tab stop after the filter box (Shift+Tab goes back; Tab goes on to what follows the box); 44 px tall on phones. After: the same typing makes one request, no 429, and lists meeting-notes.md (`typing-load-after.txt`).
+- **Alternatives:** *move the count under the filter box* (natural Tab order, but changes the header at every width); *show partial results with an error badge* (more noise for a rare case).
+- **Status:** final.
+
+## D1740: a ⌘K preview starts a word or two before its first mark
+
+- **Date:** 2026-12-09. **Decided by:** worker (BACKLOG) within the feature director's brief.
+- **Context:** the hint is one line cut with "…" at the end (at most 40 % of the row), so a mark past its width never showed: "press kit" gave "…agreed to review the launch checklist o…".
+- **Decision:** when more than 16 characters come before the first marked word, the hint becomes "…" plus the last whole words of those 16 characters (the parts before it, such as "Draft · by Ada", go too), then the marks and the rest: "…to send the **press** **kit** after that.". Each mark is an inline block, so a mark the row cuts is dropped whole and the row's "…" is drawn on the row, not inside the amber box. Row height unchanged.
+- **Alternatives:** *centre the window on the mark server-side* (the server's snippet is shared with the search pages, which have room); *let the hint grow past 40 %* (squeezes the title).
 - **Status:** final.
