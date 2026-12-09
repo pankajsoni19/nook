@@ -59,7 +59,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] The button lint cannot tell a by-design child ellipsis from real overflow (both are "overflow"), so D1735's entries are per seeded label; a rule flag for "the button does not scroll, a child ends in …" would let one entry per selector be safe.
 - [ ] Boards at 390: a board name longer than about 15 characters ends in "…" beside the three row icons ("Customer onbo…"); it could wrap to two lines.
 - [ ] Pre-existing (UX review): type a comment in a card, close the card with Back or Escape, reopen it: the typed draft is gone.
-- [ ] Pre-existing (UX review), at 390: open the drawer on a page lower in the list (Tasks): it opens scrolled to the active app, so Search and Home are out of view.
 - [ ] Pre-existing (UX review), at 390: start a timer, stop it from the drawer: the "Logged 0m" toast covers Settings.
 - [ ] Pre-existing (UX review): avatar tooltips (D1731) are native `title`s only: nothing on touch or for keyboard focus.
 - [ ] Pre-existing (UX review): in ⌘K a file whose title matches the query has no highlight in its title (only the preview line is marked, D1734).

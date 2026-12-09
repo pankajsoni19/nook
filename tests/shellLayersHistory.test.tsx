@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import "../src/workspaceModules";
 import { installDom, mockApi, render, type Rendered } from "./support/dom";
 import { buildNavTree, type NavItem } from "../src/shell/navModel";
+import { drawerScrollTop } from "../src/shell/AppSidebar";
 import { withHistoryDepth } from "../src/appShellNavigation";
 import { PageHeader } from "../src/shell/PageHeader";
 
@@ -10,7 +11,7 @@ import { PageHeader } from "../src/shell/PageHeader";
  * D1744, D1746: the phone drawer and the ⌘K palette are history layers, as sheets are. Back closes
  * the layer only (the page stays), Forward opens it again, Escape (or a tap outside) leaves no dead
  * entry, and a move made from one pushes from the page's own entry, so Back returns to the page the
- * layer was opened on.
+ * layer was opened on. D1747: where the drawer's list opens.
  */
 installDom("http://nook.test/tasks/LAP");
 const { act } = await import("react");
@@ -150,4 +151,36 @@ test("the drawer's Search opens the palette with the typing box focused (the dra
   } finally {
     (window as unknown as { innerWidth: number }).innerWidth = width;
   }
+});
+
+test("the phone drawer keeps Search and Home above its list", async () => {
+  quietApi();
+  const width = window.innerWidth;
+  (window as unknown as { innerWidth: number }).innerWidth = 390;
+  try {
+    startOnBoard();
+    const view = await render(<AppFrame tree={tree()} displayName="Ada" onNavigate={noop} onAccount={noop} onSignOut={noop}><Page routes={[]} /></AppFrame>);
+    await view.click(view.container.querySelector<HTMLButtonElement>(".shell-menu-button")!);
+    const pins = document.querySelector("#app-drawer .app-sidebar-pins")!;
+    expect(pins.nextElementSibling?.classList.contains("app-sidebar-scroll")).toBe(true);
+    expect([...pins.querySelectorAll(".app-sidebar-label")].map((element) => element.textContent)).toEqual(["Search", "Home"]);
+    // Neither is in the scrolling list too.
+    const scroll = document.querySelector("#app-drawer .app-sidebar-scroll")!;
+    expect(scroll.querySelector(".app-sidebar-search")).toBeNull();
+    expect(scroll.querySelector('a[href="/"]')).toBeNull();
+  } finally {
+    (window as unknown as { innerWidth: number }).innerWidth = width;
+  }
+});
+
+test("the drawer opens at the top while the current app's row shows there; otherwise only as far as it needs", () => {
+  // Row fully in view at the top: the top, however far the list was scrolled.
+  expect(drawerScrollTop(0, 500, 300, 344, 600)).toBe(0);
+  expect(drawerScrollTop(200, 500, 100, 144, 400)).toBe(0);
+  // Row below the fold (top at 821 from the list's top): its row and two sections show at the bottom.
+  expect(drawerScrollTop(0, 400, 821, 865, 1300)).toBe(865 + 88 - 400 + 4);
+  // A short group: only as far as its end.
+  expect(drawerScrollTop(0, 400, 821, 865, 900)).toBe(900 - 400 + 4);
+  // A very short list: never past the row's top.
+  expect(drawerScrollTop(0, 30, 821, 865, 1300)).toBe(821);
 });

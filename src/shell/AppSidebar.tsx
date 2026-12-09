@@ -75,6 +75,19 @@ export const FLYOUT_CLOSE_MS = 250;
 /** A pointer that hovers precisely (a mouse or trackpad): the expanded sidebar's hover flyout is for it alone. */
 export const FINE_POINTER_QUERY = "(hover: hover) and (pointer: fine)";
 /** Focus that came from the keyboard (a click focuses the link too, which must not open a flyout). */
+/**
+ * Where the phone drawer's list opens (D1747). Positions are from the top of the visible list at
+ * `scrollTop`. At the top while the current app's row shows there in full; otherwise just far enough
+ * down that the row and up to two of its sections show at the bottom (never past the row's top).
+ * Search and Home sit above the list, so they stay in view either way.
+ */
+export function drawerScrollTop(scrollTop: number, viewHeight: number, appTop: number, rowBottom: number, groupBottom: number) {
+  const row = rowBottom + scrollTop;
+  if (row <= viewHeight) return 0;
+  const want = Math.min(groupBottom + scrollTop, row + 2 * 44);
+  return Math.max(0, Math.min(want - viewHeight + 4, appTop + scrollTop));
+}
+
 const keyboardFocus = (element: Element) => { try { return element.matches(":focus-visible"); } catch { return false; } };
 const finePointer = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(FINE_POINTER_QUERY).matches;
 /** The rail's open flyout: an app's sections beside its icon (D1281). */
@@ -307,10 +320,15 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
     const box = scrollRef.current;
     if (!box) return;
     const reveal = () => {
-      const element = box.querySelector<HTMLElement>(".app-sidebar-app.is-current");
+      // On a phone an app without sections (Messages) is brought into view too.
+      const element = box.querySelector<HTMLElement>(".app-sidebar-app.is-current") ?? (mode === "drawer" ? box.querySelector<HTMLElement>(".app-sidebar-link.active")?.closest("li") ?? null : null);
       if (!element || typeof element.getBoundingClientRect !== "function") return;
       const outer = box.getBoundingClientRect();
       const inner = element.getBoundingClientRect();
+      if (mode === "drawer") {
+        box.scrollTop = drawerScrollTop(box.scrollTop, box.clientHeight, inner.top - outer.top, (element.querySelector(".app-sidebar-row") ?? element).getBoundingClientRect().bottom - outer.top, inner.bottom - outer.top);
+        return;
+      }
       if (inner.top < outer.top) box.scrollTop -= outer.top - inner.top + 4;
       // Down by as much as shows the whole group, never so far that its app row leaves the top.
       else if (inner.bottom > outer.bottom) box.scrollTop += Math.min(inner.bottom - outer.bottom + 4, inner.top - outer.top - 4);
@@ -442,6 +460,15 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
       </div>}
     </li>;
   };
+  const searchRow = tree.search ? <li key="search">
+    <button type="button" className="app-sidebar-link app-sidebar-search" aria-haspopup="dialog" aria-keyshortcuts={paletteKeyShortcuts()}
+      onClick={() => { hideTip(); onSearch(); }} {...tipHandlers(`Search (${paletteShortcutLabel()})`)}>
+      <Search aria-hidden="true" /><span className="app-sidebar-label">Search</span>
+      {!rail && <kbd className="app-sidebar-kbd" aria-hidden="true">{paletteShortcutLabel()}</kbd>}
+    </button>
+  </li> : null;
+  const homeItem = tree.primary[0]?.kind === "home" ? tree.primary[0] : null;
+  const drawerPins = mode === "drawer" && !settingsView;
   const expandLabel = mode === "expanded" ? "Collapse sidebar" : "Expand sidebar";
   const toggleHint = railForced ? "The sidebar stays narrow while a card is open full-page" : `${expandLabel} (${toggleShortcutLabel()})`;
 
@@ -458,6 +485,8 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
           {mode === "expanded" ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
         </button>}
     </div>
+    {/* The phone drawer keeps Search and Home above the list, so they stay in view however far it scrolls. */}
+    {drawerPins && <ul className="app-sidebar-list app-sidebar-pins">{searchRow}{homeItem && branch(homeItem, () => onNavigate(homeItem))}</ul>}
     <div ref={scrollRef} className="app-sidebar-scroll" onScroll={() => { hideTip(); closeFlyout(); scrollingUntil.current = Date.now() + 200; }}>
       {settingsView ? <>
         <ul className="app-sidebar-list">
@@ -469,14 +498,8 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
         <div ref={slotRef} className="app-sidebar-slot app-sidebar-settings-slot" />
       </> : <>
         <ul className="app-sidebar-list">
-          {tree.search && <li key="search">
-            <button type="button" className="app-sidebar-link app-sidebar-search" aria-haspopup="dialog" aria-keyshortcuts={paletteKeyShortcuts()}
-              onClick={() => { hideTip(); onSearch(); }} {...tipHandlers(`Search (${paletteShortcutLabel()})`)}>
-              <Search aria-hidden="true" /><span className="app-sidebar-label">Search</span>
-              {!rail && <kbd className="app-sidebar-kbd" aria-hidden="true">{paletteShortcutLabel()}</kbd>}
-            </button>
-          </li>}
-          {tree.primary.map((item) => branch(item, () => onNavigate(item)))}
+          {!drawerPins && searchRow}
+          {tree.primary.filter((item) => !drawerPins || item !== homeItem).map((item) => branch(item, () => onNavigate(item)))}
         </ul>
         {/* D1294: apps pinned to the top; while an app is dragged, an empty Pinned group takes the drop. */}
         {(tree.pinned.length > 0 || (dragging && draggable)) && <>

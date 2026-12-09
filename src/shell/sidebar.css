@@ -105,6 +105,8 @@
 .app-drawer .app-sidebar-head { height: 56px; padding-top: env(safe-area-inset-top); }
 .app-drawer .app-sidebar-toggle { width: 44px; height: 44px; }
 .app-drawer .app-sidebar-link { height: 44px; font-size: .95rem; }
+/* D1747: Search and Home stay above the drawer's scrolling list. */
+.app-drawer .app-sidebar-pins { flex: none; padding: 2px 8px 6px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
 .app-drawer .app-sidebar-sublink { height: 44px; font-size: .9rem; }
 .app-drawer .app-sidebar-account-button { height: 48px; }
 @keyframes app-drawer-in { from { transform: translateX(-24px); opacity: .4; } }
