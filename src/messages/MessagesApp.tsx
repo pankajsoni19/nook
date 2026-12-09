@@ -24,7 +24,7 @@ import { LAYER } from "./layers";
 import { useLayerOpener, whenHistorySettled } from "../historyDialogs";
 import { ChannelIntro, Timeline } from "./Timeline";
 import { addMembers, failureText, errorStatus } from "./api";
-import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseMessagesRoute, phonePane, type MessagesRoute } from "./routeModel";
+import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseMessagesRoute, phonePane, threadPathIn, threadPlace, type MessagesRoute } from "./routeModel";
 import { messagesStoreFor, useMessagesState, type MessagesStore } from "./store";
 import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChannel } from "./storeModel";
 import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmBot, dmIntroText, isSelfDm } from "./dmModel";
@@ -1032,6 +1032,21 @@ function closeThread(shared: Shared, channel: ChannelView, rootId: string) {
 function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; channel: ChannelView; rootId: string; active: boolean }) {
   const { store } = shared;
   const thread = useMessagesState(store, (state) => state.threads[rootId] ?? null);
+  // MSG-F (D1596): a thread of another conversation, opened under this one: its own conversation's
+  // address replaces this one (no new history entry), and nothing of it shows here meanwhile. When that
+  // conversation cannot be opened, the thread is "not available", as a made-up id is (T810).
+  const place = threadPlace(channel.id, thread);
+  const away = place.kind === "elsewhere";
+  const elsewhere = away ? place.channelId : null;
+  useEffect(() => {
+    if (!elsewhere || !active) return undefined;
+    let live = true;
+    store.loadChannel(elsewhere).then(
+      (view) => { if (live) window.setTimeout(() => whenHistorySettled(() => { if (live) shared.go(threadPathIn(view, rootId), { replace: true }); }), 0); },
+      // Not only while this effect lives: the refusal itself drops the conversation (and this thread) first.
+      () => store.threadGone(rootId));
+    return () => { live = false; };
+  }, [elsewhere, active, rootId, store]); // eslint-disable-line react-hooks/exhaustive-deps
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pickingId, setPickingId] = useState<string | null>(null);
   const paneRef = useRef<HTMLElement>(null);
@@ -1071,11 +1086,11 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   const mentionCount = useMessagesState(store, (state) => state.channels.find((item) => item.id === channel.id)?.mentionCount ?? 0);
   const lastSeq = thread?.replies.at(-1)?.seq ?? null;
   const due = threadReadDue({ following: root?.following ?? null, threadUnread: root?.threadUnread ?? null, mentionCount, lastSeq, marked: store.markedThreads.get(rootId) ?? null });
-  useThreadRead(store, rootId, active && Boolean(thread?.loaded) && due, lastSeq);
+  useThreadRead(store, rootId, active && !away && Boolean(thread?.loaded) && due, lastSeq);
 
   const dm = isDmKind(channel.kind);
   const where = dm ? conversationTitle(channel, shared.me) : `#${channel.name}`;
-  const following = root?.following ?? null;
+  const following = away ? null : root?.following ?? null;
   const [followError, setFollowError] = useState<string | null>(null);
   const toggleFollow = () => {
     if (!root || following === null) return;
@@ -1099,15 +1114,15 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
     {followError && <p className="msg-inline-error msg-follow-error" role="alert">{followError}</p>}
     {actions && <RowActionsContext.Provider value={actions}>
       {thread?.gone ? <div className="msg-state"><EmptyState compact icon={Hash} title="This thread is not available">Its first message was deleted, or you can no longer read it.</EmptyState></div>
-        : <Timeline key={rootId} scrollKey={`thread:${rootId}`} me={shared.me} label="Replies" messages={thread?.replies ?? []} pending={thread?.pending ?? []}
-          loaded={Boolean(thread?.loaded && thread.root)} hasMoreBefore={false} hasMoreAfter={false} newLineSeq={null} days={false} headFirst
+        : <Timeline key={rootId} scrollKey={`thread:${rootId}`} me={shared.me} label="Replies" messages={away ? [] : thread?.replies ?? []} pending={away ? [] : thread?.pending ?? []}
+          loaded={Boolean(thread?.loaded && thread.root) && !away} hasMoreBefore={false} hasMoreAfter={false} newLineSeq={null} days={false} headFirst
           failed={thread?.failed ? <div className="msg-state msg-thread-state">
             <EmptyState compact icon={CircleAlert} title="This thread could not load" action={{ label: "Retry", onClick: () => setAttempt((value) => value + 1) }}>Check your connection, then try again.</EmptyState>
           </div> : undefined}
-          active={active} head={thread?.root ? <ThreadHead root={thread.root} editing={editingId === thread.root.id} picking={pickingId === thread.root.id} /> : null}
+          active={active} head={thread?.root && !away ? <ThreadHead root={thread.root} editing={editingId === thread.root.id} picking={pickingId === thread.root.id} /> : null}
           editingId={editingId} pickingId={pickingId} flashId={null} permalinkId={null} />}
     </RowActionsContext.Provider>}
-    {!thread?.gone && canCompose && <Composer scope={{ userId: shared.me, channelId: channel.id, threadRootId: rootId }} label="Reply in thread" placeholder="Reply…" broadcastTo={dm ? (channel.kind === "group_dm" ? "the conversation" : conversationTitle(channel, shared.me)) : `#${channel.name}`}
+    {!thread?.gone && !away && canCompose && <Composer scope={{ userId: shared.me, channelId: channel.id, threadRootId: rootId }} label="Reply in thread" placeholder="Reply…" broadcastTo={dm ? (channel.kind === "group_dm" ? "the conversation" : conversationTitle(channel, shared.me)) : `#${channel.name}`}
       canAttach={Boolean(channel.you.canAttach)} attachRef={attachRef} role={shared.role} pendingFilesRef={pendingFiles}
       autoFocus={!shared.phone} onSend={(text, options) => { store.send(channel.id, text, { threadRootId: rootId, broadcast: options.broadcast, files: options.files, confirmFiles: options.confirmFiles }); }}
       canMentionChannel={channelMentionRule(channel).allowed} canMentionAgents={Boolean(channel.you.canMentionAgents)} agentsHint={agentsHint(channel.you.agentsReason)} channelRule={channelMentionRule(channel)} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}

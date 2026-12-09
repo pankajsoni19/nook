@@ -102,6 +102,23 @@ export function parseMessagesRoute(segments: readonly string[], search: string):
  */
 export const channelSegment = (channel: { name: string; shortId: string }) => channel.name ? slugSegment(channel.name, channel.shortId) : `dm-${channel.shortId}`;
 
+/**
+ * MSG-F (D1596): where a thread opened at `/messages/<A>/t/<id>` belongs. The server reads a thread with
+ * its own conversation's access rule, so a root it returned is readable: when that root is another
+ * conversation's ("elsewhere"), the address is replaced with that conversation's and nothing of it shows
+ * under A meanwhile. A thread the server refused (unreadable, or no such message) is "gone", which looks
+ * exactly like a made-up id (T810). "wait" until the root is known.
+ */
+export type ThreadPlace = { kind: "wait" } | { kind: "here" } | { kind: "gone" } | { kind: "elsewhere"; channelId: string };
+export function threadPlace(routeChannelId: string, thread: { loaded: boolean; gone: boolean; root: { channelId: string } | null } | null): ThreadPlace {
+  if (thread?.gone) return { kind: "gone" };
+  if (!thread?.loaded || !thread.root) return { kind: "wait" };
+  return thread.root.channelId === routeChannelId ? { kind: "here" } : { kind: "elsewhere", channelId: thread.root.channelId };
+}
+
+/** The thread's address in its own conversation (the replace for "elsewhere"). */
+export const threadPathIn = (channel: { name: string; shortId: string }, rootId: string) => [channelSegment(channel), "t", rootId];
+
 /** Which pane a phone shows (≤ 760 px: one pane at a time); Threads, Mentions and Search are full panes ("view"). */
 export function phonePane(route: MessagesRoute): "list" | "channel" | "thread" | "view" {
   if (route.view === "home") return "list";

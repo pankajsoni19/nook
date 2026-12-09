@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { act } from "react";
 import { installDom } from "./support/dom";
-import { emulate, fakeServer, FakeEventSource, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
+import { answer, emulate, fakeServer, FakeEventSource, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
 import { CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import { agentMentionMarkdown, type ChannelYou, type MentionableAgent, type MessageView } from "../shared/messages";
 
@@ -120,6 +120,73 @@ describe("2: long pins in the Pins pane", () => {
       if (saved.scroll) Object.defineProperty(proto, "scrollHeight", saved.scroll); else delete proto.scrollHeight;
       if (saved.client) Object.defineProperty(proto, "clientHeight", saved.client); else delete proto.clientHeight;
     }
+  });
+});
+
+describe("3: a thread URL under the wrong conversation (D1596)", () => {
+  const B_ID = "01a2451e-53d2-751e-b208-1302a86d00b2";
+  const B_SHORT = "4b8dkz2qra";
+  const B_SEGMENT = `design-${B_SHORT}`;
+  const B_ROOT = messageId(50);
+  const withB = () => {
+    const fake = data();
+    fake.channels = [summary(), summary({ id: B_ID, shortId: B_SHORT, name: "design", title: "design", href: `/messages/${B_SEGMENT}` })];
+    fake.views = [...fake.views, channelView({ id: B_ID, shortId: B_SHORT, name: "design", title: "design", href: `/messages/${B_SEGMENT}` })];
+    fake.messages[B_ID] = [message(50, { channelId: B_ID, markdown: "Design root", replyCount: 1, href: `/messages/${B_SEGMENT}/m/${B_ROOT}` })];
+    fake.threads[B_ROOT] = [message(51, { channelId: B_ID, threadRootId: B_ROOT, markdown: "Design reply" })];
+    fake.members[B_ID] = fake.members[CHANNEL_ID]!;
+    return fake;
+  };
+  const threadText = () => q(`${ACTIVE} .msg-thread-pane`)?.textContent ?? "";
+
+  test("readable elsewhere: the address is replaced (no new entry) and that conversation is shown selected, never under the first", async () => {
+    const fake = withB();
+    emulate();
+    fakeServer(fake);
+    const entries = window.history.length;
+    // Watched on every change of the page: B's replies never appear while the address is A's.
+    let shownUnderA = false;
+    const observer = new MutationObserver(() => { if (window.location.pathname.startsWith(`/messages/${SEGMENT}`) && threadText().includes("Design reply")) shownUnderA = true; });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    try {
+      const view = await mountMessages({ role: "admin", path: [SEGMENT, "t", B_ROOT] });
+      await view.waitFor(() => window.location.pathname === `/messages/${B_SEGMENT}/t/${B_ROOT}` ? true : null);
+      await view.waitFor(() => threadText().includes("Design reply") ? true : null);
+    } finally { observer.disconnect(); }
+    expect(shownUnderA).toBe(false);
+    // mountMessages pushed the first address; the move to B replaced it.
+    expect(window.history.length).toBe(entries + 1);
+    expect(q(`${ACTIVE} .msg-channel-title h1`)?.textContent).toContain("design");
+    expect(q(".msg-channel-row[aria-current='page']")?.textContent).toContain("design");
+    expect(threadText()).toContain("#design");
+  });
+
+  test("unreadable elsewhere looks exactly like a made-up id (T810), and the address stays", async () => {
+    const fake = withB();
+    const server = fakeServer(fake);
+    // The server's answer for a thread you cannot read is the same 404 as for no such message.
+    server.override("GET", new RegExp(`^/messages/messages/${B_ROOT}/thread`), () => answer(404, { error: "Not found", code: "NOT_FOUND" }));
+    emulate();
+    const view = await mountMessages({ role: "admin", path: [SEGMENT, "t", B_ROOT] });
+    await view.waitFor(() => threadText().includes("not available") ? true : null);
+    const unreadable = threadText();
+    expect(window.location.pathname).toBe(`/messages/${SEGMENT}/t/${B_ROOT}`);
+    await view.unmount();
+    document.body.innerHTML = "";
+    const again = await mountMessages({ role: "admin", path: [SEGMENT, "t", messageId(777)] });
+    await again.waitFor(() => threadText().includes("not available") ? true : null);
+    expect(threadText()).toBe(unreadable);
+  });
+
+  test("the conversation cannot be opened after all: not available, not the thread under the first", async () => {
+    const fake = withB();
+    const server = fakeServer(fake);
+    server.override("GET", new RegExp(`^/messages/channels/(${B_ID}|${B_SHORT})$`), () => answer(404, { error: "Not found", code: "NOT_FOUND" }));
+    emulate();
+    const view = await mountMessages({ role: "admin", path: [SEGMENT, "t", B_ROOT] });
+    await view.waitFor(() => threadText().includes("not available") ? true : null);
+    expect(threadText()).not.toContain("Design reply");
+    expect(window.location.pathname).toBe(`/messages/${SEGMENT}/t/${B_ROOT}`);
   });
 });
 

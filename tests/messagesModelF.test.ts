@@ -4,6 +4,7 @@ import { applyEvent, applyThreadState, applyThreadsUnread, forgetChannelExtras, 
 import { threadsUnreadCount } from "../src/messages/viewsModel";
 import { mentionablesReloadMs } from "../src/messages/useMessageStream";
 import { pinClamp } from "../src/messages/viewsPageModel";
+import { threadPathIn, threadPlace } from "../src/messages/routeModel";
 import { CHANNEL_ID, channelView, ME, message, messageId, summary } from "./support/messagesFixtures";
 
 /** MSG-F (docs/plan/MESSAGES.md §11): the client models behind this wave's screens. */
@@ -117,5 +118,23 @@ describe("2: a pin's clamp", () => {
     expect(pinClamp({ scrollHeight: 420, clientHeight: 420 }, true, true)).toEqual({ long: true, clamped: false });
     expect(pinClamp(null, false, true)).toEqual({ long: true, clamped: true });
     expect(pinClamp(null, false, false)).toEqual({ long: false, clamped: false });
+  });
+});
+
+describe("3: where a thread opened under a conversation belongs (D1596)", () => {
+  const A = CHANNEL_ID;
+  const B = "01a2451e-53d2-751e-b208-1302a86d00b2";
+  test("its own conversation: here; another's: elsewhere, with that one's id; refused or made up: gone; not loaded yet: wait", () => {
+    expect(threadPlace(A, null)).toEqual({ kind: "wait" });
+    expect(threadPlace(A, { loaded: false, gone: false, root: null })).toEqual({ kind: "wait" });
+    expect(threadPlace(A, { loaded: true, gone: false, root: { channelId: A } })).toEqual({ kind: "here" });
+    expect(threadPlace(A, { loaded: true, gone: false, root: { channelId: B } })).toEqual({ kind: "elsewhere", channelId: B });
+    // The server's 404 (unreadable, deleted or no such message) is one state: nothing tells them apart (T810).
+    expect(threadPlace(A, { loaded: false, gone: true, root: null })).toEqual({ kind: "gone" });
+    expect(threadPlace(A, { loaded: true, gone: true, root: { channelId: B } })).toEqual({ kind: "gone" });
+  });
+  test("the replacing address is the thread under its own conversation's segment", () => {
+    expect(threadPathIn({ name: "design", shortId: "4b8dkz2qra" }, messageId(5))).toEqual(["design-4b8dkz2qra", "t", messageId(5)]);
+    expect(threadPathIn({ name: "", shortId: "4b8dkz2qra" }, messageId(5))).toEqual(["dm-4b8dkz2qra", "t", messageId(5)]);
   });
 });

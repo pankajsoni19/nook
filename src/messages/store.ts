@@ -224,6 +224,11 @@ export class MessagesStore {
    * A thread and all its replies. A 404 (the root deleted, or no longer readable) shows "not available";
    * any other failure shows "Could not load" with Retry (B4), never an endless skeleton.
    */
+  /** MSG-F (D1596): a thread whose own conversation could not be opened shows "not available" (T810), also when that refusal dropped its cache. */
+  threadGone(rootId: string) {
+    this.update((state) => markThreadGone(ensureThread(state, rootId, null), rootId));
+  }
+
   loadThread(rootId: string, channelId: string | null) {
     this.update((state) => setThreadFailed(ensureThread(state, rootId, channelId), rootId, false));
     const scope = channelId ?? rootId;
