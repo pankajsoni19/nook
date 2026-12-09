@@ -192,10 +192,10 @@ describe("files and images (D1553)", () => {
     } finally { restore(); }
   });
 
-  test("a failed upload offers Retry (same idempotency key) and Remove; ten at most", async () => {
+  test("a failed upload offers Retry (same idempotency key) and Remove; ten at most; a removed upload is discarded (T807)", async () => {
     const restore = fakeUploads("fail");
     try {
-      const { view } = await open();
+      const { view, server } = await open();
       await chooseFiles([textFile("a.txt")]);
       await view.waitFor(() => q(`${ACTIVE} .msg-chip-failed`));
       expect(q(`${ACTIVE} .msg-chips-failed`)?.textContent).toContain("a.txt did not upload");
@@ -211,6 +211,8 @@ describe("files and images (D1553)", () => {
       expect(q(`${ACTIVE} .msg-chips-notice`)?.textContent).toContain("Only 10 files fit in one message: 2 files were left out.");
       await view.click(q(`${ACTIVE} .msg-chip-button[aria-label="Remove a.txt"]`)!);
       expect(qa(`${ACTIVE} .msg-chip`)).toHaveLength(9);
+      // MSG-F (T807): the removed chip's own upload is sent to the Bin, fire and forget.
+      await view.waitFor(() => server.callsTo("DELETE", /^\/messages\/uploads\/[0-9a-f-]{36}$/).length === 1);
     } finally { restore(); }
   });
 

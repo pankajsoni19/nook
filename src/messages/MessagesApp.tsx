@@ -8,16 +8,15 @@ import { EmptyState } from "../ui/EmptyState";
 import { notify } from "../ui/notify";
 import { useConfirm } from "../ui/useConfirm";
 import { useIsPhone } from "../ui/Listbox";
-import { HistoryDialogReopen, useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
+import { HistoryDialogReopen } from "../ui/useHistoryDialogGuard";
 import { selfAvatarNow } from "../ui/selfAvatar";
-import { ModalDialog } from "../files/Dialog";
 import { toggleAggregate } from "../tasks/reactionsModel";
 import type { RenderContext } from "../chat/markdown/render";
 import { ChannelList, DmAvatar, type ListView } from "./ChannelList";
 import { Composer } from "./Composer";
-import { FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
+import { emojiLoading, FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
 import { dragHasFiles, useFileDrop } from "../ui/attachments/useFileDrop";
-import { BellMenu, RowSettingsSheet } from "./ChannelSettings";
+import { BellMenu } from "./ChannelSettings";
 import type { SettingsState } from "./settingsModel";
 import { anyForwardTarget, forwardedText } from "./forwardModel";
 import type { ConvertKind } from "./ChannelDialogs";
@@ -25,16 +24,16 @@ import { LAYER } from "./layers";
 import { useLayerOpener, whenHistorySettled } from "../historyDialogs";
 import { ChannelIntro, Timeline } from "./Timeline";
 import { addMembers, failureText, errorStatus } from "./api";
-import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseMessagesRoute, phonePane, type MessagesRoute } from "./routeModel";
+import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseMessagesRoute, phonePane, threadPathIn, threadPlace, type MessagesRoute } from "./routeModel";
 import { messagesStoreFor, useMessagesState, type MessagesStore } from "./store";
 import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChannel } from "./storeModel";
 import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmBot, dmIntroText, isSelfDm } from "./dmModel";
-import { authorActivity, channelMentionRule, plainMentions } from "./messageMentionsModel";
-import { agentsHint } from "./messageMentionsModel";
-import { mentionsRowCount, threadLiveKey, threadReadDue, threadsRowCount } from "./viewsModel";
+import { authorActivity, channelMentionRule, plainMentions } from "../ui/mentions/mentionTokensModel";
+import { agentsHint } from "../ui/mentions/mentionTokensModel";
+import { mentionsRowCount, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
-import { firstUnreadSeq, repliesLabel } from "./timelineModel";
-import { channelKeysAllowed, lastChannelKey, navigationKeyAction, type ComposerAction } from "./composerModel";
+import { firstUnreadSeq, repliesLabel, type PendingMessage } from "./timelineModel";
+import { channelKeysAllowed, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
 import { useMessageStream, type StreamState } from "./useMessageStream";
 import { beginSwitch, endSwitch } from "./perf";
 import { cardBlockedReason } from "./cardActionsModel";
@@ -44,9 +43,9 @@ import { keepPane, prunePanes, type KeptPane } from "./layoutModel";
 import type { MessagesState } from "./storeModel";
 import { unreadCountsOf } from "./badgeModel";
 import { forgetLiveUnread, publishLiveUnread } from "./sidebarBadge";
-import { claimMentionCaches } from "./useComposerMentions";
+import { claimMentionCaches, useComposerSuggest } from "./useComposerMentions";
 import { claimLocalPreviews, dropRefusal } from "./attachModel";
-import { lazyPart, preloadPart } from "./lazyPart";
+import { lazyPart, onIntent, startWarming, warmLater } from "./lazyPart";
 import "../files/files.css";
 import "./messages.css";
 
@@ -55,6 +54,8 @@ import "./messages.css";
 const ForwardDialog = lazyPart("channeldialogs", () => import("./ChannelDialogs").then((module) => module.ForwardDialog), true);
 const ConvertDialog = lazyPart("channeldialogs", () => import("./ChannelDialogs").then((module) => module.ConvertDialog), true);
 // MSG-D: a conversation's details and the "New message" picker load when first opened (the main chunk keeps its 60 KB budget).
+/** MSG-F: a Threads card with nothing on its way (one stable empty list). */
+const NO_PENDING: readonly PendingMessage[] = [];
 const loadDetails = () => import("./DetailsSheet");
 const DetailsSheet = lazyPart("detailssheet", () => loadDetails().then((module) => module.DetailsSheet), true);
 const DmPeopleSheet = lazyPart("detailssheet", () => loadDetails().then((module) => module.DmPeopleSheet), true);
@@ -75,7 +76,10 @@ const loadSheets = () => import("./Sheets");
 const BrowseSheet = lazyPart("sheets", () => loadSheets().then((module) => module.BrowseSheet), true);
 const CreateChannelDialog = lazyPart("sheets", () => loadSheets().then((module) => module.CreateChannelDialog), true);
 const ActionSheet = lazyPart("sheets", () => loadSheets().then((module) => module.ActionSheet), true);
-if (typeof window !== "undefined") window.setTimeout(() => preloadPart("sheets", loadSheets), 0);
+const ExternalLinkSheet = lazyPart("sheets", () => loadSheets().then((module) => module.ExternalLinkSheet), true);
+const RowSettingsSheet = lazyPart("sheets", () => loadSheets().then((module) => module.RowSettingsSheet), true);
+warmLater(ActionSheet.preload, ExternalLinkSheet.preload, RowSettingsSheet.preload, ThreadsView.preload, MentionsView.preload, SearchView.preload, PinsPane.preload);
+onIntent("row", ActionSheet.preload, ExternalLinkSheet.preload);
 
 /**
  * Messages (docs/plan/MESSAGES.md §5.6, §7.1, D1514–D1518, D1534, D1535): channels | timeline | thread.
@@ -144,7 +148,7 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   const phone = useIsPhone();
   const channels = useMessagesState(store, (state) => state.channels);
   const ready = useMessagesState(store, (state) => state.ready);
-  const threadsCount = useMessagesState(store, (state) => threadsRowCount(state.threadBadges ?? {}));
+  const threadsCount = useMessagesState(store, (state) => threadsUnreadCount(state.threadBadges ?? {}, state.threadsBase));
   const [bootError, setBootError] = useState<string | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -191,7 +195,9 @@ export default function MessagesApp(props: WorkspaceAppProps) {
     const active = activeRef.current;
     if (active) void store.revalidate(active).catch(() => undefined);
   }, [store]);
-  const streamState = useMessageStream(store, ready, onReset);
+  // MSG-F (T809): who may be mentioned changed somewhere: the open conversation asks again whether agents are offered here.
+  const onMentionables = useCallback(() => { const active = activeRef.current; if (active) void store.loadChannel(active).catch(() => undefined); }, [store]);
+  const streamState = useMessageStream(store, ready, onReset, onMentionables);
 
   // D1536: the sidebar's badge follows the live list while Messages is on screen (it polls elsewhere).
   useEffect(() => { if (ready) publishLiveUnread(unreadCountsOf(channels), me.id); }, [ready, channels, me.id]);
@@ -274,10 +280,11 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   // The views' code arrives while the list is idle, so opening one never waits for it.
   useEffect(() => {
     if (!ready) return undefined;
-    const timer = window.setTimeout(() => preloadPart("views", loadViews), 1500);
-    return () => window.clearTimeout(timer);
+    // H1 (D1604): the parts a click or a key opens are fetched at idle from here (lazyPart's warmLater).
+    const frame = window.requestAnimationFrame(() => startWarming());
+    return () => window.cancelAnimationFrame(frame);
   }, [ready]);
-  // The Threads row's count: the first page of your followed threads, then live (D1540).
+  // The Threads row's count: the bootstrap's exact number (MSG-F), moved by the threads the first page and frames make known (D1540).
   useEffect(() => { if (ready) void store.loadThreadBadges().catch(() => undefined); }, [ready, store]);
 
   // D1534: the three most recently used channel panes stay mounted (per person: a new sign-in starts empty).
@@ -356,6 +363,16 @@ export default function MessagesApp(props: WorkspaceAppProps) {
     useThreadLive: (rootId: string) => {
       const key = useMessagesState(store, (state) => threadLiveKey(state.live, rootId));
       return useMemo(() => key ? key.split(" ").flatMap((id) => store.state.live?.[id] ?? []) : [], [key]);
+    },
+    // MSG-F: quick reply on a Threads card, with the store's pending rows and the composer's lists.
+    quickReply: {
+      useSuggest: useComposerSuggest,
+      prepare: (text, stored) => { const typed = sendableText(text); return typed === null ? null : sendableText(stored(typed)); },
+      send: (thread, markdown) => store.replyFromCard(thread.channel.id, thread.root.id, markdown).clientId,
+      retry: (clientId) => store.retry(clientId),
+      discard: (clientId) => store.discard(clientId),
+      usePending: (rootId) => useMessagesState(store, (state) => state.threads[rootId]?.pending ?? NO_PENDING),
+      draft: { read: (scope) => readDraft(scope), write: (scope, text) => writeDraft(scope, text) }
     }
   }), [me.id, phone, context, channels, openHref, go, store, confirm.ask]);
   const listView: ListView = route.view === "threads" || route.view === "mentions" || route.view === "search" ? route.view : null;
@@ -426,11 +443,11 @@ export default function MessagesApp(props: WorkspaceAppProps) {
         }} />
     </Suspense></HistoryDialogReopen.Provider>}
     {rowSheet && <HistoryDialogReopen.Provider value={() => setRowSheet(rowSheet)}>
-      <RowSettingsSheet id={rowSheet.id} name={isDmKind(rowSheet.kind) ? conversationTitle(rowSheet, me.id) : `#${rowSheet.name}`}
-        state={settingsOf(rowSheet.kind, channels.find((item) => item.id === rowSheet.id) ?? rowSheet)} onChange={(patch) => changeSettings(rowSheet, patch)} onClose={() => setRowSheet(null)} />
+      <Suspense fallback={null}><RowSettingsSheet id={rowSheet.id} name={isDmKind(rowSheet.kind) ? conversationTitle(rowSheet, me.id) : `#${rowSheet.name}`}
+        state={settingsOf(rowSheet.kind, channels.find((item) => item.id === rowSheet.id) ?? rowSheet)} onChange={(patch) => changeSettings(rowSheet, patch)} onClose={() => setRowSheet(null)} /></Suspense>
     </HistoryDialogReopen.Provider>}
     {dmPicking && <HistoryDialogReopen.Provider value={reopenDm}><Suspense fallback={null}><DmPicker me={me.id} onClose={() => setDmPicking(false)} onOpen={openDm} /></Suspense></HistoryDialogReopen.Provider>}
-    {externalLink && <ExternalLinkSheet href={externalLink} onClose={() => setExternalLink(null)} />}
+    {externalLink && <Suspense fallback={null}><ExternalLinkSheet href={externalLink} onClose={() => setExternalLink(null)} onCopy={(href) => copy(href, "Link copied")} /></Suspense>}
     {confirm.confirmElement}
   </main>;
 }
@@ -454,6 +471,9 @@ function useRowActionsValue(shared: Shared, channel: ChannelView | null, options
   const dm = channel ? isDmKind(channel.kind) : false;
   const segment = channel ? channelSegment(channel) : "";
   const channelId = channel?.id ?? "";
+  const rule = channel ? channelMentionRule(channel) : null;
+  const ruleKey = rule ? `${rule.allowed}:${rule.reach}` : "";
+  const name = channel ? channelWhere(channel, shared.me) : "";
   return useMemo(() => channel === null ? null : ({
     me: shared.me,
     context: shared.context,
@@ -504,9 +524,21 @@ function useRowActionsValue(shared: Shared, channel: ChannelView | null, options
     onOpenHref: (href) => shared.openHref(href),
     // MSG-D (D1570): a card's buttons follow the same access, and may ask first.
     cardBlocked,
-    confirm: shared.confirm
-  }), [channel === null, canPost, canManage, canAddPeople, canMentionChannel, canPin, member, dm, segment, channelId, options.inThread, shared, cardBlocked]); // eslint-disable-line react-hooks/exhaustive-deps
+    confirm: shared.confirm,
+    channelRule: rule ?? undefined,
+    askChannel: askChannelMention(shared, name)
+  }), [channel === null, canPost, canManage, canAddPeople, canMentionChannel, canPin, member, dm, segment, channelId, options.inThread, shared, cardBlocked, ruleKey, name]); // eslint-disable-line react-hooks/exhaustive-deps
 }
+
+/** Where `@channel` reaches, as the question names it: `#name`, or a group DM's title. */
+const channelWhere = (view: ChannelView, me: string) => isDmKind(view.kind) ? conversationTitle(view, me) : `#${view.name}`;
+
+/**
+ * MSG-F (D1597): the question before an `@channel` reaches a large conversation (the app's confirm: a
+ * history layer, so Back at 390 is Cancel; Enter confirms; focus goes back to the box).
+ */
+const askChannelMention = (shared: Pick<Shared, "confirm">, where: string) => (reach: number, opener: HTMLElement | null) =>
+  shared.confirm({ title: `Notify all ${reach} people in ${where}?`, message: `@channel sends everyone in ${where} a notification about this message.`, confirmLabel: "Send", opener });
 
 function findMessage(store: MessagesStore, id: string): MessageView | null {
   for (const cache of Object.values(store.state.caches)) { const hit = cache.messages.find((item) => item.id === id); if (hit) return hit; }
@@ -533,8 +565,8 @@ function reactInRow(message: MessageView, key: string, inThread: boolean) {
 /** The phone's full emoji picker for a reaction (from the action sheet's "More emoji"), as a bottom sheet. */
 function PhoneReactionSheet({ onClose, onPick, onFail, onWaiting, layerKey, reopen }: { onClose: () => void; onPick: (key: string) => void; onFail: (text: string) => void; onWaiting: (waiting: boolean) => void; layerKey: string; reopen: () => void }) {
   const anchor = useRef<HTMLSpanElement>(null);
-  return <span ref={anchor} className="msg-phone-picker-anchor"><FullReactionPicker sheet anchorRef={anchor} containerRef={anchor} onPick={onPick} onFail={onFail} onWaiting={onWaiting} onClose={onClose}
-    history={{ layerKey, reopen }} /></span>;
+  return <span ref={anchor} className="msg-phone-picker-anchor"><Suspense fallback={emojiLoading(true)}><FullReactionPicker sheet anchorRef={anchor} containerRef={anchor} onPick={onPick} onFail={onFail} onWaiting={onWaiting} onClose={onClose}
+    history={{ layerKey, reopen }} /></Suspense></span>;
 }
 
 function copy(text: string, done: string) {
@@ -864,7 +896,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     {drop.dragging && <div className={`msg-drop-overlay${dropNo ? " msg-drop-refused" : ""}`} aria-hidden="true"><div>{dropNo ? <Ban /> : <Upload />}<strong>{dropNo ?? `Drop to share in ${named ?? "the conversation"}`}</strong>
       {!dropNo && <span>Up to 10 files in one message</span>}</div></div>}
     <div className="msg-timeline-wrap">
-      {/* D1575: a private channel whose messages an outgoing webhook sends out says so to every member (it comes with the channel: no shift). */}
+      {/* D1575, D1598: a channel whose messages an outgoing webhook sends out says so to everyone who reads it (it comes with the channel: no shift). */}
       {view && showsOutgoingBanner(view) && <p className="msg-outgoing-banner" role="note"><Send aria-hidden="true" /><span>{outgoingBannerText(view.outgoing.hosts)}{view.outgoing.hosts.length > 2 && <> <button type="button" className="msg-broadcast-link" onClick={() => setDetails("integrations")}>See which</button></>}</span></p>}
       <StreamBar state={shared.streamState} />
       {failed ? <div className="msg-state">
@@ -881,7 +913,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     <div ref={composerRef} className="msg-composer-slot">
       {view && !failed && (archived ? <ArchivedBar channel={view} onUnarchive={() => store.archive(view.id, false).then(() => undefined)} />
         : view.you.canPost ? <Composer scope={{ userId: shared.me, channelId: view.id }} label={composerPlaceholder(view, shared.me)} placeholder={composerPlaceholder(view, shared.me)} autoFocus={!route.threadId && !pinsOpen}
-        canMentionChannel={channelMentionRule(view).allowed} canMentionAgents={Boolean(view.you.canMentionAgents)} agentsHint={agentsHint(view.you.agentsReason)} channelRule={channelMentionRule(view)} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
+        canMentionChannel={channelMentionRule(view).allowed} canMentionAgents={Boolean(view.you.canMentionAgents)} agentsHint={agentsHint(view.you.agentsReason)} channelRule={channelMentionRule(view)} askChannel={askChannelMention(shared, channelWhere(view, shared.me))} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
         canAttach={Boolean(view.you.canAttach)} attachRef={attachRef} role={shared.role} pendingFilesRef={pendingFiles}
         onSend={(text, options) => { store.send(view.id, text, { files: options.files, confirmFiles: options.confirmFiles }); }}
         onEditLast={() => {
@@ -961,14 +993,8 @@ function ArchivedBar({ channel, onUnarchive }: { channel: ChannelView; onUnarchi
   </div>;
 }
 
-/** "Delete channel…" (owners, D1556): confirm, naming the Bin and its 30 days, then back to the list. */
+/** "Delete channel…" (owners, D1556), confirmed in the details sheet: to the Bin, then back to the list. */
 async function deleteChannel(shared: Shared, channel: ChannelView, closeDetails: () => void) {
-  const ok = await shared.confirm({
-    title: `Delete #${channel.name}?`,
-    message: `It moves to the Bin for 30 days, with its messages, threads, pins and files on messages. While it is there nobody can read it; an owner can restore it from the Bin. After 30 days it is deleted for good.`,
-    confirmLabel: "Move to Bin", danger: true
-  });
-  if (!ok) return;
   try {
     await shared.store.binChannel(channel.id);
     closeDetails();
@@ -1035,6 +1061,21 @@ function closeThread(shared: Shared, channel: ChannelView, rootId: string) {
 function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; channel: ChannelView; rootId: string; active: boolean }) {
   const { store } = shared;
   const thread = useMessagesState(store, (state) => state.threads[rootId] ?? null);
+  // MSG-F (D1596): a thread of another conversation, opened under this one: its own conversation's
+  // address replaces this one (no new history entry), and nothing of it shows here meanwhile. When that
+  // conversation cannot be opened, the thread is "not available", as a made-up id is (T810).
+  const place = threadPlace(channel.id, thread);
+  const away = place.kind === "elsewhere";
+  const elsewhere = away ? place.channelId : null;
+  useEffect(() => {
+    if (!elsewhere || !active) return undefined;
+    let live = true;
+    store.loadChannel(elsewhere).then(
+      (view) => { if (live) window.setTimeout(() => whenHistorySettled(() => { if (live) shared.go(threadPathIn(view, rootId), { replace: true }); }), 0); },
+      // Not only while this effect lives: the refusal itself drops the conversation (and this thread) first.
+      () => store.threadGone(rootId));
+    return () => { live = false; };
+  }, [elsewhere, active, rootId, store]); // eslint-disable-line react-hooks/exhaustive-deps
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pickingId, setPickingId] = useState<string | null>(null);
   const paneRef = useRef<HTMLElement>(null);
@@ -1074,11 +1115,11 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   const mentionCount = useMessagesState(store, (state) => state.channels.find((item) => item.id === channel.id)?.mentionCount ?? 0);
   const lastSeq = thread?.replies.at(-1)?.seq ?? null;
   const due = threadReadDue({ following: root?.following ?? null, threadUnread: root?.threadUnread ?? null, mentionCount, lastSeq, marked: store.markedThreads.get(rootId) ?? null });
-  useThreadRead(store, rootId, active && Boolean(thread?.loaded) && due, lastSeq);
+  useThreadRead(store, rootId, active && !away && Boolean(thread?.loaded) && due, lastSeq);
 
   const dm = isDmKind(channel.kind);
   const where = dm ? conversationTitle(channel, shared.me) : `#${channel.name}`;
-  const following = root?.following ?? null;
+  const following = away ? null : root?.following ?? null;
   const [followError, setFollowError] = useState<string | null>(null);
   const toggleFollow = () => {
     if (!root || following === null) return;
@@ -1102,18 +1143,18 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
     {followError && <p className="msg-inline-error msg-follow-error" role="alert">{followError}</p>}
     {actions && <RowActionsContext.Provider value={actions}>
       {thread?.gone ? <div className="msg-state"><EmptyState compact icon={Hash} title="This thread is not available">Its first message was deleted, or you can no longer read it.</EmptyState></div>
-        : <Timeline key={rootId} scrollKey={`thread:${rootId}`} me={shared.me} label="Replies" messages={thread?.replies ?? []} pending={thread?.pending ?? []}
-          loaded={Boolean(thread?.loaded && thread.root)} hasMoreBefore={false} hasMoreAfter={false} newLineSeq={null} days={false} headFirst
+        : <Timeline key={rootId} scrollKey={`thread:${rootId}`} me={shared.me} label="Replies" messages={away ? [] : thread?.replies ?? []} pending={away ? [] : thread?.pending ?? []}
+          loaded={Boolean(thread?.loaded && thread.root) && !away} hasMoreBefore={false} hasMoreAfter={false} newLineSeq={null} days={false} headFirst
           failed={thread?.failed ? <div className="msg-state msg-thread-state">
             <EmptyState compact icon={CircleAlert} title="This thread could not load" action={{ label: "Retry", onClick: () => setAttempt((value) => value + 1) }}>Check your connection, then try again.</EmptyState>
           </div> : undefined}
-          active={active} head={thread?.root ? <ThreadHead root={thread.root} editing={editingId === thread.root.id} picking={pickingId === thread.root.id} /> : null}
+          active={active} head={thread?.root && !away ? <ThreadHead root={thread.root} editing={editingId === thread.root.id} picking={pickingId === thread.root.id} /> : null}
           editingId={editingId} pickingId={pickingId} flashId={null} permalinkId={null} />}
     </RowActionsContext.Provider>}
-    {!thread?.gone && canCompose && <Composer scope={{ userId: shared.me, channelId: channel.id, threadRootId: rootId }} label="Reply in thread" placeholder="Reply…" broadcastTo={dm ? (channel.kind === "group_dm" ? "the conversation" : conversationTitle(channel, shared.me)) : `#${channel.name}`}
+    {!thread?.gone && !away && canCompose && <Composer scope={{ userId: shared.me, channelId: channel.id, threadRootId: rootId }} label="Reply in thread" placeholder="Reply…" broadcastTo={dm ? (channel.kind === "group_dm" ? "the conversation" : conversationTitle(channel, shared.me)) : `#${channel.name}`}
       canAttach={Boolean(channel.you.canAttach)} attachRef={attachRef} role={shared.role} pendingFilesRef={pendingFiles}
       autoFocus={!shared.phone} onSend={(text, options) => { store.send(channel.id, text, { threadRootId: rootId, broadcast: options.broadcast, files: options.files, confirmFiles: options.confirmFiles }); }}
-      canMentionChannel={channelMentionRule(channel).allowed} canMentionAgents={Boolean(channel.you.canMentionAgents)} agentsHint={agentsHint(channel.you.agentsReason)} channelRule={channelMentionRule(channel)} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
+      canMentionChannel={channelMentionRule(channel).allowed} canMentionAgents={Boolean(channel.you.canMentionAgents)} agentsHint={agentsHint(channel.you.agentsReason)} channelRule={channelMentionRule(channel)} askChannel={askChannelMention(shared, channelWhere(channel, shared.me))} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
       onEditLast={() => {
         const last = thread ? lastOwnEditable(thread.replies, shared.me) : null;
         if (!last) return false;
@@ -1155,20 +1196,3 @@ function ThreadHead({ root, editing, picking }: { root: MessageView; editing: bo
     <div className="msg-replies-divider"><span>{root.replyCount ? repliesLabel(root.replyCount) : "No replies yet"}</span></div>
   </>;
 }
-
-/** The external-link sheet (Chat's, T304): the full address before it is followed. */
-function ExternalLinkSheet({ href, onClose }: { href: string; onClose: () => void }) {
-  useHistoryDialogGuard(true, onClose);
-  let host = href;
-  try { host = new URL(href).host; } catch { /* shown as is */ }
-  return <ModalDialog title="Open this link?" eyebrow={host} onClose={onClose} className="msg-dialog msg-link-sheet">
-    <p className="msg-link-url"><code>{href}</code></p>
-    <p className="file-dialog-hint msg-link-hint">This link was posted in a channel. Check the address before opening it.</p>
-    <footer className="file-dialog-actions">
-      <button type="button" className="secondary-button" onClick={() => copy(href, "Link copied")}>Copy link</button>
-      <button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
-      <a className="primary-button msg-link-open" href={href} target="_blank" rel="noopener noreferrer" onClick={onClose}>Open</a>
-    </footer>
-  </ModalDialog>;
-}
-

@@ -1,4 +1,6 @@
-import { MESSAGE_LIMITS } from "../../shared/messages";
+import { agentMentionMarkdown, blankCode, channelMentionMarkdown, MESSAGE_LIMITS } from "../../shared/messages";
+import { mentionMarkdown } from "../../shared/itemActivity";
+import { liveTokens, storedMentions, type MentionToken } from "../ui/mentions/mentionTokensModel";
 
 /**
  * The composer's keys and drafts (docs/plan/MESSAGES.md §5.6 "Composer"). Pure.
@@ -147,3 +149,33 @@ export function pickerAnchorBox(box: Rect | null, button: Rect | null, popupWidt
 
 /** Whether the page is used by touch (Enter is a new line there). */
 export const isTouchDevice = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+
+/**
+ * MSG-F review (M1, H2; D1604): in Messages' boxes a mention stands while its "@Name" is still exactly
+ * where it was picked (outside code), whatever is typed next to it, as in Slack: "@Priya Patelx" is the
+ * mention and an "x"; "Hi@Priya Patel" (the space before it deleted) is still the mention. Only an edit
+ * into the name breaks it (the card boxes keep their stricter rule, mentionTokensModel's `liveTokens`).
+ */
+export function standingTokens(text: string, tokens: readonly MentionToken[]): Map<number, MentionToken> {
+  const standing = new Map<number, MentionToken>();
+  if (!tokens.length) return standing;
+  const blanked = blankCode(text);
+  for (const token of tokens) if (token.text.startsWith("@") && text.startsWith(token.text, token.at) && blanked.startsWith(token.text, token.at)) standing.set(token.at, token);
+  return standing;
+}
+
+/** The box's text as sent (D1545), a mention glued to a word included: `@[Priya Patel](user:<id>)x` (the server and the chips read it so). */
+export function storedStanding(text: string, tokens: readonly MentionToken[], options: Parameters<typeof storedMentions>[2]): string {
+  const live = liveTokens(text, tokens);
+  const rest: MentionToken[] = [];
+  let out = "";
+  let last = 0;
+  for (const token of [...standingTokens(text, tokens).values()].sort((left, right) => left.at - right.at)) {
+    if (token.at < last) continue;
+    if (live.get(token.at) === token) { rest.push({ ...token, at: out.length + token.at - last }); continue; }
+    const name = token.text.slice(1);
+    out += text.slice(last, token.at) + (token.kind === "channel" ? channelMentionMarkdown(token.id) : token.kind === "agent" ? agentMentionMarkdown(name, token.id) : mentionMarkdown(name, token.id));
+    last = token.at + token.text.length;
+  }
+  return storedMentions(out + text.slice(last), rest, options);
+}

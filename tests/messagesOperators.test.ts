@@ -173,9 +173,12 @@ describe("T785 cost: operator-only queries stay bounded at 50,000 messages", () 
       }
     }
     // A page that finds nothing still ends with a cursor below its window (clients keep paging).
-    const page = searchRows({ userId: alice.userId, q: "", limit: 20, operators: resolveOperators(alice.userId, parseSearch(`in:#${big.name} has:pin`)) });
+    const page = searchRows({ userId: alice.userId, q: "", limit: 20, operators: resolveOperators(alice.userId, parseSearch(`in:#${big.name} has:file`)) });
     expect(page.rows).toEqual([]);
     expect(page.next).not.toBeNull();
+    // MSG-F: `has:pin` starts from the pins, so a conversation without pins is one empty last page.
+    const pins = searchRows({ userId: alice.userId, q: "", limit: 20, operators: resolveOperators(alice.userId, parseSearch(`in:#${big.name} has:pin`)) });
+    expect(pins).toEqual({ rows: [], hasMore: false, next: null });
   }, HEAVY_TEST_TIMEOUT_MS);
 
   test("the query plans use the keyset indexes", () => {

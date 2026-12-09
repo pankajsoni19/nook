@@ -944,3 +944,143 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives / reasoning:** each is the safer or the more familiar of two obvious options; the review findings behind them are in the wave report.
 - **Fit:** details under D1581–D1588; T798–T805.
 - **Status:** reversible, each one.
+
+## D1594: MSG-F is a polish and hardening wave; order and cuts
+
+- **Date:** 2026-12-09. **Decided by:** feature director, on the root director's brief (no operator decision needed).
+- **Context:** MSG-E shipped; the operator's standing instruction is to keep building. The root director suggested five groups from this lane's leftovers (daily-visible, cost, trust, bundle, the scrolled-up measurement) and left cutting and ordering to this lane.
+- **Alternatives:** (a) the suggested order as given: simple, but the client items would be written into a main chunk with 0.17 KB of room; (b) bundle room first, then server, then client (chosen): every later client change has room, and the client writer builds on finished server answers; (c) split into two waves: smaller reports, but the items are small and share one QA pass.
+- **Reasoning:** value to daily users decides what is in; dependency decides the order. Cut: server thumbnails (D1599), persisted rate windows (D1600). Everything else in the brief is taken.
+- **Fit:** D1588 took leftovers the same way inside MSG-E; plan §11.
+- **Status:** reversible.
+
+## D1595: A late agent answer is unread through the thread's activity, not a new position
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** an agent's row gets its `seq` when "Thinking…" appears; a follower who reads the thread meanwhile has read past it, so the finished answer is never counted for them.
+- **Alternatives:** (a) give the answer a fresh `seq` when it finishes: unread works by itself, but the row moves below replies written meanwhile, the search index key changes and outgoing webhooks would see a reorder; (b) keep the place and compare unread against a thread activity mark that the finished answer advances (chosen); (c) leave it and rely on the notification: the bell tells, but the thread and the Threads row stay quiet, which reads as a bug.
+- **Reasoning:** order is what people saw while it was thinking; unread is about news. The implementer picks the smallest storage that expresses it and reports it.
+- **Fit:** amends D1593 ("a Thinking… row does not count as unread" stays true); D1586.
+- **Status:** reversible.
+
+## D1596: A thread URL under the wrong conversation goes to the right one
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** `/messages/<A>/t/<message of B>` showed B's thread under A's header. Links the app writes are always consistent; hand-made or stale ones are not. The wave first proves whether the thread read used B's access rule (label problem) or A's (access problem); the wave report says which.
+- **Alternatives:** (a) show "not found" in A: honest, but a pasted link to a real, readable thread dies; (b) replace the address with the message's own conversation when the viewer can read it, and "not found" otherwise, identical to a made-up id (chosen); (c) only fix the header's name: the list selection, the composer and the URL would still disagree.
+- **Reasoning:** a permalink should lead to its message, as Slack's do; the replace adds no history entry, so Back is unchanged. No difference between "exists elsewhere but unreadable" and "does not exist" (T810).
+- **Fit:** routes from Wave 2b; D73 404 parity.
+- **Status:** reversible.
+
+## D1597: `@channel` in a large conversation asks before sending
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** MSG-C shows a one-line note under the box. The root director listed the missing blocking confirm among things people see daily; Slack asks.
+- **Alternatives:** (a) keep the note: no interruption, easy to miss; (b) confirm above the note's own size threshold, Enter confirms, Escape returns with the text intact (chosen); (c) confirm always: noise in a five-person channel.
+- **Reasoning:** Slack parity; one accidental `@channel` in a room of 35 costs more than one keypress. The server's rules (member limit, managers) are unchanged, so the confirm is a courtesy, not a control (T811). The note stays as the earlier hint.
+- **Fit:** Slack parity table §3; D1558.
+- **Status:** reversible.
+
+## D1598: Public channels show the outgoing-webhook notice too
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** private channels show a line when messages leave Nook through an outgoing webhook; public ones showed it only in details, on the reasoning that public text is already widely readable.
+- **Alternatives:** (a) keep details only; (b) the same line everywhere (chosen); (c) a header icon for public channels: quieter, but a second pattern for one fact.
+- **Reasoning:** "readable by the team" is not "sent to another company's server"; one rule is easier to trust and to explain than two.
+- **Fit:** D1574 (the notice), prefer-ease-of-use does not apply (nothing is restricted).
+- **Status:** reversible.
+
+## D1599: Server thumbnails stay deferred
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** image previews load the original. A thumbnail route needs an image decoder and scaler on the server; the repo has none (whiteboard thumbnails come from the browser).
+- **Alternatives:** (a) add a native image package: best output, but a native dependency in every install and the Docker image, with its own security updates and licences, which is a dependency choice for the operator rather than polish; (b) a pure-JS/WASM codec: no native build, slow and memory-hungry on large photos, another attack surface for crafted images; (c) thumbnails made in the browser at upload, as whiteboards do: no server codec, but the server would store bytes it cannot check match the original; (d) defer and keep the measured cost visible in TODO (chosen).
+- **Reasoning:** MSG-F takes nothing that needs an operator decision; (a) and (c) each open one. The item stays in TODO with these options written down.
+- **Fit:** prefer-packages rule (when it is built, with a maintained package).
+- **Status:** deferred; raised in the wave report as a possible operator question.
+
+## D1600: In-memory rate windows are accepted
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** the per-minute and per-hour windows (incoming posts, outgoing per webhook, Send again, card clicks, re-auth failures at webhook routes, agent runs per conversation and person) live in memory and reset on restart.
+- **Alternatives:** (a) persist every window: exact across restarts, a write per counted request on the hottest paths; (b) persist only the hourly ones; (c) accept (chosen).
+- **Reasoning:** a restart gives each caller at most one extra window. What costs money is bounded elsewhere by persisted limits: daily token budgets and run slots for agents, the daily `message_post` bucket for keys, the outbox and pause rule for outgoing. Re-auth failures restart at zero, but each attempt still pays the password hash and the account lockout is persisted. A restart is an admin action; someone who can restart the server needs no rate-limit bypass. One instance, one process, so there is no multi-node drift either.
+- **Fit:** the same choice the instance's other in-memory limiters make.
+- **Status:** reversible; the two TODO lines are closed with a pointer here.
+
+## D1601: The scrolled-up reader is settled by measurement before any change
+
+- **Date:** 2026-12-09. **Decided by:** feature director.
+- **Context:** MSG-E's perf script read 114 → −208 px for a reader scrolled up while an answer landed; the UX reviewer measured 114 → 114 by hand. The thread used was short.
+- **Alternatives:** fix blind (add anchoring to the thread pane); close as a script artefact; measure on a 160-reply thread with a real parked position at two widths, ten runs, then decide (chosen).
+- **Reasoning:** a fix for a script artefact costs main-chunk bytes we do not have; a real jump while reading is exactly the kind of thing the feel budget forbids.
+- **Fit:** feel budgets (prepend drift 0, layout shift 0).
+- **Status:** open until measured; the result is logged in a later entry.
+
+## D1602: The smaller rules settled while building MSG-F
+
+- **Date:** 2026-12-09/10. **Decided by:** workers (server, client, finishing) + director sign-off.
+- **Context:** MSG-F (D1594–D1601) left smaller choices to the workers; this entry records them as built, with the result of the scrolled-up measurement that D1601 left open, and the finishing worker's own choices after main (v0.55.1) was merged.
+- **Decision detail:**
+  - **A failed answer counts as unread like an answer.** The sentence that says an agent could not answer, and the restart sweep's "interrupted" sentence, set the reply's activity mark (migration 178's `activity_seq`) exactly as a finished answer does (D1595); a "Thinking…" row still never counts.
+  - **Conversation runs in the Audit log are metadata-only for everyone, the runner included** (agent, runner, time, tokens, outcome; `full: false`). The run table holds no prompt or answer for these runs (they live in the conversation) and the row names no conversation, so there is nothing more to show the person who ran it (T808).
+  - **The draft-upload discard is its own Messages route,** `DELETE /api/messages/uploads/:id`, not the Files delete: it bins only the caller's own upload in their Attachments folder, under a day old, that nothing links or references, re-checked inside the bin's transaction; every other case is the same 404 (T807).
+  - **`mentionables.changed` is content-free:** `data: {}`, no id, sent to every open stream, never written to the event log; its counter lives in a module without imports (`server/messages/mentionables.ts`), so the agents, Chat-roles and provider write paths can bump it without import cycles (T809). After the frame the open conversation reloads its channel once, spread over 0.4–1.4 s.
+  - **The mention count is one pass** over the person's own mention rows (a materialized CTE, index `message_mentions_user`), no migration: 51.2 → 9.6 ms on the bootstrap-shaped fixture; a dense-mentions case measured slower (12.6 → 17 ms); recorded as measured, the one-pass query kept.
+  - **Migration 179 rebuilds `message_fts` with a `files` column** (bodies copied, names added, file-only messages indexed; about 1.1 s per 100,000 messages) and guards on migration 046's link tables: where they are absent (migration tests that skip 046) it rebuilds with empty names and adds no link triggers.
+  - **The Threads quick reply has the `@` and `:` lists but no files, no agents and no `@channel` row or confirm** (a typed `@channel` still follows the server's rules); open the thread for those.
+  - **A clamped pin hides its buttons** (Jump, Unpin) until Show more opens it, so no control is cut by the fade.
+  - **The main chunk went from 59.89 KB gzip to 56.75 KB** by moving the edit box, the full reaction picker, the post notice, the file chips, the link and row sheets and the pages' model to lazy parts; after merging main it measured 57.81 KB, and 58.41 KB at the end of the wave (the mention-unit hook brings `mentionUnits` into it). The 60 KB budget is unchanged.
+  - **The scrolled-up reader (closes D1601): the thread pane never moved the reader.** On `#long-thread` (160+ replies), the reader parked 6,800–28,700 px above the end (the first visible row's offset from the pane's top recorded), another person posting through the API: 10 ordinary replies, 10 `slow` agent asks and 10 `slow long` asks, at 1585 and at 390 (60 runs): the row's offset was identical before, when "Thinking…" appeared, and after the answer replaced it, in every run, and the largest change sampled every 100 ms during a run was 0 px. The thread pane uses the timeline's own anchoring (one `Timeline` component for both), so no change was made. MSG-E's 114 → −208 px was most likely a short thread that fitted, or nearly fitted, the pane, so the "scrolled-up" reader was in fact pinned to the bottom: a pinned view follows new content, and the row moved up by the answer's height (322 px), as it should.
+  - **One EXPLAIN fix after merging main:** main's test preload runs every SQLite EXPLAIN one-shot (D1742), which makes the lane's `tests/support/queryPlan.ts` and its guard test redundant; both were removed and the plan checks read with plain `db.query("EXPLAIN QUERY PLAN …")` again. `tests/sqliteExplainStatements.test.ts` (main's) is the one guard.
+  - **Every row count in `server/messages` goes through `changedRows()`** (main's D1723 helper): 17 `.changes` reads moved; the guard test now covers `server/messages` (the migration 176 entry stays: it runs on its own Database).
+  - **The mention token model moved to `src/ui/mentions/mentionTokensModel.ts`** (from `src/messages/messageMentionsModel.ts`): the shared mention box (`MentionTextarea`, `mentionUnits`) uses its tokens. Exports and behaviour unchanged; the build's chunks were identical before and after the move. It overlaps `src/ui/mentions/mentionModel.ts` (each has its own insert, row-move and close-on-space rule); merging them is left for a joint change.
+  - **A mention is one unit in Messages' boxes** (the composer, the thread box, the inline edit, the Threads quick reply: one hook, `useComposerSuggest`), through the shared `mentionUnits` without a second implementation: Backspace right after a whole mention and Delete right before one take it in one browser edit (undoable); an edit that still breaks one (a word deletion, a drop, an IME composition, settled once at compositionend) removes the rest of it with `settleEdit` and keeps what was typed; the box keeps its own history (`recordHistory` / `settleHistory`), so undo and redo bring a mention back with its kind and id. The textareas stay uncontrolled and the token map stays bound to place and kind (D1545); writes by the format bar and the emoji list still only move tokens (a bold wrap keeps a mention). One function was added to `mentionUnits`: `snapSelection`, so the caret never rests inside a mention (it goes to the edge it moved towards, a click to the nearer one) and a selection takes whole mentions (Shift+arrow back out gives one up); typing inside a name is therefore not possible. A caret right after a mention no longer opens the `@` list for its own name (as `MentionTextarea` already did).
+  - **Messages search builds snippets after ranking** (D1721's two stages): the ranked, access-checked query and the `has:pin` query select no snippet; the page's rows get theirs afterwards, by `seq`, from each row's indexed text (`body`, `files`) copied into a private in-memory FTS5 table with the same tokenizer and columns, where `snippet(…, -1, '', '', '…', 12)` is byte for byte the main index's (it reads only that row's hits and picks the column the same way, so file-name hits still show the name), and the main index is never asked to match by rowid (D1722's prefix cost). The shared `server/searchSnippets.ts` is not used for the text itself: its long-text windows would change previews, and the brief required them identical; only its tokenizer constant is imported. Compared with the code before (a copy of the old module run side by side on one fixture: 8,000 messages in a public and a private conversation, a dense 12 KB text every 50th, file names on every 13th, 80 dense pinned messages; two people, 14 queries, paged): 13,765 hits, identical pages (ids, order, `hasMore`, cursors, snippets); also on 2,000 messages, 5,546 hits. Timings (median of 5, one page, wall ms, before → after): `has:pin` with a word, limit 20: 198 → 94 and 177 → 74; limit 50: 208 → 158 and 176 → 140 (the pins are sorted before LIMIT, so the old query ran snippet() for every matching pin); ordinary word searches got slower by the per-row copy: 3.5 → 5.0 and 9.1 → 12.8 (a word in dense texts, limit 20 / 50), 1.2 → 2.4 and 3.1 → 6.2 (`release`), 0.4 → 1.9 and 0.6 → 3.9 (`budget`, file names), unchanged for a two-letter word. The ranked word query reads its matches newest first without a sort, so before this change it already ran snippet() only for the rows it returned; the copy costs about 50–70 µs a row. Kept for `has:pin`, for the rule (D1721: no snippet in a ranked query) and so that no snippet ever asks the main index to match; a cheaper stage 2 is a leftover.
+- **Alternatives / reasoning:** each is the smaller or safer of the obvious options. For the mention units, a controlled textarea (as `MentionTextarea`) would have reintroduced the per-key restyle Messages left in MSG-C; settling in the change handler keeps the boxes uncontrolled. For snippets, `rowid IN (page)` with MATCH on the main index would merge a prefix's words once per row; whole-text snippets of a page are bounded by the 40,000-character message limit.
+- **Fit:** D1545, D1595–D1601, D1721–D1723, D1733–D1741, D1742; T806–T812.
+- **Status:** reversible, each one.
+
+## D1603: Review F fixes
+
+- **Date:** 2026-12-10. **Decided by:** reviewer + fix worker + director sign-off.
+- **Context:** the independent review of MSG-F found the Audit log's readers scanning every Chat turn since T808 (H1), `has:pin` visiting every pin on the instance (M1), `mentionables.changed` as an unbounded fan-out (M2), the draft-upload discard binning uploads made for other hosts (L1), a write path list for T809 that missed some changes (L3), the Threads quick reply not following can-post (L4), and a thread read that can swallow an answer finishing during the read timer (L2).
+- **Decision detail:**
+  - **The audit readers read two kinds in two branches.** Migration 180 adds three partial indexes on the Chat module's `agent_runs` holding only Messages runs (`via = 'chat' AND chat_id IS NULL AND label = 'messages'`): by `queued_at DESC`, `(agent_id, queued_at DESC)` and `(user_id, queued_at DESC)`. The list and the export take each kind's newest `limit` rows in its own subquery (040's `via <> 'chat'` indexes, 180's) and merge them (`UNION ALL`, then the same `ORDER BY queued_at DESC, id DESC LIMIT`); the facets and the nav gate (`auditVisibleTo`, on sign-in and every `/api/auth/me`) are a `UNION` / `UNION ALL … LIMIT 1` of the two branches; one-row reads by id keep the single filter (a primary-key lookup). SQLite's OR optimisation cannot use a partial index's predicate as a constraint, so the OR form stayed a full scan. An install without Messages runs pays nothing: the new indexes are empty and the API branch's plan is the one it had. Measured with 200,000 Chat turns, 50 API runs and 50 Messages runs: `auditVisibleTo` 33.5 → 0.02 ms, an admin's list 39.6 → 0.39 ms, a member's list 38.6 → 0.41 ms, by agent 40.9 → 0.25 ms, facets (admin) 77.0 → 0.14 ms, a member's export 39.0 → 1.06 ms; the answers are those of the single filter row for row (tests/messagesAuditIndexes.test.ts).
+  - **`has:pin` starts from readable conversations.** With `in:` the pins are that conversation's (`p.channel_id = $channelId`, index `message_pins_recent`); otherwise a `MATERIALIZED` CTE lists the conversations the person can read (the `readableChannelSql` rule) and only their pins are joined, by conversation. Left in the join, SQLite checked the readable rule (a correlated subquery) only after joining each pin: 62 ms with 50,000 pins in 500 unreadable conversations, 0.4 ms now. Hits, order, cursors and snippets unchanged (the MSG-F oracle tests).
+  - **`mentionables.changed` is coalesced, and only real changes count.** A share write bumps only when the access's canonical ETag changed; an agent delete only when it binned something. The instance bumps at most once per 5 s; a change inside the window schedules one trailing bump at its end (later ones join it; the timer is `unref`'d), so a burst costs each stream at most two frames and the last change always reaches it. The stream's wake for it is its own (no `dirty`), so it runs no event-log query. The client keeps its single jittered reload. Also on (L3, one-line hooks): an agent renamed or given another icon, colour or provider, an agent restored from the Bin, a provider's chat switched on or off, any role change (not only one crossing Chat's roles: the team service would need the agents' settings to tell), a block and an unblock. Files touched outside Messages: `server/agents/sharing.ts`, `agentsService.ts`, `bin.ts`, `providers.ts`, `server/team/service.ts`.
+  - **The discard route bins only uploads the message box made.** The documents table records no host for an upload (its `purpose` CHECK is frozen at three values), so the upload route notes `?attachTo=message` uploads in the server's memory (`server/messages/draftUploads.ts`, imports nothing; kept for the sweeper's day, at most 10,000) and `DELETE /api/messages/uploads/:id` also requires that note: an upload made for a note, event, card, row, chat, comment or whiteboard is the same 404. After a restart a removed chip's upload answers 404 and the sweeper bins it a day later, as before MSG-F. No migration.
+  - **The Threads quick reply follows can-post.** The server's rule is `live && level ≥ post`; every listed conversation is a membership (post level, D338 lets viewers and guests post where they are members), so the box shows for a listed conversation that is not archived. A workspace viewer member keeps the box (they may post there).
+  - **L2 is recorded, not fixed:** the fix needs the client to send the activity mark it rendered, and the Messages main chunk has no room for it now (TODO).
+- **Alternatives:** H1: widen the old partial indexes' predicate (a rebuild of Chat's indexes, every Chat turn excluded only by a longer predicate) or a separate audit table for Messages runs (a second write per run); M1: keep the `CROSS JOIN` from pins with an `IN (readable ids)` filter (still visits pins first); M2: rate-limit share writes (does not stop a burst of real changes from many people) or a per-person frame (would name whose list changed); L1: widen `documents.purpose` (a table rebuild for one discard rule) or keep the behaviour and reword T807.
+- **Fit:** D1595–D1602; T775, T807–T809, T812; the Audit log's plans (040).
+- **Status:** reversible, each one; migration 180 only adds indexes.
+
+## D1604: UX review F fixes
+
+- **Date:** 2026-12-10. **Decided by:** UX reviewer + fix worker + director sign-off.
+- **Context:** the UX review of MSG-F found the first keys typed into the edit box lost (H1) and the full picker's search losing its first keys (M2), both from the lazy parts' first use taking 333–404 ms; Backspace before a mention removing it (H2) and a letter typed right after one removing it (M1), both because Messages used the cards' word-boundary rule; the Threads quick reply forgetting its text on Back (M3); Escape in it and removing a file chip leaving focus on the page (M4); and four small items.
+- **Decision detail:**
+  - **The root cause of the delay was React's Suspense reveal throttle** (a boundary is revealed at least 300 ms after its fallback), not the fetch: even a preloaded `React.lazy` part suspends once on first render. `lazyPart` now keeps the loaded component and renders it directly once the module is in, with no Suspense on that path.
+  - **Parts are fetched at idle after paint, and on intent.** After Messages' first paint (a frame), one part per `requestIdleCallback` (2 s timeout; a 50 ms timer where there is none), never when the browser says `saveData`; pointer-enter on a row, focus on the composer and pointer-enter/focus on Add reaction fetch what they can open at once. The old 1,500 ms views preload is gone.
+  - **Stand-ins hold the keys while a part loads.** The edit box's stand-in is the same form (a textarea with the text, a blank format row, the actions) and hands its value, selection and focus to the real box; the full picker's stand-in holds keys at the window and the picker puts them into its search. Keys never reach the main composer.
+  - **A mention stands while its text is at its place** (`standingTokens`, Messages only), so glued text keeps it: Backspace before one takes the space, a letter after one is sent as `@[Name](user:id)x` (`storedStanding`). Cards keep the word-boundary rule: `src/ui/mentions/mentionUnits.ts` takes an optional `live` rule, default unchanged.
+  - **A whole-mention removal goes through the browser's editing** (`execCommand`), so it is on the textarea's undo stack; the undo that lands on the half-cut name undoes once more, so one Ctrl+Z restores the mention.
+  - **The caret snaps out of a name** on `selectionchange` (not while the pointer is pressed), pointer-up and touch-end, besides `select`.
+  - **The quick reply's draft is the thread's draft** (the thread box's localStorage key), read and written through the quick-reply host, so the views' chunk does not pull `composerModel` into the main chunk (that import alone added 0.95 KB gzip).
+  - **Escape in a quick reply focuses the card's View thread; removing a file chip** focuses the message box, or from the keyboard the next chip's × (the previous one for the last).
+  - **Low:** the link sheet starts on **Open** (Enter opens, Escape cancels), the Threads card passes the owner to the same `agentErrorText` as the thread pane, the Audit log intro names answers in Messages as metadata, two heavy migration tests get 30 s.
+  - **The Threads view's scroll position is not restored on Back,** because no other Messages view restores it (TODO).
+- **Alternatives:** H1: preloading without rendering directly (still 300 ms), or bundling the edit box into the main chunk (over the 60 KB budget). H2/M1: keep the card rule and only special-case Backspace (a letter after a mention would still remove it). Undo: rebuilding the textarea's history in our own stack (a second undo model beside the browser's).
+- **Fit:** D1602, D1603; the main chunk stays under 60 KB gzip (59.72 KB).
+- **Status:** reversible, each one; no migration.
+
+## D1605: MSG-F closes with the edit box and picker loaded ahead, and thin chunk headroom again
+
+- **Date:** 2026-12-10. **Decided by:** feature director, after the closing QA.
+- **Context:** the wave's first step moved parts out of the Messages chunk (59.89 → 56.75 KB gzip). The UX review then found the price: the first use of the edit box and the full picker lost keystrokes while their code loaded. The fixes (parts fetched at idle and on intent, rendered without a Suspense reveal delay, stand-ins that hold typed keys) and the mention-unit hook brought the chunk back to 59.72 KB of the 60 KB budget.
+- **Alternatives:** (a) revert the split and keep the edit box in the main chunk: no stand-in needed, but over budget with the wave's other additions; (b) keep the split and accept lost first keys: under budget with room, and wrong where people type fastest; (c) keep the split, hold the keys, and accept 0.28 KB of headroom (chosen); (d) raise the budget: not ours to raise.
+- **Reasoning:** a lost or misdirected keystroke is a correctness bug in the most used box of the most used feature; a kilobyte is not. Measured after: the edit box appears in 11–24 ms on first use and every character typed at 0/50/100/250 ms arrives in it; the picker in 39–86 ms.
+- **Decision detail:** the next Messages feature starts, again, by moving a part out (candidates recorded in TODO: the mention-unit glue, the stand-ins' shared form, the composer's file handling). Closing QA findings not fixed in this wave are recorded in TODO, none HIGH: the edit box is not a Back target at 390; the phone picker's focus goes to a cell; a mention has no visual token in the box. Feel budgets met (cached switch p95 30 ms, cold p75 121 ms, send→echo 4.6 ms, echo→ack 25 ms, prepend drift within 0.4 px); layout shift is 0 inside Messages on load, 0.0005 from the shell's sidebar foot as before.
+- **Fit:** D1594 (room first), D1604 (the fixes), the 60 KB budget from MSG-A.
+- **Status:** reversible.

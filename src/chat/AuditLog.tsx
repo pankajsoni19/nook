@@ -54,8 +54,8 @@ export function formatDuration(ms: number | null | undefined) {
 export function auditCardMeta(run: AuditRunSummary) {
   const tokens = run.promptTokens + run.completionTokens;
   return [
-    run.via === "reports" ? "Report generation" : run.key ? `${run.key.name} (${run.key.prefix}…)` : "Key removed",
-    run.via === "reports" ? null : run.via === "mcp" ? "MCP" : "API",
+    run.via === "messages" ? "In Messages" : run.via === "reports" ? "Report generation" : run.key ? `${run.key.name} (${run.key.prefix}…)` : "Key removed",
+    run.via === "reports" || run.via === "messages" ? null : run.via === "mcp" ? "MCP" : "API",
     `${run.steps} ${run.steps === 1 ? "step" : "steps"}`,
     run.toolCalls ? `${run.toolCalls} ${run.toolCalls === 1 ? "tool call" : "tool calls"}` : null,
     `${tokens.toLocaleString()} tokens${run.estimated ? " (est.)" : ""}`,
@@ -166,7 +166,7 @@ export function AuditLog({ route, role, phone, go, back, context }: AuditLogProp
       {/* On the list alone this is the in-app Back (history parity); beside an open run it goes to the chats. */}
       <button type="button" className="chat-link audit-back-link" onClick={() => { if (runId) go(chatRoute()); else back(); }}><ChevronLeft aria-hidden="true" />Chats</button>
       <h2 className="audit-title"><ScrollText aria-hidden="true" />Audit log</h2>
-      <p className="chat-muted">Runs of your agents through API keys and MCP, kept for a limited time. They never appear as chats.{admin ? " As an admin you see every key's runs as metadata; their content only for your own keys." : ""}</p>
+      <p className="chat-muted">Runs of your agents through API keys and MCP, and their answers in Messages (as metadata), kept for a limited time; none of them appear as chats.{admin ? " As an admin you see every key's runs as metadata; their content only for your own keys." : ""}</p>
       <div className="audit-actions">
         <button type="button" className="secondary-button" onClick={() => setFiltering(true)} aria-haspopup="dialog"><Filter aria-hidden="true" />Filters{count ? ` (${count})` : ""}</button>
         <a className="secondary-button" href={auditExportUrl(filter)} download title="Your own runs that match the filters, up to 1,000, as JSON"><Download aria-hidden="true" />Export</a>
@@ -209,7 +209,7 @@ function AuditRunView({ run, phone, onBack, context }: { run: AuditRunDetail; ph
       {run.full && <a className="secondary-button audit-export-one" href={auditExportUrl({}, run.id)} download><Download aria-hidden="true" />Export</a>}
     </header>
     <dl className="audit-facts">
-      {run.via === "reports" ? <div><dt>Source</dt><dd>Report generation (no key)</dd></div> : <div><dt>Key</dt><dd><KeyRound aria-hidden="true" />{run.key ? `${run.key.name} (${run.key.prefix}…)` : "Key removed"} · {run.via === "mcp" ? "MCP" : "REST API"}</dd></div>}
+      {run.via === "messages" ? <div><dt>Source</dt><dd>In Messages (no key)</dd></div> : run.via === "reports" ? <div><dt>Source</dt><dd>Report generation (no key)</dd></div> : <div><dt>Key</dt><dd><KeyRound aria-hidden="true" />{run.key ? `${run.key.name} (${run.key.prefix}…)` : "Key removed"} · {run.via === "mcp" ? "MCP" : "REST API"}</dd></div>}
       {!run.full && <div><dt>Owner</dt><dd>{run.owner.displayName ?? "Removed account"}</dd></div>}
       <div><dt>Started</dt><dd>{formatWhen(run.queuedAt)}</dd></div>
       <div><dt>Model</dt><dd><code>{run.model}</code></dd></div>
@@ -220,7 +220,7 @@ function AuditRunView({ run, phone, onBack, context }: { run: AuditRunDetail; ph
       {run.full && run.clientAddress && <div><dt>From</dt><dd>{run.clientAddress}</dd></div>}
       {run.purgeAfter && <div><dt>Kept until</dt><dd>{formatDay(run.purgeAfter)}</dd></div>}
     </dl>
-    {!run.full && <p className="audit-notice" role="note">Metadata only: the input, output, arguments, and results belong to the key's owner. Tools used: {run.toolNames.length ? run.toolNames.join(", ") : "none"}.</p>}
+    {!run.full && <p className="audit-notice" role="note">{run.via === "messages" ? "Metadata only: the question and the answer stay in the conversation." : "Metadata only: the input, output, arguments, and results belong to the key's owner."} Tools used: {run.toolNames.length ? run.toolNames.join(", ") : "none"}.</p>}
     {run.full && <section className="audit-block"><h3>Input</h3><pre className="audit-pre">{run.input ?? ""}</pre></section>}
     <ol className="audit-timeline" aria-label="Steps">
       {run.timeline.map((step) => <AuditStep key={step.seq} step={step} full={run.full} />)}

@@ -3,10 +3,11 @@ import type { MentionableAgent, MentionablePerson } from "../shared/messages";
 import {
   displayMentions, holdsAgent, insertMentionRow, liveTokens, nameMatch, PEOPLE_BEFORE_AGENTS, agentRows, rebaseTokens, storedMentions, textEdit, tokensAfterPick, withAgents,
   type MentionRow, type MentionToken
-} from "../src/messages/messageMentionsModel";
+} from "../src/ui/mentions/mentionTokensModel";
 import { applyFormat } from "../src/messages/formatModel";
 import { applyEvent, dropChannel, initialState, noteCancelled, removeAgentReply, replaceMessage, summaryTiles, thinkingName, trackAgentReply, applyThreadPage, type MessagesState } from "../src/messages/storeModel";
-import { cardReplies, fresherCopy, threadLiveKey } from "../src/messages/viewsModel";
+import { threadLiveKey } from "../src/messages/viewsModel";
+import { cardReplies, fresherCopy } from "../src/messages/viewsPageModel";
 import { CHANNEL_ID, message, messageId, ME } from "./support/messagesFixtures";
 
 /**

@@ -2,6 +2,26 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+- **An agent's late answer is new to you.** If you read a thread while an agent was still "Thinking…", its answer (or the sentence saying it could not answer) now counts as unread in the thread and in Threads when it arrives, in the same place in the thread.
+- **Agent limits say how long.** When you have asked agents too often, the note under your message now says about how long to wait ("Try again in about 2 minutes."), worked out from the limit itself instead of always "a minute".
+- **Searching pinned messages** (`has:pin`) finds them all at once: no more pages that come back empty with "Search older messages".
+- **Search finds file names.** Searching messages also matches the names of the files on them, so `q3-report` finds a message that only carries `q3-report.pdf`; a file you remove or put in the Bin stops matching, and only people who can read the message ever find it.
+- **Removing a file before sending cleans up.** A file you upload in the message box and then remove (its ×) goes to your Bin at once, instead of waiting a day in Files › Attachments; restore it from the Bin if you change your mind.
+- **Agent answers in Messages show in the Audit log.** Each one is listed, marked **In Messages**, with who asked, which agent, when, the tokens and the outcome; the question and the answer stay in the conversation, which the log never names.
+- **The @ list keeps up with agent changes.** When an agent is shared or deleted, a provider is added or removed, or the roles allowed to use agents change, open conversations fetch the @ list anew the next time you type @.
+- **Long pinned messages fold.** In the Pins pane a long pin fades out over its last line with **Show more**; **Show less** folds it again. Short pins show neither.
+- **A thread link under the wrong conversation finds its way.** A link to a thread with another conversation's name in it now opens the thread in its own conversation; if you cannot read that conversation, it says the thread is not available, as for a link that never existed.
+- **Formatting while you edit.** Editing a message shows the same formatting row as the message box, with the same keyboard shortcuts, Ctrl+Shift+U (⌘⇧U) for a link included.
+- **Reply from Threads.** Each card on the Threads page has a reply box: type and press Enter to answer that thread without opening it. A reply that fails says **Not sent** with **Retry**, as in a thread; there is no box where you cannot post. What you type there is the thread's draft (the same one its thread box keeps), so Back and Forward find it, and Esc moves to the card's **View thread**.
+- **The Threads count is exact.** The number next to Threads counts every followed thread with new replies, also those beyond the first page.
+- **`@channel` asks first in big conversations.** Sending a message (or saving an edit) that notifies everyone in a large conversation asks once, naming how many people it will notify; Enter sends, Cancel takes you back to your text as you left it.
+- **Public channels say where messages go.** A public channel whose messages are also sent to another service shows the same line under its header as a private one does.
+- **A mention is one piece in Messages.** In the message box, a thread's box, the edit box and the Threads reply box, an @mention behaves as one unit: Backspace right after it (or Delete right before it) removes the whole "@Name", the cursor never stops inside a name, selecting part of a name selects all of it, text typed right next to a mention keeps it a mention (as in Slack: "@Priya Patel's"), and Ctrl+Z (⌘Z) brings a removed mention back still linked to the same person. A caret right after a mention no longer opens the @ list for that name.
+- **Messages opens with less code to load,** and searching messages builds the preview lines only for the results shown, with the same results and previews as before. What a click or a key opens (the edit box, the full emoji picker, the sheets) is fetched in the background once Messages is on screen, so it appears at once, and what you type while it opens is never lost.
+- Upgrade: migrations 178–180 (see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades)); 179 rebuilds the message search index once (about a second per 100,000 messages); 180 adds three small indexes for the Audit log.
+
 ## v0.55.1 — 2026-12-09
 
 Fixes on top of v0.55.0: faster search previews in every app, Files finds files that match only in their text, @Name mentions in card comments, and smaller fixes in Tasks, the phone menu and row counts.

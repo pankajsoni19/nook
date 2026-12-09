@@ -620,7 +620,8 @@ describe("a part that fails to load (D1588)", () => {
 describe("the chunk boundary", () => {
   test("the new UI (agent parts, previews, sheets) is never imported statically by the Messages chunk", () => {
     const dir = join(import.meta.dir, "..", "src", "messages");
-    const lazyOnly = ["AgentParts", "PreviewCards", "Sheets", "Views", "DetailsSheet", "ChannelDialogs", "DmPicker", "CardActions"];
+    // MSG-F (the chunk budget): the row's after-a-click parts and the composer's chips joined them.
+    const lazyOnly = ["AgentParts", "PreviewCards", "Sheets", "Views", "DetailsSheet", "ChannelDialogs", "DmPicker", "CardActions", "RowParts", "ComposerParts"];
     for (const file of readdirSync(dir).filter((name) => /\.tsx?$/.test(name))) {
       const source = readFileSync(join(dir, file), "utf8");
       for (const target of lazyOnly) {
@@ -632,9 +633,22 @@ describe("the chunk boundary", () => {
       }
     }
     // The lazy chunks import nothing of the Messages chunk's state (the bundler would split it).
-    for (const file of ["AgentParts.tsx", "PreviewCards.tsx"]) expect(readFileSync(join(dir, file), "utf8")).not.toMatch(/from "\.\/(store|storeModel|api|MessageRow|MessagesApp)"/);
+    for (const file of ["AgentParts.tsx", "PreviewCards.tsx", "ComposerParts.tsx"]) expect(readFileSync(join(dir, file), "utf8")).not.toMatch(/from "\.\/(store|storeModel|api|MessageRow|MessagesApp)"/);
     // MSG-E closing (the 60 KB budget): the Pins pane rides in the views' chunk; it reads no store value itself (its host does).
     expect(readFileSync(join(dir, "MessagesApp.tsx"), "utf8")).not.toMatch(/^import (?!type )[^;]*from "\.\/PinsPane"/m);
     expect(readFileSync(join(dir, "PinsPane.tsx"), "utf8")).not.toMatch(/^import (?!type )[^;]*from "\.\/(store|storeModel|MessagesApp|MessageRow)"/m);
+  });
+
+  test("MSG-F: the pages' model and the after-a-click parts stay out of the Messages chunk", () => {
+    const dir = join(import.meta.dir, "..", "src", "messages");
+    // Only the lazy views (and the details' Integrations) read the pages' model.
+    const readers = readdirSync(dir).filter((name) => /\.tsx?$/.test(name) && /from "\.\/viewsPageModel"/.test(readFileSync(join(dir, name), "utf8")));
+    expect(readers.sort()).toEqual(["Integrations.tsx", "PinsPane.tsx", "Views.tsx"]);
+    // The row keeps the message on screen while the edit box's code loads (no blank row, nothing moves first).
+    const row = readFileSync(join(dir, "MessageRow.tsx"), "utf8");
+    expect(row).toMatch(/<Suspense fallback=\{shown\}><EditBox message=\{message\} \/><\/Suspense>/);
+    expect(row).not.toMatch(/function EditForm|function FullReactionPicker|function PostNoticeBar/);
+    // The composer's chips get the attach helpers handed in (ComposerParts imports nothing of the chunk but types).
+    expect(readFileSync(join(dir, "ComposerParts.tsx"), "utf8")).not.toMatch(/^import (?!type )[^;]*from "\.\/(?!\.)/m);
   });
 });

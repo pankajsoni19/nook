@@ -98,7 +98,8 @@ describe("finding 1 (T800): one member cannot shut agents out of a conversation"
       } else refusals.push(asked.body.agent);
     }
     expect(runs).toHaveLength(MESSAGE_LIMITS.agentRunsPerPersonPerMinute);
-    expect(refusals).toEqual([{ refused: "YOUR_LIMIT", window: "minute" }, { refused: "YOUR_LIMIT", window: "minute" }, { refused: "YOUR_LIMIT", window: "minute" }]);
+    const minuteRefusal = { refused: "YOUR_LIMIT", window: "minute", retryAfterS: expect.any(Number) };
+    expect(refusals).toEqual([minuteRefusal, minuteRefusal, minuteRefusal]);
     for (const runId of runs) expect((await waitRunEnded(runId)).status).toBe("cancelled");
     // Cancelled before any output: the room's charge was given back; Bo's own share was not.
     expect(bucket(`msg_agents_min:${room.id}`)).toBe(0);
@@ -109,7 +110,8 @@ describe("finding 1 (T800): one member cannot shut agents out of a conversation"
     expect(owner.body.agent).toEqual({ started: true, messageId: expect.any(String) });
     await waitDone(owner.body.agent.messageId);
     // MSG-E fixes (B7): worded for the window that refused.
-    expect(agentRefusalText("YOUR_LIMIT", "minute")).toBe("You've just asked agents here twice. Try again in a minute.");
+    expect(agentRefusalText("YOUR_LIMIT", "minute")).toBe("You've just asked agents here twice. Try again in about 2 minutes.");
+    expect(agentRefusalText("YOUR_LIMIT", "minute", 45)).toBe("You've just asked agents here twice. Try again in about a minute.");
     expect(agentRefusalText("YOUR_LIMIT", "hour")).toBe("You've asked agents here 8 times in the last hour. Try again later.");
     expect(AGENT_REFUSAL_TEXT.YOUR_LIMIT).toBe("You've asked agents here 8 times in the last hour. Try again later.");
   });
@@ -131,7 +133,7 @@ describe("finding 1 (T800): one member cannot shut agents out of a conversation"
     }
     expect(started).toBe(MESSAGE_LIMITS.agentRunsPerPersonPerHour);
     clock += 121_000;
-    expect((await mentionAgent(bo, room.id, `${helperMention()} again`)).body.agent).toEqual({ refused: "YOUR_LIMIT", window: "hour" });
+    expect((await mentionAgent(bo, room.id, `${helperMention()} again`)).body.agent).toEqual({ refused: "YOUR_LIMIT", window: "hour", retryAfterS: expect.any(Number) });
     const other = await mentionAgent(cy, room.id, `${helperMention()} cy`);
     expect(other.body.agent.started).toBe(true);
     await waitDone(other.body.agent.messageId);
@@ -320,6 +322,39 @@ describe("finding 6: a change of access mid-run stops the run", () => {
       } finally {
         const again = await api(admin, "GET", "/workspace/settings");
         expect((await api(admin, "PUT", "/workspace/settings", { settings: { messagesAgents: true }, revision: again.body.revision })).status).toBe(200);
+      }
+    } finally {
+      runWatch.intervalMs = before;
+    }
+  }, 30_000);
+
+  test("docs/OPERATIONS.md 'Turning it off' as built (MSG-F): an answer under way stops, a new mention is refused at once, posted answers stay", async () => {
+    const { runWatch } = await import("../server/agents/loop");
+    const before = runWatch.intervalMs;
+    runWatch.intervalMs = 50;
+    const setSwitch = async (on: boolean) => {
+      const current = await api(admin, "GET", "/workspace/settings");
+      expect((await api(admin, "PUT", "/workspace/settings", { settings: { messagesAgents: on }, revision: current.body.revision })).status).toBe(200);
+    };
+    try {
+      const room = await newChannel(asha);
+      const done = await mentionAgent(asha, room.id, `${helperMention()} quick`);
+      const answered = await waitDone(done.body.agent.messageId);
+      const underWay = await mentionAgent(asha, room.id, `${helperMention()} INJECT slow`);
+      expect(underWay.body.agent.started).toBe(true);
+      await setSwitch(false);
+      try {
+        // Under way: stops (it does not finish), with "this is no longer allowed here".
+        expect(await waitDone(underWay.body.agent.messageId)).toMatchObject({ agent_state: "failed", agent_error: "NO_LONGER_ALLOWED" });
+        // New: refused at once (the message posts; the mention stays text).
+        const refused = await mentionAgent(asha, room.id, `${helperMention()} after`);
+        expect(refused.status).toBe(201);
+        expect(refused.body.agent).toEqual({ refused: "AGENTS_OFF" });
+        // Posted: stays as it was.
+        expect(answered?.agent_state).toBe("done");
+        expect(stateOf(done.body.agent.messageId)).toEqual(answered);
+      } finally {
+        await setSwitch(true);
       }
     } finally {
       runWatch.intervalMs = before;

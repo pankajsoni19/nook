@@ -3,7 +3,7 @@ import { Hash, Lock, MessageSquareText } from "lucide-react";
 import { WORKSPACE_MODULE_LABELS } from "../../shared/workspaceModules";
 import type { SearchRendererDef, WorkspaceClientModule } from "../workspaceModules/types";
 import { formatMessagesPath, formatSearchQuery, parseMessagesRoute } from "./routeModel";
-import { plainMentions } from "./messageMentionsModel";
+import { plainMentions } from "../ui/mentions/mentionTokensModel";
 import { useMessagesSidebarBadge } from "./sidebarBadge";
 
 const CHANNELS_RENDERER: SearchRendererDef = {

@@ -7,6 +7,7 @@ import { reactionAggregates } from "../reactions/service";
 import { MESSAGE_LIMITS, type MessageEventData } from "../../shared/messages";
 import { account } from "./access";
 import { cursorState, lastEventId, subscribeStreams, takeStreamSlot, type EventRow } from "./events";
+import { mentionablesVersion, setMentionablesWaker } from "./mentionables";
 import { channelSummary, memberCount, memberView, messageRow, messageView, readUpdate } from "./service";
 
 /**
@@ -19,6 +20,12 @@ import { channelSummary, memberCount, memberView, messageRow, messageView, readU
  * more than 1,000 events, gets `event: reset` and the client refetches. `block_action` rows (a card
  * button click, D1570) are never sent here: they are for the card's author's keys (server/messages/keyFeed.ts).
  */
+
+/** T809 (D1603): the open streams' wakers for `mentionables.changed`; a wake here runs no event-log query. */
+const mentionablesWakers = new Set<() => void>();
+setMentionablesWaker(() => { queueMicrotask(() => { for (const wake of [...mentionablesWakers]) wake(); }); });
+/** Tests only: streams listening for `mentionables.changed`. */
+export const mentionablesListenerCount = () => mentionablesWakers.size;
 
 /** The rows after `after` that `userId` may receive now (membership checked in the query, at send time). */
 const DELIVERABLE = `FROM message_events e WHERE e.id > $after AND e.type <> 'block_action' AND (
@@ -104,6 +111,8 @@ export function eventStream(c: Context<AppEnv>) {
     let wake: (() => void) | null = null;
     let dirty = true;
     const unsubscribe = subscribeStreams(() => { dirty = true; wake?.(); });
+    const onMentionables = () => { wake?.(); };
+    mentionablesWakers.add(onMentionables);
     const { pingMs, accessCheckMs } = SSE_TIMING;
     const tick = setInterval(() => { wake?.(); }, Math.min(pingMs, accessCheckMs));
     stream.onAbort(() => { wake?.(); });
@@ -114,6 +123,7 @@ export function eventStream(c: Context<AppEnv>) {
       await stream.write(frame(cursor, "reset", { lastEventId: cursor }));
     };
     let cursor = start ?? lastEventId();
+    let mentionables = mentionablesVersion();
     try {
       await stream.write(": open\n\n");
       if (start !== null && (cursorState(start) === "reset" || tooFarBehind(userId, start, MESSAGE_LIMITS.replayMax))) await reset();
@@ -142,15 +152,22 @@ export function eventStream(c: Context<AppEnv>) {
           }
           continue;
         }
+        // T809: one content-free frame however many changes came together (no id: not a log row).
+        if (mentionables !== mentionablesVersion()) {
+          mentionables = mentionablesVersion();
+          await stream.write("event: mentionables.changed\ndata: {}\n\n");
+          continue;
+        }
         if (Date.now() - lastPing >= pingMs) { lastPing = Date.now(); await stream.write(": ping\n\n"); }
         // A write that landed during the ping must not wait for the next wake.
-        if (dirty) continue;
+        if (dirty || mentionables !== mentionablesVersion()) continue;
         await new Promise<void>((resolve) => { wake = resolve; });
         wake = null;
       }
     } finally {
       clearInterval(tick);
       unsubscribe();
+      mentionablesWakers.delete(onMentionables);
       release();
     }
   }, async () => { release(); });

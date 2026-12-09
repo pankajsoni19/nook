@@ -24,6 +24,7 @@ import { sourceAccessChangedHook } from "./knowledge/hooks";
 import { isHostKind } from "./attachments/hosts";
 import { ensureSystemFolder, isSystemFolder, SYSTEM_FOLDER_BODY, SYSTEM_FOLDER_MESSAGE } from "./attachments/service";
 import { logger } from "./log";
+import { rememberMessageUpload } from "./messages/draftUploads";
 
 const slog = logger("files");
 
@@ -470,6 +471,7 @@ async function handleUpload(c: Context<AppEnv>) {
     const received = await receiveSingleFile(c.req.raw, writer);
     const name = sanitizeDisplayName(received.filename, "upload")!;
     const result = await commitReceived(userId, id, writer, received, { folderId, purpose, uploadKey, name }, () => { committed = true; });
+    if (attachTo === "message") rememberMessageUpload(result.document.id, userId); // T807 (D1603): the composer may discard it.
     return uploadResponse(c, result.document, result.replay);
   } catch (error) {
     if (error instanceof UploadError) {

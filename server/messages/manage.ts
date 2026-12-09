@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { purgeAfterFrom } from "../bin";
 import { canWriteContent } from "../team/userRole";
 import {
@@ -45,7 +45,7 @@ export function setPin(messageId: string, userId: string, on: boolean, options: 
       systemMessage(channel.id, { type: "pinned", actorId: userId, messageId: message.id }, events, userId);
       audit(userId, null, "messages.message_pinned", { channelId: channel.id, messageId: message.id });
     } else {
-      if (!db.query("DELETE FROM message_pins WHERE channel_id = ? AND message_id = ?").run(channel.id, message.id).changes) return;
+      if (!changedRows(db.query("DELETE FROM message_pins WHERE channel_id = ? AND message_id = ?"), channel.id, message.id)) return;
       audit(userId, null, "messages.message_unpinned", { channelId: channel.id, messageId: message.id });
     }
     events.push({ channelId: channel.id, type: "message.updated", messageId: message.id, actorId: userId });
@@ -288,7 +288,7 @@ export function updateMembership(ref: string, userId: string, patch: MembershipP
     if (patch.muted !== undefined) { sets.push("muted = ?"); values.push(patch.muted ? 1 : 0); }
     if (patch.starred !== undefined) { sets.push("starred = ?"); values.push(patch.starred ? 1 : 0); }
     if (!sets.length) return;
-    if (db.query(`UPDATE channel_members SET ${sets.join(", ")} WHERE channel_id = ? AND user_id = ?`).run(...values, channel.id, userId).changes) {
+    if (changedRows(db.query(`UPDATE channel_members SET ${sets.join(", ")} WHERE channel_id = ? AND user_id = ?`), ...values, channel.id, userId)) {
       events.push({ channelId: channel.id, type: "read.updated", actorId: userId, targetUserId: userId });
     }
   });

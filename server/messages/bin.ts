@@ -1,5 +1,5 @@
 import { SWEEP_BATCH_SIZE, SWEEP_RESUME_BATCH_SIZE, type BinItem, type BinProvider, type BinSweepCounts, type PurgeOutcome, type PurgeReason, type RestoreOutcome } from "../bin";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { withResourceLock } from "../storage";
 import { logger } from "../log";
 import { messagesPath } from "../../shared/messages";
@@ -45,8 +45,7 @@ const yieldTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 async function purgeNow(id: string, options: { reason: PurgeReason; actorId: string | null; dueBy?: string }): Promise<PurgeOutcome> {
   const marked = db.transaction(() => {
     const retention = options.dueBy === undefined ? "" : " AND (purge_started_at IS NOT NULL OR purge_after <= $dueBy)";
-    const changed = db.query(`UPDATE channels SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`)
-      .run({ startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) }).changes;
+    const changed = changedRows(db.query(`UPDATE channels SET purge_started_at = COALESCE(purge_started_at, $startedAt) WHERE id = $id AND deleted_at IS NOT NULL${retention}`), { startedAt: now(), id, ...(options.dueBy === undefined ? {} : { dueBy: options.dueBy }) });
     if (changed === 0) return false;
     // Thread bell rows name their root message: removed while the roots are still there.
     db.query(`DELETE FROM notifications WHERE module = 'messages' AND (dedupe_key = ? OR dedupe_key IN (
@@ -54,15 +53,12 @@ async function purgeNow(id: string, options: { reason: PurgeReason; actorId: str
     return true;
   })();
   if (!marked) return "not_found";
-  const batches = [
-    db.query("DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE channel_id = ? ORDER BY seq DESC LIMIT ?)"),
-    db.query("DELETE FROM message_events WHERE id IN (SELECT id FROM message_events WHERE channel_id = ? ORDER BY id LIMIT ?)")
-  ];
-  for (const batch of batches) {
-    while (db.transaction(() => batch.run(id, CHANNEL_PURGE_BATCH).changes)() > 0) await yieldTurn();
-  }
+  const messageBatch = db.query("DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE channel_id = ? ORDER BY seq DESC LIMIT ?)");
+  const eventBatch = db.query("DELETE FROM message_events WHERE id IN (SELECT id FROM message_events WHERE channel_id = ? ORDER BY id LIMIT ?)");
+  while (db.transaction(() => changedRows(messageBatch, id, CHANNEL_PURGE_BATCH))() > 0) await yieldTurn();
+  while (db.transaction(() => changedRows(eventBatch, id, CHANNEL_PURGE_BATCH))() > 0) await yieldTurn();
   const purged = db.transaction(() => {
-    if (db.query("DELETE FROM channels WHERE id = ? AND purge_started_at IS NOT NULL").run(id).changes === 0) return false;
+    if (changedRows(db.query("DELETE FROM channels WHERE id = ? AND purge_started_at IS NOT NULL"), id) === 0) return false;
     db.query("DELETE FROM notifications WHERE module = 'messages' AND dedupe_key = ?").run(`messages:c:${id}`);
     audit(options.actorId, null, "messages.channel_purged", { channelId: id, reason: options.reason });
     return true;

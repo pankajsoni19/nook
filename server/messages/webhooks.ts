@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv } from "../auth";
 import { config } from "../config";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { checkSavedEndpoint, EgressError } from "../agents/egress";
 import { openSecret, sealSecret } from "../agents/secrets";
 import { isPrivateAddress } from "../calendar/push";
@@ -449,7 +449,7 @@ export const resetWebhookLimits = () => { sendAgainWindows.clear(); incomingWind
 
 /** Queued deliveries of a webhook waiting for a later time (a retry, the per-minute cap) become due now (D1577). */
 const makeDue = (webhookId: string, at: string) =>
-  db.query("UPDATE message_webhook_deliveries SET next_at = ? WHERE webhook_id = ? AND status = 'queued' AND next_at > ?").run(at, webhookId, at).changes;
+  changedRows(db.query("UPDATE message_webhook_deliveries SET next_at = ? WHERE webhook_id = ? AND status = 'queued' AND next_at > ?"), at, webhookId, at);
 
 /**
  * `POST /webhooks/:id/retry` (D1577): "Retry now": the webhook's waiting deliveries are due at once

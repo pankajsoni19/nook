@@ -7,6 +7,7 @@ import { mailAgentShared } from "../mail/triggers";
 import { AUDIENCE_ALL_USERS, type Role } from "../team/roles";
 import { AgentError } from "./status";
 import { publishChatUpdate } from "./chatUpdates";
+import { mentionablesChanged } from "../messages/mentionables";
 
 /**
  * Sharing agents and chats (Wave 43 "AC-D", plan §5, §6.2, D356, D361, T311, T315), through the
@@ -229,7 +230,10 @@ export function writeShareAccess(kind: ShareKind, id: string, actor: { userId: s
     recordAccessEvent({ actorId: actor.userId, via: "web", action: "item.access_changed", resource: { kind, id }, meta: { ...counts, ...asManager } }, timestamp);
     // QA M1: open readers re-check their access at once (someone taken off gets `gone`).
     if (kind === "chat") publishChatUpdate(id, { type: "chat_changed", data: { revision: (db.query("SELECT revision FROM chats WHERE id = ?").get(id) as { revision: number } | null)?.revision ?? 0 } });
-    return readShareAccess(kind, id, actor.userId);
+    const next = readShareAccess(kind, id, actor.userId);
+    // T809: Messages' @ lists refresh when the access really changed (the canonical ETag; D1603).
+    if (kind === "agent" && next.etag !== current.etag) mentionablesChanged();
+    return next;
   })();
 }
 

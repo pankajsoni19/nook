@@ -11,9 +11,12 @@ import "./agentParts.css";
  * Messages chunk (the row hands it the Cancel request), so the bundler keeps that chunk whole.
  */
 
-/** The words for a refused mention (the server's code; an unknown one reads as "not available"), worded for the limit's window (MSG-E fixes B7). */
-export function AgentRefusal({ code, window = null }: { code: AgentRefusalCode; window?: AgentLimitWindow | null }) {
-  return <p>{AGENT_REFUSAL_TEXT[code] ? agentRefusalText(code, window) : AGENT_REFUSAL_TEXT.AGENT_UNAVAILABLE}</p>;
+/**
+ * The words for a refused mention (the server's code; an unknown one reads as "not available"), worded for
+ * the limit's window (MSG-E fixes B7) and, since MSG-F, with the wait the server computed (`retryAfterS`).
+ */
+export function AgentRefusal({ code, window = null, retryAfterS = null }: { code: AgentRefusalCode; window?: AgentLimitWindow | null; retryAfterS?: number | null }) {
+  return <p>{AGENT_REFUSAL_TEXT[code] ? agentRefusalText(code, window, retryAfterS) : AGENT_REFUSAL_TEXT.AGENT_UNAVAILABLE}</p>;
 }
 
 /** Why a Cancel did not go through, in plain words. */

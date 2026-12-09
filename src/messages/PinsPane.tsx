@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, CircleAlert, CornerDownRight, Pin, PinOff, X } from "lucide-react";
 import type { ChannelView, MessageView } from "../../shared/messages";
 import type { RenderContext } from "../chat/markdown/render";
@@ -7,13 +7,13 @@ import { EmptyState } from "../ui/EmptyState";
 import { failureText } from "./api";
 import { MessageFiles } from "./MessageFiles";
 import { MessageMarkdown } from "./MessageText";
-import { NO_MENTIONS } from "./messageMentionsModel";
+import { NO_MENTIONS } from "../ui/mentions/mentionTokensModel";
 import type { MessagesStore } from "./store";
 import type { PinEntry } from "./storeModel";
 import { fullTimeLabel, hasKnownBlock } from "./timelineModel";
 import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
 import { cardBlockedReason } from "./cardActionsModel";
-import { whenLabel } from "./viewsModel";
+import { pinClamp, whenLabel } from "./viewsPageModel";
 
 /**
  * The Pins panel (docs/plan/MESSAGES.md §8.3, D1555): a conversation's pinned messages, newest pin
@@ -83,7 +83,7 @@ export function PinsPane({ store, pins, channel, me, context, active, onClose, o
                   <div className="msg-pin-body">
                     {message.blocks?.length && hasKnownBlock(message.blocks) ? <PinCard message={message} context={context} blocked={blocked} confirm={confirm} />
                       : message.blocks?.length ? <p className="msg-card-fallback">{message.text}</p>
-                      : message.markdown ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={me} context={context} /></div>
+                      : message.markdown ? <PinText message={message} me={me} context={context} />
                         : message.forward ? <p className="msg-muted">Forwarded message</p> : null}
                     {(message.files?.length ?? 0) > 0 && <MessageFiles files={message.files} />}
                   </div>
@@ -101,6 +101,36 @@ export function PinsPane({ store, pins, channel, me, context, active, onClose, o
             </ul>}
     </div>
   </aside>;
+}
+
+/**
+ * MSG-F: a pinned message's text, clamped at 9em. A long one ends in a fade over its last line with
+ * "Show more", which opens it in place ("Show less" closes it); while clamped, the buttons inside it (a
+ * code block's Copy) are hidden, so no control is ever cut through. A short one shows neither.
+ */
+function PinText({ message, me, context }: { message: MessageView; me: string; context: RenderContext }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [long, setLong] = useState(false);
+  const id = useId();
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element || expanded) return undefined;
+    const measure = () => setLong(pinClamp({ scrollHeight: element.scrollHeight, clientHeight: element.clientHeight }, false, false).long);
+    measure();
+    // Images and fonts arriving later can make it long.
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    for (const child of Array.from(element.children)) observer.observe(child);
+    return () => observer.disconnect();
+  }, [expanded, message.markdown]);
+  const { clamped } = pinClamp(null, expanded, long);
+  return <>
+    <div ref={ref} id={id} className={`msg-body msg-pin-text${clamped ? " msg-pin-clamped" : ""}${expanded ? " msg-pin-open" : ""}`}>
+      <MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={me} context={context} />
+    </div>
+    {long && <button type="button" className="msg-broadcast-link msg-pin-more" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded((value) => !value)}>{expanded ? "Show less" : "Show more"}</button>}
+  </>;
 }
 
 /** A pinned card: its buttons work here as in the timeline (MSG-D). */
