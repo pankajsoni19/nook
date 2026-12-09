@@ -498,9 +498,14 @@ function abandon(job: Job) {
   pump();
 }
 
-/** Stops every executor and fails every search in flight or waiting (shutdown, tests). The next search starts executors again. */
+/**
+ * Stops every executor and fails every search in flight or waiting (shutdown, tests). The next search
+ * starts executors again (even when they could not start before: its retry is cleared too).
+ */
 export function stopSearchPool() {
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+  degraded = false;
+  startFailures = 0;
   if (respawnTimer) { clearTimeout(respawnTimer); respawnTimer = null; }
   if (preemptTimer) { clearTimeout(preemptTimer); preemptTimer = null; }
   busyDeaths = 0;

@@ -331,6 +331,42 @@ describe("defence in depth and what the pool says", () => {
   });
 });
 
+describe("statements and restarts", () => {
+  test("an API key's filter asks the same SQL every time (one cached statement per query and key), and two filters in one statement keep apart", async () => {
+    const { reachFilter } = await import("../server/keyResources");
+    const reach = (ids: string[]) => ({ kinds: new Map([["note", new Set(ids)]]) }) as Parameters<typeof reachFilter>[0];
+    const first = reachFilter(reach(["a", "b"]), { note: "n.id", folder: "n.folder_id" });
+    const again = reachFilter(reach(["a", "b"]), { note: "n.id", folder: "n.folder_id" });
+    expect(again).toEqual(first);
+    const other = reachFilter(reach(["c"]), { note: "n.id" });
+    expect(Object.keys(other.params)).not.toEqual(Object.keys(first.params));
+    // Merged into one statement, each binds its own ids.
+    db.exec("CREATE TABLE IF NOT EXISTS pool_reach (id TEXT)");
+    db.query("DELETE FROM pool_reach").run();
+    for (const id of ["a", "b", "c", "d"]) db.query("INSERT INTO pool_reach (id) VALUES (?)").run(id);
+    const both = `SELECT id FROM pool_reach n WHERE ${first.sql.replace("n.folder_id", "n.id")} OR ${other.sql} ORDER BY id`;
+    expect(db.query(both).all({ ...first.params, ...other.params } as never)).toEqual([{ id: "a" }, { id: "b" }, { id: "c" }]);
+  });
+
+  test("stopping the pool while executors could not start lets the next search start them again", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nook-executor-"));
+    const never = join(dir, "never.ts");
+    writeFileSync(never, "process.exit(1);\n");
+    setSearchExecutorForTests(never);
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000, limits: { retryMs: 60_000, readyMs: 1_000 } });
+    expect(await codeOf(runSearch(ordinary(1), "a"))).toBe("ok");
+    const until = Date.now() + 5_000;
+    while (!searchPoolHealth().degraded && Date.now() < until) await Bun.sleep(10);
+    expect(searchPoolHealth().degraded).toBe(true);
+    stopSearchPool();
+    setSearchExecutorForTests(null);
+    expect(searchPoolHealth().degraded).toBe(false);
+    await searchPoolReadyForTests(5_000);
+    expect((await runSearch(ordinary(2), "a")).rows).toEqual([{ value: 2 }]);
+    expect(searchPoolStateForTests().pids).toHaveLength(1);
+  });
+});
+
 describe("no executor outlives the pool", () => {
   test("200 searches stopped at their deadline: live executors stay within the pool size, descriptors and memory flat, none alive after stopSearchPool", async () => {
     configureSearchPoolForTests({ workers: 1, deadlineMs: 15, limits: { cooldownMs: 0, queueWaitMs: 2_000 } });

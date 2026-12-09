@@ -164,13 +164,14 @@ export type SqlFilter = { sql: string; params: Record<string, string> };
 export const NO_FILTER: SqlFilter = { sql: "1", params: {} };
 export const NOTHING: SqlFilter = { sql: "0", params: {} };
 
-let filterCounter = 0;
-
 /**
  * The condition that keeps only rows the reach covers. `columns` maps each kind a row can be
  * anchored on to its SQL column (for notes: `{ note: "n.id", folder: "n.folder_id" }`). "all" is
  * `1`; nothing (or only kinds the row cannot anchor on) is `0`. Parameters are JSON arrays read
- * with json_each, so a long selection is one bound value per kind.
+ * with json_each, so a long selection is one bound value per kind. A parameter is named after what
+ * it holds (its column and ids), so the same key asks the same SQL every time: a statement is cached
+ * once per query and key reach (on the server's connection and in each search executor), and two
+ * filters in one statement never share a name unless they bind the same value.
  */
 export function reachFilter(reach: ScopeReach, columns: Partial<Record<ResourceKind, string>>): SqlFilter {
   if (reach === "all") return NO_FILTER;
@@ -180,8 +181,9 @@ export function reachFilter(reach: ScopeReach, columns: Partial<Record<ResourceK
   for (const [kind, column] of Object.entries(columns) as Array<[ResourceKind, string]>) {
     const ids = reach.kinds.get(kind);
     if (!ids?.size) continue;
-    const name = `keyReach${(filterCounter = (filterCounter + 1) % 1_000_000)}`;
-    params[name] = JSON.stringify([...ids]);
+    const value = JSON.stringify([...ids]);
+    const name = `keyReach_${Bun.hash(`${column}\u0000${value}`).toString(36)}`;
+    params[name] = value;
     terms.push(`${column} IN (SELECT value FROM json_each($${name}))`);
   }
   return terms.length ? { sql: `(${terms.join(" OR ")})`, params } : NOTHING;
