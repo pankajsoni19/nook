@@ -294,6 +294,8 @@ export type AgentReplyState = { state: AgentReplyStateName; error?: AgentFailure
  * MSG-E (D1584, D1585): why a mention of an agent did not start a run, told to the person who posted
  * only (`PostResult.agent.refused`); the message itself is posted and the mention reads as text.
  */
+/** "once", "twice", "3 times": a count of runs in a refusal, from the setting. */
+const timesWord = (count: number) => count === 1 ? "once" : count === 2 ? "twice" : `${count} times`;
 export const AGENT_REFUSAL_CODES = ["AGENTS_OFF", "NOT_SET_UP", "ROLE_REFUSED", "NOT_HERE", "AGENT_UNAVAILABLE", "YOUR_LIMIT", "CONVERSATION_LIMIT", "BUSY", "BUDGET_USED_UP"] as const;
 export type AgentRefusalCode = typeof AGENT_REFUSAL_CODES[number];
 /** The sentence the composer shows under the poster's message for each refusal. */
@@ -303,17 +305,38 @@ export const AGENT_REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
   ROLE_REFUSED: "Your role can't use agents.",
   NOT_HERE: "Agents can't be asked in this conversation.",
   AGENT_UNAVAILABLE: "That agent isn't available to you.",
-  YOUR_LIMIT: `You've asked agents here ${MESSAGE_LIMITS.agentRunsPerPersonPerHour} times in the last hour. Try again later.`,
-  CONVERSATION_LIMIT: "Agents have answered a lot here recently; try again in a few minutes.",
+  YOUR_LIMIT: `You've asked agents here ${timesWord(MESSAGE_LIMITS.agentRunsPerPersonPerHour)} in the last hour. Try again later.`,
+  CONVERSATION_LIMIT: "Agents have answered a lot here in the last hour. Try again later.",
   BUSY: "You already have agent answers running; try again when one finishes.",
   BUDGET_USED_UP: "Your AI budget for today is used up."
 };
 /** MSG-E fixes (B7): which window of a limit refused a run (`PostResult.agent.window`, on `YOUR_LIMIT` and `CONVERSATION_LIMIT`). */
 export type AgentLimitWindow = "minute" | "hour";
-/** The refusal's sentence, worded for the window that refused it. */
-export function agentRefusalText(code: AgentRefusalCode, window?: AgentLimitWindow | null): string {
-  if (code === "YOUR_LIMIT" && window === "minute") return "You've just asked agents here twice. Try again in a minute.";
-  if (code === "CONVERSATION_LIMIT" && window === "minute") return "Agents have answered a lot here in the last minute. Try again in a minute.";
+/** "about a minute", "about 2 minutes" (whole minutes, rounded up), "about an hour" from 60 minutes on. */
+export function aboutMinutes(seconds: number): string {
+  const minutes = Math.max(1, Math.ceil(seconds / 60));
+  return minutes === 1 ? "about a minute" : minutes >= 60 ? "about an hour" : `about ${minutes} minutes`;
+}
+/**
+ * The longest a one-minute sliding window can make someone wait with nothing known of its state: the
+ * rest of its minute and a 1/limit share of the next (the previous minute's runs slide out). The
+ * refusal's words when the server did not say (`retryAfterS` absent).
+ */
+const minuteWorstS = (limit: number) => Math.ceil(60 * (1 + 1 / Math.max(1, limit)));
+/**
+ * The refusal's sentence, worded for the window that refused it; the wait is the server's
+ * (`PostResult.agent.retryAfterS`, from the limiter's own state), else the minute window's longest.
+ * The counts come from MESSAGE_LIMITS.
+ */
+export function agentRefusalText(code: AgentRefusalCode, window?: AgentLimitWindow | null, retryAfterS?: number | null): string {
+  const wait = retryAfterS && retryAfterS > 0 ? retryAfterS : null;
+  if (code === "YOUR_LIMIT" && window === "minute") {
+    return `You've just asked agents here ${timesWord(MESSAGE_LIMITS.agentRunsPerPersonPerMinute)}. Try again in ${aboutMinutes(wait ?? minuteWorstS(MESSAGE_LIMITS.agentRunsPerPersonPerMinute))}.`;
+  }
+  if (code === "CONVERSATION_LIMIT" && window === "minute") {
+    return `Agents have answered a lot here in the last minute. Try again in ${aboutMinutes(wait ?? minuteWorstS(MESSAGE_LIMITS.agentRunsPerMinute))}.`;
+  }
+  if (wait && (code === "YOUR_LIMIT" || code === "CONVERSATION_LIMIT")) return `${AGENT_REFUSAL_TEXT[code].replace(/ Try again later\.$/, "")} Try again in ${aboutMinutes(wait)}.`;
   return AGENT_REFUSAL_TEXT[code];
 }
 /** `ChannelYou.agentsReason`: why the composer offers no agents here (nothing a member could not know). */
@@ -627,7 +650,11 @@ export type ChannelMemberView = { user: MessageAuthor; role: MemberRole; joinedA
 export type AddableUser = MessageAuthor & { role: "admin" | "member" | "viewer" | "guest" };
 
 /** `uploadLimitBytes`: the largest file an upload may be (the server's MAX_UPLOAD_BYTES), so the composer refuses a larger one before sending it. */
-export type BootstrapResponse = { channels: ChannelSummary[]; lastEventId: number; uploadLimitBytes?: number };
+/**
+ * `threadsUnread` (MSG-F): followed threads with unread replies across every conversation you can
+ * read, as `GET /threads` lists them (the Threads row's count, exact beyond the first page).
+ */
+export type BootstrapResponse = { channels: ChannelSummary[]; lastEventId: number; uploadLimitBytes?: number; threadsUnread?: number };
 /**
  * `GET /api/messages/unread` (D1536): the caller's own counts only, for the sidebar badge outside the
  * Messages screen. `unreadChannels`: your channels with unread messages; `mentions`: the sum of your
@@ -648,7 +675,7 @@ export type PostResult = {
    * the agent's "Thinking…" reply (`messageId`, in the thread), or `refused` with a code for the poster
    * only (the message was posted; the mention reads as text).
    */
-  agent?: { started: true; messageId: string } | { refused: AgentRefusalCode; window?: AgentLimitWindow };
+  agent?: { started: true; messageId: string } | { refused: AgentRefusalCode; window?: AgentLimitWindow; retryAfterS?: number };
 };
 
 /** `GET /channels/:ref/mentionable` (D1538): members first, then (public channels, non-guests) people who could read it. */

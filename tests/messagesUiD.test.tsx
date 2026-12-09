@@ -430,7 +430,7 @@ describe("channel details → Integrations (D1574, D1575)", () => {
 // ---------------------------------------------------------------- the outgoing banner
 
 describe("the outgoing banner (D1575)", () => {
-  test("a private channel shows it with the channel; a public one does not; it follows channel.updated live", async () => {
+  test("a private channel shows it with the channel; a public one too (MSG-F, D1598); it follows channel.updated live", async () => {
     const { view, server } = await open(data({}, undefined, { kind: "private", outgoing: { hosts: ["a.example", "b.example"] } }));
     expect(q(`${ACTIVE} .msg-outgoing-banner`)?.textContent).toBe("Messages here are sent to a.example and b.example.");
     // A third host arrives: channel.updated (nothing in the list changed) → the channel is fetched again.
@@ -442,7 +442,7 @@ describe("the outgoing banner (D1575)", () => {
     await view.unmount();
     (await import("./support/messagesHarness")).cleanupMessagesHarness();
     await open(data({}, undefined, { outgoing: { hosts: ["a.example"] } }));
-    expect(q(`${ACTIVE} .msg-outgoing-banner`)).toBeNull();
+    expect(q(`${ACTIVE} .msg-outgoing-banner`)?.textContent).toBe("Messages here are sent to a.example.");
   });
 });
 

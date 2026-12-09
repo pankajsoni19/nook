@@ -6,7 +6,7 @@ import {
   addPending, applyBootstrap, applyChannelView, applyEvent, applyIfCurrent, applyThreadPage, applyTimelinePage, channelEpoch, dropChannel, emptyCache, ensureThread,
   failPending, findPending, initialState, markThreadGone, networkFailedSends, newClientId, receiveMessage, removePending, renamePending, replaceMessage, retryPending,
   patchFound, setReactions, bumpOpened, forgetChannelExtras, setThreadFailed, trimCache, setNotice, removeFromNotice, applyThreadState, setPins, trackPin, applyMembership,
-  changePendingFor, findCachedMessage, noteCancelled, removeAgentReply, type MessagesState
+  changePendingFor, findCachedMessage, noteCancelled, removeAgentReply, postNoticeOf, receiveOwnReply, applyThreadsUnread, trackThreadsPage, type MessagesState
 } from "./storeModel";
 import { purgeOtherUsersStorage } from "./composerModel";
 import { acked } from "./perf";
@@ -92,7 +92,8 @@ export class MessagesStore {
       const result = await messagesApi.loadBootstrap();
       setUploadLimit(result.uploadLimitBytes);
       this.lastEventId = Math.max(this.lastEventId, result.lastEventId);
-      this.update((state) => applyBootstrap(state, result.channels));
+      // MSG-F: the exact Threads count comes with it (after the list: a dropped conversation's threads are gone first).
+      this.update((state) => applyThreadsUnread(applyBootstrap(state, result.channels), result.threadsUnread));
       return result;
     });
   }
@@ -223,6 +224,17 @@ export class MessagesStore {
    * A thread and all its replies. A 404 (the root deleted, or no longer readable) shows "not available";
    * any other failure shows "Could not load" with Retry (B4), never an endless skeleton.
    */
+  /** MSG-F (D1596): a thread whose own conversation could not be opened shows "not available" (T810), also when that refusal dropped its cache. */
+  /** MSG-F: a quick reply from a Threads card: the thread gets a place for its pending row (it may not be open), then the usual send. */
+  replyFromCard(channelId: string, rootId: string, markdown: string): PendingMessage {
+    this.update((state) => ensureThread(state, rootId, channelId));
+    return this.send(channelId, markdown, { threadRootId: rootId });
+  }
+
+  threadGone(rootId: string) {
+    this.update((state) => markThreadGone(ensureThread(state, rootId, null), rootId));
+  }
+
   loadThread(rootId: string, channelId: string | null) {
     this.update((state) => setThreadFailed(ensureThread(state, rootId, channelId), rootId, false));
     const scope = channelId ?? rootId;
@@ -318,7 +330,7 @@ export class MessagesStore {
       });
       const { message } = result;
       acked(pending.clientId);
-      this.update((state) => setNotice(receiveMessage(state, message), message.id, { notInChannel: result.notInChannel ?? [], warnings: result.warnings ?? [], agent: result.agent && "refused" in result.agent ? result.agent.refused : null, agentWindow: result.agent && "refused" in result.agent ? result.agent.window ?? null : null }));
+      this.update((state) => setNotice(receiveOwnReply(state, message), message.id, postNoticeOf(result)));
       // The newest page did not load before the send (offline then): load it now, so the message shows.
       if ((!pending.threadRootId || pending.broadcast) && this.state.caches[pending.channelId]?.hasMoreAfter) void this.loadLatest(pending.channelId).catch(() => undefined);
     } catch (reason) {
@@ -521,7 +533,10 @@ export class MessagesStore {
     }
   }
 
-  /** The Threads row's count from the first page of your followed threads (kept live after, D1540). */
+  /**
+   * The first page of your followed threads (D1540): the threads it names are known here from then on, so
+   * frames move the row's count; since MSG-F the number itself starts from the bootstrap's exact count.
+   */
   loadThreadBadges() {
     return this.once("thread-badges", async () => {
       const page = await messagesApi.loadThreads();
@@ -532,14 +547,7 @@ export class MessagesStore {
 
   /** Threads seen on a Threads page: their unread counts join the row's. */
   trackThreads(threads: FollowedThread[]) {
-    this.update((state) => {
-      const badges = { ...(state.threadBadges ?? {}) };
-      for (const thread of threads) {
-        if (thread.unread > 0) badges[thread.root.id] = thread.unread;
-        else delete badges[thread.root.id];
-      }
-      return { ...state, threadBadges: badges };
-    });
+    this.update((state) => trackThreadsPage(state, threads));
   }
 
   /** Your read position in a thread (forward only; the badge and the thread's bell row follow). */

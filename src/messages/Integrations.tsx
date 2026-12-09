@@ -12,7 +12,7 @@ import { MoreMenu, type MoreMenuItem } from "../ui/MoreMenu";
 import { useHistoryDialogGuard, useLayerReopen, newLayerReopenMemory, type LayerReopenMemory } from "../ui/useHistoryDialogGuard";
 import { errorCode, errorStatus, retryAfterSeconds } from "./api";
 import { fullTimeLabel } from "./timelineModel";
-import { whenLabel } from "./viewsModel";
+import { whenLabel } from "./viewsPageModel";
 import {
   addWords, ALLOW_INTERNAL_DOCS, ALLOW_INTERNAL_HELP, checkDestination, copyText, curlExample, DELIVERY_EVENT_LABELS, DELIVERY_POLL_MS, deliveryStatusLabel, deliveryTimeLabel, deliveryWaits, EVENT_LABELS, incomingPrefixLabel, isReauthCode, managersSummary, membersSummary, shortcutKey,
   outgoingStatement, switchOffText, webhookErrorText, webhookStateLabel, WORDS_MAX

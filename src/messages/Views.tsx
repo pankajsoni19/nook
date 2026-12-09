@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AtSign, ChevronLeft, CircleAlert, CircleHelp, Hash, Lock, MessagesSquare, Search, SearchX, X } from "lucide-react";
+import { AtSign, ChevronLeft, CircleAlert, CircleHelp, Hash, Lock, MessagesSquare, RotateCcw, Search, SearchX, SendHorizontal, X } from "lucide-react";
 import { agentErrorText, hitFilesLine, hitPlace, isDmKind, type ChannelBrief, type ChannelSummary, type FollowedThread, type MentionHit, type MessageAuthor, type MessageView, type SearchHit } from "../../shared/messages";
 import type { RenderContext } from "../chat/markdown/render";
 import { EmptyState } from "../ui/EmptyState";
@@ -10,12 +10,15 @@ import { DmAvatar } from "./ChannelList";
 import { kindIcon } from "../files/format";
 import { conversationTitle } from "./dmModel";
 import { MessageMarkdown } from "./MessageText";
-import { NO_MENTIONS, plainMentions } from "./messageMentionsModel";
+import { displayMentions, NO_MENTIONS, plainMentions } from "../ui/mentions/mentionTokensModel";
 import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeModel";
 import { fullTimeLabel, hasKnownBlock, repliesLabel } from "./timelineModel";
 import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
 import { viewCardBlocked } from "./cardActionsModel";
-import { appendPage, cardReplies, conversationOptions, fresherCopy, highlightParts, pagingStep, searchProblem, whenLabel } from "./viewsModel";
+import { appendPage, cardReplies, cardUnread, conversationOptions, fresherCopy, highlightParts, pagingStep, quickReplyKey, quickReplyOpen, searchProblem, whenLabel } from "./viewsPageModel";
+import type { PendingMessage } from "./timelineModel";
+import type { useComposerSuggest } from "./useComposerMentions";
+import type { DraftScope } from "./composerModel";
 import { AuthorAvatar, AuthorMarks } from "./authorParts";
 // MSG-E closing (the chunk budget): the Pins pane loads with these views, outside the Messages chunk.
 export { PinsPane } from "./PinsPane";
@@ -47,6 +50,21 @@ export type ViewShared = {
   useLive?: (messageId: string) => MessageView | null;
   /** MSG-E fixes (C): the replies frames brought to a thread since the view loaded (its live copies), for a Threads card. */
   useThreadLive?: (rootId: string) => MessageView[];
+  /** MSG-F: quick reply on a Threads card (the store's send, retry and pending rows; the composer's @ and : lists). Passed in, as above. */
+  quickReply?: QuickReplyHost;
+};
+
+export type QuickReplyHost = {
+  useSuggest: typeof useComposerSuggest;
+  /** The text as it is sent (mentions in their stored form; null when there is nothing to send). */
+  prepare: (text: string, stored: (text: string) => string) => string | null;
+  /** Sends a reply in the thread; its clientId. */
+  send: (thread: FollowedThread, markdown: string) => string;
+  retry: (clientId: string) => void;
+  discard: (clientId: string) => void;
+  usePending: (rootId: string) => readonly PendingMessage[];
+  /** M3 (D1604): the thread's draft, the one its thread box keeps (composerModel's readDraft / writeDraft for that thread). */
+  draft: { read: (scope: DraftScope) => string; write: (scope: DraftScope, text: string) => void };
 };
 
 const noLive = () => null;
@@ -91,7 +109,7 @@ function BriefMessage({ message: loaded, shared, small = false, channel = null }
       {message.deleted ? <p className="msg-tombstone">This message was deleted.</p>
         : message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={shared.context} host={host} choiceId={message.id} updatedAt={message.updatedAt ?? null} />
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
-          : message.agent && message.agent.state !== "done" ? <p className="msg-muted msg-brief-agent">{message.agent.state === "running" ? "Thinking…" : message.agent.state === "cancelled" ? "Cancelled." : `Couldn't answer: ${agentErrorText(message.agent.error, message.author?.runBy?.name)}`}</p>
+          : message.agent && message.agent.state !== "done" ? <p className="msg-muted msg-brief-agent">{message.agent.state === "running" ? "Thinking…" : message.agent.state === "cancelled" ? "Cancelled." : `Couldn't answer: ${agentErrorText(message.agent.error, message.author?.runBy?.name, message.agent.owner)}`}</p>
           : <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={shared.me} context={shared.context} /></div>}
       {message.editedAt && !message.deleted && <span className="msg-edited">(edited)</span>}
     </div>
@@ -193,21 +211,104 @@ function ThreadCard({ thread, shared, openThread }: { thread: FollowedThread; sh
   const replies = useMemo(() => cardReplies(thread.latestReplies, arrived, Math.max(thread.latestReplies.length, 1)), [thread.latestReplies, arrived]);
   const added = replies.filter((reply) => !thread.latestReplies.some((known) => known.id === reply.id)).length;
   const hidden = Math.max(0, thread.root.replyCount + added - replies.length);
-  return <li className={`msg-thread-card${thread.unread > 0 ? " unread" : ""}`}>
+  // MSG-F: the card's own sends (quick reply); once one is back the thread is read (the server moved your read position).
+  const [sent, setSent] = useState<ReadonlySet<string>>(() => new Set());
+  const unread = cardUnread(thread.unread, arrived, sent);
+  const host = shared.quickReply;
+  const open = Boolean(host) && quickReplyOpen(thread.channel, shared.channels);
+  return <li className={`msg-thread-card${unread > 0 ? " unread" : ""}`}>
     <header className="msg-thread-card-head">
       <ConversationLabel channel={thread.channel} me={shared.me} />
-      {thread.unread > 0 && <span className="msg-new-badge">{thread.unread > 99 ? "99+" : thread.unread} new</span>}
+      {unread > 0 && <span className="msg-new-badge">{unread > 99 ? "99+" : unread} new</span>}
     </header>
     <BriefMessage message={thread.root} shared={shared} channel={thread.channel} />
     {hidden > 0 && <button type="button" className="msg-thread-card-more" onClick={() => openThread(thread)}>{repliesLabel(hidden).replace(/repl(y|ies)/, (word) => `more ${word}`)}</button>}
     {replies.length > 0 && <div className="msg-thread-card-replies">
       {replies.map((reply) => <BriefMessage key={reply.id} message={reply} shared={shared} small channel={thread.channel} />)}
     </div>}
+    {host && <CardPending host={host} rootId={thread.root.id} shared={shared} />}
     <footer className="msg-thread-card-foot">
-      <button type="button" className="msg-reply-box" onClick={() => openThread(thread)} aria-label={`Reply in the thread in ${thread.channel.title || thread.channel.name}`}>Reply…</button>
-      <button type="button" className="msg-button" onClick={() => openThread(thread)}>View thread</button>
+      {host && open ? <QuickReply host={host} thread={thread} shared={shared} onSent={(clientId) => setSent((current) => new Set([...current, clientId]))} />
+        : null}
+      <button type="button" className="msg-button msg-thread-card-view" onClick={() => openThread(thread)}>View thread</button>
     </footer>
   </li>;
+}
+
+/**
+ * MSG-F: a reply typed on the card (D1540's Threads view): Enter sends, Shift+Enter is a new line, Escape
+ * leaves the box; `@` and `:` lists as in the composer. The reply shows at once as the card's own pending
+ * row ("Sending…", or "Not sent" with Retry and Delete, as in the timeline). Only in a conversation of yours.
+ */
+function QuickReply({ host, thread, shared, onSent }: { host: QuickReplyHost; thread: FollowedThread; shared: ViewShared; onSent: (clientId: string) => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  // MSG-F review (M3, D1604): the thread's draft, the one its thread box keeps (same key): kept as you type,
+  // so Back and Forward (or opening the thread) find it.
+  const scope = { userId: shared.me, channelId: thread.channel.id, threadRootId: thread.root.id };
+  const [opened] = useState(() => displayMentions(host.draft.read(scope), null));
+  const [value, setValue] = useState(opened.text);
+  const where = isDmKind(thread.channel.kind) ? conversationTitle(thread.channel, shared.me) : `#${thread.channel.name}`;
+  const grow = (element: HTMLTextAreaElement) => { element.style.height = "auto"; element.style.height = `${Math.min(element.scrollHeight, 160)}px`; };
+  const emoji = host.useSuggest({ ref, value, onText: (text) => { setValue(text); if (ref.current) grow(ref.current); }, channelId: thread.channel.id, userId: shared.me, initialTokens: opened.tokens });
+  const save = useRef(() => undefined as void);
+  save.current = () => host.draft.write(scope, emoji.stored(ref.current?.value ?? value));
+  useEffect(() => {
+    if (value === opened.text) return undefined;
+    const timer = window.setTimeout(() => save.current(), 300);
+    return () => window.clearTimeout(timer);
+  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (ref.current && opened.text) grow(ref.current);
+    return () => save.current();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const send = () => {
+    const text = host.prepare(value, emoji.stored);
+    if (text === null) return;
+    onSent(host.send(thread, text));
+    if (ref.current) { ref.current.value = ""; grow(ref.current); }
+    setValue("");
+    emoji.setTokens([]);
+    host.draft.write(scope, "");
+  };
+  return <div className="msg-quick-reply">
+    <textarea ref={ref} className="msg-reply-box msg-quick-reply-input" rows={1} placeholder="Reply…" defaultValue={opened.text} aria-label={`Reply in the thread in ${thread.channel.title || thread.channel.name}`}
+      title={`Reply in ${where} (Enter to send, Shift+Enter for a new line)`} {...emoji.props}
+      onKeyDown={(event) => {
+        if (emoji.keyDown(event)) return;
+        if (emoji.open && event.key === "Enter") { event.preventDefault(); return; }
+        const action = quickReplyKey({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing });
+        if (action === "send") { event.preventDefault(); send(); }
+        // M4 (D1604): Escape leaves the box for the card's View thread (the draft stays), never the page.
+        if (action === "blur") { event.preventDefault(); event.stopPropagation(); event.currentTarget.closest(".msg-thread-card")?.querySelector<HTMLElement>(".msg-thread-card-view")?.focus(); }
+      }} />
+    {emoji.list}
+    {value.trim() && <button type="button" className="msg-icon-button msg-quick-reply-send" aria-label="Send reply" title="Send (Enter)" onMouseDown={(event) => event.preventDefault()} onClick={send}><SendHorizontal aria-hidden="true" /></button>}
+  </div>;
+}
+
+/** MSG-F: the card's replies on their way, and the ones that failed with the timeline's line (Retry, Delete). */
+function CardPending({ host, rootId, shared }: { host: QuickReplyHost; rootId: string; shared: ViewShared }) {
+  const pending = host.usePending(rootId);
+  if (!pending.length) return null;
+  return <div className="msg-thread-card-replies msg-card-pending">
+    {pending.map((item) => {
+      const failed = item.status === "failed";
+      return <div key={item.clientId} className={`msg-brief msg-brief-small msg-pending${failed ? " msg-failed" : ""}`} aria-label={failed ? "Reply not sent" : "Sending reply"}>
+        <AuthorAvatar author={item.author} small />
+        <div className="msg-brief-main">
+          <div className="msg-meta"><span className="msg-author">{item.author.name}</span></div>
+          <div className="msg-body"><MessageMarkdown markdown={item.markdown} mentions={null} channelId={item.channelId} me={shared.me} context={shared.context} /></div>
+          {failed ? <div className="msg-failed-bar" role="alert">
+            <span className="msg-failed-text"><CircleAlert aria-hidden="true" /><span>Not sent{item.error && item.error !== "Not sent" ? `: ${item.error}` : "."}{item.retryable ? " It goes again when the connection is back." : ""}</span></span>
+            <span className="msg-failed-actions">
+              <button type="button" className="msg-button" onClick={() => host.retry(item.clientId)}><RotateCcw aria-hidden="true" />Retry</button>
+              <button type="button" className="msg-button" onClick={() => host.discard(item.clientId)}><X aria-hidden="true" />Delete</button>
+            </span>
+          </div> : <span className="msg-sending">Sending…</span>}
+        </div>
+      </div>;
+    })}
+  </div>;
 }
 
 // ---------------------------------------------------------------- Mentions

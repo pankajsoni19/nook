@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { MentionablePerson, MessageAuthor, UnreadCounts } from "../shared/messages";
-import { authorActivity, chipPlan, displayMentions, insertMentionRow, mentionListCloses, mergeKnownNames, orderMentionRows, storedMentions, type MentionRow, type MentionToken } from "../src/messages/messageMentionsModel";
-import { pagingStep, threadReadDue } from "../src/messages/viewsModel";
+import { authorActivity, chipPlan, displayMentions, insertMentionRow, mentionListCloses, mergeKnownNames, orderMentionRows, storedMentions, type MentionRow, type MentionToken } from "../src/ui/mentions/mentionTokensModel";
+import { threadReadDue } from "../src/messages/viewsModel";
+import { pagingStep } from "../src/messages/viewsPageModel";
 import { createUnreadPoller, UNREAD_BACKOFF_MS, UNREAD_POLL_MS, type PollClock } from "../src/messages/badgeModel";
 
 /** MSG-B review fixes, pure parts: @Name tokens both ways (D1545), chips only for recorded mentions, the @ list's rules, paging, thread reads, the badge's poll. */

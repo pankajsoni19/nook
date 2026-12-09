@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { agentMentionMarkdown, type MentionableAgent, type MessageView } from "../shared/messages";
-import { AGENTS_IDLE, agentRows, withAgents, chipPlan, displayMentions, holdsAgent, insertMentionRow, NO_MENTIONS, ONE_AGENT, plainMentions, storedMentions, type MentionToken } from "../src/messages/messageMentionsModel";
+import { AGENTS_IDLE, agentRows, withAgents, chipPlan, displayMentions, holdsAgent, insertMentionRow, NO_MENTIONS, ONE_AGENT, plainMentions, storedMentions, type MentionToken } from "../src/ui/mentions/mentionTokensModel";
 import { applyEvent, forgetAgentReply, initialState, setNotice, trackAgentReply, type MessagesState } from "../src/messages/storeModel";
 import { CHANNEL_ID, message, messageId, ME, PRIYA } from "./support/messagesFixtures";
 

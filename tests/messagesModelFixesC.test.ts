@@ -3,14 +3,14 @@ import {
   attachRefusal, busyUpload, claimLocalPreviews, createUploadLimiter, dropRefusal, forgetLocalPreview, LOCAL_PREVIEWS_MAX_BYTES, localPreview, localPreviewSize, noAttachText, oversizeText,
   rememberLocalPreview, resetLocalPreviewsForTests, retryQueued, sendGate, uploadRetryDelay, UPLOADS_IN_FLIGHT, withoutPeriod, type QueuedFile
 } from "../src/messages/attachModel";
-import { chipPlan, channelMentionNote, channelMentionRule, mentionRows, NO_MENTIONS, orderMentionRows, rebaseTokens, storedMentions } from "../src/messages/messageMentionsModel";
+import { chipPlan, channelMentionNote, channelMentionRule, mentionRows, NO_MENTIONS, orderMentionRows, rebaseTokens, storedMentions } from "../src/ui/mentions/mentionTokensModel";
 import { applyFormat, formatShortcut, normalizeLinkUrl, shortcutLabel } from "../src/messages/formatModel";
 import { completeAsTyped, localSuggestions, nameFilters, operatorProblems, rankSuggestions, suggestKeyAction, tokenAt, type Suggestion } from "../src/messages/searchOperatorsModel";
 import { applyBootstrap, applyEvent, applyMembership, initialState, nextUnreadChannel } from "../src/messages/storeModel";
 import { unreadCountsOf } from "../src/messages/badgeModel";
 import { anyForwardTarget, forwardTargets } from "../src/messages/forwardModel";
 import { systemText, timeLabel } from "../src/messages/timelineModel";
-import { whenLabel } from "../src/messages/viewsModel";
+import { whenLabel } from "../src/messages/viewsPageModel";
 import { textDiff, writeUndoable } from "../src/messages/textEdit";
 import { hitFilesLine, type ChannelSummary, type MentionablePerson } from "../shared/messages";
 import { PRIYA, summary } from "./support/messagesFixtures";

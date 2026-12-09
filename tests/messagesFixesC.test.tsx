@@ -334,6 +334,27 @@ describe("@channel where it can't be used (review C B3)", () => {
   });
 });
 
+describe("the live @ list (MSG-F, T809)", () => {
+  test("a mentionables.changed frame drops the cached list: the next @ asks the server again", async () => {
+    const fake = data({}, { b: { mentionable: [{ ...PRIYA, member: true }] } });
+    const { view, server } = await open(fake);
+    const box = composer();
+    const asked = () => server.callsTo("GET", /\/mentionable/).length;
+    await typeAtEnd(box, "@pri");
+    await view.waitFor(() => q(".msg-mention-popover .mention-option"), 2000);
+    const first = asked();
+    expect(first).toBeGreaterThan(0);
+    await key(box, { key: "Escape" });
+    await typeAtEnd(box, " @pri");
+    await view.waitFor(() => q(".msg-mention-popover .mention-option"), 2000);
+    expect(asked()).toBe(first);
+    await key(box, { key: "Escape" });
+    await emit("mentionables.changed", {});
+    await typeAtEnd(box, " @pri");
+    await view.waitFor(() => asked() > first, 2000);
+  });
+});
+
 describe("search hits show their files (review C B4)", () => {
   test("a file-only hit draws its first file and +N more", async () => {
     const fake = data({}, { b: { hits: [{ message: { id: UID, seq: 9, channelId: CHANNEL_ID, threadRootId: null, author: PRIYA, via: null, createdAt: new Date().toISOString(), editedAt: null, href: `/messages/${SEGMENT}/m/${UID}` },

@@ -1,5 +1,5 @@
 /**
- * The outgoing-webhook banner's words (docs/plan/MESSAGES.md §9.4, D1575): a private channel whose
+ * The outgoing-webhook banner's words (docs/plan/MESSAGES.md §9.4, D1575, D1598): a channel whose
  * messages are sent out says so under its header. Pure and tiny: the main Messages chunk uses it.
  */
 
@@ -9,12 +9,12 @@ export function hostList(hosts: readonly string[]): string {
   return `${hosts.slice(0, -1).join(", ")} and ${hosts.at(-1)}`;
 }
 
-/** The banner under a private channel's header (and the line in a public channel's details), or null. */
+/** The banner under a channel's header (and the line in its details), or null. */
 export function outgoingBannerText(hosts: readonly string[]): string | null {
   if (!hosts.length) return null;
   if (hosts.length <= 2) return `Messages here are sent to ${hostList(hosts)}.`;
   return `Messages here are sent to ${hosts.length} services.`;
 }
 
-/** Whether the conversation shows the banner under its header: private channels only (public ones say it in details). */
-export const showsOutgoingBanner = (channel: { kind: string; outgoing?: { hosts: string[] } | null }) => channel.kind === "private" && (channel.outgoing?.hosts.length ?? 0) > 0;
+/** Whether the conversation shows the banner under its header: every channel, public or private (MSG-F, D1598: one rule); never a DM. */
+export const showsOutgoingBanner = (channel: { kind: string; outgoing?: { hosts: string[] } | null }) => (channel.kind === "private" || channel.kind === "public") && (channel.outgoing?.hosts.length ?? 0) > 0;

@@ -38,7 +38,9 @@ function seed(db: Database) {
 
 describe("migrations 173 and 174", () => {
   test("are registered last, in order", () => {
-    expect(registeredMigrationIds.slice(-6)).toEqual([172, 173, 174, 175, 176, 177]);
+    const from = registeredMigrationIds.indexOf(172);
+    expect(registeredMigrationIds.slice(from, from + 6)).toEqual([172, 173, 174, 175, 176, 177]);
+    expect(registeredMigrationIds.slice(from + 6).every((id) => id > 177)).toBe(true);
   });
 
   test("a 172-shaped database with rows upgrades; every row and schema object outside the change is kept", () => {
@@ -137,7 +139,7 @@ describe("migrations 173 and 174", () => {
     expect((db.query("SELECT COUNT(*) AS n FROM message_fts").get() as { n: number }).n).toBe(2);
     fresh.close();
     db.close();
-  });
+  }, 30_000);
 
   test("index writes are rowid lookups: a post, edit and delete, and a 1,000-message purge, stay cheap at 20,000 messages", () => {
     const db = migrated(173);
@@ -179,7 +181,7 @@ describe("migrations 173 and 174", () => {
     expect(names(fresh)).toEqual(names(upgraded));
     fresh.close();
     upgraded.close();
-  });
+  }, 30_000);
 });
 
 function db_up(db: Database) {

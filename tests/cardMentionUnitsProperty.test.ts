@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mentionMarkdown } from "../shared/itemActivity";
 import { HISTORY_LIMIT, recordHistory, settleEdit, settleHistory, showStored, startHistory, storeShown, unitAtCaret, type BoxHistory, type Shown } from "../src/ui/mentions/mentionUnits";
-import { findMentions, liveTokens, textEdit, tokensAfterPick, type MentionToken } from "../src/messages/messageMentionsModel";
+import { findMentions, liveTokens, textEdit, tokensAfterPick, type MentionToken } from "../src/ui/mentions/mentionTokensModel";
 
 /**
  * D1736 and D1741 over many random cases (seeded, so a failure repeats): opening stored text and saving

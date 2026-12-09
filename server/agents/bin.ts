@@ -3,6 +3,7 @@ import { audit, changedRows, db, now } from "../db";
 import { withResourceLock } from "../storage";
 import { AGENT_BOUNDS } from "../../shared/agents";
 import { readAgentSettings } from "./settings";
+import { mentionablesChanged } from "../messages/mentionables";
 import { logger } from "../log";
 
 const slog = logger("agents");
@@ -73,6 +74,7 @@ function provider(table: "chats" | "agents", type: "chat" | "agent", folderName:
         if (live >= limit) return { status: "limit_reached", message: `You can have up to ${limit} ${table}` };
         const restored = changedRows(db.query(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`), now(), id);
         if (restored !== 1) return { status: "purging" };
+        if (table === "agents") mentionablesChanged(); // T809 (D1603): Messages' @ lists refresh.
         audit(userId, null, type === "chat" ? "agents.chat.restore" : "agents.agent.restore", { id });
         // Wave 43 (AC-D): sharing is kept while binned (recipients reach nothing then) and applies again now.
         return { status: "restored", folderId: id, folderName, visibility: row.visibility };

@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { config } from "../config";
 import { avatarUrlFor } from "../avatars";
 import { canWriteContent } from "../team/userRole";
@@ -15,6 +15,7 @@ import {
   account, channelLevel, channelRow, isUuid, levelAtLeast, mayBrowse, memberRow, readableChannelSql,
   type ChannelRow, type MemberRow
 } from "./access";
+import { MENTION_COUNT_SQL, MENTION_COUNTS_CTE, MENTION_COUNTS_JOIN } from "./mentionCount";
 import { appendEvents, lastEventId, wakeStreams, type EventInput } from "./events";
 import { outgoingHosts, webhookAuthors } from "./webhookState";
 import { agentAuthors, agentAvailability, agentReplyState, isAgentReply, recordedAgentMentions, threadAgents } from "./agentState";
@@ -298,12 +299,21 @@ function namedMentions(rows: readonly MessageRow[], written: ReadonlyMap<string,
   return new Map(rows.map((row) => [row.id, (written.get(row.id) ?? []).filter((id) => recorded.has(`${row.id} ${id}`) || members.has(`${row.channel_id} ${id}`))]));
 }
 
+/**
+ * A thread reply's activity mark (D1595, migration 178): its `seq`, or the counter value taken when an
+ * agent's answer (or its failure sentence) was written. Thread unread counts compare this with a
+ * reader's thread read position; the reply keeps its place by `seq`.
+ */
+export const REPLY_ACTIVITY_SQL = (alias: string) => `COALESCE(${alias}.activity_seq, ${alias}.seq)`;
+/** Replies that count as unread: a "Thinking…" (running) agent row never does; an answer or a failure sentence does. */
+export const REPLY_COUNTS_SQL = (alias: string) => `(${alias}.agent_state IS NULL OR ${alias}.agent_state IN ('done','failed'))`;
+
 /** The reader's follow and unread count for each of these thread roots (their own rows only, T768). */
 export function threadStates(userId: string, rootIds: readonly string[]): Map<string, { following: boolean; unread: number; lastReadSeq: number }> {
   if (!rootIds.length) return new Map();
   const rows = db.query(`SELECT tf.root_id, tf.following, tf.last_read_seq,
-      CASE WHEN tf.following = 1 THEN (SELECT COUNT(*) FROM messages r WHERE r.thread_root_id = tf.root_id AND r.seq > tf.last_read_seq AND r.deleted_at IS NULL
-        AND r.author_kind = 'user' AND r.author_user_id IS NOT tf.user_id AND (r.agent_state IS NULL OR r.agent_state = 'done')) ELSE 0 END AS unread
+      CASE WHEN tf.following = 1 THEN (SELECT COUNT(*) FROM messages r WHERE r.thread_root_id = tf.root_id AND ${REPLY_ACTIVITY_SQL("r")} > tf.last_read_seq AND r.deleted_at IS NULL
+        AND r.author_kind = 'user' AND r.author_user_id IS NOT tf.user_id AND ${REPLY_COUNTS_SQL("r")}) ELSE 0 END AS unread
     FROM thread_follows tf WHERE tf.user_id = ? AND tf.root_id IN (SELECT value FROM json_each(?))`).all(userId, JSON.stringify(rootIds)) as Array<{ root_id: string; following: number; last_read_seq: number; unread: number }>;
   return new Map(rows.map((row) => [row.root_id, { following: row.following === 1, unread: row.unread, lastReadSeq: row.last_read_seq }]));
 }
@@ -320,21 +330,7 @@ export const memberCount = (channelId: string) => (memberCountQuery.get(channelI
 const UNREAD_SQL = `(cm.muted = 0 AND EXISTS (SELECT 1 FROM messages um WHERE um.channel_id = c.id AND um.seq > cm.last_read_seq AND (um.thread_root_id IS NULL OR um.broadcast = 1)
   AND um.author_kind = 'user' AND (um.author_user_id IS NULL OR um.author_user_id <> cm.user_id) AND um.deleted_at IS NULL))`;
 
-/**
- * The person's badge count for a conversation (D1539; alias `c`, member row `cm`): unread messages that
- * mention them (directly or by @channel; a reply kept in its thread counts against their thread read
- * position, else the channel's) plus, in a DM or group DM, every unread timeline message from others.
- * Muted, or the level "Nothing" (D1557, Slack; review C B6): only direct @mentions count, in channels
- * and DMs alike: an `@channel` (and, in a DM, an ordinary message) neither notifies nor counts.
- */
-const MENTION_COUNT_SQL = `((CASE WHEN c.kind IN ('dm','group_dm') AND cm.muted = 0 AND cm.notify <> 'none' THEN (SELECT COUNT(*) FROM messages dm WHERE dm.channel_id = c.id AND dm.seq > cm.last_read_seq
-      AND (dm.thread_root_id IS NULL OR dm.broadcast = 1) AND dm.author_kind = 'user' AND dm.author_user_id IS NOT cm.user_id AND dm.deleted_at IS NULL) ELSE 0 END)
-  + (SELECT COUNT(*) FROM message_mentions mm JOIN messages mu ON mu.id = mm.message_id
-      WHERE mm.user_id = cm.user_id AND mu.channel_id = c.id AND mu.deleted_at IS NULL AND mu.author_user_id IS NOT cm.user_id
-        AND ((cm.muted = 0 AND cm.notify <> 'none') OR mm.kind = 'user')
-        AND (c.kind NOT IN ('dm','group_dm') OR cm.muted = 1 OR cm.notify = 'none' OR (mu.thread_root_id IS NOT NULL AND mu.broadcast = 0))
-        AND mu.seq > CASE WHEN mu.thread_root_id IS NULL OR mu.broadcast = 1 THEN cm.last_read_seq
-          ELSE COALESCE((SELECT tf.last_read_seq FROM thread_follows tf WHERE tf.root_id = mu.thread_root_id AND tf.user_id = cm.user_id), cm.last_read_seq) END))`;
+// The badge count's SQL (MENTION_COUNT_SQL, with its one-pass CTE) lives in ./mentionCount (MSG-F).
 
 /**
  * A DM's or group DM's people as `viewerId` sees them: the other members by name (blocked ones too:
@@ -441,8 +437,8 @@ const summariesOf = (rows: readonly SummaryRow[], userId: string): ChannelSummar
  * unless `includeHidden`, when they closed this DM).
  */
 export function channelSummary(channelId: string, userId: string, options: { includeHidden?: boolean } = {}): ChannelSummary | null {
-  const row = db.query(`SELECT ${SUMMARY_COLUMNS} FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
-    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.id = $channelId AND c.deleted_at IS NULL`).get({ userId, channelId }) as SummaryRow | null;
+  const row = db.query(`WITH ${MENTION_COUNTS_CTE} SELECT ${SUMMARY_COLUMNS} FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
+    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL ${MENTION_COUNTS_JOIN} WHERE c.id = $channelId AND c.deleted_at IS NULL`).get({ userId, channelId }) as SummaryRow | null;
   if (!row || (row.hidden === 1 && !options.includeHidden)) return null;
   return summariesOf([row], userId)[0]!;
 }
@@ -451,10 +447,22 @@ export function channelSummary(channelId: string, userId: string, options: { inc
 export function bootstrap(userId: string): BootstrapResponse {
   // Read first, so an event written while the list is built is streamed rather than lost.
   const after = lastEventId();
-  const rows = db.query(`SELECT ${SUMMARY_COLUMNS} FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
-    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL AND c.archived_at IS NULL AND cm.hidden = 0 ORDER BY c.name, c.id`).all({ userId }) as SummaryRow[];
+  const rows = db.query(`WITH ${MENTION_COUNTS_CTE} SELECT ${SUMMARY_COLUMNS} FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
+    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL ${MENTION_COUNTS_JOIN} WHERE c.deleted_at IS NULL AND c.archived_at IS NULL AND cm.hidden = 0 ORDER BY c.name, c.id`).all({ userId }) as SummaryRow[];
   // The upload size limit (review C): the composer refuses a larger file before sending any byte.
-  return { channels: summariesOf(rows, userId), lastEventId: after, uploadLimitBytes: config.maxUploadBytes };
+  return { channels: summariesOf(rows, userId), lastEventId: after, uploadLimitBytes: config.maxUploadBytes, threadsUnread: followedThreadsUnread(userId) };
+}
+
+/**
+ * The Threads row's count (MSG-F): followed threads with unread replies, exactly the threads
+ * `GET /threads` lists (followed, replies, a conversation the person can read now: membership, binned
+ * and archived as that list treats them) whose unread count (`threadStates`) is above 0.
+ */
+export function followedThreadsUnread(userId: string): number {
+  return (db.query(`SELECT COUNT(*) AS count FROM thread_follows tf JOIN messages r ON r.id = tf.root_id JOIN channels c ON c.id = r.channel_id
+    WHERE tf.user_id = $userId AND tf.following = 1 AND ${readableChannelSql("c")} AND r.reply_count > 0
+      AND EXISTS (SELECT 1 FROM messages x WHERE x.thread_root_id = tf.root_id AND ${REPLY_ACTIVITY_SQL("x")} > tf.last_read_seq AND x.deleted_at IS NULL
+        AND x.author_kind = 'user' AND x.author_user_id IS NOT tf.user_id AND ${REPLY_COUNTS_SQL("x")})`).get({ userId }) as { count: number }).count;
 }
 
 /**
@@ -463,9 +471,9 @@ export function bootstrap(userId: string): BootstrapResponse {
  * disagree; mentions are the sum of each conversation's `mentionCount` (D1539).
  */
 export function unreadCounts(userId: string): UnreadCounts {
-  const row = db.query(`SELECT COALESCE(SUM(${UNREAD_SQL}), 0) AS unread, COALESCE(SUM(${MENTION_COUNT_SQL}), 0) AS mentions
+  const row = db.query(`WITH ${MENTION_COUNTS_CTE} SELECT COALESCE(SUM(${UNREAD_SQL}), 0) AS unread, COALESCE(SUM(${MENTION_COUNT_SQL}), 0) AS mentions
     FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
-    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL AND c.archived_at IS NULL AND cm.hidden = 0`).get({ userId }) as { unread: number; mentions: number };
+    JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL ${MENTION_COUNTS_JOIN} WHERE c.deleted_at IS NULL AND c.archived_at IS NULL AND cm.hidden = 0`).get({ userId }) as { unread: number; mentions: number };
   return { unreadChannels: row.unread, mentions: row.mentions };
 }
 
@@ -827,7 +835,7 @@ export type PostInput = {
 
 /** What the agent hook gets (inside the write) and gives back (agentRuns.ts `decideAgentRun`). */
 export type AgentHook = (context: { channel: ChannelRow; level: ChannelLevel; userId: string; message: MessageRow; events: EventInput[] }) =>
-  ({ started: true; messageId: string; launch: () => void } | { refused: AgentRefusalCode; window?: AgentLimitWindow }) | null;
+  ({ started: true; messageId: string; launch: () => void } | { refused: AgentRefusalCode; window?: AgentLimitWindow; retryAfterS?: number }) | null;
 
 /** Whether the text holds a web link (`has:link`, D1560). */
 export const hasLink = (...texts: string[]) => texts.some((text) => /https?:\/\//i.test(text));
@@ -947,7 +955,7 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
       if (!root || broadcast) {
         db.query("UPDATE channels SET last_seq = ? WHERE id = ?").run(seq, channel.id);
         // Posting reads the channel up to here (Slack), on every device.
-        if (db.query("UPDATE channel_members SET last_read_seq = ? WHERE channel_id = ? AND user_id = ? AND last_read_seq < ?").run(seq, channel.id, actor.userId, seq).changes) {
+        if (changedRows(db.query("UPDATE channel_members SET last_read_seq = ? WHERE channel_id = ? AND user_id = ? AND last_read_seq < ?"), seq, channel.id, actor.userId, seq)) {
           events.push({ channelId: channel.id, type: "read.updated", actorId: actor.userId, targetUserId: actor.userId });
         }
       }
@@ -981,7 +989,7 @@ export function postMessage(actor: Actor, ref: string, input: PostInput): PostRe
   return {
     // A key's post answer carries no previews: key tools drop them (D1587; MSG-E fixes B6).
     message: messageView(messageRow(id)!, actor.userId, { previews: !actor.keyId }), duplicate: false, notInChannel: pickablePeople(actor.userId, outcome.notInChannel), warnings: outcome.warnings,
-    ...(decided ? { agent: "launch" in decided ? { started: true as const, messageId: decided.messageId } : { refused: decided.refused, ...(decided.window ? { window: decided.window } : {}) } } : {})
+    ...(decided ? { agent: "launch" in decided ? { started: true as const, messageId: decided.messageId } : { refused: decided.refused, ...(decided.window ? { window: decided.window } : {}), ...(decided.retryAfterS ? { retryAfterS: decided.retryAfterS } : {}) } } : {})
   };
 }
 
@@ -1273,8 +1281,8 @@ export function thread(messageId: string, userId: string, input: { after?: numbe
 // ---------------------------------------------------------------- read state (the person's own, T768)
 
 function readState(channelId: string, userId: string): Omit<ReadUpdatedData, "type" | "channelId" | "channel"> | null {
-  const row = db.query(`SELECT cm.last_read_seq, cm.hidden, ${UNREAD_SQL} AS unread, ${MENTION_COUNT_SQL} AS mention_count FROM channel_members cm JOIN channels c ON c.id = cm.channel_id
-    WHERE cm.channel_id = ? AND cm.user_id = ?`).get(channelId, userId) as { last_read_seq: number; hidden: number; unread: number; mention_count: number } | null;
+  const row = db.query(`WITH ${MENTION_COUNTS_CTE} SELECT cm.last_read_seq, cm.hidden, ${UNREAD_SQL} AS unread, ${MENTION_COUNT_SQL} AS mention_count FROM channel_members cm JOIN channels c ON c.id = cm.channel_id
+    ${MENTION_COUNTS_JOIN} WHERE cm.channel_id = $channelId AND cm.user_id = $userId`).get({ channelId, userId }) as { last_read_seq: number; hidden: number; unread: number; mention_count: number } | null;
   return row ? { lastReadSeq: row.last_read_seq, unread: row.unread === 1, mentionCount: row.mention_count, hidden: row.hidden === 1 } : null;
 }
 export { readState };

@@ -11,6 +11,7 @@ import { openSecret, sealSecret, secretHint, shownHint } from "./secrets";
 import { readAgentSettings } from "./settings";
 import { AgentError } from "./status";
 import { knowledgeProviderHook } from "../knowledge/hooks";
+import { mentionablesChanged } from "../messages/mentionables";
 
 /**
  * Providers (plan §4.1): at most five OpenAI-compatible endpoints, one of them the default. The API
@@ -237,6 +238,7 @@ export function createProvider(actorId: string, input: ProviderInput): ProviderS
       (input.defaultModel ?? kind.newProvider.defaultModel ?? DEFAULT_MODEL).trim() || DEFAULT_MODEL, input.embeddingModel?.trim() || kind.newProvider.embeddingModel || null, input.embeddingDims ?? kind.newProvider.embeddingDims ?? null,
       compatJson(compat, undefined, policy, vision, baseUrl), makeDefault ? 1 : 0, timestamp, timestamp
     );
+    mentionablesChanged(); // T809: Messages' @ lists refresh (streams wake after the commit).
     audit(actorId, null, "agents.provider.create", { providerId: id, hasSecret: apiKey !== null, ...(samePolicy(policy, DEFAULT_KNOWLEDGE_POLICY) ? {} : { knowledgePolicy: policyAudit(policy) }), ...(samePolicy(vision, DEFAULT_VISION_POLICY) ? {} : { visionPolicy: vision }) });
     return providerSummary(providerRow(id));
   })();
@@ -273,6 +275,7 @@ export function updateProvider(actorId: string, id: string, input: Partial<Provi
       input.embeddingDims !== undefined ? input.embeddingDims : row.embedding_dims, compatJson(parseCompat(row.compat_json), input.compat, policy, vision, nextUrl),
       input.isDefault === true ? 1 : row.is_default, now(), id
     );
+    if (providerChats(nextCompat) !== rowChats(row)) mentionablesChanged(); // T809 (D1603): chat turned on or off.
     // 2026-10-08: a changed knowledge policy is recorded with its new value (bases over it are grandfathered, never re-embedded).
     audit(actorId, null, "agents.provider.update", { providerId: id, secretChanged: apiKey !== null || input.removeSecret === true, ...(samePolicy(policy, policyBefore) ? {} : { knowledgePolicy: policyAudit(policy) }), ...(samePolicy(vision, visionBefore) ? {} : { visionPolicy: vision }) });
     return providerSummary(providerRow(id));
@@ -294,6 +297,7 @@ export function deleteProvider(actorId: string, id: string) {
     audit(actorId, null, "agents.provider.delete", { providerId: id });
   })();
   modelCache.delete(id);
+  mentionablesChanged(); // T809: Messages' @ lists refresh.
   // Wave 44 fixes (M3): its knowledge bases fail closed (never the new default).
   knowledgeProviderHook({ kind: "removed", providerId: id });
 }

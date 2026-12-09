@@ -36,12 +36,27 @@ export class PartLoadError extends Error {
 const resets = new Set<() => void>();
 export const resetLazyParts = () => { for (const reset of resets) reset(); };
 
-export function lazyPart<P extends object>(hint: string, load: () => Promise<ComponentType<P>>, options: boolean | PartOptions = false): ComponentType<P> {
+/**
+ * MSG-F review (H1, D1604): a part already fetched renders at once, never through Suspense (React shows a
+ * suspended boundary's content at least 300 ms after its fallback, which made a local chunk "take"
+ * 350 ms on first use). `preload()` fetches it ahead (at idle, on intent); `hold` (the edit box, the
+ * full picker): what stands in its place while it loads, instead of suspending. After a failed load the
+ * part goes through Suspense and the notice below.
+ */
+export type Part<P> = ComponentType<P> & { preload: () => Promise<void> };
+
+export function lazyPart<P extends object>(hint: string, load: () => Promise<ComponentType<P>>, options: boolean | PartOptions = false, hold?: (props: P) => ReactNode): Part<P> {
   const { floating = false, quiet = false } = typeof options === "boolean" ? { floating: options } : options;
   /** Load failures in a row (the second offers Reload). */
   let failures = 0;
+  /** The loaded component, once there (rendered directly from then on). */
+  let ready: ComponentType<P> | null = null;
+  let warming: Promise<void> | null = null;
+  /** A `hold` part whose preload failed goes through Suspense (and its notice) from then on. */
+  let warmFailed = false;
+  const settle = (component: ComponentType<P>) => { ready = component; failures = 0; };
   const make = () => lazy(() => softImport(hint, load).then((component) => {
-    failures = 0;
+    settle(component);
     return { default: component };
   }, (reason: unknown) => {
     failures += 1;
@@ -54,12 +69,14 @@ export function lazyPart<P extends object>(hint: string, load: () => Promise<Com
   const failed: object[] = [];
   const watchers = new Set<() => void>();
   const changed = () => { for (const watcher of [...watchers]) watcher(); };
-  resets.add(() => { failures = 0; current = make(); places.clear(); failed.length = 0; watchers.clear(); });
+  const preload = () => ready ? Promise.resolve() : warming ??= softImport(hint, load).then(settle, () => { warming = null; warmFailed = true; }).finally(changed);
+  resets.add(() => { failures = 0; ready = null; warming = null; warmFailed = false; current = make(); places.clear(); failed.length = 0; watchers.clear(); });
 
   function Part(props: P) {
     const [attempt, setAttempt] = useState(0);
     const [, rerender] = useReducer((value: number) => value + 1, 0);
     const self = useRef<object>({});
+    const holding = !ready && hold !== undefined && !warmFailed;
     useEffect(() => {
       const again = () => setAttempt((value) => value + 1);
       const me = self.current;
@@ -74,7 +91,9 @@ export function lazyPart<P extends object>(hint: string, load: () => Promise<Com
         if (at >= 0) { failed.splice(at, 1); changed(); }
       };
     }, []);
-    const Loaded = current;
+    useEffect(() => { if (holding) void preload(); }, [holding]);
+    if (holding) return hold(props);
+    const Loaded = ready ?? current;
     const onFailed = () => {
       // Quiet parts: the next mount tries a fresh import (this place stays empty).
       if (quiet) { if (current === Loaded) current = make(); return; }
@@ -88,8 +107,33 @@ export function lazyPart<P extends object>(hint: string, load: () => Promise<Com
     return <PartBoundary key={attempt} floating={floating} quiet={quiet} holder={!quiet && failed[0] === self.current} failures={failures}
       onClose={(props as { onClose?: () => void }).onClose} onFailed={onFailed} onRetry={onRetry}><Loaded {...props} /></PartBoundary>;
   }
-  return Part;
+  return Object.assign(Part, { preload });
 }
+
+/**
+ * Fetching ahead of need (H1): `warmLater` queues work for when the browser is idle, one task per idle
+ * callback (never a long task of ours), from the moment Messages has painted (`startWarming`); with
+ * Data Saver on nothing is fetched ahead. `onIntent` / `warmOn`: what an intent (a pointer on a row,
+ * focus in a composer) fetches at once, registered by whoever owns those parts.
+ */
+const queue: (() => unknown)[] = [];
+let warmingStarted = false;
+let draining = false;
+const saveData = () => Boolean((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData);
+const attempt = (task: () => unknown) => { try { void task(); } catch { /* a failed fetch says so on first use */ } };
+function drain() {
+  if (draining || !queue.length || saveData()) return;
+  draining = true;
+  const run = () => { draining = false; attempt(queue.shift()!); drain(); };
+  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(run, { timeout: 2000 });
+  else window.setTimeout(run, 50);
+}
+export function warmLater(...tasks: (() => unknown)[]) { queue.push(...tasks); if (warmingStarted) drain(); }
+export function startWarming() { if (typeof window === "undefined" || warmingStarted) return; warmingStarted = true; drain(); }
+const intents = new Map<string, (() => unknown)[]>();
+export function onIntent(name: string, ...tasks: (() => unknown)[]) { intents.set(name, [...(intents.get(name) ?? []), ...tasks]); }
+/** Runs an intent's fetches (each part fetches once: later calls cost nothing). */
+export function warmOn(name: string) { for (const task of intents.get(name) ?? []) attempt(task); }
 
 /** Fetches a part ahead of use, softly: a failure (offline, a release) never reloads the page; its first use says so. */
 export const preloadPart = (hint: string, load: () => Promise<unknown>) => { void softImport(hint, load).catch(() => undefined); };

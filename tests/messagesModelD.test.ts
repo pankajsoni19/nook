@@ -122,9 +122,10 @@ describe("the outgoing banner (D1575)", () => {
     expect(hostList(["a", "b", "c"])).toBe("a, b and c");
   });
 
-  test("under the header in private channels only; public channels say it in details; DMs never", () => {
+  test("under the header in private and (MSG-F, D1598) public channels; DMs never", () => {
     expect(showsOutgoingBanner({ kind: "private", outgoing: { hosts: ["a.example"] } })).toBe(true);
-    expect(showsOutgoingBanner({ kind: "public", outgoing: { hosts: ["a.example"] } })).toBe(false);
+    expect(showsOutgoingBanner({ kind: "public", outgoing: { hosts: ["a.example"] } })).toBe(true);
+    expect(showsOutgoingBanner({ kind: "group_dm", outgoing: { hosts: ["a.example"] } })).toBe(false);
     expect(showsOutgoingBanner({ kind: "dm", outgoing: { hosts: ["a.example"] } })).toBe(false);
     expect(showsOutgoingBanner({ kind: "private", outgoing: { hosts: [] } })).toBe(false);
     expect(showsOutgoingBanner({ kind: "private" })).toBe(false);

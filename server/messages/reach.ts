@@ -1,4 +1,4 @@
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import {
   MESSAGE_LIMITS, isDmKind,
   type ChannelBrief, type ChannelView, type FollowedThread, type MentionHit, type MentionableResponse, type MentionablePerson, type MentionsPage, type MessageBrief, type MessageView,
@@ -15,7 +15,7 @@ import { agentAuthors } from "./agentState";
 import { mentionableAgents } from "./agentRuns";
 import {
   authorOf, channelBriefs, channelView, invalid, keyNames, mayMentionChannel, MessagesError, messageRow, messageViews, notFound, requireChannel, requireMessage,
-  threadStates, usersById, write, type MessageRow, type UserBits
+  REPLY_ACTIVITY_SQL, threadStates, usersById, write, type MessageRow, type UserBits
 } from "./service";
 
 /**
@@ -77,7 +77,7 @@ export function openDm(userId: string, userIds: readonly string[]): { channel: C
     const existing = find();
     if (existing) {
       // Re-opening a closed one puts it back where it was just opened (`activitySeq`, D1562).
-      if (db.query("UPDATE channel_members SET hidden = 0, opened_seq = (SELECT value FROM message_seq WHERE id = 1) WHERE channel_id = ? AND user_id = ? AND hidden = 1").run(existing.id, me.id).changes) {
+      if (changedRows(db.query("UPDATE channel_members SET hidden = 0, opened_seq = (SELECT value FROM message_seq WHERE id = 1) WHERE channel_id = ? AND user_id = ? AND hidden = 1"), existing.id, me.id)) {
         events.push({ channelId: existing.id, type: "read.updated", actorId: me.id, targetUserId: me.id });
       }
       return existing.id;
@@ -119,7 +119,7 @@ export function hideConversation(ref: string, userId: string): { hidden: true } 
   const { channel } = requireChannel(ref, userId, "post");
   if (!isDmKind(channel.kind)) throw invalid("Only direct messages can be closed; leave a channel instead", "NOT_A_DM");
   write((events) => {
-    if (db.query("UPDATE channel_members SET hidden = 1 WHERE channel_id = ? AND user_id = ? AND hidden = 0").run(channel.id, userId).changes) {
+    if (changedRows(db.query("UPDATE channel_members SET hidden = 1 WHERE channel_id = ? AND user_id = ? AND hidden = 0"), channel.id, userId)) {
       events.push({ channelId: channel.id, type: "read.updated", actorId: userId, targetUserId: userId });
     }
   });
@@ -164,8 +164,17 @@ function threadRoot(messageId: string, userId: string) {
   return { root, channel, level };
 }
 
-const latestReplySeq = (rootId: string, fallback: number) =>
-  (db.query("SELECT MAX(seq) AS seq FROM messages WHERE thread_root_id = ?").get(rootId) as { seq: number | null }).seq ?? fallback;
+/**
+ * The read position for "read up to `seq`" (D1595): a reader who has read to the thread's last reply
+ * has read its latest activity too (an agent's answer that finished after it got its place); a reader
+ * who stopped earlier keeps exactly what they read. Never above the thread's latest activity.
+ */
+function threadReadValue(rootId: string, rootSeq: number, seq: number) {
+  const row = db.query(`SELECT MAX(seq) AS last, MAX(${REPLY_ACTIVITY_SQL("m")}) AS activity FROM messages m WHERE m.thread_root_id = ?`).get(rootId) as { last: number | null; activity: number | null };
+  const last = row.last ?? rootSeq;
+  const activity = Math.max(row.activity ?? rootSeq, last);
+  return seq >= last ? activity : seq;
+}
 
 export type ThreadState = { threadRootId: string; following: boolean; threadUnread: number; lastReadSeq: number };
 
@@ -178,7 +187,7 @@ function threadState(rootId: string, userId: string): ThreadState {
 export function setFollow(messageId: string, userId: string, on: boolean): ThreadState {
   const { root, channel, level } = threadRoot(messageId, userId);
   write((events) => {
-    const latest = latestReplySeq(root.id, root.seq);
+    const latest = threadReadValue(root.id, root.seq, Number.MAX_SAFE_INTEGER);
     // An unfollow is remembered (following = 0), so a later mention does not quietly follow again.
     db.query(`INSERT INTO thread_follows (root_id, user_id, following, unfollowed, last_read_seq) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (root_id, user_id) DO UPDATE SET following = excluded.following, unfollowed = excluded.unfollowed,
@@ -198,9 +207,9 @@ export function setFollow(messageId: string, userId: string, on: boolean): Threa
 export function markThreadRead(messageId: string, userId: string, seq: number): ThreadState {
   const { root, channel, level } = threadRoot(messageId, userId);
   write((events) => {
-    const value = Math.min(seq, latestReplySeq(root.id, root.seq));
-    const changed = db.query(`INSERT INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 0, ?)
-      ON CONFLICT (root_id, user_id) DO UPDATE SET last_read_seq = excluded.last_read_seq WHERE last_read_seq < excluded.last_read_seq`).run(root.id, userId, value).changes;
+    const value = threadReadValue(root.id, root.seq, seq);
+    const changed = changedRows(db.query(`INSERT INTO thread_follows (root_id, user_id, following, last_read_seq) VALUES (?, ?, 0, ?)
+      ON CONFLICT (root_id, user_id) DO UPDATE SET last_read_seq = excluded.last_read_seq WHERE last_read_seq < excluded.last_read_seq`), root.id, userId, value);
     clearBell(userId, [`messages:t:${root.id}`]);
     if (changed && levelAtLeast(level, "post")) events.push({ channelId: channel.id, type: "read.updated", messageId: root.id, actorId: userId, targetUserId: userId });
   });

@@ -6,7 +6,7 @@ import { mentionablePeople, type MentionTarget } from "./mentionsApi";
 import { MentionList, mentionOptionId } from "./Mentions";
 import { caretRect, popoverPlace } from "../caretPopover";
 import { useEmojiTextarea } from "../emojiTextarea";
-import { liveTokens, tokensAfterPick, type MentionToken } from "../../messages/messageMentionsModel";
+import { liveTokens, tokensAfterPick, type MentionToken } from "./mentionTokensModel";
 import { editThroughBrowser, recordHistory, settleEdit, settleHistory, showStored as showStoredText, startHistory, storeShown, unitAtCaret, type BoxHistory } from "./mentionUnits";
 
 /**
@@ -20,7 +20,7 @@ import { editThroughBrowser, recordHistory, settleEdit, settleHistory, showStore
  *
  * With `friendlyMentions` (D1733, the card comment boxes) the box shows "@Name" as Messages' composer
  * does, and `value` / `onValueChange` stay the stored text: each name picked (or opened from the
- * stored text) is a token bound to its place (Messages' pure model, src/messages/messageMentionsModel.ts),
+ * stored text) is a token bound to its place (Messages' pure model, src/ui/mentions/mentionTokensModel.ts),
  * moved by every edit. On every change the box's text is turned back into the stored syntax,
  * `@[Name](user:<id>)`, the same as a pick wrote before. D1736 (./mentionUnits): a mention is one unit,
  * so an edit that breaks it (Backspace or Delete into it, a cut over part of it, typing inside its name)

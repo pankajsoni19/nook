@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Archive, Bell, BellOff, CircleDot, Copy, Forward, Hash, Link, Lock, MessageSquareText, Pencil, Pin, PinOff, Search, SmilePlus, Trash2 } from "lucide-react";
+import { Archive, Bell, BellOff, Check, CircleDot, Copy, Forward, Hash, Link, Lock, MessageSquareText, Pencil, Pin, PinOff, Search, SmilePlus, Trash2 } from "lucide-react";
 import { REACTIONS, type ReactionKey } from "../../shared/reactions";
-import { MESSAGE_LIMITS, type BrowseChannel, type MessageView } from "../../shared/messages";
+import { MESSAGE_LIMITS, type BrowseChannel, type MembershipPatch, type MessageView } from "../../shared/messages";
+import { settingsItems } from "./ChannelSettings";
+import type { SettingsState } from "./settingsModel";
 import { ModalDialog } from "../files/Dialog";
 import { useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
 import { whenHistorySettled } from "../historyDialogs";
@@ -9,7 +11,7 @@ import * as messagesApi from "./api";
 import { failureText } from "./api";
 import { isTouchDevice } from "./composerModel";
 import { channelNameHint, tidyChannelName } from "./routeModel";
-import { plainMentions } from "./messageMentionsModel";
+import { plainMentions } from "../ui/mentions/mentionTokensModel";
 import { LAYER, SHEET_CLICK_GRACE_MS } from "./layers";
 
 /**
@@ -206,3 +208,45 @@ export function ActionSheet({ message, me, canPost, canManage, inThread, viaLong
   </ModalDialog>;
 }
 
+/** The external-link sheet (Chat's, T304): the full address before it is followed. MSG-F: loaded with the sheets (the chunk budget). */
+export function ExternalLinkSheet({ href, onClose, onCopy }: { href: string; onClose: () => void; onCopy: (href: string) => void }) {
+  useHistoryDialogGuard(true, onClose);
+  // D1604: focus starts on Open (the dialog's own effect, which runs first, would leave it on the icon-only ×): Enter opens, Escape cancels.
+  const openRef = useRef<HTMLAnchorElement>(null);
+  useEffect(() => { openRef.current?.focus({ preventScroll: true }); }, []);
+  let host = href;
+  try { host = new URL(href).host; } catch { /* shown as is */ }
+  return <ModalDialog title="Open this link?" eyebrow={host} onClose={onClose} className="msg-dialog msg-link-sheet">
+    <p className="msg-link-url"><code>{href}</code></p>
+    <p className="file-dialog-hint msg-link-hint">This link was posted in a channel. Check the address before opening it.</p>
+    <footer className="file-dialog-actions">
+      <button type="button" className="secondary-button" onClick={() => onCopy(href)}>Copy link</button>
+      <button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
+      <a className="primary-button msg-link-open" href={href} target="_blank" rel="noopener noreferrer" onClick={onClose} ref={openRef}>Open</a>
+    </footer>
+  </ModalDialog>;
+}
+
+
+/** The phone's sheet for a list row (a long press): the same choices as 52 px rows. */
+export function RowSettingsSheet({ id, name, state, onChange, onClose }: { id: string; name: string; state: SettingsState; onChange: (patch: MembershipPatch) => Promise<unknown>; onClose: () => void }) {
+  useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.rowMenu}:${id}` });
+  const [error, setError] = useState<string | null>(null);
+  // As the message action sheet (B5): it opens under the finger of a long press, so the click of that finger
+  // lifting (on Mute, say) in its first moment is not a choice, and does not close it either.
+  const [openedAt] = useState(() => performance.now());
+  const settled = () => performance.now() - openedAt >= SHEET_CLICK_GRACE_MS;
+  const close = () => { if (settled()) onClose(); };
+  const run = (patch: MembershipPatch) => { if (!settled()) return; setError(null); onChange(patch).then(onClose, (reason) => setError(failureText(reason, "Could not change it"))); };
+  const items = settingsItems(state, run);
+  return <ModalDialog title={name} eyebrow="Conversation" onClose={close} className="msg-dialog msg-action-sheet msg-settings-sheet">
+    {error && <p className="file-dialog-error msg-sheet-error" role="alert">{error}</p>}
+    <ul className="msg-action-list" role="menu" aria-label={`Settings for ${name}`}>
+      {items.map((item) => item.separator ? <li key={item.id} role="separator" className={`msg-sheet-separator${item.label ? "" : " msg-sheet-rule"}`}>{item.label && <span>{item.label}</span>}</li>
+        : <li key={item.id} role="none"><button type="button" role={item.radio ? "menuitemradio" : "menuitem"} aria-checked={item.radio ? Boolean(item.checked) : undefined} onClick={item.onSelect}>
+          {item.radio ? <span className="msg-menu-check" aria-hidden="true">{item.checked && <Check />}</span> : item.icon ? <item.icon aria-hidden="true" /> : null}
+          <span className="msg-menu-label">{item.label}</span>{item.hint && <span className="msg-menu-hint">{item.hint}</span>}
+        </button></li>)}
+    </ul>
+  </ModalDialog>;
+}

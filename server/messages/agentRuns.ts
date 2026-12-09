@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { audit, db, now } from "../db";
+import { audit, changedRows, db, now } from "../db";
 import { logger } from "../log";
 import { toolResultEnd, toolResultMarker } from "../../shared/agents";
 import { extractAgentMention, MESSAGE_LIMITS, type AgentFailureCode, type AgentLimitWindow, type AgentRefusalCode, type ChannelLevel, type MentionableAgent } from "../../shared/messages";
@@ -88,28 +88,47 @@ function refundWindows(windows: readonly RateWindow[], chargedAtMs: number) {
  * Charges one run (D1585, MSG-E review finding 1): the person's own share first (`YOUR_LIMIT`), then the
  * conversation's cap (`CONVERSATION_LIMIT`; the person's charge is given back then). Null when admitted.
  */
-function chargeRun(channelId: string, userId: string, atMs: number): { refused: "YOUR_LIMIT" | "CONVERSATION_LIMIT"; window: AgentLimitWindow } | null {
-  if (chargeRateWindows(personWindows(channelId, userId), atMs)) return { refused: "YOUR_LIMIT", window: windowHit(personWindows(channelId, userId), atMs) };
+function chargeRun(channelId: string, userId: string, atMs: number): { refused: "YOUR_LIMIT" | "CONVERSATION_LIMIT"; window: AgentLimitWindow; retryAfterS: number } | null {
+  if (chargeRateWindows(personWindows(channelId, userId), atMs)) return { refused: "YOUR_LIMIT", ...windowHit(personWindows(channelId, userId), atMs) };
   if (chargeRateWindows(conversationWindows(channelId), atMs)) {
     refundWindows(personWindows(channelId, userId), atMs);
-    return { refused: "CONVERSATION_LIMIT", window: windowHit(conversationWindows(channelId), atMs) };
+    return { refused: "CONVERSATION_LIMIT", ...windowHit(conversationWindows(channelId), atMs) };
   }
   return null;
 }
 
 /**
- * Which of a refused charge's windows is full (MSG-E fixes B7: the refusal is worded for it): the
- * same sliding estimate as `chargeRateWindows`, read only. The minute window when both are.
+ * How long until one more run fits in a sliding window (`chargeRateWindows`' estimate: the previous
+ * window's count, weighted by how much of it still overlaps, plus this window's), with nothing else
+ * charged meanwhile. 0 when it fits now.
  */
-function windowHit(windows: readonly RateWindow[], atMs: number): AgentLimitWindow {
+export function slidingWaitMs(limit: number, windowMs: number, windowStart: number, count: number, previous: number, atMs: number): number {
+  if (previous * (1 - (atMs - windowStart) / windowMs) + count + 1 <= limit) return 0;
+  // Still in this window, once enough of the previous one has slid out.
+  if (count + 1 <= limit && previous > 0) return Math.max(0, windowStart + (1 - (limit - 1 - count) / previous) * windowMs - atMs);
+  // In the next window, where this window's count becomes the previous one.
+  const share = count > 0 ? Math.max(0, 1 - (limit - 1) / count) : 0;
+  return windowStart + windowMs + share * windowMs - atMs;
+}
+
+/**
+ * Which of a refused charge's windows is full (MSG-E fixes B7: the refusal is worded for it), the
+ * minute window when both are, and how long until every window admits a run again (MSG-F: the
+ * refusal says "about a minute" or "about 2 minutes" from this). Read only.
+ */
+function windowHit(windows: readonly RateWindow[], atMs: number): { window: AgentLimitWindow; retryAfterS: number } {
+  let window: AgentLimitWindow | null = null;
+  let waitMs = 0;
   for (const { bucket, limit, windowMs } of windows) {
     const windowStart = Math.floor(atMs / windowMs) * windowMs;
     const row = db.query("SELECT window_start, count, previous_count FROM agent_rate_limits WHERE bucket = ?").get(bucket) as { window_start: number; count: number; previous_count: number } | null;
     const count = row && row.window_start === windowStart ? row.count : 0;
     const previous = row && row.window_start === windowStart ? row.previous_count : row && row.window_start === windowStart - windowMs ? row.count : 0;
-    if (previous * (1 - (atMs - windowStart) / windowMs) + count + 1 > limit) return windowMs <= 60_000 ? "minute" : "hour";
+    const wait = slidingWaitMs(limit, windowMs, windowStart, count, previous, atMs);
+    if (wait > 0 && window === null) window = windowMs <= 60_000 ? "minute" : "hour";
+    waitMs = Math.max(waitMs, wait);
   }
-  return "hour";
+  return { window: window ?? "hour", retryAfterS: Math.max(1, Math.ceil(waitMs / 1000)) };
 }
 
 /**
@@ -254,7 +273,7 @@ export function threadContext(channel: Pick<ChannelRow, "kind" | "name">, mentio
 
 // ---------------------------------------------------------------- starting (inside the post's transaction)
 
-export type AgentDecision = { started: true; messageId: string; launch: () => void } | { refused: AgentRefusalCode; window?: AgentLimitWindow };
+export type AgentDecision = { started: true; messageId: string; launch: () => void } | { refused: AgentRefusalCode; window?: AgentLimitWindow; retryAfterS?: number };
 
 const refusalOf = (error: unknown): AgentRefusalCode | "INSIDE_RUN" => {
   if (!(error instanceof AgentError)) throw error;
@@ -400,17 +419,22 @@ export function finishReply(replyId: string, outcome: ConversationOutcome): Fini
       if (!failure && (!row.agent_id || !row.run_by_user_id || !liveRunner(row.agent_id, row.run_by_user_id))) failure = { state: "failed", code: "REFUSED" };
       if (!failure && !outcome.text.trim()) failure = { state: "failed", code: "EMPTY_ANSWER" };
       if (failure) {
-        db.query("UPDATE messages SET agent_state = ?, agent_error = ? WHERE id = ? AND agent_state = 'running'").run(failure.state, failure.code, replyId);
+        // The failure sentence is news for the people waiting (D1595): it gets the thread's activity mark too.
+        db.query("UPDATE messages SET agent_state = ?, agent_error = ?, activity_seq = ? WHERE id = ? AND agent_state = 'running'").run(failure.state, failure.code, nextSeq(), replyId);
         events.push({ channelId: row.channel_id, type: "message.updated", messageId: replyId, actorId: null });
-        if (row.thread_root_id) events.push({ channelId: row.channel_id, type: "thread.updated", messageId: row.thread_root_id, actorId: null });
+        if (row.thread_root_id) {
+          db.query("UPDATE messages SET last_reply_at = ? WHERE id = ?").run(now(), row.thread_root_id);
+          events.push({ channelId: row.channel_id, type: "thread.updated", messageId: row.thread_root_id, actorId: null });
+        }
         audit(row.run_by_user_id ?? null, null, "messages.agent_run_failed", { ...ids, ...(failure.code ? { code: failure.code } : {}) });
         return "failed";
       }
       const text = outcome.text.trim();
       const body = `${text}${outcome.truncated ? TRUNCATED_NOTE : ""}`;
       const fallback = fallbackText(body, null);
-      db.query("UPDATE messages SET body_md = ?, text_fallback = ?, has_link = ?, agent_state = 'done', agent_error = NULL WHERE id = ? AND agent_state = 'running'")
-        .run(body, fallback, hasLink(body, fallback) ? 1 : 0, replyId);
+      // The answer keeps its place (`seq`); its activity mark makes it unread for followers who read the thread meanwhile (D1595).
+      db.query("UPDATE messages SET body_md = ?, text_fallback = ?, has_link = ?, agent_state = 'done', agent_error = NULL, activity_seq = ? WHERE id = ? AND agent_state = 'running'")
+        .run(body, fallback, hasLink(body, fallback) ? 1 : 0, nextSeq(), replyId);
       indexMessage(row.seq, fallback);
       events.push({ channelId: row.channel_id, type: "message.updated", messageId: replyId, actorId: null });
       if (row.thread_root_id) {
@@ -456,14 +480,16 @@ export function cancelAgentReply(messageId: string, userId: string) {
  * `INTERRUPTED`, so nothing waits forever. Runs when the module loads and every few minutes.
  */
 export function sweepOrphanedAgentReplies(): number {
-  const rows = db.query("SELECT id, channel_id, agent_run_id FROM messages WHERE agent_state = 'running'").all() as Array<{ id: string; channel_id: string; agent_run_id: string | null }>;
+  const rows = db.query("SELECT id, channel_id, thread_root_id, agent_run_id FROM messages WHERE agent_state = 'running'").all() as Array<{ id: string; channel_id: string; thread_root_id: string | null; agent_run_id: string | null }>;
   const orphans = rows.filter((row) => !row.agent_run_id || !conversationRunLive(row.agent_run_id));
   if (!orphans.length) return 0;
   write((events) => {
     for (const row of orphans) {
-      if (!db.query("UPDATE messages SET agent_state = 'failed', agent_error = 'INTERRUPTED' WHERE id = ? AND agent_state = 'running'").run(row.id).changes) continue;
+      // The failure sentence counts as unread like any failure (D1595).
+      if (!changedRows(db.query("UPDATE messages SET agent_state = 'failed', agent_error = 'INTERRUPTED', activity_seq = ? WHERE id = ? AND agent_state = 'running'"), nextSeq(), row.id)) continue;
       if (row.agent_run_id) db.query("UPDATE agent_runs SET status = 'interrupted', finished_at = ? WHERE id = ? AND status IN ('queued','running','awaiting_confirmation')").run(now(), row.agent_run_id);
       events.push({ channelId: row.channel_id, type: "message.updated", messageId: row.id, actorId: null });
+      if (row.thread_root_id) events.push({ channelId: row.channel_id, type: "thread.updated", messageId: row.thread_root_id, actorId: null });
     }
   });
   return orphans.length;

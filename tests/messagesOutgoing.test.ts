@@ -136,6 +136,17 @@ describe("T792: the destination", () => {
   });
 });
 
+describe("MSG-F (D1598): a public channel's notice", () => {
+  test("every reader of a public channel gets its hosts: a member who does not manage it and a team member who never joined", async () => {
+    const channel = await channelWithMember("public");
+    await createOutgoing(channel.id);
+    expect((await api(member, "GET", `/messages/channels/${channel.id}`)).body.channel).toMatchObject({ kind: "public", you: { canManage: false }, outgoing: { hosts: ["127.0.0.1"] } });
+    const reader = (await api(admin, "GET", `/messages/channels/${channel.id}`)).body.channel;
+    expect(reader.you.role).toBeNull();
+    expect(reader.outgoing).toEqual({ hosts: ["127.0.0.1"] });
+  });
+});
+
 describe("T793: who adds one, and who can tell", () => {
   test("managers only, with re-authentication; never DMs; members see the destination host in the banner", async () => {
     const channel = await channelWithMember();

@@ -9,14 +9,18 @@ import { grow } from "./MessageRow";
 import { beginSend } from "./perf";
 import { useComposerPicker } from "./useComposerEmoji";
 import { useComposerSuggest } from "./useComposerMentions";
-import { channelMentionNote, displayMentions, type ChannelMentionRule } from "./messageMentionsModel";
+import { channelMentionAsks, channelMentionNote, displayMentions, type ChannelMentionRule } from "../ui/mentions/mentionTokensModel";
 import { pendingFileView, sendGate } from "./attachModel";
-import { AttachButton, FileChips, useAttachQueue } from "./ComposerFiles";
+import { AttachButton, chipHelpers, useAttachQueue } from "./ComposerFiles";
 import { formatShortcut, isMac, readFormatBar, writeFormatBar } from "./formatKeys";
-import { lazyPart } from "./lazyPart";
+import { lazyPart, warmLater, warmOn } from "./lazyPart";
 
 /** MSG-E: the first-use note about asking an agent (AgentParts, loaded on first use). */
 const AgentFirstUse = lazyPart("agentparts", () => import("./AgentParts").then((module) => module.AgentFirstUse));
+/** MSG-F (the chunk budget, D1594): the file chips load outside the Messages chunk, fetched once a composer is on screen. */
+const loadComposerParts = () => import("./ComposerParts");
+const FileChips = lazyPart("composerparts", () => loadComposerParts().then((module) => module.FileChips));
+warmLater(FileChips.preload);
 
 /**
  * The formatting row and what its buttons and shortcuts write load with the row or the first shortcut
@@ -69,11 +73,16 @@ type ComposerProps = {
   canMentionAgents?: boolean;
   /** MSG-E fixes (C): the @ list's hint when no one matches (a DM: where agents can be asked). */
   agentsHint?: string | null;
+  /**
+   * MSG-F (D1597): asks before an `@channel` that notifies a large conversation ("Notify all 35 people in
+   * #big-room?"); true sends. Cancel (or Escape, or Back) keeps the text, files and cursor; focus returns to `opener`.
+   */
+  askChannel?: (reach: number, opener: HTMLElement | null) => Promise<boolean>;
 };
 
 const DRAFT_SAVE_MS = 250;
 
-export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef, role, channelRule, pendingFilesRef, canMentionAgents = false, agentsHint = null }: ComposerProps) {
+export function Composer({ scope, label, placeholder, onSend, onEditLast, onEscape, onNavigate, broadcastTo, autoFocus = false, canMentionChannel = false, activity, canAttach = false, attachRef, role, channelRule, pendingFilesRef, canMentionAgents = false, agentsHint = null, askChannel }: ComposerProps) {
   // A draft is kept in the stored syntax; the box shows its mentions as @Name (D1545).
   const [opened] = useState(() => displayMentions(readDraft(scope), null));
   const initial = opened.text;
@@ -141,7 +150,19 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const typed = sendableText(value);
   const gate = sendGate(files.queue, typed !== null);
 
+  // MSG-F (D1597): one question at a time; the answer sends what the box holds then (the latest render's send).
+  const asking = useRef(false);
+  const sendNowRef = useRef<() => void>(() => undefined);
   const send = () => {
+    if (!gate.canSend || asking.current) return;
+    if (askChannel && channelRule && typed !== null && channelMentionAsks(value, channelRule)) {
+      asking.current = true;
+      void askChannel(channelRule.reach, textRef.current).then((yes) => { asking.current = false; if (yes) sendNowRef.current(); });
+      return;
+    }
+    sendNow();
+  };
+  const sendNow = () => {
     if (!gate.canSend) return;
     const text = typed === null ? "" : sendableText(emoji.stored(typed)) ?? "";
     if (!text && !files.queue.length) return;
@@ -158,6 +179,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     writeDraft(scope, "");
     textRef.current?.focus({ preventScroll: true });
   };
+  sendNowRef.current = sendNow;
 
   const emoji = useComposerSuggest({ ref: textRef, value, onText: change, channelId: scope.channelId, userId: scope.userId, canMentionChannel, initialTokens: opened.tokens, activity, channelRule,
     agents: canMentionAgents, emptyHint: agentsHint, onAgentPicked: () => setAgentNote(true) });
@@ -215,7 +237,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
     {/* MSG-E fixes (C): only while an agent picked here stands in the box (a removed token, an emptied box, a send: gone). */}
     {agentNote && canMentionAgents && emoji.holdsAgent && <Suspense fallback={null}><AgentFirstUse userId={scope.userId} onDone={() => setAgentNote(false)} /></Suspense>}
     <div ref={boxRef} className={`msg-composer-box${formatOpen ? " msg-format-open" : ""}`}>
-      <FileChips files={files} />
+      {(files.queue.length > 0 || files.notice) && <Suspense fallback={null}><FileChips files={files} helpers={chipHelpers} /></Suspense>}
       {/* While its code loads, the open row keeps its height (nothing moves when it arrives). */}
       {(formatOpen || linkAsking) && <Suspense fallback={formatOpen ? <div className="msg-format-wrap msg-format-loading" aria-hidden="true"><div className="msg-format-bar" /></div> : null}>
         <FormatBar textRef={textRef} write={emoji.write} showBar={formatOpen} linkRequest={linkRequest} onLinkDone={() => setLinkAsking(false)} />
@@ -226,7 +248,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
         page on each key (40-70 ms with 450 rows mounted; QA trace). The state mirrors the box for Send and the hint.
       */}
       <textarea ref={textRef} className="msg-composer-input" defaultValue={initial} rows={1} aria-label={label} placeholder={placeholder}
-        enterKeyHint={touch ? "enter" : "send"} {...emoji.props} onKeyDown={onKeyDown} onFocus={preloadFormat} />
+        enterKeyHint={touch ? "enter" : "send"} {...emoji.props} onKeyDown={onKeyDown} onFocus={() => { preloadFormat(); warmOn("composer"); }} />
       {emoji.list}
       <div ref={pickerRoot} className="msg-composer-tools">
         {canAttach && <AttachButton files={files} />}
