@@ -463,7 +463,19 @@ export function bootstrap(userId: string): BootstrapResponse {
   const rows = db.query(`SELECT ${SUMMARY_COLUMNS} FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $userId
     JOIN users u ON u.id = cm.user_id AND u.disabled_at IS NULL WHERE c.deleted_at IS NULL AND c.archived_at IS NULL AND cm.hidden = 0 ORDER BY c.name, c.id`).all({ userId }) as SummaryRow[];
   // The upload size limit (review C): the composer refuses a larger file before sending any byte.
-  return { channels: summariesOf(rows, userId), lastEventId: after, uploadLimitBytes: config.maxUploadBytes };
+  return { channels: summariesOf(rows, userId), lastEventId: after, uploadLimitBytes: config.maxUploadBytes, threadsUnread: followedThreadsUnread(userId) };
+}
+
+/**
+ * The Threads row's count (MSG-F): followed threads with unread replies, exactly the threads
+ * `GET /threads` lists (followed, replies, a conversation the person can read now: membership, binned
+ * and archived as that list treats them) whose unread count (`threadStates`) is above 0.
+ */
+export function followedThreadsUnread(userId: string): number {
+  return (db.query(`SELECT COUNT(*) AS count FROM thread_follows tf JOIN messages r ON r.id = tf.root_id JOIN channels c ON c.id = r.channel_id
+    WHERE tf.user_id = $userId AND tf.following = 1 AND ${readableChannelSql("c")} AND r.reply_count > 0
+      AND EXISTS (SELECT 1 FROM messages x WHERE x.thread_root_id = tf.root_id AND ${REPLY_ACTIVITY_SQL("x")} > tf.last_read_seq AND x.deleted_at IS NULL
+        AND x.author_kind = 'user' AND x.author_user_id IS NOT tf.user_id AND ${REPLY_COUNTS_SQL("x")})`).get({ userId }) as { count: number }).count;
 }
 
 /**

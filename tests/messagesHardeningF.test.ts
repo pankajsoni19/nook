@@ -196,3 +196,50 @@ describe("limit wording: the wait from the limiter's own state", () => {
     expect((await ask()).started).toBe(true);
   }, 30_000);
 });
+
+describe("the Threads count in the bootstrap", () => {
+  const allListed = async (session: Session) => {
+    const threads: Json[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await api(session, "GET", `/messages/threads${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+      threads.push(...(page.body.threads as Json[]));
+      cursor = page.body.nextCursor;
+    } while (cursor);
+    return threads;
+  };
+
+  test("threadsUnread is exactly the Threads list's threads with unread replies, beyond the first page; unreadable conversations are left out", async () => {
+    const room = await newChannel(asha);
+    expect((await api(asha, "POST", `/messages/channels/${room.id}/members`, { userIds: [bo.userId] })).status).toBe(200);
+    const before = (await api(bo, "GET", "/messages/bootstrap")).body.threadsUnread as number;
+    const roots: string[] = [];
+    for (let index = 0; index < 23; index += 1) {
+      resetMessagePostLimit();
+      const root = await say(asha, room.id, `thread ${index}`);
+      roots.push(root.body.message.id);
+      expect((await api(bo, "PUT", `/messages/messages/${root.body.message.id}/follow`, {})).status).toBe(200);
+      await say(asha, room.id, `reply ${index}`, { threadRootId: root.body.message.id });
+    }
+    // One read, one unfollowed: neither counts.
+    const read = await api(bo, "GET", `/messages/messages/${roots[0]}/thread`);
+    await api(bo, "POST", `/messages/messages/${roots[0]}/thread/read`, { seq: (read.body.replies as Json[]).at(-1)!.seq });
+    await api(bo, "DELETE", `/messages/messages/${roots[1]}/follow`);
+    // A private conversation Bo is removed from: its followed thread leaves the count with the list.
+    const hidden = await newChannel(asha, { kind: "private" });
+    await api(asha, "POST", `/messages/channels/${hidden.id}/members`, { userIds: [bo.userId] });
+    resetMessagePostLimit();
+    const secretRoot = await say(asha, hidden.id, "secret thread");
+    await api(bo, "PUT", `/messages/messages/${secretRoot.body.message.id}/follow`, {});
+    await say(asha, hidden.id, "secret reply", { threadRootId: secretRoot.body.message.id });
+    expect((await api(bo, "GET", "/messages/bootstrap")).body.threadsUnread).toBe(before + 22);
+    expect((await api(asha, "DELETE", `/messages/channels/${hidden.id}/members/${bo.userId}`)).status).toBe(200);
+    const listed = await allListed(bo);
+    const boot = (await api(bo, "GET", "/messages/bootstrap")).body.threadsUnread;
+    expect(boot).toBe(listed.filter((thread) => thread.unread > 0).length);
+    expect(boot).toBe(before + 21);
+    expect(boot).toBeGreaterThan(20);
+    // Asha's own replies are not unread for her.
+    expect((await api(asha, "GET", "/messages/bootstrap")).body.threadsUnread).toBe((await allListed(asha)).filter((thread) => thread.unread > 0).length);
+  }, 60_000);
+});
