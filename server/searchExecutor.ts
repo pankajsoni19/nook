@@ -20,7 +20,8 @@ import { refusedSearchSql, runSearchTask, type SearchTask } from "./searchTask";
  * The server kills it (SIGKILL) when a search passes its deadline: bun:sqlite has no interrupt, so
  * that is the only way to stop a running statement. When the server goes away, it exits; while a
  * statement runs it cannot hear that, so a watchdog thread (server/searchWatchdog.ts) kills it when
- * the server is gone or the search is 2 s past its deadline.
+ * the server is gone or the search is 2 s past its deadline. If that thread errs or ends, the
+ * executor exits.
  */
 type Inbound =
   | { kind: "open"; path: string }
@@ -30,12 +31,20 @@ type Inbound =
 let conn: Database | null = null;
 const send = (message: unknown) => { process.send?.(message); };
 
-// The watchdog: `[started, deadlineMs]` of the search running now, shared with its thread.
+// The watchdog: `[started, deadlineMs]` of the search running now, shared with its thread. `started`
+// is on a monotonic clock both threads read alike (each thread's time origin plus its own
+// performance.now()), so a change of the wall clock neither stops a search early nor lets it run on.
 const running = new Float64Array(new SharedArrayBuffer(16));
+const monotonicMs = () => performance.timeOrigin + performance.now();
 const watchdog = new Worker(new URL("./searchWatchdog.ts", import.meta.url));
 watchdog.postMessage({ shared: running.buffer, ppid: process.ppid, pid: process.pid });
-// It never keeps the executor alive by itself.
+// It never keeps the executor alive by itself; without it, nothing would stop a statement when the
+// server is gone, so the executor exits with it (the pool starts another).
 (watchdog as unknown as { unref?: () => void }).unref?.();
+watchdog.addEventListener("error", () => process.exit(1));
+watchdog.addEventListener("close", () => process.exit(1));
+/** Tests only: the watchdog thread. */
+export const watchdogForTests = watchdog;
 
 // The listener first: a message sent before it exists is lost, so the server waits for `ready`.
 process.on("message", (message: Inbound) => {
@@ -62,7 +71,7 @@ process.on("message", (message: Inbound) => {
       if (refused) throw Object.assign(new Error(refused), { name: "SearchTaskRefused" });
       const reader = conn;
       running[1] = message.deadlineMs ?? 0;
-      running[0] = Date.now();
+      running[0] = monotonicMs();
       const value = reader.transaction(() => runSearchTask(reader, message.task))();
       running[0] = 0;
       send({ kind: "reply", id: message.id, ok: true, value });

@@ -30,14 +30,50 @@ export type SearchRow = Record<string, unknown>;
 export type SearchTaskResult = { rows: SearchRow[]; texts: Array<PreviewText | null> };
 
 /**
+ * `sql` with its string literals, quoted names and comments each replaced by a space, read in one
+ * pass from the left as SQLite does: a quote inside a comment starts nothing, and a comment marker
+ * inside quotes is text. An unterminated one runs to the end.
+ */
+function bareSql(sql: string) {
+  let out = "";
+  let at = 0;
+  while (at < sql.length) {
+    const char = sql[at]!;
+    const next = sql[at + 1];
+    let end = -1;
+    if (char === "-" && next === "-") {
+      end = sql.indexOf("\n", at + 2);
+      end = end < 0 ? sql.length : end + 1;
+    } else if (char === "/" && next === "*") {
+      end = sql.indexOf("*/", at + 2);
+      end = end < 0 ? sql.length : end + 2;
+    } else if (char === "'" || char === "\"" || char === "`") {
+      // A doubled quote is one quote inside.
+      end = at + 1;
+      for (;;) {
+        const close = sql.indexOf(char, end);
+        if (close < 0) { end = sql.length; break; }
+        if (sql[close + 1] === char) { end = close + 2; continue; }
+        end = close + 1;
+        break;
+      }
+    } else if (char === "[") {
+      end = sql.indexOf("]", at + 1);
+      end = end < 0 ? sql.length : end + 1;
+    }
+    if (end < 0) { out += char; at += 1; continue; }
+    out += " ";
+    at = end;
+  }
+  return out.trim();
+}
+
+/**
  * Why a search executor refuses `sql`, or null: it must be one statement that starts with SELECT or
  * WITH and names none of PRAGMA, VACUUM, ATTACH, DETACH (outside quotes and comments).
  */
 export function refusedSearchSql(sql: string): string | null {
-  const bare = sql
-    .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]/g, " ")
-    .replace(/--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g, " ")
-    .trim();
+  const bare = bareSql(sql);
   if (!/^(SELECT|WITH)\b/i.test(bare)) return "A search runs only a SELECT";
   if (/\b(PRAGMA|VACUUM|ATTACH|DETACH)\b/i.test(bare)) return "A search runs only a SELECT";
   if (/;\s*\S/.test(bare)) return "A search runs only one statement";

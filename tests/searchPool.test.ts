@@ -286,6 +286,29 @@ describe("defence in depth and what the pool says", () => {
     }
   });
 
+  test("the executor's SQL check reads comments and quotes in one pass: a quote inside a comment hides nothing, words inside quotes and names are allowed", async () => {
+    const { refusedSearchSql } = await import("../server/searchTask");
+    const refused = [
+      "SELECT 1 -- it's\n; PRAGMA query_only = OFF; SELECT '",
+      "SELECT 1 -- it's\nPRAGMA query_only = OFF --'",
+      "SELECT 1 /* ' */; PRAGMA query_only = OFF; SELECT '*/'",
+      "SELECT 1 /* \" */ ; ATTACH ':memory:' AS m --\"",
+      "SELECT 1 /* [ */; VACUUM; SELECT 1 -- ]",
+      "SELECT 1 -- `\n; DETACH m; SELECT '`'",
+      "SELECT 1 /* unterminated ' */ ; PRAGMA x"
+    ];
+    for (const sql of refused) expect({ sql, refused: refusedSearchSql(sql) }).toEqual({ sql, refused: expect.stringMatching(/^A search runs only/) });
+    const allowed = [
+      "SELECT 'it''s; PRAGMA x' AS a",
+      "SELECT \"pragma\", [vacuum], `attach` FROM (SELECT 1 AS \"pragma\", 2 AS [vacuum], 3 AS `attach`)",
+      "SELECT 'a -- not a comment; DETACH' AS b -- it's a comment; PRAGMA x",
+      "SELECT 1 /* ; PRAGMA x */",
+      "SELECT '/* ; VACUUM */' AS c",
+      "SELECT \"a\"\"; ATTACH\" FROM t;"
+    ];
+    for (const sql of allowed) expect({ sql, refused: refusedSearchSql(sql) }).toEqual({ sql, refused: null });
+  });
+
   test("an error from the executor keeps SQLite's name, code and errno, as inline", async () => {
     const bad = { sql: "SELECT * FROM no_such_table_here", params: {} };
     const describe = (error: unknown) => { const { name, message, code, errno } = error as { name: string; message: string; code?: string; errno?: number }; return { name, message, code, errno }; };
@@ -451,6 +474,25 @@ await Bun.sleep(60_000);
       expect(took).toBeLessThan(3_500);
     } finally {
       parent.kill("SIGKILL");
+    }
+  });
+
+  test("an executor exits when its watchdog thread ends (an error or an exit), so the pool replaces it; the watchdog's clock is monotonic", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nook-watchdog-end-"));
+    const script = join(dir, "executor.ts");
+    const executor = fileURLToPath(new URL("../server/searchExecutor.ts", import.meta.url));
+    writeFileSync(script, `const watchdog = (await import(${JSON.stringify(executor)})).watchdogForTests;\nif (watchdog) setTimeout(() => watchdog.terminate(), 200);\n`);
+    const child = Bun.spawn([process.execPath, script], { ipc: () => {}, env: {}, stdio: ["ignore", "ignore", "inherit"] });
+    try {
+      const code = await Promise.race([child.exited, Bun.sleep(3_000).then(() => "alive")]);
+      expect(code).not.toBe("alive");
+      expect(code).not.toBe(0);
+    } finally {
+      child.kill("SIGKILL");
+    }
+    // Deadlines are measured on a clock a wall-clock change cannot move.
+    for (const file of ["../server/searchWatchdog.ts", "../server/searchExecutor.ts"]) {
+      expect(readFileSync(fileURLToPath(new URL(file, import.meta.url)), "utf8")).not.toMatch(/Date\.now\(/);
     }
   });
 
