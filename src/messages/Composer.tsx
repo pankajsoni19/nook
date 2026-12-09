@@ -189,8 +189,9 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const storedRef = useRef(emoji.stored);
   storedRef.current = emoji.stored;
   const picker = useComposerPicker({ textRef, boxRef, buttonRef: emojiRef, rootRef: pickerRoot, value, write: emoji.write });
-  // MSG-G: on a phone sheet (focus starts on an emoji), a typed character goes to the picker's search.
-  useTypeToSearch(picker.open && sheet);
+  // MSG-G: on a phone sheet (focus starts on an emoji), a typed character goes to the picker's search;
+  // on a wide screen, keys typed before the popover is up are held for its search (not the composer).
+  useTypeToSearch(picker.open, !sheet);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     // The `@` and `:shortcode` lists first: Enter or Tab picks, Escape closes only the list (not the thread).

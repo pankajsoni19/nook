@@ -166,6 +166,33 @@ describe("the phone emoji picker takes typed keys into its search (D1608)", () =
       for (const id of ["g-sheet", "g-composer", "g-root"]) document.getElementById(id)?.remove();
     }
   });
+
+  test("wide popover (openingOnly): keys typed before its search exists go there, not the composer; once up, its search takes keys itself", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { useTypeToSearch } = await import("../src/messages/pickerSearch");
+    function Opening() { useTypeToSearch(true, true); return null; }
+    document.body.insertAdjacentHTML("beforeend", `<textarea id="g-composer"></textarea><div id="g-root"></div>`);
+    const field = document.getElementById("g-composer") as HTMLTextAreaElement;
+    const root = createRoot(document.getElementById("g-root")!);
+    try {
+      await act(async () => { root.render(<Opening />); });
+      field.focus();
+      await key(field, { key: "s" });
+      document.body.insertAdjacentHTML("beforeend", `<div class="emoji-picker-popover" id="g-pop"><div class="emoji-picker-head"><input id="g-search"></div></div>`);
+      const search = document.getElementById("g-search") as HTMLInputElement;
+      search.focus();
+      await wait(60);
+      expect(search.value).toBe("s");
+      const later = new KeyboardEvent("keydown", { key: "m", bubbles: true, cancelable: true });
+      search.dispatchEvent(later);
+      expect(later.defaultPrevented).toBe(false);
+      expect(search.value).toBe("s");
+      expect(field.value).toBe("");
+    } finally {
+      await act(async () => { root.unmount(); });
+      for (const id of ["g-pop", "g-composer", "g-root"]) document.getElementById(id)?.remove();
+    }
+  });
 });
 
 describe("an open edit is a Back target at phone width (D1607)", () => {

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 
 /**
  * MSG-G (D1608): the full emoji picker as a phone sheet opens with focus on an emoji (so the on-screen
@@ -51,31 +51,37 @@ export function routeTypedKey(active: Element | null, root: ParentNode): HTMLInp
 /** How long keys typed before the sheet's search exists are held for it (a failed load drops them). */
 export const HOLD_FOR_SEARCH_MS = 3_000;
 
-/** While `on` (a picker sheet is open or opening): a typed character goes to its search field. */
-export function useTypeToSearch(on: boolean) {
-  useEffect(() => {
+/**
+ * While `on` (a picker sheet is open or opening): a typed character goes to its search field. With
+ * `openingOnly` (the wide popover, whose search has focus from the start): only the keys typed before
+ * its search exists are held for it; once it is up, nothing here runs.
+ */
+export function useTypeToSearch(on: boolean, openingOnly = false) {
+  useLayoutEffect(() => {
     if (!on) return undefined;
     let held = "";
     let frame = 0;
     let since = 0;
+    const route = (): HTMLInputElement | "wait" | null => openingOnly ? document.querySelector<HTMLInputElement>(SEARCH) ?? "wait" : routeTypedKey(document.activeElement, document);
     const flush = () => {
       frame = 0;
-      const route = routeTypedKey(document.activeElement, document);
-      if (route instanceof HTMLInputElement) { typeIntoSearch(route, held); held = ""; return; }
-      if (route === "wait" && performance.now() - since < HOLD_FOR_SEARCH_MS) { frame = requestAnimationFrame(flush); return; }
+      const to = route();
+      if (to instanceof HTMLInputElement) { typeIntoSearch(to, held); held = ""; return; }
+      if (to === "wait" && performance.now() - since < HOLD_FOR_SEARCH_MS) { frame = requestAnimationFrame(flush); return; }
       held = "";
     };
     const onKey = (event: KeyboardEvent) => {
       if (!typesIntoSearch(event)) return;
-      const route = routeTypedKey(document.activeElement, document);
-      if (route === null) return;
+      const to = route();
+      // The wide popover once up: its search has focus and takes keys itself.
+      if (to === null || (openingOnly && to !== "wait" && !held)) return;
       event.preventDefault();
-      if (route !== "wait" && !held) { typeIntoSearch(route, event.key); return; }
+      if (to !== "wait" && !held) { typeIntoSearch(to, event.key); return; }
       if (!held) since = performance.now();
       held += event.key;
       if (!frame) frame = requestAnimationFrame(flush);
     };
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); if (frame) cancelAnimationFrame(frame); };
-  }, [on]);
+  }, [on, openingOnly]);
 }
