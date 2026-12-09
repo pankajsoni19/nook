@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../api";
 import { isSearchable, SEARCH_MAX_CHARS } from "../search/searchApi";
 import type { SearchSection } from "../../shared/workspaceSearch";
+import { sectionsNotice } from "../ui/workspaceApi";
 
 /**
  * The palette's search across apps (D1340): `GET /api/search?scope=all` once the trimmed query has two
@@ -16,15 +17,8 @@ export type PaletteSearchState = { status: "idle" | "loading" | "ready" | "error
 
 export const PALETTE_SEARCH_DEBOUNCE_MS = 250;
 
-/**
- * T860: what the status line says when some apps' sections were not searched: one was stopped at the
- * server's deadline (`SEARCH_TOO_SLOW`) or not run (`SEARCH_BUSY`). The other apps' results still show.
- */
-export function sectionsNotice(sections: readonly SearchSection[]): string | undefined {
-  if (sections.some((section) => section.code === "SEARCH_TOO_SLOW")) return "Some apps took too long to search and were stopped. Try more specific words.";
-  if (sections.some((section) => section.code === "SEARCH_BUSY")) return "Too many searches are running, so some apps were not searched. Try again in a moment.";
-  return undefined;
-}
+/** T860: the status line when some apps' sections were not searched (shared with the Link to work picker). */
+export { sectionsNotice };
 export const PALETTE_SEARCH_RETRY_MS = 3000;
 const IDLE: PaletteSearchState = { status: "idle", query: "", sections: [] };
 

@@ -156,6 +156,37 @@ describe("people and links", () => {
     expect(groupLinks([link("1", "blocks", "in"), link("2", "contributes", "out"), link("3", "contributes", "out")]).map((group) => [group.label, group.items.length])).toEqual([["contributes to", 2], ["is blocked by", 1]]);
   });
 
+  test("Link to work: an app whose search was stopped or refused says so as ⌘K does, not \"Nothing found\"; the other apps' results still show", async () => {
+    const section = (scope: string, code?: string, results: unknown[] = []) => ({ scope, label: scope, truncated: false, results, ...(code ? { code, error: "x" } : {}) });
+    const card = { kind: "card", id: "k1", title: "Ship it", href: "/tasks/MYT-12", icon: "square-check" };
+    mockApi({
+      "GET /search?scope=all&q=slow": () => ({ sections: [section("files", "SEARCH_TOO_SLOW"), section("notes")] }),
+      "GET /search?scope=all&q=busy": () => ({ sections: [section("files", "SEARCH_BUSY"), section("tasks", undefined, [card])] }),
+      "GET /search?scope=all&q=none": () => ({ sections: [section("notes")] })
+    });
+    const { act } = await import("react");
+    const { LinkPicker } = await import("../src/ui/links/WorkLinks");
+    const view = await render(<LinkPicker title="Link to work" relations={["relates"]} onPick={async () => undefined} onClose={() => undefined} />);
+    const search = async (text: string) => {
+      const input = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const text = () => document.body.textContent ?? "";
+    await search("slow");
+    await view.waitFor(() => text().includes("Some apps took too long to search and were stopped. Try more specific words."));
+    expect(text()).not.toContain("Nothing found you can open.");
+    await search("busy");
+    await view.waitFor(() => text().includes("Too many searches are running, so some apps were not searched. Try again in a moment."));
+    await view.waitFor(() => text().includes("Ship it"));
+    await search("none");
+    await view.waitFor(() => text().includes("Nothing found you can open."));
+    expect(text()).not.toContain("Too many searches");
+    await view.unmount();
+  });
+
   test("the Linked panel loads links and removes only work_links ones", async () => {
     const api = mockApi({
       "GET /links?kind=goal&id=g1": () => ({ links: [

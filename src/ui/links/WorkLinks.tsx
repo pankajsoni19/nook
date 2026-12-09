@@ -6,7 +6,7 @@ import { Select } from "../Select";
 import { EmptyState } from "../EmptyState";
 import { HealthChip } from "../progress/Progress";
 import { useHistoryDialogGuard } from "../useHistoryDialogGuard";
-import { createLink, deleteLink, listLinks, resolveRef, searchWork } from "../workspaceApi";
+import { createLink, deleteLink, listLinks, resolveRef, searchWork, sectionsNotice } from "../workspaceApi";
 import { appIcon, workIcon } from "./workIcons";
 import { isWorkKind, LINK_RELATIONS, parseWorkRef, RELATION_WORDS, WORK_KIND_LABELS, type HiddenWorkSummary, type LinkRelation, type WorkLinkView, type WorkRef, type WorkSummary } from "../../../shared/workRefs";
 import "../pickerSheet.css";
@@ -160,12 +160,15 @@ export function LinkPicker({ title, relations, onPick, onClose }: {
   const [searching, setSearching] = useState(false);
   const [relation, setRelation] = useState<LinkRelation>(relations[0] ?? "relates");
   const [error, setError] = useState<string | null>(null);
+  // T860: some apps were not searched (stopped or refused): said as ⌘K says it, not as "nothing found".
+  const [notice, setNotice] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   useHistoryDialogGuard(true, onClose, { blocked: busy });
 
   useEffect(() => {
     const text = query.trim();
+    setNotice(undefined);
     if (!text) { setResults(null); setSearching(false); return; }
     const controller = new AbortController();
     setSearching(true);
@@ -174,7 +177,10 @@ export function LinkPicker({ title, relations, onPick, onClose }: {
       const ref = parseWorkRef(text, origin);
       const request = ref
         ? resolveRef(text, controller.signal).then((body) => [body.summary], () => [])
-        : searchWork(text, controller.signal).then((body) => body.sections.flatMap((section) => section.results.map(candidateOf).filter((item): item is Candidate => item !== null)).slice(0, 30));
+        : searchWork(text, controller.signal).then((body) => {
+          if (!controller.signal.aborted) setNotice(sectionsNotice(body.sections));
+          return body.sections.flatMap((section) => section.results.map(candidateOf).filter((item): item is Candidate => item !== null)).slice(0, 30);
+        });
       request.then((items) => { if (!controller.signal.aborted) { setResults(items); setSearching(false); } }, (reason) => {
         if (controller.signal.aborted) return;
         setResults([]);
@@ -204,11 +210,12 @@ export function LinkPicker({ title, relations, onPick, onClose }: {
       <Select label="How it relates" value={relation} onChange={setRelation} options={relations.map((value) => ({ value, label: `This ${RELATION_WORDS[value].outgoing} …` }))} />
     </div>}
     {error && <p className="nook-picker-hint ui-field-error" role="alert" style={{ margin: "0 16px 8px 20px" }}>{error}</p>}
+    {notice && !searching && <p className="nook-picker-hint" role="status" style={{ margin: "0 16px 8px 20px" }}>{notice}</p>}
     <div className="nook-picker-body">
       {results === null
         ? <p className="nook-picker-empty">Type to search cards, notes, goals, contacts, and more.</p>
         : results.length === 0 && !searching
-          ? <p className="nook-picker-empty">Nothing found you can open.</p>
+          ? notice ? null : <p className="nook-picker-empty">Nothing found you can open.</p>
           : <ul className="nook-picker-list" aria-label="Results">
             {results.map((item) => {
               const Icon = appIcon(item.kind);
