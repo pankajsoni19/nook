@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { db } from "./support/harness";
+import { explainRows } from "./support/queryPlan";
 import { parse } from "../shared/taskQuery";
 
 const { compileTaskQuery, readableOtherBoardPredicate } = await import("../server/tasks/query");
@@ -40,7 +41,7 @@ describe("compileTaskQuery", () => {
       "due:overdue,today,week,next-week,none,2026-01-01,<2026-01-01,>2026-01-01 has:relation,blocked -has:blocked \"x\""
     ].join(" "));
     const sql = `SELECT k.id FROM cards k JOIN boards b ON b.id = k.board_id JOIN board_columns col ON col.id = k.column_id WHERE ${where}`;
-    expect(() => db.query(`EXPLAIN ${sql}`).all(params)).not.toThrow();
+    expect(() => explainRows(db, `EXPLAIN ${sql}`, params)).not.toThrow();
     expect(compile("")).toEqual({ where: "1", params: { userId: context.userId } });
   });
 

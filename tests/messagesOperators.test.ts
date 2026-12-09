@@ -3,6 +3,7 @@ import { db, type Session } from "./support/harness";
 import { api, bareUser, newChannel, openDm, person, post, type Json } from "./support/messagesKit";
 import { upload } from "./support/attachments";
 import { cpuMs, HEAVY_TEST_TIMEOUT_MS } from "./support/cpuTime";
+import { queryPlan } from "./support/queryPlan";
 
 const { resetMessagePostLimit } = await import("../server/messages/routes");
 const { resetMessageSearchLimit, searchRows, searchableText } = await import("../server/messages/search");
@@ -179,7 +180,7 @@ describe("T785 cost: operator-only queries stay bounded at 50,000 messages", () 
   }, HEAVY_TEST_TIMEOUT_MS);
 
   test("the query plans use the keyset indexes", () => {
-    const plan = (sql: string) => (db.query(`EXPLAIN QUERY PLAN ${sql}`).all(big.id) as Array<{ detail: string }>).map((row) => row.detail).join(" | ");
+    const plan = (sql: string) => queryPlan(db, sql, " | ", big.id);
     expect(plan("SELECT w.seq FROM messages w WHERE w.channel_id = ? AND w.seq < 1e15 ORDER BY w.seq DESC LIMIT 1 OFFSET 1999")).toContain("messages_channel_seq");
     expect(plan("SELECT w.seq FROM messages w WHERE w.author_user_id = ? ORDER BY w.seq DESC LIMIT 1 OFFSET 1999")).toContain("messages_author_seq");
   });
