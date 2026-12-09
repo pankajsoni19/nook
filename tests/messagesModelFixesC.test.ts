@@ -3,7 +3,7 @@ import {
   attachRefusal, busyUpload, claimLocalPreviews, createUploadLimiter, dropRefusal, forgetLocalPreview, LOCAL_PREVIEWS_MAX_BYTES, localPreview, localPreviewSize, noAttachText, oversizeText,
   rememberLocalPreview, resetLocalPreviewsForTests, retryQueued, sendGate, uploadRetryDelay, UPLOADS_IN_FLIGHT, withoutPeriod, type QueuedFile
 } from "../src/messages/attachModel";
-import { chipPlan, channelMentionNote, channelMentionRule, mentionRows, NO_MENTIONS, orderMentionRows, storedMentions } from "../src/messages/messageMentionsModel";
+import { chipPlan, channelMentionNote, channelMentionRule, mentionRows, NO_MENTIONS, orderMentionRows, rebaseTokens, storedMentions } from "../src/messages/messageMentionsModel";
 import { applyFormat, formatShortcut, normalizeLinkUrl, shortcutLabel } from "../src/messages/formatModel";
 import { completeAsTyped, localSuggestions, nameFilters, operatorProblems, rankSuggestions, suggestKeyAction, tokenAt, type Suggestion } from "../src/messages/searchOperatorsModel";
 import { applyBootstrap, applyEvent, applyMembership, initialState, nextUnreadChannel } from "../src/messages/storeModel";
@@ -170,19 +170,22 @@ describe("emphasis around a picked mention (review C B5)", () => {
   for (const kind of ["bold", "italic", "strike"] as const) {
     test(`${kind} over a picked mention keeps it a mention`, () => {
       const next = applyFormat({ text: "@Priya ", start: 0, end: 6 }, kind);
-      expect(storedMentions(next.text, [{ text: "@Priya", kind: "user", id: UID, at: 0 }], { channelId: CID })).toContain(`user:${UID}`);
+      // The box's tokens follow the format (MSG-E fixes A2: bound to their place, moved by the wrap).
+      const tokens = rebaseTokens([{ text: "@Priya", kind: "user", id: UID, at: 0 }], "@Priya ", next.text);
+      expect(storedMentions(next.text, tokens, { channelId: CID })).toContain(`user:${UID}`);
     });
   }
   test("list prefixes and quotes shift the text: the mention still converts; a word around it does not", () => {
     for (const kind of ["bullet", "number", "quote"] as const) {
       const next = applyFormat({ text: "@Priya hi", start: 0, end: 0 }, kind);
-      expect({ kind, stored: storedMentions(next.text, [{ text: "@Priya", kind: "user", id: UID, at: 0 }], { channelId: CID }).includes(`user:${UID}`) }).toEqual({ kind, stored: true });
+      const tokens = rebaseTokens([{ text: "@Priya", kind: "user", id: UID, at: 0 }], "@Priya hi", next.text);
+      expect({ kind, stored: storedMentions(next.text, tokens, { channelId: CID }).includes(`user:${UID}`) }).toEqual({ kind, stored: true });
     }
-    const token = [{ text: "@Priya", kind: "user" as const, id: UID, at: 0 }];
-    expect(storedMentions("x@Priya", token, { channelId: CID })).toBe("x@Priya");
-    expect(storedMentions("**@Priya_x**", token, { channelId: CID })).toBe("**@Priya_x**");
-    expect(storedMentions("_@Priya_", token, { channelId: CID })).toBe(`_@[Priya](user:${UID})_`);
-    expect(storedMentions("`**@Priya**`", token, { channelId: CID })).toBe("`**@Priya**`");
+    const at = (place: number) => [{ text: "@Priya", kind: "user" as const, id: UID, at: place }];
+    expect(storedMentions("x@Priya", at(1), { channelId: CID })).toBe("x@Priya");
+    expect(storedMentions("**@Priya_x**", at(2), { channelId: CID })).toBe("**@Priya_x**");
+    expect(storedMentions("_@Priya_", at(1), { channelId: CID })).toBe(`_@[Priya](user:${UID})_`);
+    expect(storedMentions("`**@Priya**`", at(3), { channelId: CID })).toBe("`**@Priya**`");
   });
 });
 

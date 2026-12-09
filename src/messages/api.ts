@@ -69,6 +69,9 @@ export const searchMessages = (query: { q: string; channel?: string; from?: stri
   if (query.limit) params.set("limit", String(query.limit));
   return api<SearchPage>(`${base}/search?${params}`, { signal });
 };
+/** MSG-E (D1586): stops an agent's answer under way (`id`: the agent's reply). */
+/** MSG-E fixes (B5): a cancel removes the "Thinking…" row for everyone (`cancelled: true`). */
+export const cancelAgentRun = (id: string) => api<{ cancelled: true; messageId: string; threadRootId: string | null }>(`${base}/messages/${ref(id)}/agent/cancel`, json("POST"));
 export const deleteMessage = (id: string) => api<{ deleted: true }>(`${base}/messages/${ref(id)}`, { method: "DELETE" });
 export const setMessageReaction = (id: string, emoji: string, on: boolean) =>
   api<{ reactions: ReactionAggregate<string>[] }>(`/reactions/message/${ref(id)}/${ref(emoji)}`, { method: on ? "PUT" : "DELETE" });

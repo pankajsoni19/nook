@@ -178,7 +178,9 @@ function resolveUnread(payload: Record<string, unknown>, recipient: { id: string
   const readUpTo = isThreadReply(row) ? Math.max(follow?.last_read_seq ?? 0, 0) : member?.last_read_seq ?? 0;
   if (readUpTo >= row.seq) return { skip: "empty" as const };
   // A webhook's message (D1574) names its webhook.
-  const hook = (db.query("SELECT webhook_name FROM messages WHERE id = ?").get(row.id) as { webhook_name: string | null } | null)?.webhook_name ?? null;
+  // MSG-E: an agent's answer names its agent.
+  const named = db.query("SELECT webhook_name, agent_name FROM messages WHERE id = ?").get(row.id) as { webhook_name: string | null; agent_name: string | null } | null;
+  const hook = named?.webhook_name ?? named?.agent_name ?? null;
   const actor = typeof payload.actorId === "string" ? (db.query("SELECT display_name FROM users WHERE id = ?").get(payload.actorId) as { display_name: string } | null)?.display_name ?? "Someone" : hook ?? "Someone";
   const reason = REASONS.has(payload.reason as MessagesNotifyReason) ? payload.reason as MessagesNotifyReason : "mention";
   return { data: { actor, reason, where: conversationWords(channel), href: appLink(hrefOf(channel, row)) } satisfies UnreadMail };

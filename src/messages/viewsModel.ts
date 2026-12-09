@@ -2,6 +2,43 @@ import type { ChannelSummary, FollowedThread, MessageView } from "../../shared/m
 import { isDmKind } from "../../shared/messages";
 import { timeLabel } from "./timelineModel";
 
+// ---------------------------------------------------------------- MSG-E fixes: live copies in the views
+
+/** When a copy of a message was last changed, as far as it says (`updatedAt`, else `editedAt`, else `createdAt`). */
+const stampOf = (message: Pick<MessageView, "updatedAt" | "editedAt" | "createdAt">) => message.updatedAt ?? message.editedAt ?? message.createdAt;
+/** An agent's reply that finished (or a deleted message) is past any copy still "Thinking…" with the same stamp. */
+const settled = (message: Pick<MessageView, "agent" | "deleted">) => message.deleted ? 2 : message.agent && message.agent.state !== "running" ? 1 : 0;
+
+/**
+ * MSG-E fixes (B3): of a frame's live copy and the view's loaded one, the newer (by `updatedAt ??
+ * editedAt ?? createdAt`; a tie goes to the more settled one, then to the live copy), so a stale frame
+ * never overrides a fresher refetch.
+ */
+export function fresherCopy(live: MessageView | null | undefined, loaded: MessageView): MessageView {
+  if (!live || live.id !== loaded.id) return loaded;
+  const left = stampOf(live);
+  const right = stampOf(loaded);
+  if (left !== right) return left > right ? live : loaded;
+  return settled(loaded) > settled(live) ? loaded : live;
+}
+
+/**
+ * MSG-E fixes (C): a Threads card's latest replies with the replies frames brought since it loaded
+ * (`arrived`: the thread's live copies), newest last, as many as the card shows (at least one).
+ */
+export function cardReplies(latest: readonly MessageView[], arrived: readonly MessageView[], shown: number): MessageView[] {
+  const known = new Set(latest.map((reply) => reply.id));
+  const fresh = arrived.filter((reply) => !known.has(reply.id) && !reply.deleted);
+  if (!fresh.length) return [...latest];
+  return [...latest, ...fresh].sort((left, right) => left.seq - right.seq).slice(-Math.max(1, shown));
+}
+
+/** The live copies of one thread's replies, as a stable key (ids by seq) a view can subscribe to. */
+export function threadLiveKey(live: Readonly<Record<string, MessageView>> | undefined, rootId: string): string {
+  if (!live) return "";
+  return Object.values(live).filter((message) => message.threadRootId === rootId).sort((left, right) => left.seq - right.seq).map((message) => message.id).join(" ");
+}
+
 /**
  * The Threads, Mentions and Search views (docs/plan/MESSAGES.md §7.5, §7.6, D1540, D1541). Pure: paging
  * merges, the list rows' counts, the search filters' options, and the short times the hits show.

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Archive, ArchiveRestore, Ban, Bell, BellOff, BellRing, ChevronLeft, CircleAlert, Hash, LogIn, Lock, PanelLeftOpen, Pin, Plus, Send, Upload, Users, WifiOff, X } from "lucide-react";
 import { defaultNotifyLevel, isDmKind, type BrowseChannel, type ChannelSummary, type ChannelView, type MembershipPatch, type MessageView } from "../../shared/messages";
 import type { WorkspaceAppProps } from "../workspaceModules/types";
@@ -17,12 +17,11 @@ import { ChannelList, DmAvatar, type ListView } from "./ChannelList";
 import { Composer } from "./Composer";
 import { FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
 import { dragHasFiles, useFileDrop } from "../ui/attachments/useFileDrop";
-import { PinsPane } from "./PinsPane";
 import { BellMenu, RowSettingsSheet } from "./ChannelSettings";
 import type { SettingsState } from "./settingsModel";
 import { anyForwardTarget, forwardedText } from "./forwardModel";
 import type { ConvertKind } from "./ChannelDialogs";
-import { ActionSheet, BrowseSheet, CreateChannelDialog, LAYER } from "./Sheets";
+import { LAYER } from "./layers";
 import { useLayerOpener, whenHistorySettled } from "../historyDialogs";
 import { ChannelIntro, Timeline } from "./Timeline";
 import { addMembers, failureText, errorStatus } from "./api";
@@ -31,7 +30,8 @@ import { messagesStoreFor, useMessagesState, type MessagesStore } from "./store"
 import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChannel } from "./storeModel";
 import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmBot, dmIntroText, isSelfDm } from "./dmModel";
 import { authorActivity, channelMentionRule, plainMentions } from "./messageMentionsModel";
-import { mentionsRowCount, threadReadDue, threadsRowCount } from "./viewsModel";
+import { agentsHint } from "./messageMentionsModel";
+import { mentionsRowCount, threadLiveKey, threadReadDue, threadsRowCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel } from "./timelineModel";
 import { channelKeysAllowed, lastChannelKey, navigationKeyAction, type ComposerAction } from "./composerModel";
@@ -46,22 +46,36 @@ import { unreadCountsOf } from "./badgeModel";
 import { forgetLiveUnread, publishLiveUnread } from "./sidebarBadge";
 import { claimMentionCaches } from "./useComposerMentions";
 import { claimLocalPreviews, dropRefusal } from "./attachModel";
+import { lazyPart, preloadPart } from "./lazyPart";
 import "../files/files.css";
 import "./messages.css";
 
 /** MSG-C dialogs (forward, conversions), loaded when first opened (the chunk budget, §5.7). */
-const ForwardDialog = lazy(() => import("./ChannelDialogs").then((module) => ({ default: module.ForwardDialog })));
-const ConvertDialog = lazy(() => import("./ChannelDialogs").then((module) => ({ default: module.ConvertDialog })));
+// MSG-E (D1588): each loads through `lazyPart`: a failed load says so in its place, with Retry.
+const ForwardDialog = lazyPart("channeldialogs", () => import("./ChannelDialogs").then((module) => module.ForwardDialog), true);
+const ConvertDialog = lazyPart("channeldialogs", () => import("./ChannelDialogs").then((module) => module.ConvertDialog), true);
 // MSG-D: a conversation's details and the "New message" picker load when first opened (the main chunk keeps its 60 KB budget).
 const loadDetails = () => import("./DetailsSheet");
-const DetailsSheet = lazy(() => loadDetails().then((module) => ({ default: module.DetailsSheet })));
-const DmPeopleSheet = lazy(() => loadDetails().then((module) => ({ default: module.DmPeopleSheet })));
-const DmPicker = lazy(() => import("./DmPicker").then((module) => ({ default: module.DmPicker })));
+const DetailsSheet = lazyPart("detailssheet", () => loadDetails().then((module) => module.DetailsSheet), true);
+const DmPeopleSheet = lazyPart("detailssheet", () => loadDetails().then((module) => module.DmPeopleSheet), true);
+const DmPicker = lazyPart("dmpicker", () => import("./DmPicker").then((module) => module.DmPicker), true);
 /** The Threads, Mentions and Search views (their own routes), loaded on first use and fetched once the list is ready. */
 const loadViews = () => import("./Views");
-const ThreadsView = lazy(() => loadViews().then((module) => ({ default: module.ThreadsView })));
-const MentionsView = lazy(() => loadViews().then((module) => ({ default: module.MentionsView })));
-const SearchView = lazy(() => loadViews().then((module) => ({ default: module.SearchView })));
+const ThreadsView = lazyPart("views", () => loadViews().then((module) => module.ThreadsView));
+const MentionsView = lazyPart("views", () => loadViews().then((module) => module.MentionsView));
+const SearchView = lazyPart("views", () => loadViews().then((module) => module.SearchView));
+/** MSG-E closing (the chunk budget): the Pins pane travels in the views' chunk (fetched ahead the same way); its host reads the store. */
+const PinsPane = lazyPart("views", () => loadViews().then((module) => module.PinsPane));
+function PinsHost(props: Omit<ComponentProps<typeof PinsPane>, "pins">) {
+  const pins = useMessagesState(props.store, (state) => state.pins?.[props.channel.id] ?? null);
+  return <PinsPane {...props} pins={pins} />;
+}
+/** MSG-E (the chunk budget): Browse, New channel and the phone's action sheet load with Messages but outside its chunk. */
+const loadSheets = () => import("./Sheets");
+const BrowseSheet = lazyPart("sheets", () => loadSheets().then((module) => module.BrowseSheet), true);
+const CreateChannelDialog = lazyPart("sheets", () => loadSheets().then((module) => module.CreateChannelDialog), true);
+const ActionSheet = lazyPart("sheets", () => loadSheets().then((module) => module.ActionSheet), true);
+if (typeof window !== "undefined") window.setTimeout(() => preloadPart("sheets", loadSheets), 0);
 
 /**
  * Messages (docs/plan/MESSAGES.md §5.6, §7.1, D1514–D1518, D1534, D1535): channels | timeline | thread.
@@ -260,7 +274,7 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   // The views' code arrives while the list is idle, so opening one never waits for it.
   useEffect(() => {
     if (!ready) return undefined;
-    const timer = window.setTimeout(() => { void loadViews().catch(() => undefined); }, 1500);
+    const timer = window.setTimeout(() => preloadPart("views", loadViews), 1500);
     return () => window.clearTimeout(timer);
   }, [ready]);
   // The Threads row's count: the first page of your followed threads, then live (D1540).
@@ -335,7 +349,14 @@ export default function MessagesApp(props: WorkspaceAppProps) {
     me: me.id, phone, context, channels, openHref, go,
     onBack: () => backTo({ go } as Shared, []),
     onThreadsSeen: (threads) => store.trackThreads(threads),
-    confirm: confirm.ask
+    confirm: confirm.ask,
+    // MSG-E (D1588): the views' copies follow frames (a bot's card update, an agent's answer).
+    useLive: (messageId: string) => useMessagesState(store, (state) => state.live?.[messageId] ?? null),
+    // MSG-E fixes (C): a Threads card's new replies (a stable key, then the copies it names).
+    useThreadLive: (rootId: string) => {
+      const key = useMessagesState(store, (state) => threadLiveKey(state.live, rootId));
+      return useMemo(() => key ? key.split(" ").flatMap((id) => store.state.live?.[id] ?? []) : [], [key]);
+    }
   }), [me.id, phone, context, channels, openHref, go, store, confirm.ask]);
   const listView: ListView = route.view === "threads" || route.view === "mentions" || route.view === "search" ? route.view : null;
 
@@ -382,14 +403,14 @@ export default function MessagesApp(props: WorkspaceAppProps) {
         route={pane.shortId === activeShortId && route.view === "channel" ? route : pane.route} />)}
     </div>
     {/* Each layer is reopened by Forward after Back closed it (the history stays symmetric). */}
-    {browsing && <HistoryDialogReopen.Provider value={reopenBrowse}><BrowseSheet version={browseVersion} onClose={() => setBrowsing(false)} onJoin={join} onOpen={(channel) => { setBrowsing(false); window.setTimeout(() => openChannel(channel), 0); }} /></HistoryDialogReopen.Provider>}
-    {creating && <HistoryDialogReopen.Provider value={reopenCreate}><CreateChannelDialog onClose={() => setCreating(false)} onCreate={async (input) => {
+    {browsing && <HistoryDialogReopen.Provider value={reopenBrowse}><Suspense fallback={null}><BrowseSheet version={browseVersion} onClose={() => setBrowsing(false)} onJoin={join} onOpen={(channel) => { setBrowsing(false); window.setTimeout(() => openChannel(channel), 0); }} /></Suspense></HistoryDialogReopen.Provider>}
+    {creating && <HistoryDialogReopen.Provider value={reopenCreate}><Suspense fallback={null}><CreateChannelDialog onClose={() => setCreating(false)} onCreate={async (input) => {
       const channel = await store.create(input);
       setCreating(false);
       window.setTimeout(() => openChannel(channel), 0);
-    }} /></HistoryDialogReopen.Provider>}
-    {sheet && <HistoryDialogReopen.Provider value={() => setSheet(sheet)}><ActionSheet message={findMessage(store, sheet.message.id) ?? sheet.message} me={me.id} canPost={sheet.canPost} canManage={sheet.canManage} inThread={sheet.inThread} viaLongPress={sheet.viaLongPress} onClose={() => setSheet(null)}
-      {...sheetActions(shared, sheet)} onMoreReactions={sheet.canPost ? () => setFullPick({ message: sheet.message, inThread: sheet.inThread }) : undefined} /></HistoryDialogReopen.Provider>}
+    }} /></Suspense></HistoryDialogReopen.Provider>}
+    {sheet && <HistoryDialogReopen.Provider value={() => setSheet(sheet)}><Suspense fallback={null}><ActionSheet message={findMessage(store, sheet.message.id) ?? sheet.message} me={me.id} canPost={sheet.canPost} canManage={sheet.canManage} inThread={sheet.inThread} viaLongPress={sheet.viaLongPress} onClose={() => setSheet(null)}
+      {...sheetActions(shared, sheet)} onMoreReactions={sheet.canPost ? () => setFullPick({ message: sheet.message, inThread: sheet.inThread }) : undefined} /></Suspense></HistoryDialogReopen.Provider>}
     {fullPick && <PhoneReactionSheet key={fullPick.message.id} layerKey={`${LAYER.emoji}:${fullPick.message.id}${fullPick.inThread ? ".t" : ""}`} reopen={() => setFullPick(fullPick)}
       onClose={() => setFullPick(null)} onPick={(key) => reactInRow(fullPick.message, key, fullPick.inThread)}
       onWaiting={(waiting) => window.dispatchEvent(new CustomEvent(ROW_REACT_EVENT, { detail: { id: fullPick.message.id, waiting, inThread: fullPick.inThread } }))}
@@ -544,7 +565,7 @@ function sheetActions(shared: Shared, sheet: SheetState) {
     onDelete: () => { void deleteWithConfirm(shared, message); },
     // Through the row on screen: a refusal (100 pins) is said under the message.
     onPin: channel.you.canPin && message.kind === "user" && !message.deleted ? (on: boolean) => window.dispatchEvent(new CustomEvent(ROW_NOTE_EVENT, { detail: { id: message.id, inThread: sheet.inThread, pin: on } })) : undefined,
-    onForward: message.kind === "user" && !message.deleted && anyForwardTarget(shared.store.state.channels) ? () => shared.openForward(message, sheet.inThread) : undefined,
+    onForward: message.kind === "user" && !message.deleted && (!message.agent || message.agent.state === "done") && anyForwardTarget(shared.store.state.channels) ? () => shared.openForward(message, sheet.inThread) : undefined,
     canMarkUnread: channel.you.role !== null || isDmKind(channel.kind)
   };
 }
@@ -860,7 +881,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
     <div ref={composerRef} className="msg-composer-slot">
       {view && !failed && (archived ? <ArchivedBar channel={view} onUnarchive={() => store.archive(view.id, false).then(() => undefined)} />
         : view.you.canPost ? <Composer scope={{ userId: shared.me, channelId: view.id }} label={composerPlaceholder(view, shared.me)} placeholder={composerPlaceholder(view, shared.me)} autoFocus={!route.threadId && !pinsOpen}
-        canMentionChannel={channelMentionRule(view).allowed} channelRule={channelMentionRule(view)} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
+        canMentionChannel={channelMentionRule(view).allowed} canMentionAgents={Boolean(view.you.canMentionAgents)} agentsHint={agentsHint(view.you.agentsReason)} channelRule={channelMentionRule(view)} activity={() => authorActivity(store.state.caches[view.id]?.messages ?? [])}
         canAttach={Boolean(view.you.canAttach)} attachRef={attachRef} role={shared.role} pendingFilesRef={pendingFiles}
         onSend={(text, options) => { store.send(view.id, text, { files: options.files, confirmFiles: options.confirmFiles }); }}
         onEditLast={() => {
@@ -875,8 +896,8 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
           : <p className="msg-read-only" role="note">You can read this channel but not post in it.</p>)}
     </div>
     {route.threadId && view && <ThreadPane shared={shared} channel={view} rootId={route.threadId} active={active} />}
-    {pinsOpen && !route.threadId && view && <PinsPane store={store} channel={view} me={shared.me} context={shared.context} active={active} confirm={shared.confirm}
-      onClose={() => backTo(shared, [segmentNow])} onJump={(messageId) => shared.go([segmentNow, "m", messageId])} />}
+    {pinsOpen && !route.threadId && view && <Suspense fallback={null}><PinsHost store={store} channel={view} me={shared.me} context={shared.context} active={active} confirm={shared.confirm}
+      onClose={() => backTo(shared, [segmentNow])} onJump={(messageId) => shared.go([segmentNow, "m", messageId])} /></Suspense>}
     {converting && view && <HistoryDialogReopen.Provider value={() => setConverting(converting)}><Suspense fallback={null}>
       <ConvertDialog channel={view} kind={converting} onClose={() => setConverting(null)} onConvert={(body) => store.convert(view.id, body)}
         onDone={(result) => {
@@ -1092,7 +1113,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
     {!thread?.gone && canCompose && <Composer scope={{ userId: shared.me, channelId: channel.id, threadRootId: rootId }} label="Reply in thread" placeholder="Reply…" broadcastTo={dm ? (channel.kind === "group_dm" ? "the conversation" : conversationTitle(channel, shared.me)) : `#${channel.name}`}
       canAttach={Boolean(channel.you.canAttach)} attachRef={attachRef} role={shared.role} pendingFilesRef={pendingFiles}
       autoFocus={!shared.phone} onSend={(text, options) => { store.send(channel.id, text, { threadRootId: rootId, broadcast: options.broadcast, files: options.files, confirmFiles: options.confirmFiles }); }}
-      canMentionChannel={channelMentionRule(channel).allowed} channelRule={channelMentionRule(channel)} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
+      canMentionChannel={channelMentionRule(channel).allowed} canMentionAgents={Boolean(channel.you.canMentionAgents)} agentsHint={agentsHint(channel.you.agentsReason)} channelRule={channelMentionRule(channel)} activity={() => authorActivity([...(store.state.caches[channel.id]?.messages ?? []), ...(thread?.replies ?? [])])}
       onEditLast={() => {
         const last = thread ? lastOwnEditable(thread.replies, shared.me) : null;
         if (!last) return false;

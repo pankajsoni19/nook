@@ -9,7 +9,7 @@ import { conversationTitle } from "./dmModel";
 import { addTarget, FORWARD_MAX, FORWARD_TOO_LARGE_TEXT, filesToConfirm, forwardHint, forwardTargets, refusalText, removeTarget, shareFilesText, type ForwardTarget, type ShareFile } from "./forwardModel";
 import { plainMentions } from "./messageMentionsModel";
 import { channelNameHint, tidyChannelName } from "./routeModel";
-import { LAYER } from "./Sheets";
+import { LAYER } from "./layers";
 
 /**
  * MSG-C dialogs, loaded when first opened (the Messages chunk stays within its budget): Forward

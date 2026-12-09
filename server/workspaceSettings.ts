@@ -20,7 +20,9 @@ import { DEFAULT_UNIT_PREFERENCES, DEFAULT_WORKSPACE_SETTINGS, type UnitPreferen
 const KEYS = {
   publicForms: "public_forms", publicBookingPages: "public_booking_pages", publicTownhall: "public_townhall", defaultCurrency: "default_currency",
   // Messages' webhooks (D1576, migration 176).
-  messagesIncomingWebhooks: "messages_incoming_webhooks", messagesOutgoingWebhooks: "messages_outgoing_webhooks"
+  messagesIncomingWebhooks: "messages_incoming_webhooks", messagesOutgoingWebhooks: "messages_outgoing_webhooks",
+  // MSG-E: agents in Messages (D1581, migration 177).
+  messagesAgents: "messages_agents"
 } as const satisfies Record<keyof WorkspaceSettings, string>;
 const KEY_LIST = `(${Object.values(KEYS).map((key) => `'${key}'`).join(",")})`;
 
@@ -44,7 +46,8 @@ export function readWorkspaceSettings(): WorkspaceSettings {
     publicTownhall: read(KEYS.publicTownhall, isBool, DEFAULT_WORKSPACE_SETTINGS.publicTownhall),
     defaultCurrency: read(KEYS.defaultCurrency, isCurrency, DEFAULT_WORKSPACE_SETTINGS.defaultCurrency),
     messagesIncomingWebhooks: read(KEYS.messagesIncomingWebhooks, isBool, DEFAULT_WORKSPACE_SETTINGS.messagesIncomingWebhooks),
-    messagesOutgoingWebhooks: read(KEYS.messagesOutgoingWebhooks, isBool, DEFAULT_WORKSPACE_SETTINGS.messagesOutgoingWebhooks)
+    messagesOutgoingWebhooks: read(KEYS.messagesOutgoingWebhooks, isBool, DEFAULT_WORKSPACE_SETTINGS.messagesOutgoingWebhooks),
+    messagesAgents: read(KEYS.messagesAgents, isBool, DEFAULT_WORKSPACE_SETTINGS.messagesAgents)
   };
 }
 
@@ -57,7 +60,8 @@ export const workspaceSettingsPutSchema = z.object({
     publicTownhall: z.boolean().optional(),
     defaultCurrency: z.string().refine(isCurrency, "Use a three-letter currency code such as USD").optional(),
     messagesIncomingWebhooks: z.boolean().optional(),
-    messagesOutgoingWebhooks: z.boolean().optional()
+    messagesOutgoingWebhooks: z.boolean().optional(),
+    messagesAgents: z.boolean().optional()
   }).strict(),
   revision: z.number().int().min(0)
 }).strict();

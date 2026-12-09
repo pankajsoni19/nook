@@ -51,7 +51,10 @@ export function layoutFrom(mode: "three" | "side"): number {
 
 // ---------------------------------------------------------------- keep-alive panes (D1534)
 
-export const KEEP_ALIVE_PANES = 3;
+// MSG-E fixes: 4 (was 3). Rotating through four channels remounted the fourth every time (p95 164 ms, an
+// 80–180 ms long task per switch, QA 1585); with four kept: p95 52 ms, no long task after the first round,
+// about 2,000 more DOM nodes (10,070 in all with four long channels) and no heap growth measured.
+export const KEEP_ALIVE_PANES = 4;
 
 /** One kept channel pane: its short id, the route it last showed, and when it was last used. */
 export type KeptPane<R> = { shortId: string; route: R; used: number };

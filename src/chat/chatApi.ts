@@ -25,7 +25,7 @@ export const agentsStatus = () => api<AgentsStatus>("/agents/status");
 
 export const listAgents = () => api<{ agents: AgentSummary[] }>("/agents");
 export const getAgent = (id: string) => api<{ agent: AgentDetail }>(`/agents/${id}`);
-export type AgentInput = { name: string; description?: string; icon?: string | null; color?: string | null; systemPrompt?: string; providerId?: string | null; model?: string | null; maxSteps?: number; temperature?: number | null; maxOutputTokens?: number | null; starters?: string[]; tools?: AgentToolRef[]; nookDirectWrites?: boolean; nookAuto?: boolean };
+export type AgentInput = { name: string; description?: string; icon?: string | null; color?: string | null; systemPrompt?: string; providerId?: string | null; model?: string | null; maxSteps?: number; temperature?: number | null; maxOutputTokens?: number | null; starters?: string[]; tools?: AgentToolRef[]; nookDirectWrites?: boolean; nookAuto?: boolean; /** MSG-E (D1583): the owner's switch. */ messagesKnowledge?: boolean };
 export const createAgent = (input: AgentInput) => api<{ agent: AgentDetail }>("/agents", { method: "POST", body: JSON.stringify(input) });
 export const updateAgent = (id: string, input: Partial<AgentInput> & { expectedRevision: number }) => api<{ agent: AgentDetail }>(`/agents/${id}`, { method: "PATCH", body: JSON.stringify(input) });
 export const deleteAgent = (id: string) => api<{ ok: true }>(`/agents/${id}`, { method: "DELETE", body: "{}" });

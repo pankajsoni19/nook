@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import type { AppEnv } from "../auth";
 import { config } from "../config";
 import { audit, db, now } from "../db";
-import { agentNet, checkSavedEndpoint, EgressError } from "../agents/egress";
+import { checkSavedEndpoint, EgressError } from "../agents/egress";
 import { openSecret, sealSecret } from "../agents/secrets";
 import { isPrivateAddress } from "../calendar/push";
 import { clientIp } from "../clientAddress";
@@ -222,30 +222,9 @@ const isLoopback = (address: string) => {
  * its origins (a reverse proxy on the same host). Other private addresses on 443 stay allowed when
  * listed (an internal receiver behind the same proxy port is a normal setup).
  */
-function addressIsThisNook(address: string, port: number) {
+export function addressIsThisNook(address: string, port: number) {
   if (port === config.port && isPrivateAddress(address)) return true;
   return isLoopback(address) && [...config.appOrigins].some((origin) => { try { return portOf(new URL(origin)) === port; } catch { return false; } });
-}
-
-/** Send time (and so Test and Send again): the URL's host as it resolves NOW (the resolver seam), refused when it is this Nook. */
-export async function pointsAtThisNook(value: string): Promise<boolean> {
-  let url: URL;
-  try { url = new URL(value); } catch { return false; }
-  const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "");
-  let addresses: string[];
-  if (isIP(host)) addresses = [host];
-  else {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      addresses = await Promise.race([agentNet.resolve(host), new Promise<string[]>((resolve) => { timer = setTimeout(() => resolve([]), agentNet.resolveTimeoutMs); })]);
-    } catch {
-      // Unresolvable: the egress guard answers DNS_FAILED itself.
-      return false;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  return addresses.some((address) => addressIsThisNook(address, portOf(url)));
 }
 
 /**
@@ -609,6 +588,12 @@ const fold = (value: string) => value.normalize("NFKC").normalize("NFKD").replac
 /** Controls, zero-width characters, bidi controls, fillers and joiners (stripped before anything else). */
 const INVISIBLE = /[\u0000-\u001f\u007f-\u009f­͏؜ᅟᅠ឴឵᠋-᠏​-‏‪-‮⁠-⁯ㅤ︀-️﻿ﾠ]/g;
 const BADGES = /[✓✔☑✅\u{1F916}\u{1F6E1}]/u;
+/**
+ * MSG-E (T802): whether a folded name is an agent's (agents in the Bin too: they may come back). Checked
+ * for the per-post `username` override, which anyone holding the URL sends; the webhook's own name is a
+ * manager's re-authenticated choice and always shows the BOT badge.
+ */
+const agentNameTaken = (folded: string) => (db.query("SELECT name FROM agents").all() as Array<{ name: string }>).some((row) => fold(row.name) === folded);
 /** Names a webhook may never post under (folded), besides people's, integrations' and the channel's other webhooks'. */
 const RESERVED = ["system", "nook", "admin", "administrator", "moderator", "support", "security", "everyone", "channel", "here"].map(fold);
 
@@ -627,7 +612,7 @@ export function vetUsername(raw: string | null, scope: { channelId?: string; web
   if (!folded || /(^| )bot( |$)/.test(folded) || /\[bot\]/i.test(name) || BADGES.test(name)) return null;
   if (RESERVED.includes(folded) || folded === fold(config.mail.instanceName)) return null;
   const taken = (db.query("SELECT display_name FROM users").all() as Array<{ display_name: string }>).some((row) => fold(row.display_name) === folded);
-  if (taken) return null;
+  if (taken || agentNameTaken(folded)) return null;
   const hooks = scope.channelId ? db.query("SELECT name FROM message_webhooks WHERE channel_id = ? AND id <> ? AND revoked_at IS NULL").all(scope.channelId, scope.webhookId ?? "") as Array<{ name: string }> : [];
   return hooks.some((row) => fold(row.name) === folded) ? null : name;
 }

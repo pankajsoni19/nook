@@ -1,0 +1,121 @@
+import { Component, lazy, useEffect, useReducer, useRef, useState, type ComponentType, type ErrorInfo, type ReactNode } from "react";
+import { softImport } from "../chunkReload";
+import { buildWatch } from "../update/buildWatch";
+import { reloadPage } from "../update/reload";
+import { appName } from "../appName";
+
+/**
+ * MSG-E (D1588): a part of Messages that loads on first use (a dialog, a view, card buttons, an agent's
+ * row, link previews). The import is a soft one (chunkReload's `softImport`): a failure never reloads
+ * the page under someone typing, and it is still reported, so after a release the app's new-version
+ * notice offers the reload as everywhere else. `hint`: a word of the chunk's file name.
+ *
+ * MSG-E fixes (A4), when the code fails to load:
+ * - `quiet` (decoration, the link previews): nothing at all in its place (the links work without it);
+ *   the next mount (another message, a navigation) quietly tries again.
+ * - otherwise ONE notice per failed part on screen ("This part couldn't load." with Retry), however many
+ *   places use it; the others show nothing. Retry tries every place again; a second failure (browsers
+ *   may keep a failed module) offers Reload instead, and when a newer build is known, the app's
+ *   new-version notice is the way (no button of its own).
+ * - `floating` (a dialog or sheet): the notice is a small panel centred in the screen, where the sheet
+ *   would be, with Retry and Close; never over the composer.
+ * A real error while the loaded part renders is NOT this: it goes on to the app's error boundary (which
+ * logs it), as it would from any other component; nothing is swallowed.
+ */
+export type PartOptions = { floating?: boolean; quiet?: boolean };
+
+/** A load failure (the only thing PartBoundary handles itself). */
+export class PartLoadError extends Error {
+  constructor(hint: string, readonly reason: unknown) {
+    super(`The ${hint} part could not load`);
+    this.name = "PartLoadError";
+  }
+}
+
+/** Every part's module-level state, so tests can start clean (`resetLazyParts`). */
+const resets = new Set<() => void>();
+export const resetLazyParts = () => { for (const reset of resets) reset(); };
+
+export function lazyPart<P extends object>(hint: string, load: () => Promise<ComponentType<P>>, options: boolean | PartOptions = false): ComponentType<P> {
+  const { floating = false, quiet = false } = typeof options === "boolean" ? { floating: options } : options;
+  /** Load failures in a row (the second offers Reload). */
+  let failures = 0;
+  const make = () => lazy(() => softImport(hint, load).then((component) => {
+    failures = 0;
+    return { default: component };
+  }, (reason: unknown) => {
+    failures += 1;
+    throw new PartLoadError(hint, reason);
+  }));
+  let current = make();
+  // Retry in one place tries again everywhere this part failed (every row's agent state, say).
+  const places = new Set<() => void>();
+  /** The failed places, in the order they failed: the first one still mounted holds the notice. */
+  const failed: object[] = [];
+  const watchers = new Set<() => void>();
+  const changed = () => { for (const watcher of [...watchers]) watcher(); };
+  resets.add(() => { failures = 0; current = make(); places.clear(); failed.length = 0; watchers.clear(); });
+
+  function Part(props: P) {
+    const [attempt, setAttempt] = useState(0);
+    const [, rerender] = useReducer((value: number) => value + 1, 0);
+    const self = useRef<object>({});
+    useEffect(() => {
+      const again = () => setAttempt((value) => value + 1);
+      const me = self.current;
+      places.add(again);
+      watchers.add(rerender);
+      // A failure caught before this effect ran (the boundary catches in the commit, effects come after).
+      if (failed.length) rerender();
+      return () => {
+        places.delete(again);
+        watchers.delete(rerender);
+        const at = failed.indexOf(me);
+        if (at >= 0) { failed.splice(at, 1); changed(); }
+      };
+    }, []);
+    const Loaded = current;
+    const onFailed = () => {
+      // Quiet parts: the next mount tries a fresh import (this place stays empty).
+      if (quiet) { if (current === Loaded) current = make(); return; }
+      if (!failed.includes(self.current)) { failed.push(self.current); changed(); }
+    };
+    const onRetry = () => {
+      current = make();
+      failed.length = 0;
+      for (const again of [...places]) again();
+    };
+    return <PartBoundary key={attempt} floating={floating} quiet={quiet} holder={!quiet && failed[0] === self.current} failures={failures}
+      onClose={(props as { onClose?: () => void }).onClose} onFailed={onFailed} onRetry={onRetry}><Loaded {...props} /></PartBoundary>;
+  }
+  return Part;
+}
+
+/** Fetches a part ahead of use, softly: a failure (offline, a release) never reloads the page; its first use says so. */
+export const preloadPart = (hint: string, load: () => Promise<unknown>) => { void softImport(hint, load).catch(() => undefined); };
+
+type BoundaryProps = { children: ReactNode; floating: boolean; quiet: boolean; holder: boolean; failures: number; onFailed: () => void; onRetry: () => void; onClose?: () => void };
+
+class PartBoundary extends Component<BoundaryProps, { error: unknown }> {
+  state: { error: unknown } = { error: null };
+  static getDerivedStateFromError(error: unknown) { return { error }; }
+  componentDidCatch(error: unknown, _info: ErrorInfo) {
+    if (error instanceof PartLoadError) this.props.onFailed();
+  }
+  render() {
+    const { error } = this.state;
+    if (error === null) return this.props.children;
+    // A bug in the loaded part: on to the app's error boundary, never hidden here.
+    if (!(error instanceof PartLoadError)) throw error;
+    if (this.props.quiet || !this.props.holder) return null;
+    const newer = buildWatch.getState().waiting !== null;
+    const again = this.props.failures >= 2;
+    const close = this.props.floating && this.props.onClose ? <button type="button" className="msg-button" onClick={this.props.onClose}>Close</button> : null;
+    const words = newer ? `This part couldn't load. A newer version of ${appName()} is ready: reload from its notice.` : again ? "This part still couldn't load. Reloading the page usually fixes it." : "This part couldn't load.";
+    const action = newer ? null : again
+      ? <button type="button" className="msg-button" onClick={() => reloadPage()}>Reload</button>
+      : <button type="button" className="msg-button" onClick={this.props.onRetry}>Retry</button>;
+    const notice = <p className={`msg-part-failed${this.props.floating ? " msg-part-panel" : ""}`} role="alert"><span>{words}</span>{action}{close}</p>;
+    return this.props.floating ? <div className="msg-part-floating">{notice}</div> : notice;
+  }
+}

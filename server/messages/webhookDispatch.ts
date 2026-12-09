@@ -5,7 +5,7 @@ import { logger } from "../log";
 import { notify } from "../notify";
 import { messagesPath } from "../../shared/messages";
 import { DELIVERY_RETENTION_DAYS, OUTGOING_BREAKER_FAILURES, OUTGOING_FAILURES_TO_PAUSE, OUTGOING_PER_MINUTE, OUTGOING_RETRY_MS } from "../../shared/messageWebhooks";
-import { openWebhookSecret, outgoingChanged, pointsAtThisNook, setDispatchKick, webhookAllowlist, type WebhookRow } from "./webhooks";
+import { addressIsThisNook, openWebhookSecret, outgoingChanged, setDispatchKick, webhookAllowlist, type WebhookRow } from "./webhooks";
 import { ACTIVE_WEBHOOK_SQL, webhookSwitch } from "./webhookState";
 
 /**
@@ -141,8 +141,6 @@ async function send(delivery: DeliveryRow, webhook: WebhookRow, nowMs: number): 
   let code: string | null = null;
   let retryAfter: number | null = null;
   try {
-    // Never this Nook, as the host resolves now, whatever the allowlist says (review MSG-D L6).
-    if (await pointsAtThisNook(webhook.url!)) throw new EgressError("URL_REFUSED", "The endpoint must not be this Nook");
     await beforeRequestHook?.();
     // A delete (or an edit) that landed while the host was being resolved: checked again right before the request (review MSG-D B12).
     if (droppedAsDeleted(delivery)) return "failed";
@@ -157,7 +155,9 @@ async function send(delivery: DeliveryRow, webhook: WebhookRow, nowMs: number): 
       method: "POST",
       headers: { "Content-Type": "application/json", "webhook-id": delivery.id, "webhook-timestamp": String(timestamp), "webhook-signature": signWebhook(secret, delivery.id, timestamp, payload) },
       body: payload
-    }, SEND_CAPS, { allowlist: webhookAllowlist() });
+    // Never this Nook, whatever the allowlist says (review MSG-D L6): checked by the egress guard on the
+    // very addresses it connects to (D1588), so a host re-resolved between two checks cannot slip past.
+    }, SEND_CAPS, { allowlist: webhookAllowlist(), refuse: addressIsThisNook });
     status = response.status;
     retryAfter = retryAfterMs(response.headers.get("Retry-After"), nowMs);
     // The answer is read (bounded) and thrown away.

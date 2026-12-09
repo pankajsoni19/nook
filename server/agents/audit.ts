@@ -290,5 +290,24 @@ export function sweepAgentAudit(nowMs = Date.now()): number {
     total += removed;
     if (removed < RETENTION_BATCH) break;
   }
+  return total + sweepConversationRuns(cutoff);
+}
+
+/**
+ * Messages' conversation runs (MSG-E review finding 5): `via = 'chat'` rows with no chat and the
+ * `messages` label hold metadata only (no prompt, no answer: those live in the conversation) and are
+ * owned by no chat that would take them along, so they go with the same retention as the API and MCP
+ * runs (never one younger than 7 days, never one still going). No trigger guards `via = 'chat'` rows.
+ */
+function sweepConversationRuns(cutoff: string): number {
+  const floor = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const before = cutoff < floor ? cutoff : floor;
+  let total = 0;
+  for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
+    const removed = db.query(`DELETE FROM agent_runs WHERE id IN (SELECT id FROM agent_runs WHERE via = 'chat' AND chat_id IS NULL AND label = 'messages'
+      AND queued_at < ? AND status NOT IN ('queued','running','awaiting_confirmation') ORDER BY queued_at LIMIT ${RETENTION_BATCH})`).run(before).changes;
+    total += removed;
+    if (removed < RETENTION_BATCH) break;
+  }
   return total;
 }

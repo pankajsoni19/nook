@@ -434,6 +434,12 @@ export type AgentSummary = {
   tools: AgentToolRef[]; nookDirectWrites: boolean; linked: boolean; trifecta: boolean;
   /** C2: the per-agent toggle "Give this agent Nook's tools automatically" (default on). */
   nookAuto: boolean;
+  /**
+   * MSG-E (D1583): "May use its knowledge when answering in Messages" (off by default). Shown to the
+   * owner and managers; only the owner changes it (`PATCH /api/agents/:id {messagesKnowledge}`).
+   * Absent for people who only use the agent.
+   */
+  messagesKnowledge?: boolean;
   /** Wave 41 QA Q4: `linked` is true only for a live key; a link whose key died says so, to link another. */
   linkState: LinkState;
   /**

@@ -11,7 +11,8 @@ import { resetSidebarBadgeForTests } from "../../src/messages/sidebarBadge";
 import { formatMessagesPath, parseMessagesRoute } from "../../src/messages/routeModel";
 import { resetMessagesStoreForTests } from "../../src/messages/store";
 import { resetMentionableCache } from "../../src/messages/useComposerMentions";
-import type { BrowseChannel, ChannelMemberView, ChannelSummary, ChannelView, FollowedThread, MentionHit, MessageAuthor, MessageView, PinsPage, SearchHit, SearchSuggestion } from "../../shared/messages";
+import { resetLazyParts } from "../../src/messages/lazyPart";
+import type { BrowseChannel, MentionableAgent, PostResult, ChannelMemberView, ChannelSummary, ChannelView, FollowedThread, MentionHit, MessageAuthor, MessageView, PinsPage, SearchHit, SearchSuggestion } from "../../shared/messages";
 import type { Role } from "../../src/team/teamRoles";
 import { render, type Rendered } from "./dom";
 import { popStateClosedDialog, takeDialogSentinelEntry, whenHistorySettled } from "../../src/historyDialogs";
@@ -58,6 +59,13 @@ export type FakeData = {
     sentTo?: string;
     twoFactor?: boolean;
   };
+  /** MSG-E routes' answers: the agents the @ list offers, and what a post that mentions one answers (absent: no `agent` field). */
+  e?: {
+    agents?: MentionableAgent[];
+    postAgent?: (markdown: string) => PostResult["agent"];
+    /** Match people and agents by the query (as the server does); off: every one, whatever is typed. */
+    filter?: boolean;
+  };
 };
 
 /** The mentions a posted message's Markdown records, as the fake server answers them: `users` by the label written. */
@@ -95,9 +103,13 @@ export function fakeServer(data: FakeData) {
         // As the server records them (D1538): the mentions written, by the label written (review C A2: the client trusts only these).
         mentions: recordedMentions(call.body.markdown ?? "", m[1]!)
       } as MessageView;
+      // MSG-E: a post that started an agent run records its agent mention (D1548 extended); a refused one records nothing.
+      const agent = data.e?.postAgent?.(call.body.markdown ?? "");
+      const agentToken = /@\[([^\]\n]{1,120})\]\(agent:([0-9a-f-]{36})\)/i.exec(call.body.markdown ?? "");
+      if (agent && "started" in agent && agentToken) posted.mentions = { ...posted.mentions, agents: { [agentToken[2]!.toLowerCase()]: agentToken[1]! } };
       if (posted.threadRootId) (data.threads[posted.threadRootId] ??= []).push(posted);
       if (!posted.threadRootId || posted.broadcast) (data.messages[m[1]!] ??= []).push(posted);
-      return { message: posted, duplicate: false };
+      return { message: posted, duplicate: false, ...(agent ? { agent } : {}) };
     }],
     ["PATCH", /^\/messages\/messages\/([^/]+)$/, (m, call) => {
       for (const list of Object.values(data.messages)) {
@@ -131,7 +143,19 @@ export function fakeServer(data: FakeData) {
     ["GET", /^\/messages\/dm-candidates(?:\?.*)?$/, () => ({ people: data.b?.candidates ?? [], bots: data.d?.bots ?? [] })],
     ["POST", /^\/messages\/dms$/, () => data.b?.openDm ? { channel: data.b.openDm, created: true } : answer(400, { error: "Unknown", code: "UNKNOWN_USER" })],
     ["POST", /^\/messages\/channels\/([^/]+)\/hide$/, () => ({ hidden: true })],
-    ["GET", /^\/messages\/channels\/([^/]+)\/mentionable(?:\?.*)?$/, () => ({ people: data.b?.mentionable ?? [], canMentionChannel: data.b?.canMentionChannel ?? false })],
+    ["GET", /^\/messages\/channels\/([^/]+)\/mentionable(?:\?(.*))?$/, (m) => {
+      // MSG-E: with `e.filter`, names are matched by the query as the server does (people and agents).
+      const typed = (new URLSearchParams(m[2] ?? "").get("q") ?? "").toLowerCase();
+      const match = (name: string) => !data.e?.filter || name.toLowerCase().includes(typed);
+      return { people: (data.b?.mentionable ?? []).filter((person) => match(person.name)), canMentionChannel: data.b?.canMentionChannel ?? false, agents: (data.e?.agents ?? []).filter((item) => match(item.name)) };
+    }],
+    // MSG-E: Cancel on an agent's "Thinking…" row (tests override for the refusals). MSG-E fixes (B5): the row goes.
+    ["POST", /^\/messages\/messages\/([^/]+)\/agent\/cancel$/, (m) => {
+      const found = [...Object.values(data.messages).flat(), ...Object.values(data.threads).flat()].find((item) => item.id === m[1]);
+      if (!found) return answer(404, { error: "Not found", code: "NOT_FOUND" });
+      for (const [rootId, replies] of Object.entries(data.threads)) data.threads[rootId] = replies.filter((item) => item.id !== found.id);
+      return { cancelled: true, messageId: found.id, threadRootId: found.threadRootId };
+    }],
     ["PUT", /^\/messages\/messages\/([^/]+)\/follow$/, (m) => ({ threadRootId: m[1], following: true, threadUnread: 0, lastReadSeq: 0 })],
     ["DELETE", /^\/messages\/messages\/([^/]+)\/follow$/, (m) => ({ threadRootId: m[1], following: false, threadUnread: 0, lastReadSeq: 0 })],
     ["POST", /^\/messages\/messages\/([^/]+)\/thread\/read$/, (m, call) => ({ threadRootId: m[1], following: true, threadUnread: 0, lastReadSeq: call.body.seq })],
@@ -234,10 +258,13 @@ export class FakeEventSource {
 // ---------------------------------------------------------------- environment
 
 let restorers: Array<() => void> = [];
+/** MSG-E: the paths the app asked the shell to open (`onOpenPath`: links to other modules, previews). */
+export const openedPaths: string[] = [];
 /** Undoes everything a test set up (fetch, EventSource, matchMedia, the store, storage). Safe to run twice. */
 export function cleanupMessagesHarness() {
   for (const restore of restorers.reverse()) restore();
   restorers = [];
+  openedPaths.length = 0;
   resetMessagesStoreForTests();
   resetMentionableCache();
   // Module-level state of the screen (Back targets) and the sidebar badge (live counts): each test starts clean.
@@ -246,6 +273,9 @@ export function cleanupMessagesHarness() {
   // MSG-D: card click states and the Integrations dialogs Forward would reopen.
   resetCardClicksForTests();
   resetIntegrationsForTests();
+  // MSG-E fixes: the lazy parts' module-level state (failures, the notice's holder) starts clean; the
+  // agents' first-use note ("Got it", per person in localStorage) goes with the storage below.
+  resetLazyParts();
   try { localStorage.clear(); } catch { /* none */ }
 }
 /**
@@ -302,7 +332,7 @@ function Harness({ role, initial, initialSearch = "" }: { role: Role; initial: s
       else window.history.pushState(withHistoryDepth({}, depth + 1), "", formatMessagesPath(next, search));
       setRoute({ path: next, search: next[0] === "search" ? search : "" });
     }}
-    onOpenPath={() => undefined} flash={() => undefined} onHome={() => undefined} onSettings={() => undefined} onSignOut={() => undefined} />;
+    onOpenPath={(path) => { openedPaths.push(path); }} flash={() => undefined} onHome={() => undefined} onSettings={() => undefined} onSignOut={() => undefined} />;
 }
 
 export async function mountMessages(options: { role?: Role; path?: string[]; search?: string } = {}): Promise<Rendered> {

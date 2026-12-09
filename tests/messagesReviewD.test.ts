@@ -361,18 +361,20 @@ describe("review MSG-D M5: a fair pool, not lockstep batches", () => {
 describe("review MSG-D L6: never this Nook, as the host resolves when sending", () => {
   test("a listed name resolving to a loopback address on Nook's port or an origin's port is refused; other private hosts are not", async () => {
     const { agentNet } = await import("../server/agents/egress");
-    const { pointsAtThisNook } = await import("../server/messages/webhooks");
+    // The address rule itself (the check-then-connect helper is gone, MSG-E review finding 7: the egress
+    // guard applies this rule to the very resolution it connects to).
+    const { addressIsThisNook } = await import("../server/messages/webhooks");
     const { port } = await import("./support/harness");
     const resolve = agentNet.resolve;
     const addresses: Record<string, string[]> = { "selfie.test": ["127.0.0.1"], "inside.test": ["10.0.0.5"] };
     agentNet.resolve = async (host: string) => addresses[host] ?? [];
     try {
-      expect(await pointsAtThisNook(`http://selfie.test:${port}/x`)).toBe(true);
-      expect(await pointsAtThisNook(`http://inside.test:${port}/x`)).toBe(true);
+      expect(addressIsThisNook("127.0.0.1", port)).toBe(true);
+      expect(addressIsThisNook("10.0.0.5", port)).toBe(true);
       // 443 is the port of one of this Nook's origins (https): loopback there is this Nook's proxy; another private host is not.
-      expect(await pointsAtThisNook("https://selfie.test/x")).toBe(true);
-      expect(await pointsAtThisNook("https://inside.test/x")).toBe(false);
-      expect(await pointsAtThisNook(`http://selfie.test:${receiver.port}/x`)).toBe(false);
+      expect(addressIsThisNook("127.0.0.1", 443)).toBe(true);
+      expect(addressIsThisNook("10.0.0.5", 443)).toBe(false);
+      expect(addressIsThisNook("127.0.0.1", receiver.port)).toBe(false);
       // At send time, whatever the allowlist says: failed as URL_REFUSED, nothing reaches Nook.
       config.messages.webhookAllowedHosts = ["127.0.0.1", "selfie.test"];
       const owner = await createUser("Selfie owner");

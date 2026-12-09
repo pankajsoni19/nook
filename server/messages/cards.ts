@@ -104,7 +104,8 @@ export function updateKeyMessage(actor: Required<Actor>, messageId: string, inpu
     blocks = parsed.blocks.length ? parsed.blocks : null;
   }
   const blocksJson = blocks ? JSON.stringify(blocks) : null;
-  if (markdown === message.body_md && blocksJson === message.blocks_json) return { message: messageView(message, actor.userId), changed: false };
+  // A key's answer carries no previews (key tools drop them, D1587; MSG-E fixes B6).
+  if (markdown === message.body_md && blocksJson === message.blocks_json) return { message: messageView(message, actor.userId, { previews: false }), changed: false };
   write((events) => {
     const forward = parseForward(message.forward_json);
     const text = [fallbackText(markdown, blocks), forward ? forwardText(forward) : ""].filter(Boolean).join("\n\n").slice(0, 110_000);
@@ -115,5 +116,5 @@ export function updateKeyMessage(actor: Required<Actor>, messageId: string, inpu
     events.push({ channelId: channel.id, type: "message.updated", messageId: message.id, actorId: actor.userId });
     audit(actor.userId, null, "messages.message_updated", { channelId: channel.id, messageId: message.id });
   });
-  return { message: messageView(messageRow(message.id)!, actor.userId), changed: true };
+  return { message: messageView(messageRow(message.id)!, actor.userId, { previews: false }), changed: true };
 }

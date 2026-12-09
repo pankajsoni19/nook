@@ -38,7 +38,8 @@ function seed(db: Database) {
 
 describe("migration 176", () => {
   test("is registered after 175", () => {
-    expect(registeredMigrations.map((item) => item.id).slice(-2)).toEqual([175, 176]);
+    const ids = registeredMigrations.map((item) => item.id);
+    expect(ids.slice(ids.indexOf(175), ids.indexOf(175) + 2)).toEqual([175, 176]);
   });
 
   test("a 175-shaped database with rows upgrades; event ids keep counting from where they were; a re-run changes nothing", () => {
