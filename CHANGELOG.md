@@ -2,7 +2,9 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.55.1 — 2026-12-09
+
+Fixes on top of v0.55.0: faster search previews in every app, Files finds files that match only in their text, @Name mentions in card comments, and smaller fixes in Tasks, the phone menu and row counts.
 
 **Search**
 
@@ -30,7 +32,16 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 - Every write outside Messages that the server checks by how many rows it changed now counts only that write's own rows, so a check can no longer misreport when a search index or a related item changes along with it.
 - Two more tests that could fail on a busy machine (a migration test's time limit, and a report review test that could meet the background check for out-of-date proposals) now pass under load.
-- An agents test that failed when certain other tests had run before it now passes in any order.
+- An agents test that failed when certain other tests had run before it now passes in any order, and a database test's plan check no longer leaves the shared connection busy for the next test file.
+- The background clean-up of Messages' agent runs counts the runs it removed, no longer their steps too.
+
+**Known issue**
+
+- A search can still hold up the server while it ranks its matches. A member who deliberately uploads about a thousand specially crafted large files (or shares very large notes) can make one search block every request for a few seconds, and up to about a minute for searches with several phrases; the rate limit caps how often. This is unchanged or better than in v0.55.0. A fix, running searches off the main thread with a time limit, is planned as its own wave.
+
+**Upgrading**
+
+- No migration and no new settings; upgrading needs no steps beyond the usual. If you are on 0.54.1 or earlier, read *Upgrading to 0.55.0* first. Pull, rebuild with `APP_VERSION=0.55.1`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0551).
 
 **Back and Forward, drafts, and the phone menu**
 
