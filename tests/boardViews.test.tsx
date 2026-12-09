@@ -77,6 +77,22 @@ test("the sticky title column paints over scrolled cells, avatar stacks included
   expect(zIndex(".task-table thead .task-table-title")).toBeGreaterThan(zIndex(".task-table .task-table-title"));
 });
 
+test("at 390 px the first view holds the title, the column and the whole assignee stack (D1730)", () => {
+  const css = readFileSync(new URL("../src/tasks/boardViews.css", import.meta.url), "utf8");
+  const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
+  const value = (selector: string, property: string) => Number(new RegExp(`  ${selector.replace(/[.*]/g, "\\$&")} \\{[^}]*?\\b${property}: (-?\\d+)px`).exec(phone)?.[1] ?? NaN);
+  const title = value(".task-table .task-table-title", "width");
+  const face = value(".task-table-people .task-avatar", "width");
+  const overlap = -value(".task-table-people .task-avatar", "margin-left");
+  // Three faces and "+N" (FACE_PEOPLE), each overlapping the one before.
+  const stack = 4 * face - 3 * overlap;
+  // A 390 px phone: 16 px page padding on each side, the "Column" column (about 97 px with its sort
+  // button), and the assignee cell's 10 px padding before the stack.
+  const visible = 390 - 32 - title - 97 - 10;
+  expect(stack).toBeLessThanOrEqual(visible);
+  expect(title).toBeGreaterThanOrEqual(170);
+});
+
 test("an empty table says whether filters hide the cards", () => {
   expect(renderToStaticMarkup(<BoardTable board={board} cards={[]} sort={null} today={context.today} filtered onSort={noop} onOpenCard={noop} onCardMenu={noop} />)).toContain("No cards match these filters.");
 });

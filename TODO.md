@@ -37,7 +37,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] The emoji picker's lift of the card's comment box (`:has(.emoji-insert .ui-popup) { z-index: 4 }` in `src/ui/emojiSuggest.css`) was added to cover the avatars D1705 lowered; it is harmless and was left in place, but may no longer be needed.
 - [ ] The board card's avatar stack was screenshotted only after D1705 (the before data had no assignees); the overlap order was checked by hit-testing at 1585, 1280 and 390.
 - [x] With "Ctrl+Enter to send" (D1707) the note comments panel's placeholder takes the box's second row at 1280: fixed by D1711 ("Comment… @ to mention · Ctrl+Enter sends", one row).
-- [ ] UX review: at 390 the table view's assignee stack is cut at the right edge (the table scrolls sideways).
 - [ ] UX review: board avatars have no name tooltip on hover.
 - [ ] UX review: picking a person from the card comment box's @ list shows raw markup "@[Name](user:…)" in the textarea.
 - [ ] A real screen reader pass over the editor lists, the comment boxes and the card dialog is still to do.
