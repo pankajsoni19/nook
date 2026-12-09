@@ -799,9 +799,9 @@ curl http://localhost:2026/api/health
 
 Every image carries immutable numbered migrations under `server/migrations`. They run transactionally and are recorded in SQLite's `schema_migrations` table before the HTTP server accepts requests. New schema changes are always added as a new migration; released migrations are never edited.
 
-### Upgrading past 0.55.1 (unreleased: migrations 178–179)
+### Upgrading past 0.55.1 (unreleased: migrations 178–180)
 
-Back up first (`./scripts/backup.sh --force`). Migration 178 (`messages_activity_seq`) adds one nullable column to `messages` (when an agent's reply last changed, so a late answer counts as unread). Migration 179 (`messages_file_names_search`) rebuilds the message search index once with a second column for file names (every message's text is copied; about a second per 100,000 messages), keeps its purge trigger, and adds three triggers that keep the names current.
+Back up first (`./scripts/backup.sh --force`). Migration 178 (`messages_activity_seq`) adds one nullable column to `messages` (when an agent's reply last changed, so a late answer counts as unread). Migration 179 (`messages_file_names_search`) rebuilds the message search index once with a second column for file names (every message's text is copied; about a second per 100,000 messages), keeps its purge trigger, and adds three triggers that keep the names current. Migration 180 (`messages_audit_indexes`) adds three small partial indexes to the Chat module's `agent_runs` table that hold only the runs agents made in Messages, so the Audit log never reads through Chat's own turns; it is instant, as the indexes start nearly empty.
 
 ### Upgrading to 0.55.1
 

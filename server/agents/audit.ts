@@ -85,8 +85,13 @@ export function finishAuditRun(runId: string, end: { status: RunStatus; errorCod
  * The runs the Audit log lists: API, MCP and report runs, plus (MSG-F, T808) the runs agents made in
  * Messages (`via = 'chat'`, no chat, label `messages`), listed as via `messages` with metadata only.
  * Chat's own runs stay out (they live in their chats).
+ *
+ * A one-row read (by id) uses `AUDITED`. A reader over many rows reads the two kinds in separate
+ * branches (`AUDITED_KINDS`), each matching its own partial indexes (040 for `via <> 'chat'`, 180 for
+ * the Messages runs), so no reader walks Chat's turns (D1603).
  */
 const AUDITED = (r: string) => `(${r}.via <> 'chat' OR (${r}.chat_id IS NULL AND ${r}.label = 'messages'))`;
+const AUDITED_KINDS = ["r.via <> 'chat'", "r.via = 'chat' AND r.chat_id IS NULL AND r.label = 'messages'"] as const;
 const inMessages = (row: { via: string; chat_id: string | null; label: string | null }) => row.via === "chat" && row.chat_id === null && row.label === "messages";
 
 export type AuditViewer = { userId: string; role: string };
@@ -98,10 +103,18 @@ type RunRow = {
   agent_name: string | null; key_name: string | null; key_prefix: string | null; owner_name: string | null;
 };
 
-const RUN_SELECT = `SELECT r.id, r.via, r.chat_id, r.agent_id, r.agent_revision, r.preamble_version, r.user_id, r.key_id, r.model, r.status, r.error_code, r.steps, r.tool_calls,
+const runSelect = (source: string) => `SELECT r.id, r.via, r.chat_id, r.agent_id, r.agent_revision, r.preamble_version, r.user_id, r.key_id, r.model, r.status, r.error_code, r.steps, r.tool_calls,
   r.prompt_tokens, r.completion_tokens, r.tokens_estimated, r.client_address, r.label, r.queued_at, r.started_at, r.first_token_at, r.finished_at, r.purge_after,
   a.name AS agent_name, k.name AS key_name, k.key_prefix AS key_prefix, u.display_name AS owner_name
-  FROM agent_runs r LEFT JOIN agents a ON a.id = r.agent_id LEFT JOIN mcp_api_keys k ON k.id = r.key_id LEFT JOIN users u ON u.id = r.user_id`;
+  FROM ${source} r LEFT JOIN agents a ON a.id = r.agent_id LEFT JOIN mcp_api_keys k ON k.id = r.key_id LEFT JOIN users u ON u.id = r.user_id`;
+const RUN_SELECT = runSelect("agent_runs");
+
+/**
+ * The newest `limit` audited runs matching `where` (terms on `r`), newest first, as one row source:
+ * each kind's branch takes its own newest `limit` through its own index, and the caller merges them.
+ */
+const newestAudited = (where: string, limit: number) => `(${AUDITED_KINDS.map((kind) =>
+  `SELECT * FROM (SELECT r.* FROM agent_runs r WHERE ${kind} AND ${where} ORDER BY r.queued_at DESC, r.id DESC LIMIT ${limit})`).join(" UNION ALL ")})`;
 
 const isAdmin = (viewer: AuditViewer) => viewer.role === "admin";
 
@@ -128,7 +141,7 @@ const STATUS_GROUPS: Record<string, readonly RunStatus[]> = {
 
 /** The WHERE clause for a reader and filter; `ownOnly` keeps the reader's own runs (export, non-admins). */
 function whereFor(viewer: AuditViewer, filter: AuditFilter, ownOnly: boolean) {
-  const terms = [AUDITED("r")];
+  const terms = ["1"];
   const params: Record<string, string> = {};
   if (ownOnly || !isAdmin(viewer)) { terms.push("r.user_id = $viewer"); params.viewer = viewer.userId; }
   else if (filter.ownerId) { terms.push("r.user_id = $owner"); params.owner = filter.ownerId; }
@@ -162,7 +175,7 @@ export function listAuditRuns(viewer: AuditViewer, filter: AuditFilter): { runs:
     params.cursorAt = at;
     params.cursorId = id;
   }
-  const rows = db.query(`${RUN_SELECT} WHERE ${sql} ORDER BY r.queued_at DESC, r.id DESC LIMIT ${EXTERNAL_BOUNDS.page + 1}`).all(params) as RunRow[];
+  const rows = db.query(`${runSelect(newestAudited(sql, EXTERNAL_BOUNDS.page + 1))} ORDER BY r.queued_at DESC, r.id DESC LIMIT ${EXTERNAL_BOUNDS.page + 1}`).all(params) as RunRow[];
   const page = rows.slice(0, EXTERNAL_BOUNDS.page);
   const last = page.at(-1);
   return { runs: page.map((row) => summaryOf(row, viewer)), nextCursor: rows.length > EXTERNAL_BOUNDS.page && last ? `${last.queued_at}|${last.id}` : null };
@@ -208,7 +221,7 @@ export function exportAuditRuns(viewer: AuditViewer, filter: AuditFilter & { run
     rows = [row];
   } else {
     const where = whereFor(viewer, filter, true);
-    rows = db.query(`${RUN_SELECT} WHERE ${where.sql} ORDER BY r.queued_at DESC, r.id DESC LIMIT ${EXTERNAL_BOUNDS.exportMax + 1}`).all(where.params) as RunRow[];
+    rows = db.query(`${runSelect(newestAudited(where.sql, EXTERNAL_BOUNDS.exportMax + 1))} ORDER BY r.queued_at DESC, r.id DESC LIMIT ${EXTERNAL_BOUNDS.exportMax + 1}`).all(where.params) as RunRow[];
   }
   const truncated = rows.length > EXTERNAL_BOUNDS.exportMax;
   return { exportedAt: now(), count: Math.min(rows.length, EXTERNAL_BOUNDS.exportMax), truncated, runs: rows.slice(0, EXTERNAL_BOUNDS.exportMax).map((row) => detailOf(row, viewer)) };
@@ -230,14 +243,14 @@ export function auditFacets(viewer: AuditViewer): AuditFacets {
     ORDER BY k.name COLLATE NOCASE LIMIT 500`).all({ user: viewer.userId }) as Array<{ id: string; name: string; key_prefix: string }>;
   for (const key of ownKeys) keys.set(key.id, { id: key.id, name: key.name, prefix: key.key_prefix, own: true, ownerName: null });
   const ownAgents = db.query(`SELECT id, name FROM agents WHERE owner_id = $user AND deleted_at IS NULL
-    UNION SELECT r.agent_id AS id, a.name FROM agent_runs r LEFT JOIN agents a ON a.id = r.agent_id WHERE r.user_id = $user AND ${AUDITED("r")}
+    ${AUDITED_KINDS.map((kind) => `UNION SELECT r.agent_id AS id, a.name FROM agent_runs r LEFT JOIN agents a ON a.id = r.agent_id WHERE ${kind} AND r.user_id = $user`).join("\n    ")}
     LIMIT 500`).all({ user: viewer.userId }) as Array<{ id: string; name: string | null }>;
   for (const agent of ownAgents) agents.set(agent.id, { id: agent.id, name: agent.name, own: true });
   if (isAdmin(viewer)) {
     const runKeys = db.query(`SELECT DISTINCT r.key_id AS id, k.name, k.key_prefix, u.display_name FROM agent_runs r JOIN mcp_api_keys k ON k.id = r.key_id LEFT JOIN users u ON u.id = r.user_id
       WHERE r.via <> 'chat' AND r.user_id <> $user LIMIT 500`).all({ user: viewer.userId }) as Array<{ id: string; name: string; key_prefix: string; display_name: string | null }>;
     for (const key of runKeys) if (!keys.has(key.id)) keys.set(key.id, { id: key.id, name: key.name, prefix: key.key_prefix, own: false, ownerName: key.display_name });
-    const runAgents = db.query(`SELECT DISTINCT r.agent_id AS id, a.name FROM agent_runs r LEFT JOIN agents a ON a.id = r.agent_id WHERE ${AUDITED("r")} AND r.user_id <> $user LIMIT 500`)
+    const runAgents = db.query(`${AUDITED_KINDS.map((kind) => `SELECT r.agent_id AS id, a.name FROM agent_runs r LEFT JOIN agents a ON a.id = r.agent_id WHERE ${kind} AND r.user_id <> $user`).join(" UNION ")} LIMIT 500`)
       .all({ user: viewer.userId }) as Array<{ id: string; name: string | null }>;
     for (const agent of runAgents) if (!agents.has(agent.id)) agents.set(agent.id, { id: agent.id, name: agent.name, own: false });
   }
@@ -249,7 +262,7 @@ export function auditFacets(viewer: AuditViewer): AuditFacets {
 export function auditVisibleTo(viewer: AuditViewer) {
   if (isAdmin(viewer)) return true;
   return db.query(`SELECT 1 FROM api_key_grants g JOIN mcp_api_keys k ON k.id = g.key_id WHERE k.user_id = $user AND g.module = 'agents' AND g.permission = 'run'
-    UNION ALL SELECT 1 FROM agent_runs r WHERE r.user_id = $user AND ${AUDITED("r")} LIMIT 1`).get({ user: viewer.userId }) !== null;
+    ${AUDITED_KINDS.map((kind) => `UNION ALL SELECT 1 FROM agent_runs r WHERE ${kind} AND r.user_id = $user`).join(" ")} LIMIT 1`).get({ user: viewer.userId }) !== null;
 }
 
 /**

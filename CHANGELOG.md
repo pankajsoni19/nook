@@ -20,7 +20,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - **Public channels say where messages go.** A public channel whose messages are also sent to another service shows the same line under its header as a private one does.
 - **A mention is one piece in Messages.** In the message box, a thread's box, the edit box and the Threads reply box, an @mention behaves as one unit: Backspace right after it (or Delete right before it) removes the whole "@Name", the cursor never stops inside a name, selecting part of a name selects all of it, and Ctrl+Z (⌘Z) brings a removed mention back still linked to the same person. A caret right after a mention no longer opens the @ list for that name.
 - **Messages opens with less code to load,** and searching messages builds the preview lines only for the results shown, with the same results and previews as before.
-- Upgrade: migrations 178–179 (see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades)); 179 rebuilds the message search index once (about a second per 100,000 messages).
+- Upgrade: migrations 178–180 (see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades)); 179 rebuilds the message search index once (about a second per 100,000 messages); 180 adds three small indexes for the Audit log.
 
 ## v0.55.1 — 2026-12-09
 
