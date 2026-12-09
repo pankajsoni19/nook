@@ -352,6 +352,7 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Not bounded here:** Messages (lane MESSAGES; the two modules are reusable) and other FTS5 queries (Chat's own-chat search, the Knowledge chunk search, the standup feed's text filter, Time entries, Reports' schema search, Bookings): TODO.md.
 - **Fit:** D1701, D1714, D1721; T30 (20 searches per 10 s). Tests: `tests/searchBound.test.ts` (each CPU-budget test fails with the bound lifted). T860.
 - **Status:** final; `SEARCH_BOUND` to be tuned from real workspaces (TODO.md).
+- **Superseded by D1725 (2026-12-09):** the position gate and the newest-first probe were removed before any release; every search's ranked query runs as before this entry. D1721's amendment (short previews and the title-phrase look-up in private tables) stays.
 
 ## D1723: every row count in server/ comes from SQLite's changes(), through one helper, and a test keeps `.changes` out
 
@@ -398,3 +399,36 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** *a longer timeout for H2* (the failure is a race, not slowness); *accept either answer in the test* (it would stop checking that a stale proposal reads `outOfDate`); *move the GET before the PATCH* (changes what is tested).
 - **Fit:** D1702 (a timing flake fixed by removing the race, not by waiting). Proved with 30 consecutive passes of each file while four heavy files (`searchBound`, `vaultReview27`, `team`, `bookings`) looped in parallel.
 - **Status:** final.
+
+## D1725: the position gate and the newest-first probe of D1722 are removed
+
+- **Date:** 2026-12-09. **Decided by:** feature director, after the independent review of D1722.
+- **Context:** D1722 counted the positions of a query's words in a search's whole FTS5 table and, over one million, replaced the ranked query with a time-boxed check of the person's newest readable items (newest first, possibly `truncated`). The review measured five defects in that one mechanism:
+  1. **An existence oracle.** The count covered every row, readable or not, and the path taken showed in `truncated`, in the order of the results and in the time a search took. A member could pad their own notes to exactly the threshold and test any word or prefix for existence in other people's private, draft or binned items with one-position precision, recovering a secret token letter by letter at up to about 36 queries a character.
+  2. **Lost results.** The positions of all the query's words were summed, so `the henderson` returned nothing once "the" passed a million positions (about 37,000 ordinary notes, or about 400 long PDFs), although FTS5 answers that AND in 0.3 ms.
+  3. **A box that did not hold.** The 250 ms box was overrun up to 10× by 2 MB notes with few tokens (one row's check is not interruptible).
+  4. **Cost in readable rows.** The candidate query scanned and sorted every readable row: 512 ms at 200,000 notes.
+  5. **Cost on every search.** The gate itself added up to about 95 ms to ordinary searches (D1722: `notes` 16 → 110 ms on the seeded Files benchmark).
+- **Decision:** `server/searchBound.ts`, `boundedRows` and `SEARCH_BOUND` are removed; the ranked query of notes (the search page, ⌘K), `search_notes`, Files, whiteboards, collection rows, forms, goals, standups and contacts (and `search_crm`) is again exactly as at a99c7f30 (D1721). Kept from D1721's amendment: a short text's preview and the look-up of a phrase that is also in the title run on a private copy of the row, never on the main index with `MATCH … AND rowid = ?`, and each helper empties only its own private table. Its test moved from the removed `tests/searchBound.test.ts` to `tests/searchSnippets.test.ts` ("short texts' previews never ask the main index", for notes, Files and forms). The residual cost of the ranked query is D1726.
+- **Alternatives:**
+  - *A gate over readable rows only.* Pros: no oracle. Cons: counting a person's readable rows costs time linear in them (the same 512 ms at 200,000 notes) on every search; results still lost and reordered over it.
+  - *A randomised threshold.* Pros: hides the oracle's exact edge. Cons: keeps the lost results and the reordering, and averaging many searches recovers the edge.
+  - *A rarest-word cost model* (decide on the rarest word, not the sum). Pros: `the henderson` ranks again. Cons: still counts unreadable rows, so the oracle stays.
+  - *Keep and patch.* Cons: three independent defects (oracle, lost results, an unbounded box) in one mechanism, each needing its own fix, after the mechanism had already been redesigned twice.
+- **Rule for the future:** nothing a caller can observe about a search (its results, their order, `truncated`, and its time by design) may depend on statistics of rows the caller cannot read. The one known exception is FTS5's bm25 itself: its document frequency and average text length are taken over the whole table, so others' rows can shift the relative weights of a multi-word query's words and the order of the caller's own results; it never decides which rows are returned or whether the answer is cut, and it was there before this lane (T861). `tests/searchUnreadableStats.test.ts` (notes and Files): a member's results, their order and `truncated` stay the same when another person's private and binned items add over a million positions of the same word (fails with D1722's gate restored).
+- **Fit:** D1721 (unchanged), D1722 (superseded), T860, T861.
+- **Reversibility:** the gate is in history (dfd89b97); nothing in the schema or the API changed.
+- **Status:** final.
+
+## D1726: the ranked query stays on the server's one synchronous connection for now; a worker pool with a deadline is not part of this wave
+
+- **Date:** 2026-12-09. **Decided by:** feature director, after the coordinator asked for a deliberate choice of size.
+- **Context:** after D1725 the residual is the ranked query's own cost, linear in the matching rows it visits (readable or not, before the access check drops them). From D1722's tables (before = without the gate), over N readable 256 KiB files of one repeated word: about 2 ms a row for a single word (`"a"`, 2.1 s at N = 1,000; 5 ms a row at N = 51, previews included), about 27 ms a row for overlapping different phrases (`"a" "a a" "a a a" "a a a a"`, 27.0 s at 1,000) and up to 39–55 ms a row for several long phrases (39.2 s and 54.8 s at 1,000); notes up to 64 ms a row (64.1 s for four eight-`a` phrases over 1,000 notes). So a member who uploads hundreds of crafted large files (or shares 2 MB notes) can make one search block every request for seconds: about 2 s for one word and 15–55 s for phrase queries over 1,000 such files (up to 64 s for notes). The rate limit (20 searches per 10 s per person, T30) limits only how often. Closed: previews (D1708–D1721) and repeated phrases (D1714).
+- **Alternatives:**
+  - *(a) A row cap before ranking.* The cost is per row (up to about 28–55 ms), so a cap small enough to bound the time (about 10–20 rows) drops results of ordinary queries, and a cap that counts unreadable rows is D1722's oracle again.
+  - *(b) A deadline in-process.* bun:sqlite 1.4.2 exposes no interrupt and no progress handler, so a statement cannot be stopped from the thread that runs it (D1722 (a)).
+  - *(c) Searches on a pool of worker threads,* each with its own read-only connection, with a deadline, a per-person limit and a cap on abandoned workers. The only option that is a real bound and changes no result. But it is an architectural change: a second connection and snapshot reads; every search entry point and the MCP and REST search tools become asynchronous; thread lifecycle at shutdown, in tests and in the Docker image; saturation behaviour. The draft is about 730 lines in nine new server files (part of it search code moved out of the entry points so a worker can load it), 20 changed server files including `server/index.ts`, `db.ts` and `config.ts`, and a 311-line test. It deserves its own wave with a design note, a security and a code review and a soak, rather than landing at the end of a wave that already redesigned this twice. An unfinished, unreviewed draft is parked on the local branch `backlog-search-pool-wip` (commit e0e7ff2f, not for merge) as a starting point.
+  - *(d) Cap what is indexed per note* (a note's text is uncapped, 2 MB of Markdown by default, while Files are indexed to 256 KiB). Shrinks the worst row for notes, but needs a reindex and changes what long notes can be found by; files alone still give the numbers above.
+- **Decision:** none of them in this wave. The residual is recorded as open in the threat model (T860) and the pool is proposed as its own wave (TODO.md).
+- **Reversibility:** nothing to reverse.
+- **Status:** final for this wave.
