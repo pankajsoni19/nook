@@ -155,6 +155,9 @@ describe("5: quick reply on a Threads card", () => {
     expect(quickReplyOpen({ id: "a" }, [{ id: "a" }, { id: "b" }])).toBe(true);
     expect(quickReplyOpen({ id: "c" }, [{ id: "a" }])).toBe(false);
     expect(quickReplyOpen({ id: "c" }, [])).toBe(false);
+    // Review F (L4): the can-post rule: an archived conversation (read-only) offers no box, even while listed.
+    expect(quickReplyOpen({ id: "a" }, [{ id: "a", archivedAt: "2026-12-10T00:00:00.000Z" }])).toBe(false);
+    expect(quickReplyOpen({ id: "a" }, [{ id: "a", archivedAt: null }])).toBe(true);
   });
   test("the card's new count clears once one of its own replies is back, not before and not for someone else's", () => {
     const sent = new Set(["c1"]);

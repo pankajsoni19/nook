@@ -125,8 +125,11 @@ export function pinClamp(measured: { scrollHeight: number; clientHeight: number 
  * MSG-F (T812): a Threads card offers a reply box only in a conversation of yours (your list holds the ones
  * you are in and that are not archived: you may post there). Otherwise only "View thread"; and a reply sent
  * after you left meanwhile is refused by the server, shown as the card's "Not sent" line.
+ * Review F (L4): the conversation's own can-post rule, as the server gives `you.canPost` (live, and a
+ * member: every listed conversation is a membership, D338 lets viewers and guests post there).
  */
-export const quickReplyOpen = (channel: { id: string }, listed: readonly { id: string }[]) => listed.some((item) => item.id === channel.id);
+export const quickReplyOpen = (channel: { id: string }, listed: readonly { id: string; archivedAt?: string | null }[]) =>
+  listed.some((item) => item.id === channel.id && !item.archivedAt);
 
 /** A quick reply's keys: Enter sends (not while composing, not with Shift: a new line), Escape leaves the box. */
 export function quickReplyKey(event: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean; isComposing: boolean }): "send" | "blur" | null {

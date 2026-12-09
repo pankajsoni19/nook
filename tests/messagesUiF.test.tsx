@@ -238,12 +238,13 @@ describe("4: the formatting row in the inline edit", () => {
 
 describe("5: quick reply on a Threads card", () => {
   const brief = { id: CHANNEL_ID, shortId: SHORT_ID, kind: "public", name: "engineering", title: "engineering", people: [], href: `/messages/${SEGMENT}` } as never;
-  const threadsData = (listed = true) => {
+  const threadsData = (listed = true, archived = false) => {
     const root = message(1, { markdown: "Root question", following: true, threadUnread: 2, replyCount: 2 });
     const replies = [message(2, { threadRootId: ROOT, markdown: "First answer" }), message(3, { threadRootId: ROOT, markdown: "Second answer" })];
     const fake = data({}, [root], { b: { mentionable: [{ ...PRIYA, member: true }], threads: [{ root, latestReplies: replies, unread: 2, channel: brief }] } });
     fake.threads[ROOT] = replies;
     if (!listed) fake.channels = [];
+    if (archived) fake.channels = fake.channels.map((item) => ({ ...item, archivedAt: "2026-12-10T00:00:00.000Z" }));
     return fake;
   };
   const card = () => q(".msg-thread-card");
@@ -298,6 +299,13 @@ describe("5: quick reply on a Threads card", () => {
     const again = await view.waitFor(() => card()!.querySelector(".msg-card-pending .msg-failed-bar"));
     await view.click([...again.querySelectorAll("button")].find((button) => button.textContent?.includes("Delete"))!);
     await view.waitFor(() => card()!.querySelector(".msg-card-pending") ? null : true);
+  });
+
+  test("no box where you cannot post (review F, L4: an archived conversation still in your list): only View thread", async () => {
+    const { view } = await open(threadsData(true, true), { path: ["threads"] });
+    await view.waitFor(() => card());
+    expect(box()).toBeNull();
+    expect(view.button("View thread")).toBeTruthy();
   });
 
   test("no box in a conversation you are not in (not in your list): only View thread", async () => {
