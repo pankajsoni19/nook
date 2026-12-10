@@ -36,8 +36,8 @@ const outcome = (error: unknown) => error instanceof SearchPoolError ? `${error.
 const codeOf = async (promise: Promise<unknown>) => { try { await promise; return "ok"; } catch (error) { return outcome(error); } };
 const alive = (pid: number) => existsSync(`/proc/${pid}`) && !/^State:\s+Z/m.test((() => { try { return readFileSync(`/proc/${pid}/status`, "utf8"); } catch { return ""; } })());
 
-/** Scaled by a tenth: deadline 1 s, heavy past 500 ms of executor time in 6 s, stopped early after 100 ms of its own (anyone's after 200 ms, for someone who used less), a 2 s cooldown. */
-const SCALED = { workers: 2, deadlineMs: 1_000, limits: { heavyMs: 500, budgetWindowMs: 6_000, preemptAfterMs: 100, yieldAfterMs: 200, cooldownMs: 2_000 } };
+/** Scaled by a tenth: deadline 1 s, heavy past 500 ms of executor time in 6 s, stopped early after 100 ms of its own, a 2 s cooldown. */
+const SCALED = { workers: 2, deadlineMs: 1_000, limits: { heavyMs: 500, budgetWindowMs: 6_000, preemptAfterMs: 100, cooldownMs: 2_000 } };
 
 async function siege(attackers: number, runForMs: number) {
   configureSearchPoolForTests(SCALED);
@@ -81,10 +81,15 @@ describe("fairness under people who use a lot of executor time", () => {
     test(`${attackers} accounts whose searches end just under the deadline: ordinary searches wait little and are refused only while fresh accounts take their first turns`, async () => {
       const result = await siege(attackers, 4_000);
       expect(result.total).toBeGreaterThan(20);
-      // A fresh account is not heavy until its search has run 500 ms (5 s unscaled), but anyone's
-      // search that has run 200 ms (2 s) is stopped for a waiting person who used less executor time:
-      // an ordinary search never waits out the 1 s (3 s) wait, however many fresh accounts start together.
-      expect(result.refused).toBe(0);
+      // A fresh account is not heavy until its search has run 500 ms (5 s unscaled), and nobody
+      // waiting can tell it from another person: two at a time hold both executors that long. With
+      // up to six that ends within the 1 s wait; eight queued at once can outlast it for the first
+      // searches (attackers / executors × 500 ms), never later.
+      if (attackers <= 6) expect(result.refused).toBe(0);
+      else {
+        expect(result.refused).toBeLessThanOrEqual(3);
+        expect(result.lastRefusedAt).toBeLessThan(attackers / 2 * 500);
+      }
       expect(result.max).toBeLessThan(1_100);
       // Eight fresh accounts at once queue ordinary searches behind their first turns: a higher median (20–40 ms idle, 70–200 ms under CPU load).
       expect(result.p50).toBeLessThan(attackers <= 6 ? 100 : 300);
@@ -94,7 +99,7 @@ describe("fairness under people who use a lot of executor time", () => {
     }, 30_000);
   }
 
-  test("two attackers fire at the same moment and take both executors: a waiting search runs once they have run 200 ms (2 s); one is stopped early as busy, with no cooldown", async () => {
+  test("two attackers fire at the same moment and take both executors: a waiting search runs once one is heavy; one is stopped early as busy, with no cooldown, its waiting search kept", async () => {
     configureSearchPoolForTests(SCALED);
     await searchPoolReadyForTests();
     const asError = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error as InstanceType<typeof SearchPoolError>);
@@ -102,12 +107,16 @@ describe("fairness under people who use a lot of executor time", () => {
     expect(searchPoolStateForTests().states).toEqual(["busy", "busy"]);
     await Bun.sleep(20);
     const started = performance.now();
-    expect(await codeOf(runSearch(ordinary, "victim"))).toBe("ok");
+    const victim = codeOf(runSearch(ordinary, "victim"));
+    // Each attacker's next search waits in line behind its running one.
+    await Bun.sleep(280);
+    const next = { "attacker-1": codeOf(runSearch(ordinary, "attacker-1")), "attacker-2": codeOf(runSearch(ordinary, "attacker-2")) };
+    expect(await victim).toBe("ok");
     const waited = performance.now() - started;
-    expect(waited).toBeGreaterThanOrEqual(150);
-    expect(waited).toBeLessThan(500);
-    // One was stopped early (the one whose person used the most of the two): busy, try again in 2 s,
-    // no strike, no cooldown.
+    expect(waited).toBeGreaterThanOrEqual(400);
+    expect(waited).toBeLessThan(900);
+    // One was stopped early (both started together and are heavy at once): busy, try again in 2 s,
+    // no strike, no cooldown, its person's waiting search still in line.
     const first = await Promise.race([attacks["attacker-1"].then((error) => ["attacker-1", error] as const), attacks["attacker-2"].then((error) => ["attacker-2", error] as const)]);
     const early = first[0];
     const late = early === "attacker-1" ? "attacker-2" : "attacker-1";
@@ -115,9 +124,7 @@ describe("fairness under people who use a lot of executor time", () => {
     expect([stopped.code, stopped.status, stopped.retryAfterSeconds]).toEqual(["SEARCH_BUSY", 503, 2]);
     expect(searchPoolErrorResponse(stopped).headers).toEqual({ "Retry-After": "2" });
     expect(searchPoolStateForTests().cooldowns).toBe(0);
-    // Each attacker's next search: the stopped one's runs on the free executor, the other's waits behind its running one.
-    const next = { "attacker-1": codeOf(runSearch(ordinary, "attacker-1")), "attacker-2": codeOf(runSearch(ordinary, "attacker-2")) };
-    expect(searchPoolStateForTests().queued).toBe(1);
+    expect(searchPoolStateForTests().queued).toBe(2);
     // The other ran to its deadline: that is a strike, and its waiting search is refused.
     expect((await attacks[late])?.code).toBe("SEARCH_TOO_SLOW");
     expect(await next[late]).toBe("SEARCH_BUSY 429");
@@ -181,86 +188,6 @@ describe("fairness under people who use a lot of executor time", () => {
     expect(searchPoolStateForTests().heavy).toEqual(["heavy"]);
     expect(await codeOf(runSearch(ordinary, "heavy"))).toBe("ok");
   }, 10_000);
-});
-
-describe("a search that has run 2 s yields to someone waiting who used less executor time", () => {
-  const asError = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error as InstanceType<typeof SearchPoolError>);
-
-  test("two fresh accounts start long searches together: a third person's search is served in about 2 s, never refused; the stopped one is busy without a cooldown and may search again", async () => {
-    configureSearchPoolForTests({ workers: 2, deadlineMs: 10_000 });
-    await searchPoolReadyForTests();
-    const attacks = { "fresh-1": asError(runSearch(HOSTILE, "fresh-1")), "fresh-2": asError(runSearch(HOSTILE, "fresh-2")) };
-    expect(searchPoolStateForTests().states).toEqual(["busy", "busy"]);
-    await Bun.sleep(20);
-    expect(searchPoolStateForTests().heavy).toEqual([]);
-    const started = performance.now();
-    expect(await codeOf(runSearch(ordinary, "third"))).toBe("ok");
-    const waited = performance.now() - started;
-    expect(waited).toBeGreaterThanOrEqual(1_900);
-    expect(waited).toBeLessThan(2_600);
-    // Neither is heavy (5 s): the stop came from the 2 s rule. Busy, try again in 2 s, no strike.
-    const [stoppedOwner, stopped] = await Promise.race(Object.entries(attacks).map(([owner, error]) => error.then((value) => [owner, value] as const)));
-    expect([stopped?.code, stopped?.status, stopped?.retryAfterSeconds]).toEqual(["SEARCH_BUSY", 503, 2]);
-    expect(searchPoolStateForTests().cooldowns).toBe(0);
-    // Its person may search again at once (who used less than the one still running).
-    expect(await codeOf(runSearch(ordinary, stoppedOwner))).toBe("ok");
-    expect(searchPoolStateForTests().cooldowns).toBe(0);
-    stopSearchPool();
-    await Promise.all(Object.values(attacks));
-  }, 15_000);
-
-  test("a long search nobody waits behind runs to its deadline; with an executor free nothing is stopped", async () => {
-    configureSearchPoolForTests({ ...SCALED, limits: { ...SCALED.limits, heavyMs: 60_000 } });
-    await searchPoolReadyForTests();
-    const started = performance.now();
-    const lone = codeOf(runSearch(HOSTILE, "lone"));
-    // The other executor is free: someone else's searches never stop the lone one.
-    for (let i = 0; i < 5; i++) { expect(await codeOf(runSearch(ordinary, "other"))).toBe("ok"); await Bun.sleep(100); }
-    expect(await lone).toBe("SEARCH_TOO_SLOW 503");
-    expect(performance.now() - started).toBeGreaterThanOrEqual(950);
-  }, 10_000);
-
-  test("a waiting person who used more executor time than the runners stops nobody (and is refused after the wait)", async () => {
-    let offset = 0;
-    setSearchPoolClockForTests(() => Date.now() + offset);
-    // A 600 ms wait, ended before the runners' 1 s deadline frees an executor.
-    configureSearchPoolForTests({ ...SCALED, limits: { ...SCALED.limits, heavyMs: 60_000, queueWaitMs: 600 } });
-    await searchPoolReadyForTests();
-    // "busy" used 4 s of executor time (more than the runners will have when its wait ends).
-    const before = runSearch(ordinary, "busy");
-    offset += 4_000;
-    await before;
-    const runners = [codeOf(runSearch(HOSTILE, "r-1")), codeOf(runSearch(HOSTILE, "r-2"))];
-    const pids = searchPoolStateForTests().pids;
-    await Bun.sleep(20);
-    expect(await codeOf(runSearch(ordinary, "busy"))).toBe("SEARCH_BUSY 503");
-    expect(searchPoolStateForTests().pids).toEqual(pids);
-    expect(await Promise.all(runners)).toEqual(["SEARCH_TOO_SLOW 503", "SEARCH_TOO_SLOW 503"]);
-  }, 10_000);
-
-  test("nobody is stopped when the waiting person could not take the executor under the reserve", async () => {
-    let offset = 0;
-    setSearchPoolClockForTests(() => Date.now() + offset);
-    // An 800 ms wait, ended before the runners' 1.5 s deadline frees an executor.
-    configureSearchPoolForTests({ ...SCALED, deadlineMs: 1_500, limits: { ...SCALED.limits, heavyMs: 200, queueWaitMs: 800 } });
-    await searchPoolReadyForTests();
-    // heavy-1 used 700 ms of executor time, heavy-2 1,100 ms: both heavy.
-    for (const [owner, ms] of [["heavy-1", 700], ["heavy-2", 1_100]] as const) {
-      const search = runSearch(ordinary, owner);
-      offset += ms;
-      await search;
-    }
-    expect(searchPoolStateForTests().heavy).toEqual(["heavy-1", "heavy-2"]);
-    // heavy-1 takes the one heavy executor and a fresh account the other; heavy-2 waits. The fresh
-    // one is heavy after 200 ms; from 400 ms heavy-1 has used more than heavy-2, but stopping either
-    // runner would leave two heavy people for one heavy executor, so heavy-2 could not take it:
-    // nobody is stopped, heavy-2 is refused after its wait, and both run to their deadline.
-    const runners = [codeOf(runSearch(HOSTILE, "heavy-1")), codeOf(runSearch(HOSTILE, "fresh"))];
-    await Bun.sleep(20);
-    expect(await codeOf(runSearch(ordinary, "heavy-2"))).toBe("SEARCH_BUSY 503");
-    expect(searchPoolStateForTests().heavy).toEqual(["fresh", "heavy-1", "heavy-2"]);
-    expect(await Promise.all(runners)).toEqual(["SEARCH_TOO_SLOW 503", "SEARCH_TOO_SLOW 503"]);
-  }, 15_000);
 });
 
 describe("cooldown", () => {
