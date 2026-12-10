@@ -223,9 +223,11 @@ function onMessage(slot: Slot, message: Outbound) {
 
 function spawn() {
   const holder: { slot: Slot | null } = { slot: null };
-  const proc = Bun.spawn([process.execPath, executorOverride ?? executorPath], {
+  // No secret, no setting: the executor reads only what the server sends it. `env: {}` alone is not
+  // enough: Bun loads .env, .env.local, .env.development… from the working directory into the child,
+  // so `--no-env-file`; and `--config=/dev/null` so a bunfig.toml there (its preload) is not read.
+  const proc = Bun.spawn([process.execPath, "--no-env-file", "--config=/dev/null", executorOverride ?? executorPath], {
     ipc: (message: Outbound) => { if (holder.slot && slots.includes(holder.slot)) onMessage(holder.slot, message); },
-    // No secret, no setting: the executor reads only what the server sends it.
     env: {},
     stdio: ["ignore", "ignore", "inherit"]
   });

@@ -49,6 +49,29 @@ describe("search executors", () => {
     expect(db.query("SELECT count(*) AS n FROM executor_wrote").get()).toEqual({ n: 0 });
   });
 
+  test("an executor started from a folder holding .env files and a bunfig.toml reads none of them", async () => {
+    // Bun loads .env files from the working directory into a child even with `env: {}`, and reads a
+    // bunfig.toml there (its preload runs first); the server runs from its own folder, often holding .env.
+    const dir = mkdtempSync(join(tmpdir(), "nook-envfile-"));
+    for (const name of [".env", ".env.local", ".env.development", ".env.production", ".env.test"]) {
+      writeFileSync(join(dir, name), `NOOK_ENVFILE_MARKER_${name.replace(/\W/g, "_").toUpperCase()}=leaked\n`);
+    }
+    writeFileSync(join(dir, "preload.ts"), "process.env.NOOK_BUNFIG_MARKER = \"leaked\";\n");
+    writeFileSync(join(dir, "bunfig.toml"), "preload = [\"./preload.ts\"]\n");
+    const cwd = process.cwd();
+    stopSearchPool();
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000 });
+    process.chdir(dir);
+    try {
+      await searchPoolReadyForTests();
+    } finally {
+      process.chdir(cwd);
+    }
+    expect((await runSearch(ordinary(3), "a")).rows).toEqual([{ value: 3 }]);
+    const [probe] = await probeSearchExecutorsForTests();
+    expect(probe!.envKeys).toEqual([]);
+  });
+
   test("the executor reads every commit made before the search was sent", async () => {
     configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000 });
     db.exec("CREATE TABLE IF NOT EXISTS pool_ryw (x INTEGER)");

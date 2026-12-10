@@ -27,6 +27,7 @@ One expensive search can no longer freeze Nook for everyone, Back and Forward cl
 - **Results that rank exactly the same now always come back in the same order,** in every app's search and from page to page (before, the order of exact ties was not fixed), and forms, goals and standup searches stay as fast as before.
 - **Link to work** says when some apps were not searched (stopped or too busy), as ⌘K does, instead of "Nothing found you can open".
 - `/api/health` no longer says whether the search helpers are running (the server log does).
+- **The search helpers start with nothing from the server's settings.** They no longer read a `.env` file (or `.env.local` and the like) or a `bunfig.toml` from the folder the server runs in, so they truly start with an empty environment and hold no keys or passwords. Found before release; no released version was affected.
 
 **Files**
 
