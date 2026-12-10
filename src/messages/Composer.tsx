@@ -149,7 +149,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   };
 
   const typed = sendableText(value);
-  const gate = sendGate(files.queue, typed !== null);
+  const gate = sendGate(files.queue, typed !== null, files.handing);
 
   // MSG-F (D1597): one question at a time; the answer sends what the box holds then (the latest render's send).
   const asking = useRef(false);

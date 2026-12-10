@@ -45,9 +45,10 @@ export function noAttachText(role: string | null | undefined): string {
  * Whether Send may go, and the reason shown when it may not because of the files: uploads still
  * running, or one that failed (retry or remove it). Text or at least one file is needed.
  */
-export function sendGate(queue: readonly QueuedFile[], hasText: boolean): { canSend: boolean; reason: string | null } {
-  if (queue.some((item) => item.status === "uploading" || item.status === "waiting")) {
-    const left = queue.filter((item) => item.status === "uploading" || item.status === "waiting").length;
+export function sendGate(queue: readonly QueuedFile[], hasText: boolean, handing = 0): { canSend: boolean; reason: string | null } {
+  // Review G (D1609): `handing`, files given while the upload work loads count as uploading (never sent without them).
+  if (handing > 0 || queue.some((item) => item.status === "uploading" || item.status === "waiting")) {
+    const left = handing + queue.filter((item) => item.status === "uploading" || item.status === "waiting").length;
     return { canSend: false, reason: left === 1 ? "Uploading 1 file…" : `Uploading ${left} files…` };
   }
   if (queue.some((item) => item.status === "failed")) return { canSend: false, reason: "A file did not upload: retry or remove it." };

@@ -44,11 +44,23 @@ export function useAttachQueue({ canAttach, role }: { canAttach: boolean; role?:
   const rules = useRef({ canAttach, role });
   rules.current = { canAttach, role };
   const engine = useRef<AttachEngine | null>(null);
-  /** Hands work to the engine: at once when it is in, else in order once it is (a file is never dropped). */
-  const withEngine = useCallback((work: (engine: AttachEngine) => void) => {
+  /** Review G (D1609): the place files are given for; another conversation or thread in this composer (`reset`) moves it on. */
+  const generation = useRef(0);
+  /** Files given while the engine loads, not yet handed to it: Send waits for them (the "Uploading" state). */
+  const [handing, setHanding] = useState(0);
+  /**
+   * Hands work to the engine: at once when it is in, else in order once it is. A file belongs to the place
+   * it was given: when the composer moved to another conversation or thread meanwhile, it is dropped.
+   */
+  const withEngine = useCallback((work: (engine: AttachEngine) => void, count = 1) => {
     if (engine.current) { work(engine.current); return; }
+    const given = generation.current;
+    setHanding((value) => value + count);
+    // (a reset already zeroed the count for the place it left)
+    const handed = () => { if (live.current && given === generation.current) setHanding((value) => Math.max(0, value - count)); };
     loadAttachEngine().then((module) => {
-      if (!live.current) return;
+      handed();
+      if (!live.current || given !== generation.current) return;
       engine.current ??= module.createAttachEngine({
         queue: () => queueRef.current,
         setQueue: (next) => { queueRef.current = next; setQueue(next); },
@@ -59,7 +71,7 @@ export function useAttachQueue({ canAttach, role }: { canAttach: boolean; role?:
         setNotice, live: () => live.current, rules: () => rules.current
       });
       work(engine.current);
-    }, () => { if (live.current) setNotice("Files couldn't be attached. Try again"); });
+    }, () => { handed(); if (live.current && given === generation.current) setNotice("Files couldn't be attached. Try again"); });
   }, []);
   useEffect(() => {
     live.current = true;
@@ -67,7 +79,7 @@ export function useAttachQueue({ canAttach, role }: { canAttach: boolean; role?:
   }, []);
 
   /** Files from the system picker, a paste or a drop. */
-  const addFiles = useCallback((files: readonly File[]) => { const list = [...files]; withEngine((work) => work.addFiles(list)); }, [withEngine]);
+  const addFiles = useCallback((files: readonly File[]) => { const list = [...files]; withEngine((work) => work.addFiles(list), list.length); }, [withEngine]);
   /** A document picked from Files (asked about first when it is outside your Attachments folder). */
   const addDocument = useCallback((document: DocumentSummary, confirmed: boolean) => withEngine((work) => work.addDocument(document, confirmed)), [withEngine]);
   const remove = useCallback((key: string) => engine.current?.remove(key), []);
@@ -83,6 +95,8 @@ export function useAttachQueue({ canAttach, role }: { canAttach: boolean; role?:
 
   /** Another conversation in the same composer: pending uploads stop. */
   const reset = useCallback(() => {
+    generation.current += 1;
+    setHanding(0);
     engine.current?.stop();
     clear();
   }, [clear]);
@@ -94,7 +108,7 @@ export function useAttachQueue({ canAttach, role }: { canAttach: boolean; role?:
     if (had) setNotice(note);
   }, [reset]);
 
-  return { queue, notice, setNotice, addFiles, addDocument, remove, retry, clear, reset, drop };
+  return { queue, handing, notice, setNotice, addFiles, addDocument, remove, retry, clear, reset, drop };
 }
 
 /** The composer's attach button: "Upload from computer" (the system picker) or "From Files". */

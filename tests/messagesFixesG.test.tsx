@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
-import { installDom } from "./support/dom";
+import { installDom, render } from "./support/dom";
 import { browser, emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
 import { draftOnClose, editIsBackTarget } from "../src/messages/editDraftModel";
 import { threadActivityMark } from "../src/messages/viewsModel";
 import { CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
-import { resetLazyParts } from "../src/messages/lazyPart";
+import { lazyPart, resetLazyParts } from "../src/messages/lazyPart";
+import { Suspense } from "react";
 import { setMentionListImportForTests } from "../src/messages/useComposerMentions";
-import { setAttachEngineImportForTests } from "../src/messages/ComposerFiles";
+import { setAttachEngineImportForTests, useAttachQueue, type AttachQueue } from "../src/messages/ComposerFiles";
+import { sendGate } from "../src/messages/attachModel";
 import { routeTypedKey, searchToTake, typesIntoSearch } from "../src/messages/pickerSearch";
 import { messageUploads } from "../src/messages/attachQueueModel";
 
@@ -26,6 +28,7 @@ const ACTIVE = '.msg-channel-pane[data-active="true"]';
 const q = (selector: string) => document.querySelector(selector) as HTMLElement | null;
 const qa = (selector: string) => [...document.querySelectorAll(selector)] as HTMLElement[];
 const composer = () => q(`${ACTIVE} > .msg-composer-slot .msg-composer-input`) as HTMLTextAreaElement;
+const posts = (server: ReturnType<typeof fakeServer>) => server.callsTo("POST", /\/channels\/[^/]+\/messages$/);
 const rowWith = (text: string) => qa(`${ACTIVE} .msg-rows > .msg-row`).find((row) => row.textContent?.includes(text)) ?? null;
 
 function data(): FakeData {
@@ -319,5 +322,144 @@ describe("files given before the upload work is in (D1608)", () => {
       await view.unmount();
       expect(messageUploads.running()).toEqual([]);
     } finally { (globalThis as any).XMLHttpRequest = saved; }
+  });
+});
+
+describe("review G: a part whose code cannot load never suspends what is above it (D1609)", () => {
+  test("the @ list's import fails at idle and on use: every key stays in the box, focus never leaves it, the notice shows, Enter sends the text", async () => {
+    let tries = 0;
+    setMentionListImportForTests(() => { tries += 1; return Promise.reject(new TypeError("Failed to fetch dynamically imported module")); });
+    resetLazyParts();
+    const { view, server } = await open();
+    const box = composer();
+    let blurs = 0;
+    box.addEventListener("blur", () => { blurs += 1; });
+    // Focus in a composer fetches the list ahead (the intent): that fails first.
+    await act(async () => { box.focus(); });
+    await wait(30);
+    await typeInto(box, "@pr");
+    await view.waitFor(() => q(".msg-mention-failed .msg-part-failed"));
+    expect(tries).toBeGreaterThanOrEqual(2);
+    expect(q(".msg-mention-failed")?.textContent).toContain("This part couldn't load.");
+    expect(document.activeElement).toBe(box);
+    // A press on the notice keeps the box's focus.
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    q(".msg-mention-failed")!.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    await typeInto(box, "@pr more");
+    expect(box.value).toBe("@pr more");
+    expect(box.getAttribute("aria-expanded")).toBeNull();
+    await key(box, { key: "Enter" });
+    await view.waitFor(() => posts(server).length === 1);
+    expect(posts(server)[0]!.body.markdown).toBe("@pr more");
+    expect(blurs).toBe(0);
+    expect(document.activeElement).toBe(box);
+  });
+
+  test("Retry once the code can load again shows the list, and its keys are the list's again", async () => {
+    let failing = true;
+    setMentionListImportForTests(() => failing ? Promise.reject(new TypeError("Failed to fetch")) : import("../src/messages/MentionList"));
+    resetLazyParts();
+    const { view } = await open();
+    const box = composer();
+    await act(async () => { box.focus(); });
+    await wait(30);
+    await typeInto(box, "@p");
+    await view.waitFor(() => q(".msg-mention-failed button"));
+    failing = false;
+    await act(async () => { (q(".msg-mention-failed button") as HTMLButtonElement).click(); await wait(30); });
+    await view.waitFor(() => qa(".msg-mention-popover [role='option']").length > 0);
+    expect(q(".msg-mention-failed")).toBeNull();
+    expect(document.activeElement).toBe(box);
+    await key(box, { key: "Enter" });
+    expect(box.value).toBe(`@${PRIYA.name} `);
+  });
+
+  test("lazyPart: no part, with or without a stand-in, suspends a Suspense above it while its code loads or after it failed", async () => {
+    let answer: () => Promise<() => JSX.Element> = () => Promise.reject(new TypeError("Failed to fetch"));
+    const Plain = lazyPart("plaintest", () => answer());
+    const Held = lazyPart("heldtest", () => answer(), false, () => <i className="held">wait</i>);
+    await Held.preload();
+    let finish!: () => void;
+    const loading = new Promise<() => JSX.Element>((resolve) => { finish = () => resolve(() => <b className="loaded">in</b>); });
+    answer = () => loading;
+    const view = await render(<Suspense fallback={<p className="above">ABOVE</p>}><input className="sibling" /><Plain /><Held /></Suspense>);
+    await wait(20);
+    expect(view.container.querySelector(".above")).toBeNull();
+    expect(view.container.querySelector(".sibling")).not.toBeNull();
+    // The held part (its preload failed) shows its stand-in while the second try loads.
+    expect(view.container.querySelector(".held")).not.toBeNull();
+    await act(async () => { finish(); await wait(20); });
+    await view.waitFor(() => view.container.querySelectorAll(".loaded").length === 2);
+    expect(view.container.querySelector(".above")).toBeNull();
+    await view.unmount();
+  });
+});
+
+describe("review G: a file belongs to the place it was given, and Send waits for it (D1609)", () => {
+  const stubUploads = () => {
+    const saved = (globalThis as any).XMLHttpRequest;
+    (globalThis as any).XMLHttpRequest = class { upload = {}; onabort: (() => void) | null = null; open() {} setRequestHeader() {} send() {} abort() { this.onabort?.(); } };
+    return () => { (globalThis as any).XMLHttpRequest = saved; };
+  };
+
+  test("sendGate: files still being handed to the upload work count as uploading", () => {
+    expect(sendGate([], true, 1)).toEqual({ canSend: false, reason: "Uploading 1 file…" });
+    expect(sendGate([], false, 2).reason).toBe("Uploading 2 files…");
+    expect(sendGate([], true, 0)).toEqual({ canSend: true, reason: null });
+  });
+
+  test("a file given while the work loads, then another conversation in the same composer: it never lands there", async () => {
+    const restore = stubUploads();
+    try {
+      const held = gate(() => import("../src/messages/attachEngine"));
+      setAttachEngineImportForTests(held.load);
+      let files!: AttachQueue;
+      function Host() { files = useAttachQueue({ canAttach: true, role: "member" }); return <p className="handing">{files.handing}:{files.queue.length}</p>; }
+      const view = await render(<Host />);
+      await act(async () => { files.addFiles([new File(["x"], "given-here.txt", { type: "text/plain" })]); });
+      expect(view.container.textContent).toBe("1:0");
+      await act(async () => { files.reset(); });
+      expect(view.container.textContent).toBe("0:0");
+      await held.release();
+      await wait(20);
+      expect(view.container.textContent).toBe("0:0");
+      // In the new place, a file given now is handed as usual.
+      await act(async () => { files.addFiles([new File(["x"], "given-there.txt", { type: "text/plain" })]); await wait(20); });
+      expect(files.queue.map((item) => item.name)).toEqual(["given-there.txt"]);
+      await view.unmount();
+      expect(messageUploads.running()).toEqual([]);
+    } finally { restore(); }
+  });
+
+  test("Enter right after a paste, before the work is in: nothing is sent; the hint says Uploading; the chip comes, the text stays", async () => {
+    const restore = stubUploads();
+    try {
+      const held = gate(() => import("../src/messages/attachEngine"));
+      setAttachEngineImportForTests(held.load);
+      const { view, server } = await open();
+      const box = composer();
+      await act(async () => { box.focus(); });
+      await act(async () => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(["x".repeat(40)], "shot.txt", { type: "text/plain" }));
+        box.dispatchEvent(Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: transfer }));
+      });
+      await typeInto(box, "with the file");
+      await key(box, { key: "Enter" });
+      await wait(30);
+      expect(posts(server)).toHaveLength(0);
+      expect(box.value).toBe("with the file");
+      expect(q(`${ACTIVE} .msg-composer-hint`)?.textContent).toBe("Uploading 1 file…");
+      await held.release();
+      await view.waitFor(() => qa(`${ACTIVE} .msg-chip`).length === 1);
+      await key(box, { key: "Enter" });
+      await wait(30);
+      // Still uploading (the stub never finishes): still nothing sent without it.
+      expect(posts(server)).toHaveLength(0);
+      expect(box.value).toBe("with the file");
+      await view.unmount();
+      expect(messageUploads.running()).toEqual([]);
+    } finally { restore(); }
   });
 });
