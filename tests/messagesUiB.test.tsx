@@ -448,7 +448,7 @@ describe("Threads and Mentions views (D1540)", () => {
       expect(server.callsTo("POST", /\/thread\/read$/)).toHaveLength(0);
       await wait(700);
       expect(server.callsTo("POST", /\/thread\/read$/)).toHaveLength(1);
-      expect(server.callsTo("POST", /\/thread\/read$/)[0]!.body).toEqual({ seq: 4 });
+      expect(server.callsTo("POST", /\/thread\/read$/)[0]!.body).toEqual({ seq: 4, activity: 4 });
     } finally {
       if (visibility) Object.defineProperty(document, "visibilityState", visibility);
       else delete (document as unknown as Record<string, unknown>).visibilityState;
