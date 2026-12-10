@@ -30,10 +30,10 @@ import { lazyPart, onIntent, warmLater, warmOn } from "./lazyPart";
  * their place is reserved at its exact height (nothing moves when they arrive).
  */
 const loadAgentParts = () => import("./AgentParts");
-const AgentState = lazyPart("agentparts", () => loadAgentParts().then((module) => module.AgentState));
+const AgentState = lazyPart("agentparts", () => loadAgentParts().then((module) => module.AgentState), { wait: (props) => <div style={{ minHeight: props.message.agent?.state === "running" ? 64 : 22 }} /> });
 const AgentRefusal = lazyPart("agentparts", () => loadAgentParts().then((module) => module.AgentRefusal));
 const loadPreviews = () => import("./PreviewCards");
-const PreviewCards = lazyPart("previewcards", () => loadPreviews().then((module) => module.PreviewCards), { quiet: true });
+const PreviewCards = lazyPart("previewcards", () => loadPreviews().then((module) => module.PreviewCards), { quiet: true, wait: (props) => <div className="msg-previews-wait" style={{ height: previewsHeight(props.previews.length), margin: "6px 0 2px" }} /> });
 /** MSG-F (the chunk budget, D1594): the inline edit box, fetched with the others (the row shows the message until it is there).
  * The full reaction picker's glue and the note under your own message after a post (D1538) travel with it. */
 let rowPartsImport = () => import("./RowParts");
@@ -429,12 +429,12 @@ export const MessageRow = memo(function MessageRow({ message, compact, editing, 
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
             // A files-only message (or a forward without a comment) has no text to draw.
             // MSG-E (D1586): an agent's reply until its answer: "Thinking…" (64 px reserved), or why it ended.
-            : message.agent && message.agent.state !== "done" ? <Suspense fallback={<div style={{ minHeight: message.agent.state === "running" ? 64 : 22 }} />}><AgentState message={message} onCancel={() => actions.store.cancelAgent(message.id).then(() => focusComposerAfterCancel(actions.inThread))} /></Suspense>
+            : message.agent && message.agent.state !== "done" ? <AgentState message={message} onCancel={() => actions.store.cancelAgent(message.id).then(() => focusComposerAfterCancel(actions.inThread))} />
             : message.markdown || (!files.length && !message.forward) ? <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={actions.me} context={actions.context} /></div> : null}
         {message.forward ? <ForwardCard message={message} /> : <MessageFiles files={files} caption={`${message.author?.name ?? "Someone"} · ${fullTimeLabel(message.createdAt)}`} />}
         {message.editedAt && <span className="msg-edited" title={`Edited ${fullTimeLabel(message.editedAt)}`}>(edited)</span>}
         {(message.droppedParts ?? 0) > 0 && <p className="msg-dropped">{droppedText(message.droppedParts)}</p>}
-        {previews.length > 0 && <Suspense fallback={<div className="msg-previews-wait" style={{ height: previewsHeight(previews.length), margin: "6px 0 2px" }} />}><PreviewCards previews={previews} onOpen={actions.context.onNookLink} /></Suspense>}
+        {previews.length > 0 && <PreviewCards previews={previews} onOpen={actions.context.onNookLink} />}
       </>;
   const body = editing && !message.deleted ? <Suspense fallback={shown}><EditBox message={message} /></Suspense> : shown;
   const mentionsMe = Boolean(message.mentions?.me) && !message.deleted && !own;

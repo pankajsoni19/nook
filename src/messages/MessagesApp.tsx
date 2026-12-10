@@ -63,9 +63,9 @@ const DmPeopleSheet = lazyPart("detailssheet", () => loadDetails().then((module)
 const DmPicker = lazyPart("dmpicker", () => import("./DmPicker").then((module) => module.DmPicker), true);
 /** The Threads, Mentions and Search views (their own routes), loaded on first use and fetched once the list is ready. */
 const loadViews = () => import("./Views");
-const ThreadsView = lazyPart("views", () => loadViews().then((module) => module.ThreadsView));
-const MentionsView = lazyPart("views", () => loadViews().then((module) => module.MentionsView));
-const SearchView = lazyPart("views", () => loadViews().then((module) => module.SearchView));
+const ThreadsView = lazyPart("views", () => loadViews().then((module) => module.ThreadsView), { wait: () => <ViewFallback /> });
+const MentionsView = lazyPart("views", () => loadViews().then((module) => module.MentionsView), { wait: () => <ViewFallback /> });
+const SearchView = lazyPart("views", () => loadViews().then((module) => module.SearchView), { wait: () => <ViewFallback /> });
 /** MSG-E closing (the chunk budget): the Pins pane travels in the views' chunk (fetched ahead the same way); its host reads the store. */
 const PinsPane = lazyPart("views", () => loadViews().then((module) => module.PinsPane));
 function PinsHost(props: Omit<ComponentProps<typeof PinsPane>, "pins">) {
@@ -386,11 +386,11 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   } else if (route.view === "channel") {
     content = null;
   } else if (route.view === "threads") {
-    content = <Suspense fallback={<ViewFallback />}><ThreadsView shared={viewShared} active /></Suspense>;
+    content = <ThreadsView shared={viewShared} active />;
   } else if (route.view === "mentions") {
-    content = <Suspense fallback={<ViewFallback />}><MentionsView shared={viewShared} active /></Suspense>;
+    content = <MentionsView shared={viewShared} active />;
   } else if (route.view === "search") {
-    content = <Suspense fallback={<ViewFallback />}><SearchView shared={viewShared} active query={route.query} /></Suspense>;
+    content = <SearchView shared={viewShared} active query={route.query} />;
   } else {
     content = <section className="msg-channel-pane msg-state-pane" aria-label="Messages">
       {ready && !channels.length && <div className="msg-state">

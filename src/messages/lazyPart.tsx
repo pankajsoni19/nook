@@ -1,4 +1,4 @@
-import { Component, lazy, useEffect, useReducer, useRef, useState, type ComponentType, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ErrorInfo, type ReactNode } from "react";
 import { softImport } from "../chunkReload";
 import { buildWatch } from "../update/buildWatch";
 import { reloadPage } from "../update/reload";
@@ -23,6 +23,13 @@ import { appName } from "../appName";
  * logs it), as it would from any other component; nothing is swallowed.
  */
 export type PartOptions = { floating?: boolean; quiet?: boolean };
+/**
+ * Review G (D1609): a part never suspends anything above it (a suspension caught higher up hid the
+ * composer: focus left it and keys were lost). While its code loads after a failed preload (or a part
+ * with no `hold`), its own Suspense shows `wait` (or `hold`, else nothing) in its place. `frame`: where
+ * the failure notice goes (the @ list: inside its popover, where the list would be).
+ */
+export type PartShape<P> = PartOptions & { wait?: (props: P) => ReactNode; frame?: (props: P, notice: ReactNode) => ReactNode };
 
 /** A load failure (the only thing PartBoundary handles itself). */
 export class PartLoadError extends Error {
@@ -43,10 +50,14 @@ export const resetLazyParts = () => { for (const reset of resets) reset(); };
  * full picker): what stands in its place while it loads, instead of suspending. After a failed load the
  * part goes through Suspense and the notice below.
  */
-export type Part<P> = ComponentType<P> & { preload: () => Promise<void> };
+export type Part<P> = ComponentType<P> & {
+  preload: () => Promise<void>;
+  /** Review G: the code could not load (a failed preload or use) and is not in yet: hosts stop relying on it (the @ list's keys go back to the box). */
+  useFailed: () => boolean;
+};
 
-export function lazyPart<P extends object>(hint: string, load: () => Promise<ComponentType<P>>, options: boolean | PartOptions = false, hold?: (props: P) => ReactNode): Part<P> {
-  const { floating = false, quiet = false } = typeof options === "boolean" ? { floating: options } : options;
+export function lazyPart<P extends object>(hint: string, load: () => Promise<ComponentType<P>>, options: boolean | PartShape<P> = false, hold?: (props: P) => ReactNode): Part<P> {
+  const { floating = false, quiet = false, wait, frame } = typeof options === "boolean" ? { floating: options } as PartShape<P> : options;
   /** Load failures in a row (the second offers Reload). */
   let failures = 0;
   /** The loaded component, once there (rendered directly from then on). */
@@ -54,12 +65,16 @@ export function lazyPart<P extends object>(hint: string, load: () => Promise<Com
   let warming: Promise<void> | null = null;
   /** A `hold` part whose preload failed goes through Suspense (and its notice) from then on. */
   let warmFailed = false;
-  const settle = (component: ComponentType<P>) => { ready = component; failures = 0; };
+  /** Who follows `useFailed` (the load state changed). */
+  const statusWatchers = new Set<() => void>();
+  const status = () => { for (const watcher of [...statusWatchers]) watcher(); };
+  const settle = (component: ComponentType<P>) => { ready = component; failures = 0; status(); };
   const make = () => lazy(() => softImport(hint, load).then((component) => {
     settle(component);
     return { default: component };
   }, (reason: unknown) => {
     failures += 1;
+    status();
     throw new PartLoadError(hint, reason);
   }));
   let current = make();
@@ -69,13 +84,18 @@ export function lazyPart<P extends object>(hint: string, load: () => Promise<Com
   const failed: object[] = [];
   const watchers = new Set<() => void>();
   const changed = () => { for (const watcher of [...watchers]) watcher(); };
-  const preload = () => ready ? Promise.resolve() : warming ??= softImport(hint, load).then(settle, () => { warming = null; warmFailed = true; }).finally(changed);
-  resets.add(() => { failures = 0; ready = null; warming = null; warmFailed = false; current = make(); places.clear(); failed.length = 0; watchers.clear(); });
+  const preload = () => ready ? Promise.resolve() : warming ??= softImport(hint, load).then(settle, () => { warming = null; warmFailed = true; status(); }).finally(changed);
+  resets.add(() => { failures = 0; ready = null; warming = null; warmFailed = false; current = make(); places.clear(); failed.length = 0; watchers.clear(); status(); });
+  const failedNow = () => !ready && (warmFailed || failures > 0);
+  const subscribe = (watcher: () => void) => { statusWatchers.add(watcher); return () => { statusWatchers.delete(watcher); }; };
+  const useFailed = () => useSyncExternalStore(subscribe, failedNow, failedNow);
 
   function Part(props: P) {
     const [attempt, setAttempt] = useState(0);
     const [, rerender] = useReducer((value: number) => value + 1, 0);
     const self = useRef<object>({});
+    /** Review G: what this place renders keeps its type for an attempt (the lazy that loaded it stays, so a re-render never swaps it for the loaded component and remounts the part, losing its state). */
+    const chosen = useRef<{ attempt: number; component: ComponentType<P> } | null>(null);
     const holding = !ready && hold !== undefined && !warmFailed;
     useEffect(() => {
       const again = () => setAttempt((value) => value + 1);
@@ -93,7 +113,8 @@ export function lazyPart<P extends object>(hint: string, load: () => Promise<Com
     }, []);
     useEffect(() => { if (holding) void preload(); }, [holding]);
     if (holding) return hold(props);
-    const Loaded = ready ?? current;
+    if (chosen.current?.attempt !== attempt) chosen.current = { attempt, component: ready ?? current };
+    const Loaded = chosen.current.component;
     const onFailed = () => {
       // Quiet parts: the next mount tries a fresh import (this place stays empty).
       if (quiet) { if (current === Loaded) current = make(); return; }
@@ -105,9 +126,11 @@ export function lazyPart<P extends object>(hint: string, load: () => Promise<Com
       for (const again of [...places]) again();
     };
     return <PartBoundary key={attempt} floating={floating} quiet={quiet} holder={!quiet && failed[0] === self.current} failures={failures}
-      onClose={(props as { onClose?: () => void }).onClose} onFailed={onFailed} onRetry={onRetry}><Loaded {...props} /></PartBoundary>;
+      onClose={(props as { onClose?: () => void }).onClose} onFailed={onFailed} onRetry={onRetry} frame={frame ? (notice) => frame(props, notice) : undefined}>
+      <Suspense fallback={hold ? hold(props) : wait ? wait(props) : null}><Loaded {...props} /></Suspense>
+    </PartBoundary>;
   }
-  return Object.assign(Part, { preload });
+  return Object.assign(Part, { preload, useFailed });
 }
 
 /**
@@ -138,7 +161,7 @@ export function warmOn(name: string) { for (const task of intents.get(name) ?? [
 /** Fetches a part ahead of use, softly: a failure (offline, a release) never reloads the page; its first use says so. */
 export const preloadPart = (hint: string, load: () => Promise<unknown>) => { void softImport(hint, load).catch(() => undefined); };
 
-type BoundaryProps = { children: ReactNode; floating: boolean; quiet: boolean; holder: boolean; failures: number; onFailed: () => void; onRetry: () => void; onClose?: () => void };
+type BoundaryProps = { children: ReactNode; floating: boolean; quiet: boolean; holder: boolean; failures: number; onFailed: () => void; onRetry: () => void; onClose?: () => void; frame?: (notice: ReactNode) => ReactNode };
 
 class PartBoundary extends Component<BoundaryProps, { error: unknown }> {
   state: { error: unknown } = { error: null };
@@ -160,6 +183,6 @@ class PartBoundary extends Component<BoundaryProps, { error: unknown }> {
       ? <button type="button" className="msg-button" onClick={() => reloadPage()}>Reload</button>
       : <button type="button" className="msg-button" onClick={this.props.onRetry}>Retry</button>;
     const notice = <p className={`msg-part-failed${this.props.floating ? " msg-part-panel" : ""}`} role="alert"><span>{words}</span>{action}{close}</p>;
-    return this.props.floating ? <div className="msg-part-floating">{notice}</div> : notice;
+    return this.props.floating ? <div className="msg-part-floating">{notice}</div> : this.props.frame ? this.props.frame(notice) : notice;
   }
 }

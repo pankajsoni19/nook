@@ -33,7 +33,7 @@ export function useCardHost(message: { id: string; updatedAt?: string | null; bl
 }
 
 const loadCardActions = () => import("./CardActions");
-const CardActions = lazyPart("cardactions", () => loadCardActions().then((module) => module.CardActions));
+const CardActions = lazyPart("cardactions", () => loadCardActions().then((module) => module.CardActions), { wait: (props) => <ActionsPlaceholder elements={props.elements} live={props.host !== null} /> });
 const CardChoiceLine = lazyPart("cardactions", () => loadCardActions().then((module) => module.CardChoiceLine));
 /** The signed-in person: click states and "You chose" lines are theirs alone (another person in the tab starts empty, D1578). */
 export const setCardUser = (userId: string | null) => { void loadCardActions().then((module) => module.cardClicks.forUser(userId)).catch(() => undefined); };
@@ -87,7 +87,7 @@ function Block({ block, context, host, first }: { block: MessageBlock; context: 
     case "status":
       return <p className="msg-card-status-row"><span className={`msg-card-status msg-tone-${block.tone}`}><span className="msg-card-status-dot" aria-hidden="true" />{block.label}</span></p>;
     case "actions":
-      return <Suspense fallback={<ActionsPlaceholder elements={block.elements} live={host !== null} />}><CardActions elements={block.elements} host={host} context={context} first={first} /></Suspense>;
+      return <CardActions elements={block.elements} host={host} context={context} first={first} />;
     default:
       // An unknown block (a newer schema version): nothing, the message's text is the fallback.
       return null;

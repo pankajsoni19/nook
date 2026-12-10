@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { MentionableAgent, MentionableResponse } from "../../shared/messages";
 import { lazyPart, onIntent, warmLater } from "./lazyPart";
@@ -44,10 +44,19 @@ function MentionListFrame({ listRef, listId, place }: MentionListProps) {
     <div className="mention-list" id={listId} role="listbox" aria-label="People to mention"><p className="mention-empty" role="status">Looking…</p></div>
   </div>;
 }
+/**
+ * Review G (D1609): the rows' code could not load (offline, an old tab after a release): the popover
+ * holds the part's notice with Retry, and the box keeps every key (Enter sends what was typed, as
+ * text). A press in it never takes focus from the box.
+ */
+function MentionListFailed({ place, notice }: MentionListProps & { notice: ReactNode }) {
+  return <div className="mention-popover msg-mention-popover msg-mention-failed" onMouseDown={(event) => event.preventDefault()}
+    style={place ? { left: place.left, top: place.top, width: place.width } : { visibility: "hidden" }}>{notice}</div>;
+}
 let mentionListImport = () => import("./MentionList");
 /** Test hook: how the list's rows are imported (null restores it). */
 export const setMentionListImportForTests = (load: typeof mentionListImport | null) => { mentionListImport = load ?? (() => import("./MentionList")); };
-const MentionList = lazyPart("mentionlist", () => mentionListImport().then((module) => module.MentionList), false, (props: MentionListProps) => <MentionListFrame {...props} />);
+const MentionList = lazyPart("mentionlist", () => mentionListImport().then((module) => module.MentionList), { frame: (props, notice) => <MentionListFailed {...props} notice={notice} /> }, (props: MentionListProps) => <MentionListFrame {...props} />);
 warmLater(MentionList.preload);
 onIntent("composer", MentionList.preload);
 
@@ -190,6 +199,9 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   };
   const emoji = useUncontrolledEmoji({ ref, value, onText, competingStart: trigger?.start ?? null, onDone: dismiss });
   const open = trigger !== null && channelId !== null && !emoji.open;
+  /** Review G: the list's code could not load: its notice shows, the keys stay the box's. */
+  const listFailed = MentionList.useFailed();
+  const keysOpen = open && !listFailed;
   const fresh = trigger !== null && rowsFor === trigger.query;
   /** Answered, and nothing to pick: Enter is the box's again (B4). */
   const empty = fresh && status !== "loading" && rows.length === 0;
@@ -307,7 +319,9 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
         return true;
       }
     }
-    if (!open || event.nativeEvent.isComposing) return false;
+    // Review G: a failed list's notice still closes with Escape (every other key is the box's).
+    if (open && listFailed && event.key === "Escape" && !event.nativeEvent.isComposing) { event.preventDefault(); dismiss(); return true; }
+    if (!keysOpen || event.nativeEvent.isComposing) return false;
     const action = mentionKeyAction(event.key, { shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey });
     if (!action) return false;
     if (action === "pick" && (!rows.length || !fresh)) {
@@ -365,7 +379,7 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
 
   return {
     /** Either list is open and has something to pick or is still looking: Enter belongs to it. */
-    open: (open && !empty) || emoji.open,
+    open: (keysOpen && !empty) || emoji.open,
     keyDown,
     write: emoji.write,
     stored,
@@ -414,9 +428,9 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
       onPointerDown: () => { pressed.current = true; },
       onPointerUp: lifted,
       onTouchEnd: lifted,
-      "aria-controls": emoji.open ? emoji.props["aria-controls"] : open ? listId : undefined,
-      "aria-activedescendant": emoji.open ? emoji.props["aria-activedescendant"] : open && shownRows.length ? optionId(Math.min(active, shownRows.length - 1)) : undefined,
-      "aria-expanded": emoji.open || open ? true : undefined
+      "aria-controls": emoji.open ? emoji.props["aria-controls"] : keysOpen ? listId : undefined,
+      "aria-activedescendant": emoji.open ? emoji.props["aria-activedescendant"] : keysOpen && shownRows.length ? optionId(Math.min(active, shownRows.length - 1)) : undefined,
+      "aria-expanded": emoji.open || keysOpen ? true : undefined
     }
   };
 }
