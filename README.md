@@ -150,7 +150,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.57.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.57.1 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -162,11 +162,11 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.57.0):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.57.1):
 
-- **No more whole-server freezes from one search**: searches run in separate helper processes with a time limit, so a very expensive search is stopped on its own ("took too long") while everyone else keeps working; results that rank exactly the same now come back in a fixed order.
-- **Back and Forward close what is open**: Back closes an open file, the phone menu or ⌘K before leaving the page, confirms over a card are modal, and an unposted card comment (mentions and files included) is kept when the card is reopened.
-- No migration. Two new optional settings, `SEARCH_WORKERS` (default 2) and `SEARCH_DEADLINE_MS` (default 10 s); each install now runs 2 extra small search processes by default.
+- **Messages on phones**: keys typed in the full emoji picker reach its search, also while it opens; Back closes an open edit box and keeps the conversation, with your unsaved words kept as that message's draft until you save or cancel.
+- **Messages fixes**: a reply on screen for under a second stays unread, so an agent's late answer is not marked read unseen; the agent limit note and the Threads count read right; a part that fails to load keeps your text and offers **Retry**, and a file pasted meanwhile stays with its message.
+- No migration and no new settings; upgrading needs no steps. On 0.56.0 or earlier, read the v0.57.0 notes too.
 
 ## Documentation
 

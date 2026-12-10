@@ -2,16 +2,31 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.57.1 — 2026-12-10
+
+Fixes in Messages on top of v0.57.0: the phone emoji picker's search gets your keys, Back closes an open edit on a phone, late answers stay unread, and a part that fails to load no longer costs you what you typed.
 
 **Messages**
 
 - **Typing in the emoji picker on a phone searches it.** The full picker still opens on an emoji, so the on-screen keyboard stays down if you only tap one; letters typed on a keyboard go to its search, also those typed while it is still opening.
-- **Back closes an open edit on a phone.** Back closes the edit box and keeps you in the conversation. Your unsaved words are kept for that message: open **Edit** on it again and they are there, until you save or cancel.
-- **An agent's answer that arrives just as you leave a thread stays unread.** Before, an answer that finished in the moment after the thread was shown could be marked read without being seen.
+- **Back closes an open edit on a phone.** Back closes the edit box and keeps you in the conversation (Forward does not reopen it). Your unsaved words are kept for that message for the rest of the session: open **Edit** on it again and they are there, until you save or cancel (Escape cancels). Wide screens are unchanged.
+- **An answer that arrives just as you leave a thread stays unread.** A reply that was on screen for under a second is not marked read, so an agent's answer that finished in the moment after the thread was shown is no longer marked read without being seen.
 - **The agent limit note reads the same for the same situation.** Any wait up to 90 seconds now says "Try again in about a minute." instead of sometimes "about 2 minutes".
-- **The Threads number no longer drops twice** when you come back to Messages with the browser's Back after reading a thread.
-- **Messages loads a little less code up front.** The @ list and file uploads load their parts in the background, and nothing you type while they load is lost. If a part cannot load (offline, or an old tab after an update), typing carries on: the @ list shows "This part couldn't load." with Retry and Enter sends what you typed. A file attached while uploads get ready is sent with the message you were writing (Send waits for it), never in the next conversation.
+- **The Threads number no longer drops twice** when you come back to Messages with the browser's Back after reading a thread (a page the browser restores from its back/forward cache).
+- **A part that cannot load keeps your text.** The @ list and file uploads now load their parts in the background, and nothing you type while they load is lost. If a part cannot load (offline, or an old tab after an update), the message box keeps the cursor and your text: the @ list shows "This part couldn't load." with **Retry**, and Enter sends what you typed.
+- **A file pasted while uploads get ready stays where you pasted it.** It is sent with the message you were writing (Send waits for it), never in the next conversation.
+- **Messages loads a little less code up front** (its main part is 58.94 KB compressed, under its 60 KB budget).
+
+**Known issues**
+
+- The search residual from v0.57.0 still applies: under a deliberate attack by several accounts working together, some ordinary searches can be refused with "Too many searches are running" while the attack lasts.
+- Image previews in Messages load the original image; smaller thumbnails are not made yet.
+- At phone width, the "This part couldn't load." notice floats over the timeline instead of sitting above the message box.
+- If the edit box itself cannot load, its notice (with **Retry**) shows in place of the edit, but the cursor is left on the page instead of returning to the message box, and Escape does not close the edit.
+
+**Upgrading**
+
+- No migration and no new settings; upgrading needs no steps beyond the usual. If you are on 0.56.0 or earlier, read *Upgrading to 0.57.0* first. Pull, rebuild with `APP_VERSION=0.57.1`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0571).
 
 ## v0.57.0 — 2026-12-10
 
