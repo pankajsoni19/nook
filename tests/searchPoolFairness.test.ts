@@ -188,6 +188,53 @@ describe("fairness under people who use a lot of executor time", () => {
     expect(searchPoolStateForTests().heavy).toEqual(["heavy"]);
     expect(await codeOf(runSearch(ordinary, "heavy"))).toBe("ok");
   }, 10_000);
+
+  test("with one executor nothing is stopped early: a heavy person's long search finishes while someone sends trivial searches, which are served afterwards or refused busy after the queue wait", async () => {
+    configureSearchPoolForTests({ ...SCALED, workers: 1, deadlineMs: 3_000, limits: { ...SCALED.limits, queueWaitMs: 300 } });
+    await searchPoolReadyForTests();
+    await runSearch(counting(calibrate(700)), "heavy");
+    expect(searchPoolStateForTests().heavy).toEqual(["heavy"]);
+    const from = performance.now();
+    let longEnded = 0;
+    const long = codeOf(runSearch(counting(calibrate(1_200)), "heavy")).then((result) => { longEnded = performance.now() - from; return result; });
+    await Bun.sleep(20);
+    // At two executors this person's search would be stopped early after 100 ms for these.
+    const trivial: Array<Promise<{ result: string; started: number; ended: number }>> = [];
+    for (let i = 0; i < 8; i++) {
+      const started = performance.now() - from;
+      trivial.push(codeOf(runSearch(ordinary, "other")).then((result) => ({ result, started, ended: performance.now() - from })));
+      await Bun.sleep(100);
+    }
+    expect(await long).toBe("ok");
+    const answers = await Promise.all(trivial);
+    for (const answer of answers) {
+      expect(["ok", "SEARCH_BUSY 503"]).toContain(answer.result);
+      if (answer.result === "ok") expect(answer.ended).toBeGreaterThanOrEqual(longEnded - 5);
+      else expect(answer.ended - answer.started).toBeGreaterThanOrEqual(290);
+    }
+    expect(answers.some((answer) => answer.result === "SEARCH_BUSY 503")).toBe(true);
+    expect(searchPoolStateForTests().cooldowns).toBe(0);
+    expect(await codeOf(runSearch(ordinary, "other"))).toBe("ok");
+  }, 20_000);
+
+  test("with one executor two people sending long searches in turn both make progress", async () => {
+    configureSearchPoolForTests({ ...SCALED, workers: 1 });
+    await searchPoolReadyForTests();
+    const long = counting(calibrate(400));
+    const done: Record<string, Record<string, number>> = { a: {}, b: {} };
+    const until = Date.now() + 4_000;
+    await Promise.all(["a", "b"].map(async (owner) => {
+      while (Date.now() < until) {
+        const result = await codeOf(runSearch(long, owner));
+        done[owner]![result] = (done[owner]![result] ?? 0) + 1;
+      }
+    }));
+    console.log(`two long searchers at one executor: ${JSON.stringify(done)}`);
+    // About ten 400 ms searches fit in 4 s, served in turn: each person finishes several.
+    expect(done.a!.ok ?? 0).toBeGreaterThanOrEqual(3);
+    expect(done.b!.ok ?? 0).toBeGreaterThanOrEqual(3);
+    expect(searchPoolStateForTests().cooldowns).toBe(0);
+  }, 20_000);
 });
 
 describe("cooldown", () => {

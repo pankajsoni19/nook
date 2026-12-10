@@ -38,7 +38,8 @@ const slog = logger("search");
  *   starting, a heavy person's search that has itself run at least `preemptAfterMs` (1 s) is
  *   stopped early (the one that started last): `SEARCH_BUSY` (503, Retry-After `retryAfterS`), not
  *   too slow: no strike, no cooldown, and that person's waiting searches stay in line. Only a
- *   deadline or an executor's death is a strike. With `SEARCH_WORKERS=1` nothing is kept back.
+ *   deadline or an executor's death is a strike. With `SEARCH_WORKERS=1` nothing is kept back and
+ *   nothing is stopped early: searches are served in turn, each to its end or deadline.
  * - **Gone callers.** A search whose request was aborted (or whose agent run was stopped) is
  *   dropped while it waits. While it runs it is answered at once but runs on to its end or deadline
  *   (its result discarded): it keeps its person's running search, its time counts, and its deadline
@@ -386,11 +387,14 @@ function pump() {
 /**
  * A search that is not heavy waits and no executor is free or starting: of the running searches whose
  * person is heavy and that have run `preemptAfterMs` themselves, the one that started last is stopped
- * early (`preempted`). When none qualifies yet, this looks again when the first one would.
+ * early (`preempted`). When none qualifies yet, this looks again when the first one would. Never with
+ * one executor.
  */
 function preempt() {
   if (preemptTimer) { clearTimeout(preemptTimer); preemptTimer = null; }
-  if (degraded || queued === 0) return;
+  // With one executor there is no reserve, and an early stop would let one person's trivial searches
+  // keep another's long search from ever finishing: searches are served in turn instead.
+  if (degraded || queued === 0 || settings.workers < 2) return;
   const at = now();
   let lightWaits = false;
   for (const owner of queues.keys()) if ((running.get(owner) ?? 0) === 0 && !heavy(owner, at)) { lightWaits = true; break; }
