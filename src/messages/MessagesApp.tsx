@@ -8,13 +8,14 @@ import { EmptyState } from "../ui/EmptyState";
 import { notify } from "../ui/notify";
 import { useConfirm } from "../ui/useConfirm";
 import { useIsPhone } from "../ui/Listbox";
-import { HistoryDialogReopen } from "../ui/useHistoryDialogGuard";
+import { HistoryDialogReopen, useHistoryDialogGuard } from "../ui/useHistoryDialogGuard";
+import { editIsBackTarget } from "./editDraftModel";
 import { selfAvatarNow } from "../ui/selfAvatar";
 import { toggleAggregate } from "../tasks/reactionsModel";
 import type { RenderContext } from "../chat/markdown/render";
 import { ChannelList, DmAvatar, type ListView } from "./ChannelList";
 import { Composer } from "./Composer";
-import { emojiLoading, FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
+import { emojiLoading, forgetEditDrafts, FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
 import { dragHasFiles, useFileDrop } from "../ui/attachments/useFileDrop";
 import { BellMenu } from "./ChannelSettings";
 import type { SettingsState } from "./settingsModel";
@@ -30,7 +31,7 @@ import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChanne
 import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmBot, dmIntroText, isSelfDm } from "./dmModel";
 import { authorActivity, channelMentionRule, plainMentions } from "../ui/mentions/mentionTokensModel";
 import { agentsHint } from "../ui/mentions/mentionTokensModel";
-import { mentionsRowCount, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
+import { mentionsRowCount, threadActivityMark, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel, type PendingMessage } from "./timelineModel";
 import { channelKeysAllowed, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
@@ -62,9 +63,9 @@ const DmPeopleSheet = lazyPart("detailssheet", () => loadDetails().then((module)
 const DmPicker = lazyPart("dmpicker", () => import("./DmPicker").then((module) => module.DmPicker), true);
 /** The Threads, Mentions and Search views (their own routes), loaded on first use and fetched once the list is ready. */
 const loadViews = () => import("./Views");
-const ThreadsView = lazyPart("views", () => loadViews().then((module) => module.ThreadsView));
-const MentionsView = lazyPart("views", () => loadViews().then((module) => module.MentionsView));
-const SearchView = lazyPart("views", () => loadViews().then((module) => module.SearchView));
+const ThreadsView = lazyPart("views", () => loadViews().then((module) => module.ThreadsView), { wait: () => <ViewFallback /> });
+const MentionsView = lazyPart("views", () => loadViews().then((module) => module.MentionsView), { wait: () => <ViewFallback /> });
+const SearchView = lazyPart("views", () => loadViews().then((module) => module.SearchView), { wait: () => <ViewFallback /> });
 /** MSG-E closing (the chunk budget): the Pins pane travels in the views' chunk (fetched ahead the same way); its host reads the store. */
 const PinsPane = lazyPart("views", () => loadViews().then((module) => module.PinsPane));
 function PinsHost(props: Omit<ComponentProps<typeof PinsPane>, "pins">) {
@@ -385,11 +386,11 @@ export default function MessagesApp(props: WorkspaceAppProps) {
   } else if (route.view === "channel") {
     content = null;
   } else if (route.view === "threads") {
-    content = <Suspense fallback={<ViewFallback />}><ThreadsView shared={viewShared} active /></Suspense>;
+    content = <ThreadsView shared={viewShared} active />;
   } else if (route.view === "mentions") {
-    content = <Suspense fallback={<ViewFallback />}><MentionsView shared={viewShared} active /></Suspense>;
+    content = <MentionsView shared={viewShared} active />;
   } else if (route.view === "search") {
-    content = <Suspense fallback={<ViewFallback />}><SearchView shared={viewShared} active query={route.query} /></Suspense>;
+    content = <SearchView shared={viewShared} active query={route.query} />;
   } else {
     content = <section className="msg-channel-pane msg-state-pane" aria-label="Messages">
       {ready && !channels.length && <div className="msg-state">
@@ -625,6 +626,14 @@ type ChannelRoute = Extract<MessagesRoute, { view: "channel" }>;
  * closes (its save would only be refused, again and again), and files waiting in the composer go with
  * a quiet note (the composer itself is gone).
  */
+/**
+ * MSG-G (D1607): at phone width an open edit is a history layer: Back closes it (its words stay as the
+ * message's draft, see editDraftModel) and keeps the conversation; Forward never reopens it.
+ */
+function useEditBackTarget(phone: boolean, active: boolean, editingId: string | null, close: () => void) {
+  useHistoryDialogGuard(editIsBackTarget({ phone, active, editingId }), close, { reopen: null });
+}
+
 function usePostingEnded(canPost: boolean, pendingFiles: { current: number }, closeEditors: () => void) {
   const could = useRef(canPost);
   useEffect(() => {
@@ -824,6 +833,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   const archived = Boolean(view?.archivedAt);
   const pendingFiles = useRef(0);
   usePostingEnded(Boolean(view?.you.canPost) && !archived, pendingFiles, () => setEditingId(null));
+  useEditBackTarget(phone, active, editingId, () => setEditingId(null));
   // Review C B8: every drag of files over the open pane is caught (the browser never opens the file in
   // place of the app); where files cannot go, the overlay says why and the drop does nothing.
   const dropNo = dropRefusal({ archived, canPost: Boolean(view?.you.canPost), canJoin: Boolean(view?.you.canJoin), canAttach: Boolean(view?.you.canAttach), loaded: Boolean(view), role: shared.role });
@@ -1036,7 +1046,7 @@ function StreamBar({ state }: { state: StreamState }) {
  */
 const cameFrom = new Map<string, string>();
 /** Tests: forget this module's tab-level state (where each address was opened from). */
-export function resetMessagesAppForTests() { cameFrom.clear(); }
+export function resetMessagesAppForTests() { cameFrom.clear(); forgetEditDrafts(); }
 /** Tests: how many addresses remember where they were opened from. */
 export const cameFromSizeForTests = () => cameFrom.size;
 
@@ -1089,6 +1099,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   const canCompose = channel.you.canPost && !channel.archivedAt;
   const pendingFiles = useRef(0);
   usePostingEnded(canCompose, pendingFiles, () => setEditingId(null));
+  useEditBackTarget(shared.phone, active, editingId, () => setEditingId(null));
   const dropNo = dropRefusal({ archived: Boolean(channel.archivedAt), canPost: channel.you.canPost, canAttach: Boolean(channel.you.canAttach), gone: Boolean(thread?.gone), role: shared.role });
   const drop = useFileDrop((files) => { if (!dropNo) attachRef.current?.(files); }, { enabled: active });
   // The thread's own drop zone: a drop it caught never reaches the channel's (one it left alone does: B8).
@@ -1115,7 +1126,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   const mentionCount = useMessagesState(store, (state) => state.channels.find((item) => item.id === channel.id)?.mentionCount ?? 0);
   const lastSeq = thread?.replies.at(-1)?.seq ?? null;
   const due = threadReadDue({ following: root?.following ?? null, threadUnread: root?.threadUnread ?? null, mentionCount, lastSeq, marked: store.markedThreads.get(rootId) ?? null });
-  useThreadRead(store, rootId, active && !away && Boolean(thread?.loaded) && due, lastSeq);
+  useThreadRead(store, rootId, active && !away && Boolean(thread?.loaded) && due, lastSeq, threadActivityMark(away ? [] : thread?.replies ?? []));
 
   const dm = isDmKind(channel.kind);
   const where = dm ? conversationTitle(channel, shared.me) : `#${channel.name}`;
@@ -1172,7 +1183,7 @@ export const THREAD_READ_AFTER_MS = 1000;
  * Marks a thread read after it has been shown THREAD_READ_AFTER_MS while the tab is visible; a hidden
  * tab waits until it is visible again (and the second starts then).
  */
-function useThreadRead(store: MessagesStore, rootId: string, due: boolean, seq: number | null) {
+function useThreadRead(store: MessagesStore, rootId: string, due: boolean, seq: number | null, activity: number | null = null) {
   useEffect(() => {
     if (!due || seq === null) return undefined;
     let timer: number | null = null;
@@ -1180,12 +1191,12 @@ function useThreadRead(store: MessagesStore, rootId: string, due: boolean, seq: 
       if (timer !== null) window.clearTimeout(timer);
       timer = null;
       if (document.visibilityState !== "visible") return;
-      timer = window.setTimeout(() => { timer = null; void store.markThreadRead(rootId, seq).catch(() => undefined); }, THREAD_READ_AFTER_MS);
+      timer = window.setTimeout(() => { timer = null; void store.markThreadRead(rootId, seq, activity).catch(() => undefined); }, THREAD_READ_AFTER_MS);
     };
     start();
     document.addEventListener("visibilitychange", start);
     return () => { if (timer !== null) window.clearTimeout(timer); document.removeEventListener("visibilitychange", start); };
-  }, [store, rootId, due, seq]);
+  }, [store, rootId, due, seq, activity]);
 }
 
 function ThreadHead({ root, editing, picking }: { root: MessageView; editing: boolean; picking: boolean }) {

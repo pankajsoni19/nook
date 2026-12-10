@@ -390,3 +390,16 @@ Measured on the 160-reply thread with a reader parked mid-thread while an answer
 ### 11.6 Threat rows added
 
 T806 a file name found through search by someone who cannot read the message; T807 deleting another person's upload, or one a message holds, through the chip-removal path; T808 the Audit log row for a conversation run revealing conversation content or existence to an auditor who is not in it; T809 the refresh frame as a signal of who shares what with whom (content-free, sent to all); T810 the thread URL redirect confirming that a message exists in a conversation the viewer cannot read; T811 the `@channel` confirm bypassed (it is a courtesy: the server's member limit and manager rule are unchanged); T812 quick reply posting into a thread whose conversation the person has since left.
+
+## 12. MSG-G design: a small wave over MSG-F's leftovers (2026-12-10)
+
+MSG-F is merged and released as v0.56.0. MSG-G is deliberately small (one implementer, one combined review, one QA pass) and adds no product surface. Decisions from D1606, threat rows from T813, migrations from 181 (none expected).
+
+1. **Room in the main chunk first (D1606).** From 59.73 KB to at most about 57 KB gzip of the 60 KB budget, by moving parts out lazily. The rule from D1605 stands: a part that a keypress opens is fetched at idle and on intent, rendered without a reveal delay, and keys typed before it is ready are held and delivered. First-keystroke arrival is measured again at 0/50/100/250 ms for every part moved.
+2. **The phone emoji picker.** Keys typed after the full picker is up at 390 reach its search field, as on wide screens, without making the on-screen keyboard jump up for someone who only wants to tap an emoji: the search is focused only when a hardware key arrives (or the person taps the field).
+3. **An open edit box is a Back target at 390 (D1607).** Back closes the edit and keeps the conversation; Forward does not reopen it. The unsaved text is kept as that message's edit draft for the session, so opening Edit on the same message again shows it; Save or Cancel clears it. On wide screens Back behaves as before (the edit box is not a history entry there).
+4. **An answer that lands inside the read timer stays unread (review L2).** The client sends, with a thread read, the highest activity mark it has rendered; the server stores at most that. An older client that sends none behaves as before.
+5. **Two flickers seen in QA.** The limit note varying between "about a minute" and "about 2 minutes", and the Threads row dropping by 2 once at 390: reproduce and fix, or record as not reproducible with what was tried.
+6. **The two mention models in `src/ui/mentions/`.** Not merged in this wave unless it turns out trivial; the folder is shared with the backlog lane, so any change there goes through the root director first.
+
+Threat row T813: a client lying about the activity mark it rendered (it can only keep its own thread unread or mark read what it could already read; never another person's state, never beyond its own access).

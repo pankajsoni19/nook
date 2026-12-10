@@ -8,6 +8,7 @@ import { composerHint, composerKeyAction, isTouchDevice, readDraft, sendableText
 import { grow } from "./MessageRow";
 import { beginSend } from "./perf";
 import { useComposerPicker } from "./useComposerEmoji";
+import { useTypeToSearch } from "./pickerSearch";
 import { useComposerSuggest } from "./useComposerMentions";
 import { channelMentionAsks, channelMentionNote, displayMentions, type ChannelMentionRule } from "../ui/mentions/mentionTokensModel";
 import { pendingFileView, sendGate } from "./attachModel";
@@ -148,7 +149,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   };
 
   const typed = sendableText(value);
-  const gate = sendGate(files.queue, typed !== null);
+  const gate = sendGate(files.queue, typed !== null, files.handing);
 
   // MSG-F (D1597): one question at a time; the answer sends what the box holds then (the latest render's send).
   const asking = useRef(false);
@@ -188,6 +189,9 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const storedRef = useRef(emoji.stored);
   storedRef.current = emoji.stored;
   const picker = useComposerPicker({ textRef, boxRef, buttonRef: emojiRef, rootRef: pickerRoot, value, write: emoji.write });
+  // MSG-G: on a phone sheet (focus starts on an emoji), a typed character goes to the picker's search;
+  // on a wide screen, keys typed before the popover is up are held for its search (not the composer).
+  useTypeToSearch(picker.open, !sheet);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     // The `@` and `:shortcode` lists first: Enter or Tab picks, Escape closes only the list (not the thread).

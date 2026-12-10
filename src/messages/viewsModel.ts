@@ -56,6 +56,24 @@ export function noteThreadPrior(base: ThreadsBase | null | undefined, badges: Re
   return { ...base, prior: { ...base.prior, [rootId]: prior } };
 }
 
+/**
+ * MSG-G (D1608): a stream frame the server's count already has (its id at or below the bootstrap's
+ * `lastEventId`: a page restored from the back-forward cache refetches the bootstrap, then the stream
+ * replays what happened while it was away). Each thread the frame moved is noted as the count has it
+ * now, so the frame does not move the number a second time (QA: Threads dropped by 2 at 390 after
+ * Back from a thread read in another page; the fresh count had the read, the replayed read took one more).
+ */
+export function settleCoveredThreads(before: ThreadsBase | null | undefined, after: ThreadsBase | null | undefined, badgesBefore: Record<string, number>, badgesAfter: Record<string, number>): ThreadsBase | null | undefined {
+  if (!after) return after;
+  const moved = new Set<string>();
+  for (const id of new Set([...Object.keys(badgesBefore), ...Object.keys(badgesAfter)])) if (((badgesBefore[id] ?? 0) > 0) !== ((badgesAfter[id] ?? 0) > 0)) moved.add(id);
+  for (const id of Object.keys(after.prior)) if (!before || !(id in before.prior)) moved.add(id);
+  if (!moved.size) return after;
+  const prior = { ...after.prior };
+  for (const id of moved) prior[id] = (badgesAfter[id] ?? 0) > 0;
+  return { ...after, prior };
+}
+
 /** Threads gone from this tab (their conversation was dropped): they count no more, whether the server had them or not. */
 export function forgetThreadPriors(base: ThreadsBase | null | undefined, ids: ReadonlySet<string>): ThreadsBase | null | undefined {
   if (!base || !Object.keys(base.prior).some((id) => ids.has(id))) return base;
@@ -91,4 +109,18 @@ export function threadReadDue(input: { following: boolean | null; threadUnread: 
   if (input.lastSeq === null) return false;
   if (input.following) return (input.threadUnread ?? 0) > 0;
   return input.mentionCount > 0 && input.lastSeq > (input.marked ?? 0);
+}
+
+/**
+ * MSG-G (review L2): the highest activity mark drawn in a thread's replies (an agent's answer carries its
+ * own, `agent.activitySeq`; any other reply its `seq`), sent with a thread read so the server stores no
+ * more than what was on screen: an answer that finished inside the read timer stays unread. Null: none.
+ */
+export function threadActivityMark(replies: readonly Pick<MessageView, "seq" | "agent">[]): number | null {
+  let mark: number | null = null;
+  for (const reply of replies) {
+    const value = Math.max(reply.seq, reply.agent?.activitySeq ?? 0);
+    if (mark === null || value > mark) mark = value;
+  }
+  return mark;
 }

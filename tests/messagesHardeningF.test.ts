@@ -159,18 +159,19 @@ describe("limit wording: the wait from the limiter's own state", () => {
     }
   });
 
-  test("the refusal says the server's wait in whole minutes, rounded up; the counts come from the settings", () => {
+  test("the refusal says the server's wait: about a minute up to 90 s (MSG-G, D1608), then whole minutes to the nearest; the counts come from the settings", () => {
     expect(agentRefusalText("YOUR_LIMIT", "minute", 30)).toBe(`You've just asked agents here ${MESSAGE_LIMITS.agentRunsPerPersonPerMinute === 2 ? "twice" : `${MESSAGE_LIMITS.agentRunsPerPersonPerMinute} times`}. Try again in about a minute.`);
-    expect(agentRefusalText("YOUR_LIMIT", "minute", 61)).toContain("Try again in about 2 minutes.");
-    expect(agentRefusalText("YOUR_LIMIT", "minute", 90)).toContain("Try again in about 2 minutes.");
-    expect(agentRefusalText("CONVERSATION_LIMIT", "minute", 72)).toBe("Agents have answered a lot here in the last minute. Try again in about 2 minutes.");
+    expect(agentRefusalText("YOUR_LIMIT", "minute", 61)).toContain("Try again in about a minute.");
+    expect(agentRefusalText("YOUR_LIMIT", "minute", 90)).toContain("Try again in about a minute.");
+    expect(agentRefusalText("YOUR_LIMIT", "minute", 91)).toContain("Try again in about 2 minutes.");
+    expect(agentRefusalText("CONVERSATION_LIMIT", "minute", 72)).toBe("Agents have answered a lot here in the last minute. Try again in about a minute.");
     expect(agentRefusalText("YOUR_LIMIT", "hour", 1_500)).toBe(`You've asked agents here ${MESSAGE_LIMITS.agentRunsPerPersonPerHour} times in the last hour. Try again in about 25 minutes.`);
     expect(agentRefusalText("CONVERSATION_LIMIT", "hour", 4_000)).toBe("Agents have answered a lot here in the last hour. Try again in about an hour.");
     expect(agentRefusalText("CONVERSATION_LIMIT", "hour")).toBe("Agents have answered a lot here in the last hour. Try again later.");
     expect(agentRefusalText("BUSY", "minute", 30)).toBe(AGENT_REFUSAL_TEXT.BUSY);
   });
 
-  test("a refused mention carries retryAfterS from the limiter: early in a minute about 2 minutes, late in it about a minute", async () => {
+  test("a refused mention carries retryAfterS from the limiter: early or late in a minute (90 s or 45 s), the same words (MSG-G: the flicker)", async () => {
     const room = await newChannel(asha);
     const ask = async () => {
       resetMessagePostLimit();
@@ -184,7 +185,7 @@ describe("limit wording: the wait from the limiter's own state", () => {
     expect((await ask()).started).toBe(true);
     const early = await ask();
     expect(early).toEqual({ refused: "YOUR_LIMIT", window: "minute", retryAfterS: 90 });
-    expect(agentRefusalText(early.refused, early.window, early.retryAfterS)).toContain("Try again in about 2 minutes.");
+    expect(agentRefusalText(early.refused, early.window, early.retryAfterS)).toContain("Try again in about a minute.");
     clock += 45_000;
     const late = await ask();
     expect(late).toEqual({ refused: "YOUR_LIMIT", window: "minute", retryAfterS: 45 });

@@ -18,6 +18,8 @@ export const agentsSwitchOn = () => readWorkspaceSettings().messagesAgents;
 type AgentRowBits = {
   id: string; author_user_id: string | null; agent_id?: string | null; agent_name?: string | null; agent_icon?: string | null; agent_color?: string | null;
   run_by_user_id?: string | null; agent_state?: string | null; agent_error?: string | null;
+  /** MSG-G (L2): the reply's place and its activity mark (set when its answer finished or failed). */
+  seq?: number; activity_seq?: number | null;
 };
 
 /** Whether a row is an agent's reply (its name snapshot is set; the agent itself may have been purged since). */
@@ -52,7 +54,9 @@ export function agentReplyState(row: AgentRowBits, viewerId: string, manager: bo
     ...(error ? { error } : {}),
     // MSG-E fixes (B7): "tell the agent's owner (Name)" names them only for a reader who may open the agent (its settings show the owner).
     ...(error === "MODEL_ERROR" ? { owner: agentOwnerFor(row.agent_id ?? null, viewerId) } : {}),
-    canCancel: state === "running" && (row.run_by_user_id === viewerId || manager)
+    canCancel: state === "running" && (row.run_by_user_id === viewerId || manager),
+    // MSG-G (L2): the reply's activity mark as this view shows it (a thread read sends the highest one drawn).
+    ...(typeof row.seq === "number" ? { activitySeq: row.activity_seq ?? row.seq } : {})
   };
 }
 

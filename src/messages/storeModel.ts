@@ -1,7 +1,7 @@
 import type { ReactionAggregate } from "../../shared/reactions";
 import type { AgentLimitWindow, AgentRefusalCode, ChannelSummary, ChannelView, FollowedThread, MembershipState, MessageAuthor, MessageEventData, MessageView, PinsPage, PostResult, PostWarning, ReadUpdatedData, ThreadPage, TimelinePage } from "../../shared/messages";
 import type { PendingMessage } from "./timelineModel";
-import { forgetThreadPriors, noteThreadPrior, threadsBaseFrom, trackThreadBadge, type ThreadsBase } from "./viewsModel";
+import { forgetThreadPriors, noteThreadPrior, settleCoveredThreads, threadsBaseFrom, trackThreadBadge, type ThreadsBase } from "./viewsModel";
 
 /**
  * The Messages client cache and the pure functions that change it (docs/plan/MESSAGES.md §5.4, §5.6):
@@ -89,7 +89,7 @@ const LIVE_MAX = 200;
 export type PinEntry = PinsPage["pins"][number];
 
 /** `agent` (MSG-E, D1584): why the message's agent mention started nothing, told to the poster only. */
-/** `agentRetryAfterS` (MSG-F): the wait the server computed from the limiter's own state, said as "Try again in about 2 minutes." */
+/** `agentRetryAfterS` (MSG-F): the wait the server computed from the limiter's own state, said as "Try again in about a minute." (up to 90 s, MSG-G) or "… about 25 minutes." */
 export type PostNotice = { notInChannel: MessageAuthor[]; warnings: PostWarning[]; agent?: AgentRefusalCode | null; agentWindow?: AgentLimitWindow | null; agentRetryAfterS?: number | null };
 
 /** The notice a post's answer leaves under your own message (D1538; MSG-E refusals with their window and wait). */
@@ -178,6 +178,12 @@ export function trackThreadsPage(state: MessagesState, threads: readonly Followe
     else delete badges[thread.root.id];
   }
   return { ...state, threadBadges: badges, threadsBase: base };
+}
+
+/** MSG-G (D1608): `next` is `state` after a frame the bootstrap's count already has; the Threads number does not move for it. */
+export function settleCoveredFrame(state: MessagesState, next: MessagesState): MessagesState {
+  const base = settleCoveredThreads(state.threadsBase, next.threadsBase, state.threadBadges ?? {}, next.threadBadges ?? {});
+  return base === next.threadsBase ? next : { ...next, threadsBase: base };
 }
 
 /** MSG-F: the bootstrap's `threadsUnread` (absent from an older server: the count stays the threads known here). */

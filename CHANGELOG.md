@@ -2,6 +2,17 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+**Messages**
+
+- **Typing in the emoji picker on a phone searches it.** The full picker still opens on an emoji, so the on-screen keyboard stays down if you only tap one; letters typed on a keyboard go to its search, also those typed while it is still opening.
+- **Back closes an open edit on a phone.** Back closes the edit box and keeps you in the conversation. Your unsaved words are kept for that message: open **Edit** on it again and they are there, until you save or cancel.
+- **An agent's answer that arrives just as you leave a thread stays unread.** Before, an answer that finished in the moment after the thread was shown could be marked read without being seen.
+- **The agent limit note reads the same for the same situation.** Any wait up to 90 seconds now says "Try again in about a minute." instead of sometimes "about 2 minutes".
+- **The Threads number no longer drops twice** when you come back to Messages with the browser's Back after reading a thread.
+- **Messages loads a little less code up front.** The @ list and file uploads load their parts in the background, and nothing you type while they load is lost. If a part cannot load (offline, or an old tab after an update), typing carries on: the @ list shows "This part couldn't load." with Retry and Enter sends what you typed. A file attached while uploads get ready is sent with the message you were writing (Send waits for it), never in the next conversation.
+
 ## v0.57.0 — 2026-12-10
 
 One expensive search can no longer freeze Nook for everyone, Back and Forward close what is open before leaving the page, and an unposted card comment waits for you.

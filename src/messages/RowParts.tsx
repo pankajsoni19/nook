@@ -7,11 +7,13 @@ import { EmojiPickerPanel } from "../ui/EmojiPicker";
 import { failureText } from "./api";
 import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
 import { FormatBar, formatTextarea } from "./FormatBar";
+import { useTypeToSearch } from "./pickerSearch";
 import { formatShortcut, isMac } from "./formatKeys";
 import { useComposerSuggest } from "./useComposerMentions";
 import { authorActivity, channelMentionAsks, displayMentions, notInChannelText, rebaseTokens } from "../ui/mentions/mentionTokensModel";
 import { MessageFiles } from "./MessageFiles";
-import { emojiLoading, grow, holdKeys, reactionKeyWhenReady, RowActionsContext, takeEditDraft, takeHeldKeys, takeStandIn } from "./MessageRow";
+import { emojiLoading, grow, holdKeys, keepEditDraft, reactionKeyWhenReady, RowActionsContext, takeEditDraft, takeHeldKeys, takeStandIn } from "./MessageRow";
+import { draftOnClose } from "./editDraftModel";
 import type { PostNotice } from "./storeModel";
 
 /**
@@ -46,20 +48,32 @@ export function EditBox({ message }: { message: MessageView }) {
   const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set(kept?.removeFileIds ?? []));
   const files = message.files ?? [];
   const keepsSomething = files.some((file) => !removing.has(file.id)) || Boolean(message.forward);
+  // MSG-G (D1607): closed any way but Save or Cancel (Back at phone width, the pane pruned), the words stay
+  // as this message's edit draft for the session (editDraftModel).
+  const finished = useRef(false);
+  const cancel = () => { finished.current = true; actions.onCancelEdit(); };
+  const leaving = useRef<() => void>(() => undefined);
+  leaving.current = () => {
+    const draft = draftOnClose({ finished: finished.current, original: displayMentions(message.markdown, message.mentions).text, current: ref.current?.value ?? value,
+      stored: () => emoji.stored(ref.current?.value ?? value), removeFileIds: [...removing] });
+    if (draft) keepEditDraft(message.id, draft.markdown, null, draft.removeFileIds);
+  };
+  useLayoutEffect(() => () => leaving.current(), []);
   const save = () => {
     const typed = sendableText(value);
     const text = typed === null ? (keepsSomething ? "" : null) : sendableText(emoji.stored(typed));
     if (text === null) return;
-    if ((value === unchanged.current || text === message.markdown) && !removing.size) { actions.onCancelEdit(); return; }
+    if ((value === unchanged.current || text === message.markdown) && !removing.size) { cancel(); return; }
     // MSG-F (D1597): an edit that adds `@channel` here asks first; Cancel goes back to the box as it was.
     const rule = actions.channelRule;
     if (actions.askChannel && rule && channelMentionAsks(value, rule, initial.current)) {
       if (asking.current) return;
       asking.current = true;
       const removed = [...removing];
-      void actions.askChannel(rule.reach, ref.current).then((yes) => { asking.current = false; if (yes) actions.onSaveEdit(message, text, removed); });
+      void actions.askChannel(rule.reach, ref.current).then((yes) => { asking.current = false; if (yes) { finished.current = true; actions.onSaveEdit(message, text, removed); } });
       return;
     }
+    finished.current = true;
     actions.onSaveEdit(message, text, [...removing]);
   };
   const asking = useRef(false);
@@ -83,7 +97,7 @@ export function EditBox({ message }: { message: MessageView }) {
       }
     }
     const action = editKeyAction({ key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, { touch: isTouchDevice() });
-    if (action === "cancel") { event.preventDefault(); event.stopPropagation(); actions.onCancelEdit(); }
+    if (action === "cancel") { event.preventDefault(); event.stopPropagation(); cancel(); }
     if (action === "save") { event.preventDefault(); save(); }
   };
   return <form className="msg-edit" noValidate onSubmit={(event) => { event.preventDefault(); save(); }}>
@@ -99,7 +113,7 @@ export function EditBox({ message }: { message: MessageView }) {
     {kept?.error && <p className="msg-edit-error" role="alert"><CircleAlert aria-hidden="true" /><span>Not saved: {kept.error}</span></p>}
     <div className="msg-edit-actions">
       <span className="msg-edit-hint">Escape to cancel · Enter to save</span>
-      <button type="button" className="msg-button" onClick={actions.onCancelEdit}>Cancel</button>
+      <button type="button" className="msg-button" onClick={cancel}>Cancel</button>
       <button type="submit" className="msg-button msg-button-primary" disabled={sendableText(value) === null && !(keepsSomething && (removing.size > 0 || value !== unchanged.current))}>Save</button>
     </div>
   </form>;
@@ -134,6 +148,8 @@ export function FullReactionPicker({ anchorRef, containerRef, onPick, onFail, on
     }
     return undefined;
   }, [ready]);
+  // MSG-G: on a phone sheet (focus starts on an emoji), a key typed after it is up goes to its search too.
+  useTypeToSearch(sheet && ready);
   if (!ready) return emojiLoading(sheet);
   return <EmojiPickerPanel insert sheet={sheet} anchorRef={anchorRef} containerRef={containerRef} title="Add reaction" history={history}
     onPick={(glyph) => { onClose(); reactionKeyWhenReady(glyph, onPick, onFail, onWaiting); }} onClose={onClose} returnFocus={() => anchorRef.current?.focus({ preventScroll: true })} />;

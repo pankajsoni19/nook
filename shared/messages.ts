@@ -288,7 +288,11 @@ export function agentErrorText(code: string | null | undefined, runBy: string | 
  * the conversation's managers while it runs; `owner` (on `MODEL_ERROR` only): the agent's owner's name
  * when the reader may open the agent, else null.
  */
-export type AgentReplyState = { state: AgentReplyStateName; error?: AgentFailureCode | null; owner?: string | null; canCancel: boolean };
+/**
+ * `activitySeq` (MSG-G, review L2): the reply's activity mark (its `seq` until its answer finished or
+ * failed, then the mark of that); a thread read sends the highest one the reader has drawn (T813).
+ */
+export type AgentReplyState = { state: AgentReplyStateName; error?: AgentFailureCode | null; owner?: string | null; canCancel: boolean; activitySeq?: number };
 
 /**
  * MSG-E (D1584, D1585): why a mention of an agent did not start a run, told to the person who posted
@@ -312,10 +316,17 @@ export const AGENT_REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
 };
 /** MSG-E fixes (B7): which window of a limit refused a run (`PostResult.agent.window`, on `YOUR_LIMIT` and `CONVERSATION_LIMIT`). */
 export type AgentLimitWindow = "minute" | "hour";
-/** "about a minute", "about 2 minutes" (whole minutes, rounded up), "about an hour" from 60 minutes on. */
+/**
+ * A wait in plain words: "about a minute" up to 90 s, then whole minutes to the nearest ("about 2
+ * minutes", "about 25 minutes"), "about an hour" from 59.5 minutes on. MSG-G (D1608): a one-minute
+ * sliding window's wait after the person's second ask runs from 30 s to 90 s depending only on where
+ * in the clock's minute the asks fell; rounding up to whole minutes made the same situation read
+ * "about a minute" once and "about 2 minutes" seconds later. Up to 90 s it is one phrase now.
+ */
 export function aboutMinutes(seconds: number): string {
-  const minutes = Math.max(1, Math.ceil(seconds / 60));
-  return minutes === 1 ? "about a minute" : minutes >= 60 ? "about an hour" : `about ${minutes} minutes`;
+  if (seconds <= 90) return "about a minute";
+  const minutes = Math.max(2, Math.round(seconds / 60));
+  return minutes >= 60 ? "about an hour" : `about ${minutes} minutes`;
 }
 /**
  * The longest a one-minute sliding window can make someone wait with nothing known of its state: the

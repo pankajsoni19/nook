@@ -4,7 +4,8 @@ import { installDom } from "./support/dom";
 import { answer, emulate, fakeServer, FakeEventSource, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
 import { CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import type { ChannelView, ChannelYou } from "../shared/messages";
-import { messageUploads, resetLocalPreviewsForTests } from "../src/messages/attachModel";
+import { resetLocalPreviewsForTests } from "../src/messages/attachModel";
+import { messageUploads } from "../src/messages/attachQueueModel";
 import { notify } from "../src/ui/notify";
 
 /**

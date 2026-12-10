@@ -123,7 +123,7 @@ describe("a mention starts one run as the poster, with no tools, on that thread 
     expect(done!.agent_state).toBe("done");
     expect(done!.body_md).toBe("Noted. [model done]");
     const view = (await api(bo, "GET", `/messages/messages/${replyId}`)).body.message;
-    expect(view.agent).toEqual({ state: "done", canCancel: false });
+    expect(view.agent).toEqual({ state: "done", canCancel: false, activitySeq: expect.any(Number) });
     expect(view.previews).toEqual([]);
     // The run: the Chat module's agent_runs row, the poster's, no chat, no key.
     const run = db.query("SELECT r.via, r.user_id, r.chat_id, r.key_id, r.label, r.status, r.agent_id FROM agent_runs r JOIN messages m ON m.agent_run_id = r.id WHERE m.id = ?").get(replyId);
@@ -341,7 +341,7 @@ describe("T800/T801: who pays, caps, slots, cancel, delete, restart", () => {
     const slow = await mentionAgent(bo, channel.id, `${helperMention()} INJECT slow`);
     const replyId = slow.body.agent.messageId as string;
     const asCy = await api(cy, "GET", `/messages/messages/${replyId}`);
-    expect(asCy.body.message.agent).toEqual({ state: "running", canCancel: false });
+    expect(asCy.body.message.agent).toEqual({ state: "running", canCancel: false, activitySeq: expect.any(Number) });
     expect((await api(bo, "GET", `/messages/messages/${replyId}`)).body.message.agent.canCancel).toBe(true);
     // Asha owns the channel: she may cancel Bo's run.
     expect((await api(asha, "GET", `/messages/messages/${replyId}`)).body.message.agent.canCancel).toBe(true);
@@ -389,7 +389,7 @@ describe("T800/T801: who pays, caps, slots, cancel, delete, restart", () => {
     db.query("UPDATE message_seq SET value = value + 1 WHERE id = 1").run();
     expect(sweepOrphanedAgentReplies()).toBeGreaterThanOrEqual(1);
     expect(stateOf(orphanId)).toMatchObject({ agent_state: "failed", agent_error: "INTERRUPTED" });
-    expect((await api(bo, "GET", `/messages/messages/${orphanId}`)).body.message.agent).toEqual({ state: "failed", error: "INTERRUPTED", canCancel: false });
+    expect((await api(bo, "GET", `/messages/messages/${orphanId}`)).body.message.agent).toEqual({ state: "failed", error: "INTERRUPTED", canCancel: false, activitySeq: expect.any(Number) });
   }, 30_000);
 
   test("a viewer who may chat asks and cancels (the cancel route is a declared read-only write)", async () => {

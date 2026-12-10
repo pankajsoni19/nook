@@ -1084,3 +1084,51 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Decision detail:** the next Messages feature starts, again, by moving a part out (candidates recorded in TODO: the mention-unit glue, the stand-ins' shared form, the composer's file handling). Closing QA findings not fixed in this wave are recorded in TODO, none HIGH: the edit box is not a Back target at 390; the phone picker's focus goes to a cell; a mention has no visual token in the box. Feel budgets met (cached switch p95 30 ms, cold p75 121 ms, send→echo 4.6 ms, echo→ack 25 ms, prepend drift within 0.4 px); layout shift is 0 inside Messages on load, 0.0005 from the shell's sidebar foot as before.
 - **Fit:** D1594 (room first), D1604 (the fixes), the 60 KB budget from MSG-A.
 - **Status:** reversible.
+
+## D1606: MSG-G is a small wave; chunk room comes first and the keystroke rule is kept
+
+- **Date:** 2026-12-10. **Decided by:** feature director, on the root director's brief.
+- **Context:** MSG-F ended with 0.27 KB of headroom in the Messages chunk (D1605). Weekly usage is at 39% of an operator stop at 60%, shared with the backlog lane.
+- **Alternatives:** (a) a full wave with separate code, security and UX reviews: thorough, and too expensive for six small items; (b) one implementer, one combined review (code, access and a browser pass), one QA pass, commits at every clean point (chosen); (c) only the chunk work: leaves known rough edges on phones.
+- **Reasoning:** the items are small, none opens a boundary, and the one server change (the read mark) is narrow enough for a combined review. Chunk room is first because every other item adds client code. Target about 57 KB; a part a keypress opens must still be fetched ahead and hold typed keys.
+- **Fit:** D1594, D1605.
+- **Status:** reversible.
+
+## D1607: At phone width an open edit takes one Back, and its text is kept as a draft
+
+- **Date:** 2026-12-10. **Decided by:** feature director.
+- **Context:** at 390 the action sheet and the `@channel` dialog close on Back, but Back with the edit box open left the conversation (the text survived only because the pane was kept alive).
+- **Alternatives:** (a) leave it: consistent with wide screens, surprising on a phone where Back is the way out of everything; (b) Back closes the edit and discards the text: simple, loses work on a reflex gesture; (c) Back closes the edit and keeps the text as that message's edit draft for the session, shown again when Edit is opened on it; Save and Cancel clear it (chosen); (d) ask "Discard changes?": a dialog on Back is the heavier habit.
+- **Reasoning:** Back should close the top-most thing; losing typed text to it should not happen. Forward does not reopen the edit (as with dialogs, through the existing history guard). Wide screens are unchanged: there the edit is not a history entry and Escape is the way out.
+- **Fit:** the mobile history rule (every wave: Back/Forward parity at 390); `useHistoryDialogGuard`.
+- **Status:** reversible.
+
+## D1608: The smaller rules settled while building MSG-G
+
+- **Date:** 2026-12-10. **Decided by:** implementer + director sign-off.
+- **Context:** MSG-G (D1606, D1607; plan §12) left smaller choices to the implementer; this entry records them as built, including what the two QA flickers from MSG-F's closing turned out to be.
+- **Decision detail:**
+  - **Room in the main chunk: 59.77 → 57.63 KB gzip** of the 60 KB budget. Two things moved out: the `@` list's rows (`MentionList.tsx`, a `lazyPart`) and the upload work (`attachEngine.ts`, behind `softImport`; the queue's pure rules moved from `attachModel.ts` to `attachQueueModel.ts`). Both are fetched at idle after paint and when a composer takes focus. Until the rows are in, the same popover stands in saying "Looking…" (as it does anyway until the first answer), and the keys stay in the box, so nothing typed is lost; files pasted or dropped before the upload work is in are handed to it in order once it is.
+  - **The phone picker sheet takes typed keys without opening the keyboard.** It still opens with focus on an emoji. A printable key (one character, no Ctrl/⌘/Alt, not Space, not mid-IME) typed anywhere in the sheet but its search moves focus to the search and goes in; arrows, Enter, Space and Escape keep their meanings. Keys typed while the sheet is opening (focus still in the composer, or the picker's code still loading) are held at the window and typed into the search, in order, once it exists; held keys are dropped after 3 s (a failed load). The wide popover uses the same hold only before its search exists. Messages only (`pickerSearch.ts`): the shared picker is unchanged.
+  - **The edit draft and the history entry (D1607).** At phone width, while the pane is on screen and an edit is open, the edit is a layer of `useHistoryDialogGuard` with no reopen: Back closes it and keeps the conversation, Forward does not reopen it. Save, Cancel and Escape close it through the same guard, so its entry is consumed and Back afterwards goes where it went before the edit. An edit box that closes any other way (Back, the pane pruned, posting ended) keeps its words as that message's edit draft, in memory for the session, shown when Edit is opened on it again; Save or Cancel clears it, and an unchanged box keeps nothing. Wide screens are unchanged.
+  - **The read mark (review L2, T813).** A thread read may send `activity`, the highest activity mark drawn in the thread (an agent reply's `agent.activitySeq`, else a reply's `seq`; an integer 0…2^53−1). The server stores `min(old rule, max(seq, activity))`: never above the thread's real latest activity, never below the `seq` read. Older clients and keys that send no `activity` get the old rule.
+  - **The limit note's wording rule.** Any wait up to 90 s reads "about a minute"; longer waits are whole minutes to the nearest ("about 25 minutes"), "about an hour" from 59.5 minutes. After a second ask the sliding window's wait is 30–90 s depending only on where in the clock's minute the asks fell, so rounding up made the same situation read "about a minute" once and "about 2 minutes" seconds later.
+  - **The Threads row's drop by 2 had a cause.** A page restored from the browser's back-forward cache fetches the bootstrap again (whose count already has the read), then the stream replays what happened while it was away, and the replayed read took one more off. The store now remembers the bootstrap's `lastEventId`; a frame at or below it notes each thread it moved as the count has it now, so it does not move the number again.
+  - **The two mention models in `src/ui/mentions/` stay unmerged** (`mentionModel.ts`, `mentionTokensModel.ts`): the folder is shared with the backlog lane, so the merge waits for a change coordinated through the root director.
+- **Alternatives / reasoning:** for the picker, focusing the search on open would bring up the phone keyboard for people who only tap an emoji; routing keys to it keeps both. For the read, a server-only fix cannot know what the screen drew, so the client says it and the server clamps it. For the count, recounting after every replay would need a request per frame; skipping frames the bootstrap already counted needs none.
+- **Fit:** D1605–D1607; T813.
+- **Status:** reversible, each one; no migration.
+
+## D1609: review G fixes
+
+- **Date:** 2026-12-10. **Decided by:** reviewer + fix worker + director sign-off.
+- **Context:** the combined review of MSG-G found that once the `@` list's code had failed to load (an old tab after a release, offline), its part suspended with no Suspense of its own: the suspension reached one above the app, which hid the composer; focus left it, the list closed, typed keys were lost and no notice showed. It also found that a file given while the upload work loads followed the composer rather than the place it was given, and could miss the message its author was sending.
+- **Decision detail:**
+  - **No lazy part may suspend an ancestor.** Every `lazyPart` has its own Suspense inside its failure boundary, showing the part's `hold` or `wait` (the placeholders the call sites used to give: card buttons, an agent's state, link previews, the views), else nothing. A place keeps the component it rendered for an attempt, so the loaded part is never swapped (and remounted, losing its state) on a later render. `useFailed()` tells a host that the code could not load and is not in.
+  - **A failed `@` list** shows "This part couldn't load." with Retry inside its popover, where the list would be; a press on it never takes focus from the box. The keys are the box's while it is failed: every key arrives, Enter sends the text as typed (plain text), Escape closes the notice. Retry, once the code loads, brings the list and its keys back.
+  - **A file belongs to the place it was given.** A hand-off waiting for the upload work remembers the composer's place; another conversation or thread in the same composer drops it. Files still being handed count as uploading, so Send waits ("Uploading 1 file…") and a message is never sent without a file its author just attached.
+  - **The main chunk: 58.61 → 58.93 KB gzip** of the 60 KB budget (the part's own Suspense and the list's failed state). Nothing was moved: the picker's key holding must catch keys before the picker's code exists, and the edit draft's store is already with the edit part (only the small Back-target rule stays).
+  - **A reply on screen for under a second stays unread**, whether a person's or an agent's: the read waits for 1 s visible, and the activity mark it sends is what was drawn (D1608). A conscious choice: a glance is not a read.
+- **Alternatives:** (a) a Suspense at each call site of the `@` list only: fixes the reported case, leaves the hole for every future part; (b) never render a lazy that is not loaded (the part loads itself and shows its stand-in): no Suspense at all, but a larger rewrite of the part's retry and notice logic; (c) the part's own Suspense, placeholders moved into the part (chosen). For files: (a) move a pending file along with the composer: wrong place; (b) drop it on a scope change and hold Send while one is pending (chosen).
+- **Fit:** D1588, D1604, D1608.
+- **Status:** reversible; no migration.

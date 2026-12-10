@@ -110,7 +110,7 @@ describe("finding 1 (T800): one member cannot shut agents out of a conversation"
     expect(owner.body.agent).toEqual({ started: true, messageId: expect.any(String) });
     await waitDone(owner.body.agent.messageId);
     // MSG-E fixes (B7): worded for the window that refused.
-    expect(agentRefusalText("YOUR_LIMIT", "minute")).toBe("You've just asked agents here twice. Try again in about 2 minutes.");
+    expect(agentRefusalText("YOUR_LIMIT", "minute")).toBe("You've just asked agents here twice. Try again in about a minute.");
     expect(agentRefusalText("YOUR_LIMIT", "minute", 45)).toBe("You've just asked agents here twice. Try again in about a minute.");
     expect(agentRefusalText("YOUR_LIMIT", "hour")).toBe("You've asked agents here 8 times in the last hour. Try again later.");
     expect(AGENT_REFUSAL_TEXT.YOUR_LIMIT).toBe("You've asked agents here 8 times in the last hour. Try again later.");
@@ -306,7 +306,7 @@ describe("finding 6: a change of access mid-run stops the run", () => {
       expect(removed.body.agent.started).toBe(true);
       expect((await api(asha, "DELETE", `/messages/channels/${room.id}/members/${bo.userId}`)).status).toBe(200);
       expect(await waitDone(removed.body.agent.messageId)).toMatchObject({ agent_state: "failed", agent_error: "NO_LONGER_ALLOWED" });
-      expect((await api(asha, "GET", `/messages/messages/${removed.body.agent.messageId}`)).body.message.agent).toEqual({ state: "failed", error: "NO_LONGER_ALLOWED", canCancel: false });
+      expect((await api(asha, "GET", `/messages/messages/${removed.body.agent.messageId}`)).body.message.agent).toEqual({ state: "failed", error: "NO_LONGER_ALLOWED", canCancel: false, activitySeq: expect.any(Number) });
 
       const archived = await newChannel(asha);
       const inArchive = await mentionAgent(asha, archived.id, `${helperMention()} INJECT slow`);

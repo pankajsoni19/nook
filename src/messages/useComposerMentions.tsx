@@ -1,9 +1,8 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Megaphone } from "lucide-react";
-import { AgentAvatar } from "./agentAvatar";
 import type { MentionableAgent, MentionableResponse } from "../../shared/messages";
-import { Avatar } from "../ui/Avatar";
+import { lazyPart, onIntent, warmLater } from "./lazyPart";
+import type { MentionListProps } from "./MentionList";
 import { caretRect, popoverPlace } from "../ui/caretPopover";
 import { findMentionTrigger, mentionKeyAction, type MentionTrigger } from "../ui/mentions/mentionModel";
 import { resetMentionAvatars, seedMentionAvatars } from "../ui/mentions/mentionAvatars";
@@ -34,6 +33,32 @@ import { standingTokens as standing, storedStanding } from "./composerModel";
  * keeps its own history of text and tokens, so Ctrl/⌘+Z and redo bring a mention back as a mention.
  * Programmatic writes (the format bar, an emoji) only move tokens, as before.
  */
+
+/**
+ * MSG-G (D1608, the chunk budget): the list's rows are their own part, fetched at idle and when a
+ * composer takes focus. Until they are in, the same popover stands in, saying "Looking…" (it is that
+ * anyway until the first answer); the keys stay with the box either way, so nothing typed is lost.
+ */
+function MentionListFrame({ listRef, listId, place }: MentionListProps) {
+  return <div ref={listRef} className="mention-popover msg-mention-popover" style={place ? { left: place.left, top: place.top, width: place.width } : { visibility: "hidden" }}>
+    <div className="mention-list" id={listId} role="listbox" aria-label="People to mention"><p className="mention-empty" role="status">Looking…</p></div>
+  </div>;
+}
+/**
+ * Review G (D1609): the rows' code could not load (offline, an old tab after a release): the popover
+ * holds the part's notice with Retry, and the box keeps every key (Enter sends what was typed, as
+ * text). A press in it never takes focus from the box.
+ */
+function MentionListFailed({ place, notice }: MentionListProps & { notice: ReactNode }) {
+  return <div className="mention-popover msg-mention-popover msg-mention-failed" onMouseDown={(event) => event.preventDefault()}
+    style={place ? { left: place.left, top: place.top, width: place.width } : { visibility: "hidden" }}>{notice}</div>;
+}
+let mentionListImport = () => import("./MentionList");
+/** Test hook: how the list's rows are imported (null restores it). */
+export const setMentionListImportForTests = (load: typeof mentionListImport | null) => { mentionListImport = load ?? (() => import("./MentionList")); };
+const MentionList = lazyPart("mentionlist", () => mentionListImport().then((module) => module.MentionList), { frame: (props, notice) => <MentionListFailed {...props} notice={notice} /> }, (props: MentionListProps) => <MentionListFrame {...props} />);
+warmLater(MentionList.preload);
+onIntent("composer", MentionList.preload);
 
 const CACHE_MS = 30_000;
 /** Per person and conversation (MSG-B review B8): `<userId>:<channelId>:<query>`. */
@@ -174,6 +199,9 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   };
   const emoji = useUncontrolledEmoji({ ref, value, onText, competingStart: trigger?.start ?? null, onDone: dismiss });
   const open = trigger !== null && channelId !== null && !emoji.open;
+  /** Review G: the list's code could not load: its notice shows, the keys stay the box's. */
+  const listFailed = MentionList.useFailed();
+  const keysOpen = open && !listFailed;
   const fresh = trigger !== null && rowsFor === trigger.query;
   /** Answered, and nothing to pick: Enter is the box's again (B4). */
   const empty = fresh && status !== "loading" && rows.length === 0;
@@ -291,7 +319,9 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
         return true;
       }
     }
-    if (!open || event.nativeEvent.isComposing) return false;
+    // Review G: a failed list's notice still closes with Escape (every other key is the box's).
+    if (open && listFailed && event.key === "Escape" && !event.nativeEvent.isComposing) { event.preventDefault(); dismiss(); return true; }
+    if (!keysOpen || event.nativeEvent.isComposing) return false;
     const action = mentionKeyAction(event.key, { shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey });
     if (!action) return false;
     if (action === "pick" && (!rows.length || !fresh)) {
@@ -338,43 +368,8 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   const optionId = (index: number) => `${listId}-option-${index}`;
   const shownRows = fresh ? rows : [];
   const list = open && typeof document !== "undefined" ? createPortal(
-    <div ref={listRef} className="mention-popover msg-mention-popover" style={place ? { left: place.left, top: place.top, width: place.width } : { visibility: "hidden" }}>
-      <div className="mention-list" id={listId} role="listbox" aria-label="People to mention">
-        {shownRows.map((row, index) => {
-          const selected = index === Math.min(active, shownRows.length - 1);
-          const common = {
-            id: optionId(index), role: "option", "aria-selected": selected,
-            // mousedown, not click: the textarea keeps its focus and caret.
-            onMouseDown: (event: React.MouseEvent) => { event.preventDefault(); pick(row); },
-            onMouseMove: () => { if (!selected) setActive(index); }
-          } as const;
-          if (row.kind === "more") return <div key="@more" {...common} className={`mention-option msg-mention-option msg-mention-more${selected ? " is-active" : ""}`}><span className="mention-option-name">Show all {row.count} agents</span></div>;
-          if (row.kind === "agent") {
-            const agent = row.agent;
-            return <Fragment key={`agent:${agent.id}`}>{index === 0 || shownRows[index - 1]!.kind !== "agent" ? <p className="msg-mention-group" aria-hidden="true">Agents</p> : null}
-            <div {...common} aria-label={`${agent.name}, AI agent${row.disabled ? `, ${row.disabled}` : agent.description ? `, ${agent.description}` : ""}`} aria-disabled={row.disabled ? true : undefined} className={`mention-option msg-mention-option msg-mention-agent${selected ? " is-active" : ""}${row.disabled ? " msg-mention-disabled" : ""}`}>
-              <AgentAvatar icon={agent.icon} color={agent.color} className="mention-avatar" />
-              <span className="mention-option-text"><span className="mention-option-name msg-agent-name"><span>{agent.name}</span><span className="msg-ai-badge" aria-hidden="true">AI</span></span><small>{row.disabled ?? agent.description}</small></span>
-            </div></Fragment>;
-          }
-          if (row.kind === "channel") return <div key="@channel" {...common} aria-disabled={row.disabled ? true : undefined} className={`mention-option msg-mention-option${selected ? " is-active" : ""}${row.disabled ? " msg-mention-disabled" : ""}`}>
-            <span className="mention-avatar msg-mention-channel-icon" aria-hidden="true"><Megaphone /></span>
-            <span className="mention-option-text"><span className="mention-option-name">@channel</span><small>{row.disabled ?? "Notify everyone here"}</small></span>
-          </div>;
-          const person = row.person;
-          return <div key={person.id} {...common} className={`mention-option msg-mention-option${selected ? " is-active" : ""}${person.member ? "" : " msg-not-member"}`}
-            title={person.member ? undefined : `${person.name} is not in this channel: they will not be notified.`}>
-            <Avatar className="mention-avatar" name={person.name} url={person.avatarUrl} />
-            <span className="mention-option-text">
-              <span className="mention-option-name">{person.name}{person.id === userId ? " (you)" : ""}</span>
-              {!person.member && <small>Not in this channel</small>}
-            </span>
-          </div>;
-        })}
-        {!shownRows.length && <p className="mention-empty" role="status">{!fresh || status === "loading" ? "Looking…" : status === "limited" ? "Slow down a little, then type again." : status === "error" ? "Couldn't load people." : "No one matches"}</p>}
-        {!shownRows.length && fresh && status === "ready" && emptyHint && <p className="mention-empty msg-mention-hint">{emptyHint}</p>}
-      </div>
-    </div>, document.body) : null;
+    <MentionList listRef={listRef} listId={listId} place={place} rows={shownRows} active={active} fresh={fresh} status={status} emptyHint={emptyHint} userId={userId}
+      optionId={optionId} onPick={pick} onHover={setActive} />, document.body) : null;
 
   /** The box's text as it is sent or saved (D1545): picked `@Name`s, a typed `@channel` you may use, and resolved full names, in the stored syntax. */
   const stored = (text: string) => {
@@ -384,7 +379,7 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
 
   return {
     /** Either list is open and has something to pick or is still looking: Enter belongs to it. */
-    open: (open && !empty) || emoji.open,
+    open: (keysOpen && !empty) || emoji.open,
     keyDown,
     write: emoji.write,
     stored,
@@ -433,9 +428,9 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
       onPointerDown: () => { pressed.current = true; },
       onPointerUp: lifted,
       onTouchEnd: lifted,
-      "aria-controls": emoji.open ? emoji.props["aria-controls"] : open ? listId : undefined,
-      "aria-activedescendant": emoji.open ? emoji.props["aria-activedescendant"] : open && shownRows.length ? optionId(Math.min(active, shownRows.length - 1)) : undefined,
-      "aria-expanded": emoji.open || open ? true : undefined
+      "aria-controls": emoji.open ? emoji.props["aria-controls"] : keysOpen ? listId : undefined,
+      "aria-activedescendant": emoji.open ? emoji.props["aria-activedescendant"] : keysOpen && shownRows.length ? optionId(Math.min(active, shownRows.length - 1)) : undefined,
+      "aria-expanded": emoji.open || keysOpen ? true : undefined
     }
   };
 }

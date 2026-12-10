@@ -129,7 +129,7 @@ describe("C: agent tokens on unsent and refused rows are text", () => {
     expect(row.querySelector(".msg-agent-chip")).toBeNull();
     expect(row.textContent).toContain("@Research Agent help");
     // Without the server's wait (`retryAfterS` absent) the minute window's longest (MSG-F passes it on when sent: messagesUiF).
-    expect(row.querySelector(".msg-post-notice")?.textContent).toContain("You've just asked agents here twice. Try again in about 2 minutes.");
+    expect(row.querySelector(".msg-post-notice")?.textContent).toContain("You've just asked agents here twice. Try again in about a minute.");
   });
 
   test("a failed send keeps the agent token as plain @Name (it never looks like a started run)", async () => {

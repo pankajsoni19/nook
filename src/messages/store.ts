@@ -6,7 +6,7 @@ import {
   addPending, applyBootstrap, applyChannelView, applyEvent, applyIfCurrent, applyThreadPage, applyTimelinePage, channelEpoch, dropChannel, emptyCache, ensureThread,
   failPending, findPending, initialState, markThreadGone, networkFailedSends, newClientId, receiveMessage, removePending, renamePending, replaceMessage, retryPending,
   patchFound, setReactions, bumpOpened, forgetChannelExtras, setThreadFailed, trimCache, setNotice, removeFromNotice, applyThreadState, setPins, trackPin, applyMembership,
-  changePendingFor, findCachedMessage, noteCancelled, removeAgentReply, postNoticeOf, receiveOwnReply, applyThreadsUnread, trackThreadsPage, type MessagesState
+  changePendingFor, findCachedMessage, noteCancelled, removeAgentReply, postNoticeOf, receiveOwnReply, applyThreadsUnread, trackThreadsPage, settleCoveredFrame, type MessagesState
 } from "./storeModel";
 import { purgeOtherUsersStorage } from "./composerModel";
 import { acked } from "./perf";
@@ -27,6 +27,8 @@ export class MessagesStore {
   private listeners = new Set<Listener>();
   /** The last stream event id seen (resume point for a new EventSource). */
   lastEventId = 0;
+  /** MSG-G (D1608): the stream id the last bootstrap's Threads count already has (a frame at or below it does not move the number). */
+  countedThrough = 0;
   /** Requests in flight per key, so a fast double action sends once. */
   private inFlight = new Map<string, Promise<unknown>>();
 
@@ -92,6 +94,7 @@ export class MessagesStore {
       const result = await messagesApi.loadBootstrap();
       setUploadLimit(result.uploadLimitBytes);
       this.lastEventId = Math.max(this.lastEventId, result.lastEventId);
+      this.countedThrough = result.lastEventId;
       // MSG-F: the exact Threads count comes with it (after the list: a dropped conversation's threads are gone first).
       this.update((state) => applyThreadsUnread(applyBootstrap(state, result.channels), result.threadsUnread));
       return result;
@@ -287,7 +290,8 @@ export class MessagesStore {
     if (event.type === "reaction.changed") this.reactionFrames.set(event.messageId, (this.reactionFrames.get(event.messageId) ?? 0) + 1);
     // Every channel.updated, even one that changes nothing shown (an admin's webhook switch): open Integrations reload (review MSG-D B9).
     if (event.type === "channel.updated") this.channelFrames.set(event.channelId, (this.channelFrames.get(event.channelId) ?? 0) + 1);
-    this.update((state) => applyEvent(state, event));
+    const covered = id !== undefined && id <= this.countedThrough;
+    this.update((state) => covered ? settleCoveredFrame(state, applyEvent(state, event)) : applyEvent(state, event));
     if (refetch) void this.loadChannel(event.channelId).catch(() => undefined);
     // Your own role changed (promoted, demoted): every control follows `you`, so the channel is fetched again (A5).
     if (event.type === "member.changed" && event.userId === this.me.id && !event.removed && this.state.caches[event.channelId]?.view) {
@@ -631,9 +635,10 @@ export class MessagesStore {
     return result;
   }
 
-  markThreadRead(rootId: string, seq: number) {
-    return this.once(`thread-read:${rootId}:${seq}`, async () => {
-      const result = await messagesApi.markThreadRead(rootId, seq);
+  /** `activity` (MSG-G, review L2): the highest activity mark drawn in the thread; the server stores no more. */
+  markThreadRead(rootId: string, seq: number, activity: number | null = null) {
+    return this.once(`thread-read:${rootId}:${seq}:${activity ?? ""}`, async () => {
+      const result = await messagesApi.markThreadRead(rootId, seq, activity);
       this.markedThreads.set(rootId, Math.max(seq, this.markedThreads.get(rootId) ?? 0));
       this.update((state) => applyThreadState(state, result.threadRootId, { following: result.following, threadUnread: result.threadUnread }));
       return result;
