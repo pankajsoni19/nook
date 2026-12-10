@@ -39,7 +39,18 @@ export function installDom(url = "http://nook.test/settings/team") {
   });
 }
 
+/**
+ * Bumped by each cleanup. A test that timed out keeps running in the background (bun does not stop it),
+ * so its `waitFor` loop would keep opening act() scopes over the next tests' ("overlapping act() calls"
+ * in every later client test of the process): the loop stops once its test's cleanup has run, and the
+ * cleanup first lets the act() it has open finish.
+ */
+let generation = 0;
+const openActs = new Set<Promise<unknown>>();
+
 async function cleanup() {
+  generation += 1;
+  await Promise.allSettled([...openActs]);
   const { act } = await import("react");
   for (const { root, container } of mounted) {
     try {
@@ -139,6 +150,7 @@ export async function render(node: ReactNode): Promise<Rendered> {
     // The deadline only matters when the condition never holds; a loaded host needed more than 2 s.
     waitFor: async (check, timeout = 10_000) => {
       const deadline = Date.now() + timeout;
+      const started = generation;
       let lastError: unknown = null;
       for (;;) {
         try {
@@ -149,7 +161,16 @@ export async function render(node: ReactNode): Promise<Rendered> {
           lastError = error;
         }
         if (Date.now() > deadline) throw lastError;
-        await settle();
+        if (generation !== started) throw new Error("waitFor: the test ended (timed out?) before the check held", { cause: lastError });
+        // Awaited through one plain promise: each `then` on act()'s own thenable closes its scope again
+        // (a second awaiter, the cleanup, would trip React's "overlapping act() calls").
+        const open = (async () => { await settle(); })();
+        openActs.add(open);
+        try {
+          await open;
+        } finally {
+          openActs.delete(open);
+        }
       }
     },
     rerender: async (next) => { await act(async () => { root.render(next); }); },

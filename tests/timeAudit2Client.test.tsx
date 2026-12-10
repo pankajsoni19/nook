@@ -46,10 +46,15 @@ describe("the entry sheet", () => {
     const api = mockApi({ "PATCH /time/entries/e1": () => ({ entry: entry() }) });
     const view = await render(<EntrySheet entry={entry()} onClose={() => undefined} />);
     const start = await view.waitFor(() => document.querySelector('input[placeholder="09:00"]') as HTMLInputElement | null);
-    await typeInto(start, "00:05");
+    // A start the field does not already show: the entry starts two hours before now, so at 02:05 local
+    // time it already read 00:05, Save stayed disabled, and the test waited for a PATCH that never came.
+    const next = start.value === "00:05" ? "00:06" : "00:05";
+    await typeInto(start, next);
+    expect(view.button("Save")!.disabled).toBe(false);
     await view.click(view.button("Save")!);
     const patch = await view.waitFor(() => api.calls.find((call) => call.method === "PATCH"));
-    expect(typeof (patch.body as Record<string, unknown>).startedAt).toBe("string");
+    const startedAt = (patch.body as Record<string, unknown>).startedAt as string;
+    expect(new Date(startedAt).toTimeString().slice(0, 5)).toBe(next);
   });
 });
 
