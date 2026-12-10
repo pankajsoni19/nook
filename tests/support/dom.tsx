@@ -70,8 +70,9 @@ async function cleanup() {
 export type ApiCall = { method: string; path: string; body: unknown };
 /** A handler's answer: a JSON body (status 200), or `{ status, body }` via `reply`. */
 export type ApiAnswer = unknown | Reply;
-type Reply = { __reply: true; status: number; body: unknown };
-export const reply = (status: number, body: unknown): Reply => ({ __reply: true, status, body });
+type Reply = { __reply: true; status: number; body: unknown; headers?: Record<string, string> };
+/** `headers`: extra response headers (a Retry-After, say). */
+export const reply = (status: number, body: unknown, headers?: Record<string, string>): Reply => ({ __reply: true, status, body, ...(headers ? { headers } : {}) });
 export type ApiRoutes = Record<string, (call: ApiCall) => ApiAnswer | Promise<ApiAnswer>>;
 
 /**
@@ -90,8 +91,8 @@ export function mockApi(routes: ApiRoutes) {
     calls.push(call);
     const handler = routes[`${method} ${path}`];
     const answer = handler ? await handler(call) : reply(404, { error: "Not found" });
-    const { status, body } = isReply(answer) ? answer : { status: 200, body: answer };
-    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    const { status, body, headers } = isReply(answer) ? answer : { status: 200, body: answer, headers: undefined };
+    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
   }) as typeof fetch;
   afterEachOnce(() => { globalThis.fetch = original; });
   return { calls, routes };

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FileText, Users } from "lucide-react";
 import { api, ApiError } from "../api";
-import { isSearchable, searchErrorMessage, SEARCH_DEBOUNCE_MS, SEARCH_MAX_CHARS, type SearchSegment } from "./searchApi";
+import { isSearchable, searchErrorMessage, searchPoolCode, SEARCH_DEBOUNCE_MS, SEARCH_MAX_CHARS, type SearchSegment } from "./searchApi";
 import { Marked } from "./Marked";
 import "./search.css";
 
@@ -16,7 +16,7 @@ export type FileSearchHit = {
   id: string; name: string; title: SearchSegment[]; snippet: SearchSegment[]; folder_id: string | null; mime_type: string; size_bytes: number;
   owner_name: string; is_owner: 0 | 1; updated_at: string;
 };
-type State = { key: string; status: "ready" | "error"; results: FileSearchHit[]; truncated: boolean; capped: boolean; canMore: boolean; error: string };
+type State = { key: string; status: "ready" | "error"; results: FileSearchHit[]; truncated: boolean; capped: boolean; canMore: boolean; error: string; code?: ReturnType<typeof searchPoolCode> };
 
 export const fileSearchPath = (query: string, limit = 20, offset = 0) =>
   `/search?${new URLSearchParams({ q: query.slice(0, SEARCH_MAX_CHARS), scope: "files", limit: String(limit), ...(offset ? { offset: String(offset) } : {}) })}`;
@@ -111,10 +111,17 @@ export async function fileSearchMore(fetchPage: (limit: number, offset: number) 
   return cappedPages(results, truncated, short());
 }
 
-/** How long to wait before retrying a rate-limited search: its Retry-After, at most FILE_SEARCH_RETRY_MAX_MS; null when it is not a 429. */
+/**
+ * How long to wait before silently retrying a refused search once: its Retry-After (1 s without one).
+ * A 429, or a search the server had no room for (`SEARCH_BUSY` 503). null for other failures, and
+ * when Retry-After is above FILE_SEARCH_RETRY_MAX_MS (D1752: a person's pause after a too-slow search
+ * is 20 s or more, so the page says so at once instead of "Searching…" and then a failure).
+ */
 export function retryDelay(reason: unknown): number | null {
-  if (!(reason instanceof ApiError) || reason.status !== 429) return null;
-  return Math.min(FILE_SEARCH_RETRY_MAX_MS, Math.max(0, (reason.retryAfter ?? 1) * 1000));
+  if (!(reason instanceof ApiError)) return null;
+  if (reason.status !== 429 && !(reason.status === 503 && searchPoolCode(reason) === "SEARCH_BUSY")) return null;
+  const ms = Math.max(0, (reason.retryAfter ?? 1) * 1000);
+  return ms > FILE_SEARCH_RETRY_MAX_MS ? null : ms;
 }
 
 /**
@@ -150,7 +157,7 @@ export function useFileSearch(query: string, enabled: boolean, count?: (hit: Fil
           return run();
         })
         .then((response) => { if (!signal.aborted) setLoaded({ key, status: "ready", ...response, error: "" }); })
-        .catch((reason: unknown) => { if (!signal.aborted) setLoaded({ key, status: "error", results: [], truncated: false, capped: false, canMore: false, error: searchErrorMessage(reason) }); });
+        .catch((reason: unknown) => { if (!signal.aborted) setLoaded({ key, status: "error", results: [], truncated: false, capped: false, canMore: false, error: searchErrorMessage(reason), code: searchPoolCode(reason) }); });
     }, debounceMs);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [active, key, attempt]);
@@ -171,7 +178,7 @@ export function useFileSearch(query: string, enabled: boolean, count?: (hit: Fil
   }, [current, key, query, more]);
   useEffect(() => () => moreRef.current?.abort(), []);
   const moreStatus = more && more.key === key ? more.status : "idle" as const;
-  return { active, status: !active ? "idle" as const : current?.status ?? "loading" as const, results: current?.results ?? [], truncated: current?.truncated ?? false, capped: current?.capped ?? false, canMore: current?.canMore ?? false, moreStatus, loadMore, error: current?.error ?? "", retry };
+  return { active, status: !active ? "idle" as const : current?.status ?? "loading" as const, results: current?.results ?? [], truncated: current?.truncated ?? false, capped: current?.capped ?? false, canMore: current?.canMore ?? false, moreStatus, loadMore, error: current?.error ?? "", code: current?.code ?? null, retry };
 }
 
 /** Whether the text matched (a snippet with a highlighted word), not only the name. */
