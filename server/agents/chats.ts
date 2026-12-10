@@ -1,4 +1,6 @@
 import { audit, db, now } from "../db";
+import { runSearch } from "../searchPool";
+import type { SearchTask } from "../searchTask";
 import { purgeAfterFrom } from "../bin";
 import { AGENT_BOUNDS, type ChatAttachment, type ChatDetail, type ChatMessage, type ChatSummary, type TokenUsage, type ToolCallView } from "../../shared/agents";
 import { usableAgent, type AgentRow } from "./agentsService";
@@ -78,15 +80,29 @@ function summaryRows(where: string, params: Record<string, string>, viewerId: st
   });
 }
 
-/** The owner's live chats, pinned first then newest, optionally filtered by a title or message search. */
-export function listChats(userId: string, options: { q?: string; limit?: number } = {}): ChatSummary[] {
+/**
+ * The full-text step of a chat search (T860): the owner's chats whose title or messages hold every
+ * word as a prefix (each word once: a repeated one matches the same chats). Owner-scoped inside the
+ * FTS stage (review L4): other people's matches never fill the 500 before the owner's. Null when no
+ * word is left.
+ */
+export function planChatSearch(userId: string, q: string): SearchTask | null {
+  const words = [...new Set(q.trim().split(/\s+/).filter(Boolean).slice(0, 8).map((term) => `"${term.replace(/"/g, "")}"*`).filter((term) => term !== '""*'))];
+  if (!words.length) return null;
+  return { sql: "SELECT DISTINCT chat_id FROM chat_fts WHERE chat_fts MATCH $terms AND owner_id = $userId LIMIT 500", params: { terms: words.join(" "), userId } };
+}
+
+/**
+ * The owner's live chats, pinned first then newest, optionally filtered by a title or message search
+ * (its full-text step in a search executor, T860: it can be SEARCH_TOO_SLOW or SEARCH_BUSY).
+ */
+export async function listChats(userId: string, options: { q?: string; limit?: number } = {}): Promise<ChatSummary[]> {
   const limit = Math.min(Math.max(options.limit ?? 200, 1), 500);
   const q = options.q?.trim();
   if (q) {
-    const terms = q.split(/\s+/).filter(Boolean).slice(0, 8).map((term) => `"${term.replace(/"/g, "")}"*`).filter((term) => term !== '""*').join(" ");
-    if (!terms) return [];
-    // Owner-scoped inside the FTS stage (review L4): other people's matches never fill the 500 before the owner's.
-    const ids = (db.query("SELECT DISTINCT chat_id FROM chat_fts WHERE chat_fts MATCH ? AND owner_id = ? LIMIT 500").all(terms, userId) as Array<{ chat_id: string }>).map((row) => row.chat_id);
+    const task = planChatSearch(userId, q);
+    if (!task) return [];
+    const ids = ((await runSearch(task, userId)).rows as Array<{ chat_id: string }>).map((row) => row.chat_id);
     if (ids.length === 0) return [];
     const marks = ids.map((_, index) => `$id${index}`).join(",");
     return summaryRows(`c.owner_id = $userId AND c.deleted_at IS NULL AND c.id IN (${marks}) ORDER BY c.pinned DESC, c.updated_at DESC LIMIT ${limit}`, { userId, ...Object.fromEntries(ids.map((id, index) => [`id${index}`, id])) }, userId);

@@ -66,6 +66,9 @@ process.env.USER_STORAGE_QUOTA_BYTES = "12582912";
 process.env.MIN_FREE_DISK_BYTES = "0";
 // Lane BACKUP: no scheduled online backup of the test data directory (tests/backupRoutes.test.ts runs jobs itself).
 process.env.BACKUP_ENABLED = "false";
+// T860: full-text searches run in one executor process per test run (tests/searchPool*.test.ts cover
+// more, and SEARCH_WORKERS=0); the harness cleanup stops it.
+process.env.SEARCH_WORKERS ??= "1";
 
 // S3 storage slice: `MYNOTES_TEST_STORAGE=s3 bun test <files>` runs the shared server against an
 // in-process fake S3 (tests/support/fakeS3.ts) instead of DATA_DIR; the default run stays on the local
@@ -89,6 +92,7 @@ export const serverOptions = serverModule.default;
 // enough to time out under host load (server/passwords.ts).
 (await import("../../server/passwords")).setPasswordCostForTests(true);
 export const { db } = await import("../../server/db");
+const { stopSearchPool } = await import("../../server/searchPool");
 // The test database is thrown away after the run, so it skips fsync: under host load (Docker verify
 // beside other suites) a commit's fsync on overlayfs stalled ordinary tests past Bun's 5 s timeout.
 db.exec("PRAGMA synchronous = OFF");
@@ -98,6 +102,7 @@ reservation?.release();
 
 (globalThis as { __mynotesHarnessCleanup?: () => void }).__mynotesHarnessCleanup = () => {
   server.stop(true);
+  stopSearchPool();
   fakeS3?.stop();
   rmSync(dataDir, { recursive: true, force: true });
 };

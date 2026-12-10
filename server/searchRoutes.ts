@@ -1,9 +1,11 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { readableNotePredicate, visibleNoteFolderIdExpression } from "./access";
 import type { AppEnv } from "./auth";
 import { db } from "./db";
 import { buildFtsQuery, HIT_END, HIT_START, MAX_QUERY_LENGTH, toSegments, type Segment } from "./search";
-import { MARKED_SNIPPETS, pageSnippets, type FtsTextSource } from "./searchSnippets";
+import { MARKED_SNIPPETS, type FtsTextSource } from "./searchSnippets";
+import { type SearchTask, type SearchTaskResult } from "./searchTask";
+import { runSearch, SearchPoolError, searchPoolErrorResponse } from "./searchPool";
 import { searchCollectionRows, type RowSearchHit } from "./collections/search";
 import { searchWhiteboards, type WhiteboardSearchHit } from "./whiteboards/search";
 import { searchDocuments, type DocumentSearchHit } from "./documentSearch";
@@ -81,9 +83,9 @@ function searchCollectionNames(userId: string, q: string, limit: number) {
  * (owner-scoped inside the FTS stage); never chats shared with them. Only for a role that may chat
  * while Chat is set up, as every /api/chats route.
  */
-function searchChatHits(userId: string, role: Role, q: string, limit: number) {
+async function searchChatHits(userId: string, role: Role, q: string, limit: number) {
   if (!q.trim() || !mayChatNow(role)) return { results: [], truncated: false };
-  const chats = listChats(userId, { q: q.slice(0, 200), limit: limit + 1 });
+  const chats = await listChats(userId, { q: q.slice(0, 200), limit: limit + 1 });
   return {
     results: chats.slice(0, limit).map((chat) => {
       const title = chat.title || "Untitled chat";
@@ -100,17 +102,23 @@ function searchChatHits(userId: string, role: Role, q: string, limit: number) {
  * own section. Each scope runs its own access predicate (nothing new is reachable through All).
  * D1341 adds cards, events, and the caller's own chats; D1342 collection names ahead of row hits.
  */
+/** A section of `scope=all` that failed: a search stopped or refused by the pool says why (its code), others the generic line. */
+function sectionError(error: unknown): { error: string; code?: string } {
+  if (error instanceof SearchPoolError) return { error: error.message, code: error.code };
+  return { error: "This section could not be searched" };
+}
+
 async function searchAll(userId: string, role: Role, q: string): Promise<{ sections: SearchSection[] }> {
   const limit = ALL_SEARCH_PER_SCOPE;
-  const builtins: Array<{ scope: string; label: string; run: () => { results: unknown[]; truncated: boolean } }> = [
-    { scope: "notes", label: "Notes", run: () => refs(searchNotes(userId, q, { folder: "all", limit }), noteRef) },
+  const builtins: Array<{ scope: string; label: string; run: () => { results: unknown[]; truncated: boolean } | Promise<{ results: unknown[]; truncated: boolean }> }> = [
+    { scope: "notes", label: "Notes", run: async () => refs(await searchNotes(userId, q, { folder: "all", limit }), noteRef) },
     { scope: "cards", label: "Tasks", run: () => searchCardHits(userId, q, limit) },
     { scope: "events", label: "Calendar", run: () => searchEventHits(userId, q, limit) },
-    { scope: "files", label: "Files", run: () => refs(searchDocuments(userId, q, limit), fileRef) },
-    { scope: "whiteboards", label: "Whiteboards", run: () => refs(searchWhiteboards(userId, q, limit), whiteboardRef) },
-    { scope: "collections", label: "Collections", run: () => {
+    { scope: "files", label: "Files", run: async () => refs(await searchDocuments(userId, q, limit), fileRef) },
+    { scope: "whiteboards", label: "Whiteboards", run: async () => refs(await searchWhiteboards(userId, q, limit), whiteboardRef) },
+    { scope: "collections", label: "Collections", run: async () => {
       const named = searchCollectionNames(userId, q, limit);
-      const rows = refs(searchCollectionRows(userId, q, { collection: "all", limit }), rowRef);
+      const rows = refs(await searchCollectionRows(userId, q, { collection: "all", limit }), rowRef);
       return { results: [...named, ...rows.results].slice(0, limit), truncated: rows.truncated || named.length + rows.results.length > limit };
     } },
     ...(role === "guest" ? [] : [
@@ -122,18 +130,18 @@ async function searchAll(userId: string, role: Role, q: string): Promise<{ secti
   const sections: SearchSection[] = [];
   for (const builtin of builtins) {
     try {
-      const { results, truncated } = builtin.run();
+      const { results, truncated } = await builtin.run();
       sections.push({ scope: builtin.scope, label: builtin.label, results, truncated });
-    } catch {
-      sections.push({ scope: builtin.scope, label: builtin.label, results: [], truncated: false, error: "This section could not be searched" });
+    } catch (error) {
+      sections.push({ scope: builtin.scope, label: builtin.label, results: [], truncated: false, ...sectionError(error) });
     }
   }
   for (const def of modules) {
     try {
       const { results, truncated } = await def.search({ userId, role, q, limit });
       sections.push({ scope: def.scope, label: def.label, results: results.slice(0, limit), truncated: truncated || results.length > limit });
-    } catch {
-      sections.push({ scope: def.scope, label: def.label, results: [], truncated: false, error: "This section could not be searched" });
+    } catch (error) {
+      sections.push({ scope: def.scope, label: def.label, results: [], truncated: false, ...sectionError(error) });
     }
   }
   return { sections };
@@ -156,8 +164,12 @@ export const SEARCH_RATE_LIMIT = 20;
 export const SEARCH_RATE_WINDOW_MS = 10_000;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
-/** The deepest Files page a search may ask for (D1727): the Files page asks for at most 20 + 50 + 50. */
-export const MAX_FILES_OFFSET = 200;
+/**
+ * The deepest Files page a search may ask for (D1727, D1749): the Files page reads 20 + 50 + 50 on its
+ * own, then two pages of 50 per "Check more matches". The ranked query matches every
+ * row whatever the offset; skipping rows adds little (D1749: 10,000 matches, offset 0 / 1,000: 57 / 86 ms).
+ */
+export const MAX_FILES_OFFSET = 1_000;
 
 const searchRequests = new Map<string, number[]>();
 
@@ -213,14 +225,14 @@ const searchSql = (folderFilter: string) => `
           AND ${readableNotePredicate})
     )
     ${folderFilter}
-  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC
+  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC, note_fts.rowid
   LIMIT $limit
 `;
 
-const queries = {
-  all: db.query(searchSql("")),
-  shared: db.query(searchSql("AND n.owner_id <> $userId")),
-  folder: db.query(searchSql(`AND ${folderIdExpression} = $folderId`))
+const noteSql = {
+  all: searchSql(""),
+  shared: searchSql("AND n.owner_id <> $userId"),
+  folder: searchSql(`AND ${folderIdExpression} = $folderId`)
 };
 
 type SearchRow = Omit<NoteSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number };
@@ -230,34 +242,38 @@ export const NOTE_TEXT: FtsTextSource = Object.freeze({ table: "note_fts", title
 /** `search_notes` previews: the same 16 words, without markers. */
 const PLAIN_NOTE_SNIPPETS = Object.freeze({ tokens: 16, start: "", end: "" });
 
+type NoteSearchOptions = { folder: "all" | "shared" | string; limit: number };
+
 /**
  * Stage 1 is the ranked, access-checked query above (the ACL before LIMIT); it selects the index
  * rowid where it selected snippet() (D1721): the page's previews are built afterwards from those
- * rows only (server/searchSnippets.ts).
+ * rows only (server/searchSnippets.ts). Null when the query has nothing searchable.
  */
-export function searchNotes(userId: string, q: string, options: { folder: "all" | "shared" | string; limit: number }) {
+export function planNotes(userId: string, q: string, options: NoteSearchOptions): SearchTask | null {
   const query = buildFtsQuery(q);
-  if (query === null) return { results: [] as NoteSearchHit[], truncated: false };
-  const params = {
-    userId,
-    query,
-    hitStart: HIT_START,
-    hitEnd: HIT_END,
-    limit: options.limit + 1
-  };
-  const rows = (options.folder === "all"
-    ? queries.all.all(params)
-    : options.folder === "shared"
-      ? queries.shared.all(params)
-      : queries.folder.all({ ...params, folderId: options.folder })) as SearchRow[];
-  const page = rows.slice(0, options.limit);
-  const snippets = pageSnippets(NOTE_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
-  const results = page.map(({ title_marked, fts_rowid, ...row }, index): NoteSearchHit => ({
+  if (query === null) return null;
+  const params = { userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: options.limit + 1 };
+  const page = { limit: options.limit, source: NOTE_TEXT, query, style: MARKED_SNIPPETS };
+  if (options.folder === "all") return { sql: noteSql.all, params, page };
+  if (options.folder === "shared") return { sql: noteSql.shared, params, page };
+  return { sql: noteSql.folder, params: { ...params, folderId: options.folder }, page };
+}
+
+/** The search page's and ⌘K's hits from a run of `planNotes`. */
+export function shapeNotes(found: SearchTaskResult, options: NoteSearchOptions) {
+  const rows = found.rows as SearchRow[];
+  const results = rows.slice(0, options.limit).map(({ title_marked, fts_rowid, ...row }, index): NoteSearchHit => ({
     ...row,
     title: toSegments(title_marked),
-    snippet: toSegments(snippets[index]!)
+    snippet: toSegments(found.texts[index]!.marked)
   }));
   return { results, truncated: rows.length > options.limit };
+}
+
+export async function searchNotes(userId: string, q: string, options: NoteSearchOptions) {
+  const task = planNotes(userId, q, options);
+  if (task === null) return { results: [] as NoteSearchHit[], truncated: false };
+  return shapeNotes(await runSearch(task, userId), options);
 }
 
 /** An MCP search hit (D32): published text only, plain strings, no scores. */
@@ -296,41 +312,64 @@ const publishedSearchSql = (keyCondition: string) => `
     AND ${readableNotePredicate}
     AND ($folderId IS NULL OR ${folderIdExpression} = $folderId)
     AND ${keyCondition}
-  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC
+  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC, note_fts.rowid
   LIMIT $limit
 `;
-const publishedSearch = db.query(publishedSearchSql("1"));
+const publishedSql = publishedSearchSql("1");
+
+/** `payer`: whose search executor time it counts against (T861), when not `userId`'s: access stays `userId`'s. */
+type PublishedSearchOptions = { folderId: string | null; limit: number; keyScope?: SqlFilter; payer?: string };
 
 /**
  * `keyScope` (Wave 34): an API key limited to chosen notes or folders passes its filter over
  * `n.id` and `n.folder_id`, applied before the LIMIT so results and `truncated` only count them.
  */
-export function searchPublishedNotes(userId: string, q: string, options: { folderId: string | null; limit: number; keyScope?: SqlFilter }) {
+export function planPublishedNotes(userId: string, q: string, options: PublishedSearchOptions): SearchTask | null {
   const query = buildFtsQuery(q);
-  if (query === null) return { results: [] as PublishedSearchHit[], truncated: false };
+  if (query === null) return null;
   const scope = options.keyScope ?? NO_FILTER;
-  const statement = scope.sql === "1" ? publishedSearch : db.query(publishedSearchSql(scope.sql));
-  const rows = statement.all({
-    ...scope.params,
-    userId,
-    query,
-    folderId: options.folderId,
-    limit: options.limit + 1
-  }) as Array<Omit<PublishedSearchHit, "snippet"> & { fts_rowid: number }>;
-  const page = rows.slice(0, options.limit);
-  const snippets = pageSnippets(NOTE_TEXT, query, page.map((row) => row.fts_rowid), PLAIN_NOTE_SNIPPETS);
-  const results = page.map(({ fts_rowid, ...row }, index): PublishedSearchHit => {
+  return {
+    sql: scope.sql === "1" ? publishedSql : publishedSearchSql(scope.sql),
+    params: { ...scope.params, userId, query, folderId: options.folderId, limit: options.limit + 1 },
+    page: { limit: options.limit, source: NOTE_TEXT, query, style: PLAIN_NOTE_SNIPPETS }
+  };
+}
+
+/** `search_notes` hits from a run of `planPublishedNotes`. */
+export function shapePublishedNotes(found: SearchTaskResult, options: { limit: number }) {
+  const rows = found.rows as Array<Omit<PublishedSearchHit, "snippet"> & { fts_rowid: number }>;
+  const results = rows.slice(0, options.limit).map(({ fts_rowid, ...row }, index): PublishedSearchHit => {
     // The columns in the order the tool has always listed them.
     const { id, title, version, ...rest } = row;
-    return { id, title, version, snippet: snippets[index]!, ...rest };
+    return { id, title, version, snippet: found.texts[index]!.marked, ...rest };
   });
   return { results, truncated: rows.length > options.limit };
+}
+
+export async function searchPublishedNotes(userId: string, q: string, options: PublishedSearchOptions) {
+  const task = planPublishedNotes(userId, q, options);
+  if (task === null) return { results: [] as PublishedSearchHit[], truncated: false };
+  return shapePublishedNotes(await runSearch(task, options.payer ?? userId), options);
 }
 
 const invalid = (detail: string) => ({ error: "Invalid request", details: [detail] });
 
 export function registerSearchRoutes(app: Hono<AppEnv>) {
   app.get("/api/search", async (c) => {
+    try {
+      return await searchRoute(c);
+    } catch (error) {
+      // T860: a search stopped at its deadline (503 SEARCH_TOO_SLOW) or refused (SEARCH_BUSY, Retry-After).
+      if (!(error instanceof SearchPoolError)) throw error;
+      const { status, body, headers } = searchPoolErrorResponse(error);
+      for (const [name, value] of Object.entries(headers)) c.header(name, value);
+      return c.json(body, status);
+    }
+  });
+}
+
+async function searchRoute(c: Context<AppEnv>) {
+  {
     const userId = c.get("user").id;
     const retryAfter = searchRateLimited(userId);
     if (retryAfter) {
@@ -367,20 +406,20 @@ export function registerSearchRoutes(app: Hono<AppEnv>) {
     // Events (D1341): titles on calendars the caller can read (T61).
     if (scope === "events") return c.json(searchEventHits(userId, q, limit));
     // Chats (D1341): the caller's own only; guests and roles that may not chat get nothing.
-    if (scope === "chats") return c.json(role === "guest" ? { results: [], truncated: false } : searchChatHits(userId, role, q, limit));
+    if (scope === "chats") return c.json(role === "guest" ? { results: [], truncated: false } : await searchChatHits(userId, role, q, limit));
     // Whiteboards (Wave 23, D204): names and text elements of boards the caller can read (T171).
-    if (scope === "whiteboards") return c.json(refs(searchWhiteboards(userId, q, limit), whiteboardRef));
+    if (scope === "whiteboards") return c.json(refs(await searchWhiteboards(userId, q, limit), whiteboardRef));
     // Files (lane FTS, 060): names and text of Files documents the caller can list, as read_document_text allows.
-    if (scope === "files") return c.json(refs(searchDocuments(userId, q, limit, offset), fileRef));
+    if (scope === "files") return c.json(refs(await searchDocuments(userId, q, limit, offset), fileRef));
     // Analytics reports (Wave 45, D418): titles only, the caller's own; guests have no Reports module.
     if (scope === "reports") return c.get("user").role === "guest" ? c.json({ results: [], truncated: false }) : c.json(refs(searchReports(userId, q, limit), reportRef));
     if (scope === "collections") {
       // Collection rows (Wave 11): `collection` is all or one collection id; the ACL is in the query.
       const collection = (c.req.query("collection") ?? "all").toLowerCase();
       if (collection !== "all" && !uuid.safeParse(collection).success) return c.json(invalid("collection must be all or a collection id"), 400);
-      return c.json(refs(searchCollectionRows(userId, q, { collection, limit }), rowRef));
+      return c.json(refs(await searchCollectionRows(userId, q, { collection, limit }), rowRef));
     }
     if (folder !== "all" && folder !== "shared" && !uuid.safeParse(folder).success) return c.json(invalid("folder must be all, shared, or a folder id"), 400);
-    return c.json(refs(searchNotes(userId, q, { folder, limit }), noteRef));
-  });
+    return c.json(refs(await searchNotes(userId, q, { folder, limit }), noteRef));
+  }
 }

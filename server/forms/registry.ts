@@ -15,7 +15,9 @@ import { currentSet, summarize } from "../questions/service";
 import { formIdOf, formRow, formRowById, levelOf, listItem, respondableSql, syncSchedules, type FormRow } from "./service";
 import { formPath } from "../../shared/forms";
 import { WORK_KIND_ICONS } from "../../shared/workRefs";
-import { pageSnippets, PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
+import { PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
+import { rankedMatches, type SearchTask, type SearchTaskResult } from "../searchTask";
+import { runSearch } from "../searchPool";
 
 const slog = logger("forms");
 
@@ -173,30 +175,51 @@ const ftsQuery = (q: string) => q.trim().split(/\s+/).filter(Boolean).slice(0, 8
 /** Where form texts are (migration 091): previews are built for the returned page only (D1721). */
 export const FORM_TEXT: FtsTextSource = Object.freeze({ table: "forms_fts", title: "title", body: "body", bodyIndex: 2 });
 
+/** The scope's ranked query (⌘K, `scope=forms`), with the page's previews but polls' (they show their kind). */
+export function planFormsScope(userId: string, q: string, limit: number): SearchTask | null {
+  const match = ftsQuery(q);
+  if (!match) return null;
+  return {
+    sql: `SELECT f.*, m.fts_rowid FROM ${rankedMatches("forms_fts", "$match")} CROSS JOIN forms_fts x ON x.rowid = m.fts_rowid JOIN forms f ON f.id = x.form_id
+      WHERE (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY m.fts_rank, m.fts_rowid LIMIT $limit`,
+    params: { match, userId, limit: limit + 1 },
+    page: { limit, source: FORM_TEXT, query: match, style: PLAIN_MODULE_SNIPPETS, skip: { column: "kind", values: ["poll", "time_poll"] } }
+  };
+}
+
+export function shapeFormsScope(found: SearchTaskResult, limit: number) {
+  const rows = found.rows as Array<FormRow & { fts_rowid: number }>;
+  return {
+    results: rows.slice(0, limit).map((row, index) => ({ kind: "form" as const, id: row.id, title: row.title, snippet: (row.kind === "poll" ? "Poll" : row.kind === "time_poll" ? "Find a time" : found.texts[index]?.marked || "Form").slice(0, 200), href: formPath(row.title, row.short_id), updatedAt: row.updated_at })),
+    truncated: rows.length > limit
+  };
+}
+
 export const formsSearchScope: SearchScopeDef = {
   scope: "forms", label: "Forms", module: "forms", roles: ["admin", "member", "viewer", "guest"],
-  search: ({ userId, q, limit }) => {
-    const match = ftsQuery(q);
-    if (!match) return { results: [], truncated: false };
-    const rows = db.query(`SELECT f.*, forms_fts.rowid AS fts_rowid FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id
-      WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank LIMIT $limit`).all({ match, userId, limit: limit + 1 }) as Array<FormRow & { fts_rowid: number }>;
-    // Previews for the returned page only, and only where one is shown (polls show their kind).
-    const page = rows.slice(0, limit);
-    const previewed = page.filter((row) => row.kind !== "poll" && row.kind !== "time_poll");
-    const snips = new Map(pageSnippets(FORM_TEXT, match, previewed.map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS).map((snip, index) => [previewed[index]!.id, snip]));
-    return {
-      results: page.map((row) => ({ kind: "form" as const, id: row.id, title: row.title, snippet: (row.kind === "poll" ? "Poll" : row.kind === "time_poll" ? "Find a time" : snips.get(row.id) || "Form").slice(0, 200), href: formPath(row.title, row.short_id), updatedAt: row.updated_at })),
-      truncated: rows.length > limit
-    };
+  search: async ({ userId, q, limit }) => {
+    const task = planFormsScope(userId, q, limit);
+    if (task === null) return { results: [], truncated: false };
+    return shapeFormsScope(await runSearch(task, userId), limit);
   }
 };
 
-/** The `search_forms` tool's query (same predicate as the scope). */
-export function searchForms(userId: string, q: string, limit = 20) {
+/** The `search_forms` tool's query (same predicate as the scope; no previews). */
+export function planForms(userId: string, q: string, limit = 20): SearchTask | null {
   const match = ftsQuery(q);
-  if (!match) return [];
-  const rows = db.query(`SELECT f.* FROM forms_fts JOIN forms f ON f.id = forms_fts.form_id WHERE forms_fts MATCH $match AND (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY rank LIMIT $limit`).all({ match, userId, limit }) as FormRow[];
-  return rows.map((row) => listItem(row, userId));
+  if (!match) return null;
+  return {
+    sql: `SELECT f.* FROM ${rankedMatches("forms_fts", "$match")} CROSS JOIN forms_fts x ON x.rowid = m.fts_rowid JOIN forms f ON f.id = x.form_id
+      WHERE (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY m.fts_rank, m.fts_rowid LIMIT $limit`,
+    params: { match, userId, limit }
+  };
+}
+
+export const shapeForms = (found: SearchTaskResult, userId: string) => (found.rows as FormRow[]).map((row) => listItem(row, userId));
+
+export async function searchForms(userId: string, q: string, limit = 20) {
+  const task = planForms(userId, q, limit);
+  return task === null ? [] : shapeForms(await runSearch(task, userId), userId);
 }
 
 // ---------------------------------------------------------------- datasets (§B.10)

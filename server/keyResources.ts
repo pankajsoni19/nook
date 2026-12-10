@@ -162,15 +162,25 @@ export const grantsOfKey = (key: McpKeyContext) => key.grants ?? grantsForScopes
 export type SqlFilter = { sql: string; params: Record<string, string> };
 
 export const NO_FILTER: SqlFilter = { sql: "1", params: {} };
-export const NOTHING: SqlFilter = { sql: "0", params: {} };
 
-let filterCounter = 0;
+const sha256Prefix = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex").slice(0, 32);
+let reachHash = sha256Prefix;
+/** Test hook: the hash `reachFilter` names its parameters with (to force a collision); null for SHA-256. */
+export function setReachHashForTests(hash: ((text: string) => string) | null) {
+  reachHash = hash ?? sha256Prefix;
+}
+export const NOTHING: SqlFilter = { sql: "0", params: {} };
 
 /**
  * The condition that keeps only rows the reach covers. `columns` maps each kind a row can be
  * anchored on to its SQL column (for notes: `{ note: "n.id", folder: "n.folder_id" }`). "all" is
  * `1`; nothing (or only kinds the row cannot anchor on) is `0`. Parameters are JSON arrays read
- * with json_each, so a long selection is one bound value per kind.
+ * with json_each, so a long selection is one bound value per kind. A parameter is named after what
+ * it holds (128 bits of the SHA-256 of its column and ids), so the same key asks the same SQL every
+ * time: a statement is cached once per query and key reach (on the server's connection and in each
+ * search executor), and two filters in one statement share a name only when they bind the same
+ * value. Should two lists of one filter still hash alike, the later takes the name with `_2` (`_3`, …)
+ * appended, in the same order every time: a name never binds another list's ids.
  */
 export function reachFilter(reach: ScopeReach, columns: Partial<Record<ResourceKind, string>>): SqlFilter {
   if (reach === "all") return NO_FILTER;
@@ -180,8 +190,11 @@ export function reachFilter(reach: ScopeReach, columns: Partial<Record<ResourceK
   for (const [kind, column] of Object.entries(columns) as Array<[ResourceKind, string]>) {
     const ids = reach.kinds.get(kind);
     if (!ids?.size) continue;
-    const name = `keyReach${(filterCounter = (filterCounter + 1) % 1_000_000)}`;
-    params[name] = JSON.stringify([...ids]);
+    const value = JSON.stringify([...ids]);
+    const base = `keyReach_${reachHash(`${column}\u0000${value}`)}`;
+    let name = base;
+    for (let suffix = 2; params[name] !== undefined && params[name] !== value; suffix += 1) name = `${base}_${suffix}`;
+    params[name] = value;
     terms.push(`${column} IN (SELECT value FROM json_each($${name}))`);
   }
   return terms.length ? { sql: `(${terms.join(" OR ")})`, params } : NOTHING;

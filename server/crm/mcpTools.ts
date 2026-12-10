@@ -74,7 +74,7 @@ export const crmMcpTools: McpToolSpec[] = [
     name: "search_crm", title: "Search contacts, companies, deals, and notes", description: "Full-text search over contacts (names, emails, phones, company), companies (name, domain), deals (title), and logged interactions, in books you can read.",
     scopes: ["crm:read"], access: { mode: "list", lists: ["contact_book"] }, write: false, annotations: { readOnlyHint: true },
     inputSchema: z.object({ q: z.string().trim().min(1).max(200), entity: z.enum(["contact", "company", "deal", "interaction"]).optional(), limit: z.number().int().min(1).max(50).optional() }).strict(),
-    handler: ({ q, entity, limit }, key) => ({ results: searchCrm(key.userId, q, entity ?? null, limit ?? 20, keyContainerIds(key, "crm:read", "contact_book")) })
+    handler: async ({ q, entity, limit }, key) => ({ results: await searchCrm(key.userId, q, entity ?? null, limit ?? 20, keyContainerIds(key, "crm:read", "contact_book")) })
   }),
   defineTool({
     name: "list_contacts", title: "List contacts", description: "Contacts in books you can read (one book with bookId), filtered (fields: name, email, company, owner, lifecycle, tag, source, last_interaction, created, or a custom field's id or name) and keyset paged. Emails and phones come from get_contact.",

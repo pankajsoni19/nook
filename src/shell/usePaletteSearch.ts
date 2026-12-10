@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../api";
 import { isSearchable, SEARCH_MAX_CHARS } from "../search/searchApi";
 import type { SearchSection } from "../../shared/workspaceSearch";
+import { sectionsNotice } from "../ui/workspaceApi";
 
 /**
  * The palette's search across apps (D1340): `GET /api/search?scope=all` once the trimmed query has two
@@ -15,6 +16,9 @@ export type PaletteSearchRun = (query: string, signal: AbortSignal) => Promise<S
 export type PaletteSearchState = { status: "idle" | "loading" | "ready" | "error"; query: string; sections: SearchSection[]; message?: string };
 
 export const PALETTE_SEARCH_DEBOUNCE_MS = 250;
+
+/** T860: the status line when some apps' sections were not searched (shared with the Link to work picker). */
+export { sectionsNotice };
 export const PALETTE_SEARCH_RETRY_MS = 3000;
 const IDLE: PaletteSearchState = { status: "idle", query: "", sections: [] };
 
@@ -25,7 +29,7 @@ export function usePaletteSearch(query: string, run: PaletteSearchRun | undefine
   useEffect(() => {
     if (!run || !isSearchable(trimmed)) { setState(IDLE); return; }
     const cached = cache.current.get(trimmed);
-    if (cached) { setState({ status: "ready", query: trimmed, sections: cached }); return; }
+    if (cached) { setState({ status: "ready", query: trimmed, sections: cached, message: sectionsNotice(cached) }); return; }
     const controller = new AbortController();
     // Earlier results stay on screen while the next query is asked (no flicker as the person types).
     setState((current) => ({ ...current, status: "loading", message: undefined }));
@@ -33,8 +37,10 @@ export function usePaletteSearch(query: string, run: PaletteSearchRun | undefine
     const ask = (retry: boolean) => {
       run(trimmed, controller.signal).then((sections) => {
         if (controller.signal.aborted) return;
-        cache.current.set(trimmed, sections);
-        setState({ status: "ready", query: trimmed, sections });
+        const message = sectionsNotice(sections);
+        // A section stopped or refused is asked again next time, not remembered.
+        if (!message) cache.current.set(trimmed, sections);
+        setState({ status: "ready", query: trimmed, sections, message });
       }, (reason: unknown) => {
         if (controller.signal.aborted) return;
         const limited = reason instanceof ApiError && reason.status === 429;

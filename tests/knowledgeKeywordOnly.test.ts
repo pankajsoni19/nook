@@ -146,6 +146,44 @@ describe("only Claude configured", () => {
   });
 });
 
+describe("a keyword ranking stopped or refused by the search executors (T860)", () => {
+  test("Try it answers 503 SEARCH_TOO_SLOW, then 429 SEARCH_BUSY with Retry-After; MCP and an agent's tool say the same code", async () => {
+    const pool = await import("../server/searchPool");
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    // An executor that opens and then never answers: every search passes the deadline.
+    const silent = join(mkdtempSync(join(tmpdir(), "nook-kb-executor-")), "silent.ts");
+    writeFileSync(silent, `process.on("message", (m) => { if (m.kind === "open") process.send({ kind: "opened", ok: true }); });\nprocess.on("disconnect", () => process.exit(0));\nprocess.send({ kind: "ready" });\n`);
+    const before = pool.searchPoolSettingsForTests();
+    pool.setSearchExecutorForTests(silent);
+    pool.configureSearchPoolForTests({ workers: 1, deadlineMs: 200 });
+    try {
+      const stopped = await request(`/knowledge/${kbId}/search`, { method: "POST", body: JSON.stringify({ query: "refunds annual plans" }) }, owner);
+      expect(stopped.status).toBe(503);
+      expect(stopped.headers.get("Retry-After")).toBeNull();
+      expect(await stopped.json()).toEqual({ error: "This search took too long and was stopped. Try more specific words.", code: "SEARCH_TOO_SLOW" });
+      const refused = await request(`/knowledge/${kbId}/search`, { method: "POST", body: JSON.stringify({ query: "refunds" }) }, owner);
+      expect(refused.status).toBe(429);
+      expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThanOrEqual(19);
+      expect(await refused.json()).toEqual({ error: "Too many searches are running. Try again in a moment.", code: "SEARCH_BUSY" });
+      const key = createApiKey(owner.userId, { name: "Stopped key", surfaces: "mcp", grants: [{ module: "agents", permission: "read", resourceKind: null, resourceId: null }], expiresInDays: 30 });
+      const viaMcp = await invokeMcpToolForTests("search_knowledge", { query: "pause subscription", kb: kbId }, key.id);
+      expect(viaMcp.isError).toBe(true);
+      expect(JSON.parse(viaMcp.content[0]!.text)).toMatchObject({ code: "SEARCH_BUSY" });
+      const agent = await send(owner, "POST", "/agents", { name: "Stopped bot", providerId: claudeId, tools: [{ source: "knowledge", kbId }] });
+      const row = db.query("SELECT * FROM agents WHERE id = ?").get(agent.body.agent.id) as AgentRow;
+      const tool = resolveTools(row, { userId: owner.userId, role: "member" }).find((item) => item.kind === "knowledge")!;
+      const outcome = await runKnowledgeTool(tool.knowledge!, { query: "refunds" }, { agent: { id: row.id, owner_id: row.owner_id }, runner: { userId: owner.userId }, runId: crypto.randomUUID() });
+      expect(outcome.ok).toBe(false);
+      expect(outcome.text).toContain("SEARCH_BUSY");
+    } finally {
+      pool.setSearchExecutorForTests(null);
+      pool.configureSearchPoolForTests(before);
+    }
+  });
+});
+
 describe("Change embedding model: keyword-only to an embedding provider and back", () => {
   test("an admin adds Voyage AI: it becomes the default for new bases and an option for this one", async () => {
     const created = await send(admin, "POST", "/agents/admin/providers", { name: `Voyage (keyword) ${crypto.randomUUID().slice(0, 6)}`, baseUrl: voyage.baseUrl, apiKey: "pa-test-keyword-0001", compat: { flavor: "voyage" } });

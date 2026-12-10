@@ -38,6 +38,7 @@ import { scheduleDocumentIndex } from "./documentSearch";
 import { createDraftNote, discardDraft, DraftActionError, hasDraftDelta, isBlankNote, moveNoteToBin, publishDraft, purgeBlankNote, writeDraftLocked } from "./noteDrafts";
 import { resolveNoteDraftProposals } from "./inbox/noteDraftProposals";
 import { registerSearchRoutes } from "./searchRoutes";
+import { stopSearchPool } from "./searchPool";
 import { registerTaskRoutes } from "./tasks/routes";
 import { registerReactionRoutes } from "./reactions/routes";
 import { registerSprintRoutes } from "./tasks/sprintRoutes";
@@ -48,7 +49,7 @@ import { registerWhiteboardRoutes } from "./whiteboards/routes";
 import { WHITEBOARD_IMPORT_MAX_BYTES } from "./whiteboards/import";
 import { registerVaultRoutes } from "./vault/routes";
 import { registerAgentRoutes } from "./agents/routes";
-import { noteServer, SERVER_IDLE_TIMEOUT_SECONDS } from "./longRequests";
+import { serveRequest, SERVER_IDLE_TIMEOUT_SECONDS } from "./longRequests";
 import { publicShareHeaders, registerPublicChatShareApi } from "./agents/publicRoutes";
 import { agentsFeature, agentsStatus, chatRoleOff, initAgentsStatus } from "./agents/status";
 import { chatAuditFeature } from "./agents/audit";
@@ -206,6 +207,7 @@ app.use("/api/*", async (c, next) => {
   } catch { /* a response with immutable headers keeps its own */ }
 });
 
+// Public: says nothing about the server's insides (T860: whether search executors run is in the log only).
 app.get("/api/health", (c) => c.json({ status: "ok" }));
 // Update notice: the build this server serves, for a tab coming back to focus. Public (it names a
 // build, nothing else) and never cached (the /api/* no-store above).
@@ -1133,6 +1135,8 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     if (stopping) return;
     stopping = true;
     log.info("Shutting down", { signal, uptimeS: Math.round(process.uptime()) });
+    // Search executors (T860) are killed, not left to finish a statement; searches in flight fail.
+    stopSearchPool();
     if (config.storage.backend !== "s3") process.exit(0);
     void withDeadline(releaseS3Prefix(objectStore(), config.dataDir), 3_000, "marker")
       .catch((error) => storageLog.error("File storage: the prefix claim could not be released", { err: error }))
@@ -1208,11 +1212,9 @@ export default {
   port: config.port,
   hostname: "0.0.0.0",
   // Bun's server goes to server/longRequests.ts, so the SSE streams and the calls that wait for an
-  // agent's answer can lift the idle timeout for themselves (QA D1); every other request keeps it.
-  fetch: (request: Request, server: unknown) => {
-    noteServer(server);
-    return app.fetch(request, server);
-  },
+  // agent's answer can lift the idle timeout for themselves (QA D1), and a request that waits for a
+  // search executor can raise it to the search's longest answer time; every other request keeps it.
+  fetch: (request: Request, server: unknown) => serveRequest(request, server, () => app.fetch(request, server)),
   idleTimeout: SERVER_IDLE_TIMEOUT_SECONDS,
   // Uploads need a larger transport cap; JSON and MCP bodies are bounded separately while reading.
   // Whiteboard scenes are read through their own 4 MiB bounded reader (413 SCENE_TOO_LARGE), and

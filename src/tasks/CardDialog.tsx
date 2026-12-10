@@ -63,6 +63,7 @@ import { commentPlaceholderHere } from "../ui/activity/commentPlaceholder";
 import { EmojiInsertButton } from "../ui/EmojiInsertButton";
 import { MentionText } from "../ui/mentions/Mentions";
 import { activityRefreshKey, buildTimeline } from "./cardActivityModel";
+import { forgetCommentDraft, readCommentDraft, writeCommentDraft } from "./commentDrafts";
 
 type CardDialogProps = {
   userId: string;
@@ -129,6 +130,23 @@ const payloadCard = (reason: unknown) => reason instanceof ApiError && reason.pa
   : null;
 
 /**
+ * When `open` turns false (a confirm over the card closed and the card stayed), focus goes to
+ * `target()` once the confirm has left the page, so it never falls to the body.
+ */
+export function useFocusBackAfter(open: boolean, target: () => HTMLElement | null) {
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const shownRef = useRef(false);
+  useEffect(() => {
+    if (open) { shownRef.current = true; return undefined; }
+    if (!shownRef.current) return undefined;
+    shownRef.current = false;
+    const frame = window.requestAnimationFrame(() => targetRef.current()?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [open]);
+}
+
+/**
  * The card at /tasks/:boardId/card/:cardId. It is a view with its own history entry, so Back
  * closes it; the dialogs inside it (delete a comment) push nothing and Back only closes them.
  * The description is Markdown shown through the notes renderer read-only (D44) and edited with
@@ -152,7 +170,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<CardDetail | null>(null);
-  const [composer, setComposer] = useState("");
+  // D1745: a comment typed but not posted comes back when the card opens again (this tab, this person).
+  const [composer, setComposer] = useState(() => readCommentDraft(userId, cardId)?.text ?? "");
   // D1711: the comment boxes' one placeholder (send keys by platform, none on a touch screen).
   const [composerPlaceholder] = useState(commentPlaceholderHere);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -165,7 +184,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const [relations, setRelations] = useState<CardRelation[]>(initialView?.relations ?? []);
-  const [pendingFiles, setPendingFiles] = useState<UploadedAttachment[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<UploadedAttachment[]>(() => readCommentDraft(userId, cardId)?.files ?? []);
+  useEffect(() => { writeCommentDraft(userId, cardId, composer, pendingFiles); }, [userId, cardId, composer, pendingFiles]);
   // Files to add to the comment being edited (U2), staged like the composer's.
   const [editFiles, setEditFiles] = useState<UploadedAttachment[]>([]);
   // The attach sheet (uploads everywhere D398): for the card, the new comment, or the comment being edited.
@@ -174,6 +194,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
   const [unlinking, setUnlinking] = useState<CardAttachment | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [discardPrompt, setDiscardPrompt] = useState(false);
+  // A restored draft's file from Files is posted only after the person confirms sharing it again (D1745).
+  const [shareAsk, setShareAsk] = useState<string | null>(null);
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsConflict, setDetailsConflict] = useState<string | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
@@ -215,8 +237,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
   }, [cardId, boardId]);
   useEffect(() => { void load(); }, [load]);
 
-  const closeSubDialog = useCallback(() => { setDeletingComment(null); setUnlinking(null); setConfirmDelete(false); setDiscardPrompt(false); }, []);
-  const subDialogOpen = deletingComment !== null || unlinking !== null || confirmDelete || discardPrompt;
+  const closeSubDialog = useCallback(() => { setDeletingComment(null); setUnlinking(null); setConfirmDelete(false); setDiscardPrompt(false); setShareAsk(null); }, []);
+  const subDialogOpen = deletingComment !== null || unlinking !== null || confirmDelete || discardPrompt || shareAsk !== null;
   useHistoryDialogGuard(subDialogOpen, closeSubDialog);
 
   // An unsaved description: Back, Escape, and Close ask "Discard changes?" first. Back is caught
@@ -224,6 +246,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
   const dirty = descriptionDirty(editing, draft, card?.description ?? "");
   const askToDiscard = useCallback(() => setDiscardPrompt(true), []);
   useHistoryDialogGuard(dirty && !subDialogOpen, askToDiscard);
+  // Cancel (or Escape, Back, a tap outside) on "Discard changes?": the cursor goes back into the description.
+  useFocusBackAfter(discardPrompt, () => sectionRef.current?.querySelector<HTMLElement>('.task-description-editor [contenteditable="true"]') ?? null);
   const requestClose = useCallback(() => {
     if (dirty) setDiscardPrompt(true);
     else onClose();
@@ -397,7 +421,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
     }
   }
 
-  async function post() {
+  /** `confirmShare`: the person confirmed that the card's readers will open the Files items (D396). */
+  async function post(confirmShare = false) {
     const error = commentBodyError(composer, pendingFiles.length);
     if (error) {
       notify.warning(error);
@@ -407,7 +432,9 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
     try {
       const files = pendingFiles;
       // No text with files posts a files-only comment (D397): the server writes "📎 name".
-      const { comment } = await createCommentWithFiles(cardId, composer.trim() ? composer : "", files.map((file) => file.id), { confirmed: files.some((file) => file.confirmed) });
+      const { comment } = await createCommentWithFiles(cardId, composer.trim() ? composer : "", files.map((file) => file.id), { confirmed: confirmShare || files.some((file) => file.confirmed) });
+      // Forgotten now, not when the box empties: the card may have closed while the post was in flight.
+      forgetCommentDraft(userId, cardId);
       setComments((current) => [...current, comment]);
       setComposer("");
       setPendingFiles([]);
@@ -421,7 +448,8 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
         onChanged(next);
       }
     } catch (reason) {
-      notify.error(taskErrorCode(reason) === "LIMIT_REACHED" ? taskErrorMessage(reason, "This card is full") : taskErrorMessage(reason, "Could not post the comment"));
+      if (taskErrorCode(reason) === "CONFIRM_REQUIRED" && !confirmShare) setShareAsk(taskErrorMessage(reason, "People who can open this card will be able to open the file"));
+      else notify.error(taskErrorCode(reason) === "LIMIT_REACHED" ? taskErrorMessage(reason, "This card is full") : taskErrorMessage(reason, "Could not post the comment"));
     } finally {
       setPosting(false);
     }
@@ -890,6 +918,10 @@ export function CardDialog({ userId, cardId, columns, columnId, boardOwner, boar
     />}
     {preview && <AttachmentPreview documentId={preview.documentId} name={preview.name} onClose={() => setPreview(null)} />}
     {unlinking && <ConfirmDialog title="Remove this attachment?" message={unlinkConfirmMessage(unlinking.removed ? null : unlinking.name, unlinking.linked_by === userId)} confirmLabel="Remove" danger busy={deleteBusy} onConfirm={() => { void unlink(unlinking); }} onCancel={closeSubDialog} />}
+    {shareAsk && <ConfirmDialog title="Share this file?" message={`${shareAsk}. It stays in its folder in Files.`} confirmLabel="Post" onConfirm={() => {
+      setShareAsk(null);
+      void post(true);
+    }} onCancel={closeSubDialog} />}
     {deletingComment && <ConfirmDialog title="Delete this comment?" message="The comment is deleted for everyone. This cannot be undone." confirmLabel="Delete comment" danger busy={deleteBusy} onConfirm={() => { void removeComment(deletingComment); }} onCancel={closeSubDialog} />}
   </>;
 }

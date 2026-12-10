@@ -1,4 +1,5 @@
 import type { Context, Hono, Next } from "hono";
+import { SearchPoolError, searchPoolErrorResponse } from "../searchPool";
 import { z, ZodError } from "zod";
 import type { AppEnv } from "../auth";
 import { audit } from "../db";
@@ -69,6 +70,11 @@ function id(c: Context<AppEnv>, name: string) {
 }
 
 function fail(c: Context<AppEnv>, error: unknown) {
+  if (error instanceof SearchPoolError) {
+    const { status, body, headers } = searchPoolErrorResponse(error);
+    for (const [name, value] of Object.entries(headers)) c.header(name, value);
+    return c.json(body, status);
+  }
   if (error instanceof AgentError) {
     if (error.status === 429 && typeof error.details.retryAfterSeconds === "number") c.header("Retry-After", String(error.details.retryAfterSeconds));
     return c.json({ error: error.message, code: error.code, ...error.details }, error.status as 400);

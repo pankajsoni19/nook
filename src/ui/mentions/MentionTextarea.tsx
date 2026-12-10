@@ -102,7 +102,11 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     if (kind === "historyUndo" || kind === "historyRedo") {
       const step = settleHistory(history.current!, base, text, caret, kind === "historyUndo" ? "undo" : "redo");
       history.current = step.history;
-      settled(step.shown, false);
+      // D1748: the browser selects the text an undo brings back, so the next key would replace it
+      // (the restored mention included): the caret goes to the end of that selection instead.
+      const element = ref.current;
+      const end = step.shown.caret ?? (element && element.value === step.shown.text ? element.selectionEnd : null);
+      settled({ ...step.shown, caret: end }, false);
       return;
     }
     settled(settleEdit(base.text, base.tokens, text, caret));

@@ -1,7 +1,9 @@
 import { changedRows, db, now } from "../db";
 import { buildFtsQuery, cleanIndexText, HIT_END, HIT_START, toSegments, type Segment } from "../search";
 import { readableCollectionPredicate } from "./access";
-import { MARKED_SNIPPETS, pageSnippets, type FtsTextSource } from "../searchSnippets";
+import { MARKED_SNIPPETS, type FtsTextSource } from "../searchSnippets";
+import { type SearchTask, type SearchTaskResult } from "../searchTask";
+import { runSearch } from "../searchPool";
 import { parseStoredSchema, readValues, type CollectionSchema, type FieldDefinition, type RowValues } from "./schema";
 import { logger } from "../log";
 
@@ -134,26 +136,37 @@ const searchSql = (collectionFilter: string) => `
   JOIN collection_rows r ON r.id = s.row_id AND r.deleted_at IS NULL
   JOIN collections c ON c.id = r.collection_id
   WHERE collection_row_fts MATCH $query AND ${readableCollectionPredicate} ${collectionFilter}
-  ORDER BY bm25(collection_row_fts, 8.0, 1.0), r.updated_at DESC
+  ORDER BY bm25(collection_row_fts, 8.0, 1.0), r.updated_at DESC, collection_row_fts.rowid
   LIMIT $limit
 `;
-const queries = { all: db.query(searchSql("")), one: db.query(searchSql("AND c.id = $collectionId")) };
+const rowSql = { all: searchSql(""), one: searchSql("AND c.id = $collectionId") };
+
+type RowSearchOptions = { collection: "all" | string; limit: number };
 
 /**
  * Rows the caller can read that match `q`. The ACL is part of the query, before LIMIT (T60); the
  * page's previews are built afterwards from the rows it returned (server/searchSnippets.ts).
  */
-export function searchCollectionRows(userId: string, q: string, options: { collection: "all" | string; limit: number }) {
+export function planCollectionRows(userId: string, q: string, options: RowSearchOptions): SearchTask | null {
   const query = buildFtsQuery(q);
-  if (query === null) return { results: [] as RowSearchHit[], truncated: false };
+  if (query === null) return null;
   const params = { userId, query, hitStart: HIT_START, hitEnd: HIT_END, limit: options.limit + 1 };
-  const rows = (options.collection === "all" ? queries.all.all(params) : queries.one.all({ ...params, collectionId: options.collection })) as Array<Omit<RowSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number }>;
-  const page = rows.slice(0, options.limit);
-  const snippets = pageSnippets(COLLECTION_ROW_TEXT, query, page.map((row) => row.fts_rowid), MARKED_SNIPPETS);
-  const results = page.map(({ title_marked, fts_rowid, ...row }, index): RowSearchHit => ({
+  const page = { limit: options.limit, source: COLLECTION_ROW_TEXT, query, style: MARKED_SNIPPETS };
+  return options.collection === "all" ? { sql: rowSql.all, params, page } : { sql: rowSql.one, params: { ...params, collectionId: options.collection }, page };
+}
+
+export function shapeCollectionRows(found: SearchTaskResult, options: { limit: number }) {
+  const rows = found.rows as Array<Omit<RowSearchHit, "title" | "snippet"> & { title_marked: string; fts_rowid: number }>;
+  const results = rows.slice(0, options.limit).map(({ title_marked, fts_rowid, ...row }, index): RowSearchHit => ({
     ...row,
     title: toSegments(title_marked),
-    snippet: toSegments(snippets[index]!)
+    snippet: toSegments(found.texts[index]!.marked)
   }));
   return { results, truncated: rows.length > options.limit };
+}
+
+export async function searchCollectionRows(userId: string, q: string, options: RowSearchOptions) {
+  const task = planCollectionRows(userId, q, options);
+  if (task === null) return { results: [] as RowSearchHit[], truncated: false };
+  return shapeCollectionRows(await runSearch(task, userId), options);
 }

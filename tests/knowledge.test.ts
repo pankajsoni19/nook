@@ -285,7 +285,7 @@ describe("search (cosine + BM25 + RRF)", () => {
     const top = cosineTop(matrix, query, 3);
     const best = db.query("SELECT text FROM kb_chunks WHERE id = ?").get(top[0]!.id) as { text: string };
     expect(best.text).toBe("Parking is free after 6 pm.");
-    expect(keywordTop([kbId], "parking", 5).length).toBeGreaterThan(0);
+    expect((await keywordTop([kbId], "parking", 5, "test")).length).toBeGreaterThan(0);
     // A new revision (a source added, removed, or indexed) reloads on the next search.
     db.query("UPDATE knowledge_bases SET revision = revision + 1 WHERE id = ?").run(kbId);
     vectorsOf(db.query("SELECT * FROM knowledge_bases WHERE id = ?").get(kbId) as typeof kb);

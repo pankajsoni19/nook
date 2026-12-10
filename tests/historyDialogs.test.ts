@@ -64,6 +64,41 @@ test("the landing entry is read once at load; a reloaded sentinel loses its hint
   expect(readLandingEntry(undefined)).toBe(0);
 });
 
+test("a reload of a sentinel over a page entry with the same address steps back onto that entry: the next Back leaves the page", () => {
+  resetHistoryDialogsForTests();
+  const href = "https://nook.test/tasks/LAP";
+  const page = withHistoryDepth({ route: "tasks" }, 2);
+  // The drawer's sentinel, then a sheet's over it (a layer over a layer keeps the page entry as its base).
+  const drawer = dialogSentinelState(page, "a-1", href);
+  const sheet = dialogSentinelState(drawer, "b-2", href);
+  expect((drawer as Record<string, unknown>)["mynotes.dialog-base"]).toEqual({ url: href, depth: 2 });
+  expect((sheet as Record<string, unknown>)["mynotes.dialog-base"]).toEqual({ url: href, depth: 2 });
+  const moves: number[] = [];
+  const history = { state: sheet as unknown, replaceState() { throw new Error("not expected"); }, go(delta: number) { moves.push(delta); } };
+  expect(readLandingEntry(history as unknown as History, href)).toBe(2);
+  expect(moves).toEqual([-2]);
+  // The popstate of that step is the tab's own: no route handler follows it.
+  expect(popStateClosedDialog({ state: page })).toBe(true);
+  expect(popStateClosedDialog({ state: page })).toBe(false);
+  // The sentinels keep their hint (nothing was replaced): Forward onto one later steps back off it,
+  // as onto any closed layer's entry, instead of showing the same page again.
+  expect(isDialogSentinelState(sheet)).toBe(true);
+  resetHistoryDialogsForTests();
+});
+
+test("a reload of a sentinel whose layer changed the address keeps the page where it is and only drops the hint", () => {
+  resetHistoryDialogsForTests();
+  const sentinel = dialogSentinelState(withHistoryDepth({ route: "messages" }, 1), "c-3", "https://nook.test/messages");
+  const replaced: unknown[] = [];
+  const history = { state: sentinel as unknown, replaceState(state: unknown) { replaced.push(state); this.state = state; }, go() { throw new Error("not expected"); } };
+  expect(readLandingEntry(history as unknown as History, "https://nook.test/messages/general")).toBe(2);
+  expect(replaced).toEqual([{ route: "messages", "mynotes.depth": 2 }]);
+  // An older sentinel without the page entry recorded: the same.
+  const old = { state: dialogSentinelState(withHistoryDepth({ route: "tasks" }, 1)) as unknown, replaceState(state: unknown) { this.state = state; }, go() { throw new Error("not expected"); } };
+  expect(readLandingEntry(old as unknown as History, "https://nook.test/tasks")).toBe(2);
+  expect(isDialogSentinelState(old.state)).toBe(false);
+});
+
 test("the sentinel keeps the entry's state one level deeper with the dialog hint", () => {
   const state = dialogSentinelState({ route: "home" });
   expect(state).toEqual({ route: "home", "mynotes.dialog": true, "mynotes.depth": 1 });
@@ -1115,7 +1150,9 @@ test("the sentinel state holds no layer key or data: only the dialog hint, its i
   const shown = keyedPage(harness, ["reports.changes-proposal:11111111-1111-4111-8111-111111111111", "x"], []);
   shown.outer.show();
   const state = harness.history.state as Record<string, unknown>;
-  expect(Object.keys(state).sort()).toEqual(["mynotes.depth", "mynotes.dialog", "mynotes.layer", "route"]);
+  expect(Object.keys(state).sort()).toEqual(["mynotes.depth", "mynotes.dialog", "mynotes.dialog-base", "mynotes.layer", "route"]);
+  // The page entry under it: that entry's own address (the sentinel's too) and depth, nothing else.
+  expect(state["mynotes.dialog-base"]).toEqual({ url: "https://nook.test/calendar", depth: 1 });
   shown.unmount();
 });
 

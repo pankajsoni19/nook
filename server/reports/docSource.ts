@@ -253,9 +253,12 @@ export async function fetchNookFetched(ownerId: string, ref: string): Promise<Fe
   return { title: read.title, markdown: cut.text, sha256: sha256Of(cut.text), bytes: Buffer.byteLength(cut.text, "utf8"), truncated: cut.truncated, tool: nookToolOf(read.kind) };
 }
 
-/** B3/B4: the browse source of a report's doc for its owner (Nook, or its tool server), or null without one. */
-export function browseSourceOf(row: { doc_source?: string | null; doc_server_id: string | null }, owner: { id: string; role: string }): BrowseSource | null {
-  if (row.doc_source === NOOK_SOURCE_ID) return nookBrowseSource(owner.id);
+/**
+ * B3/B4: the browse source of a report's doc for its owner (Nook, or its tool server), or null without
+ * one. Nook's searches count against `payerId`'s search executor time (T861), the owner's by default.
+ */
+export function browseSourceOf(row: { doc_source?: string | null; doc_server_id: string | null }, owner: { id: string; role: string }, payerId: string = owner.id): BrowseSource | null {
+  if (row.doc_source === NOOK_SOURCE_ID) return nookBrowseSource(owner.id, payerId);
   return row.doc_server_id ? serverBrowseSource(row.doc_server_id, owner.role) : null;
 }
 

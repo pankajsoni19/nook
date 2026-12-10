@@ -2,6 +2,33 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+**Back and Forward, drafts, and the phone menu**
+
+- **Back from an open file closes it.** In Files, Back after opening a file (from the list or from "In file text") now returns to the list as you left it, with the same folder, search text and scroll position, instead of leaving the preview open; Forward opens the file again.
+- **Back closes the phone menu and the search box, and nothing else.** With the menu (☰) or ⌘K open, Back now closes it and keeps the page you were on, instead of also going back a page; Forward opens it again. Closing it with Escape, Cancel or a tap outside leaves nothing extra in the history, and after you pick a result, Back returns to the page you searched from.
+- **Search from the phone menu is ready to type.** Tapping Search in the menu now puts the cursor in the search box, and closing the search puts it back on the menu button, never nowhere. On a computer, closing ⌘K returns you to where you were.
+- **Reloading with the menu, the search or a sheet open no longer leaves a dead Back.** After a reload, the first Back goes to the previous page instead of doing nothing.
+- **A comment you were writing on a card waits for you.** Close a card with Back, Escape, × or a tap outside before posting, and the comment, its @mentions and any files you attached are back when you open the card again in the same tab. Posting it clears it, even if you close the card before it finishes sending; emptying the box and removing its files forgets it, and signing out forgets it. A file picked from Files asks again before it is shared with the card.
+- **The phone menu keeps Search and Home at the top.** They stay in view however far the menu scrolls, and the menu opens at the top unless the app you are in, or the board or note you have open in it, would be out of sight, in which case it scrolls just far enough to show them. A soft shade under Search and Home shows when there is more above, and the list no longer jumps back while you scroll it.
+- **Questions over an open card block the card.** While "Discard changes?" or another question shows over a card, the card behind is dimmed and a tap outside the question cancels it instead of pressing a button underneath; Cancel puts the cursor back in the description.
+- Widening the window after closing the phone menu with Back no longer makes the menu pop open by itself later.
+- In a card comment, typing right after Ctrl+Z (or Ctrl+Shift+Z) now adds to the text it brought back, a restored @mention included, instead of replacing it.
+
+**Search**
+
+- **One slow search no longer slows down everyone.** Searches now run in separate helper processes with a time limit (10 seconds by default), so a search over very large or repetitive texts can no longer hold up the rest of Nook for other people. If a search runs past the limit it is stopped and you see "This search took too long and was stopped. Try more specific words." instead of an empty list; in ⌘K the other apps' results still show. Results are unchanged. Two new settings, `SEARCH_WORKERS` and `SEARCH_DEADLINE_MS`, are described in docs/OPERATIONS.md.
+- **Search stays fair when someone searches heavily.** A person who has used a lot of search time in the last minute (more than 5 seconds) can no longer take every search helper: one is always kept for everyone else, and a long search of theirs may be stopped early if someone else is waiting (with one helper, searches take turns instead and none is stopped early), with "Too many searches are running. Try again in a moment." (they can search again right away). Searching as you type in ⌘K does not count as heavy use. Someone whose searches keep running past the time limit waits longer each time (20 seconds, then a minute, then three minutes). A search that has to wait gives up after 3 seconds with "Too many searches are running", and you always get that message or "took too long" instead of a broken connection. Closing the page drops a search that is still waiting; one already running finishes on its own.
+- **Results that rank exactly the same now always come back in the same order,** in every app's search and from page to page, and forms, goals and standup searches stay as fast as before.
+- **Chat search and the standup feed's word filter** run in the search helpers too, so they also no longer slow down others.
+- **Link to work** says when some apps were not searched (stopped or too busy), as ⌘K does, instead of "Nothing found you can open".
+- `/api/health` no longer says whether the search helpers are running (the server log does), and `SEARCH_DEADLINE_MS` now goes up to 240000.
+
+**Files**
+
+- **Files tells you when its text search stopped looking, and can look further.** When the best matches for your filter are all files with the word in their name, the page now says how many matches it checked instead of showing nothing, and **Check more matches** looks through the next hundred, up to about a thousand. "No matches" no longer says that no file text matches when the search had not looked that far.
+
 ## v0.56.0 — 2026-12-10
 
 Messages polish: late agent answers count as unread, quick replies from Threads, mentions that act as one piece, file names in search, and agent answers in the Audit log.

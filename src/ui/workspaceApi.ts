@@ -3,7 +3,7 @@ import type { ItemActivityEntry, ItemComment } from "../../shared/itemActivity";
 import type { ReactionAggregate, ReactionKey } from "../../shared/reactions";
 import type { PeopleAllow, PersonSummary } from "../../shared/people";
 import type { LinkRelation, WorkKind, WorkLinkView, WorkRef, WorkSummary } from "../../shared/workRefs";
-import type { AllSearchResponse } from "../../shared/workspaceSearch";
+import type { AllSearchResponse, SearchSection } from "../../shared/workspaceSearch";
 
 /**
  * The foundation endpoints the shared components call (docs/plan/WORKSPACE_MODULES.md §D.0 HTTP,
@@ -32,7 +32,18 @@ export const deleteLink = (linkId: string) => api<void>(`/links/${encodeURICompo
 export const resolveRef = (ref: string, signal?: AbortSignal) => api<{ summary: WorkSummary }>(`/refs/resolve?${new URLSearchParams({ ref: ref.slice(0, 2048) })}`, { signal });
 
 /** Searching work for the link picker: the All search scope, one query (§B.12). */
-export const searchWork = (q: string, signal?: AbortSignal) => api<{ sections: Array<{ scope: string; label: string; results: unknown[] }> }>(`/search?${new URLSearchParams({ scope: "all", q: q.slice(0, 200) })}`, { signal });
+/**
+ * T860: what a search across apps says when some apps' sections were not searched: one was stopped at
+ * the server's deadline (`SEARCH_TOO_SLOW`) or not run (`SEARCH_BUSY`). The other apps' results still
+ * show. The ⌘K palette and the Link to work picker say the same.
+ */
+export function sectionsNotice(sections: ReadonlyArray<Pick<SearchSection, "code">>): string | undefined {
+  if (sections.some((section) => section.code === "SEARCH_TOO_SLOW")) return "Some apps took too long to search and were stopped. Try more specific words.";
+  if (sections.some((section) => section.code === "SEARCH_BUSY")) return "Too many searches are running, so some apps were not searched. Try again in a moment.";
+  return undefined;
+}
+
+export const searchWork = (q: string, signal?: AbortSignal) => api<{ sections: Array<{ scope: string; label: string; results: unknown[]; code?: SearchSection["code"] }> }>(`/search?${new URLSearchParams({ scope: "all", q: q.slice(0, 200) })}`, { signal });
 
 /** The ⌘K palette's search across apps (D1340): the All scope's sections. One stable function (the palette's effect depends on it). */
 export const searchAllSections = (q: string, signal: AbortSignal) => api<AllSearchResponse>(`/search?${new URLSearchParams({ scope: "all", q: q.slice(0, 200) })}`, { signal }).then((body) => body.sections);

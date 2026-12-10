@@ -142,7 +142,7 @@ export const checkinTools = [
     access: { mode: "list", lists: ["checkin"], items: [{ arg: "checkinId", kind: "checkin", ifAbsent: "allow" }], related: ["person"] },
     write: false,
     inputSchema: z.object({ checkinId: ref.optional(), person: z.string().uuid().optional(), blockersOnly: z.boolean().optional(), q: z.string().max(200).optional(), cursor: z.string().max(500).optional(), limit: z.number().int().min(1).max(100).optional() }).strict(),
-    handler: (args, key) => run(() => feed(key.userId, { checkin: args.checkinId, person: args.person, blockers: args.blockersOnly, q: args.q, cursor: args.cursor, limit: args.limit, ids: ids(key) }))
+    handler: async (args, key) => run(() => feed(key.userId, { checkin: args.checkinId, person: args.person, blockers: args.blockersOnly, q: args.q, cursor: args.cursor, limit: args.limit, ids: ids(key) }))
   }),
   answerTool,
   defineTool({

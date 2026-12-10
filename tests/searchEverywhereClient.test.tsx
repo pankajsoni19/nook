@@ -7,7 +7,8 @@ import { filterPalette, flatPalette, paletteEntries, withResults, type PaletteEn
 import { appOfKind, clearRecentItems, itemOfPath, RECENT_ITEMS_LIMIT, recordRecentPath, resolveRecentItems } from "../src/shell/recentItems";
 import { FileText, Target } from "lucide-react";
 import { paletteResultRenderers, resultGroups, shownApps } from "../src/shell/paletteSearch";
-import { PALETTE_SEARCH_DEBOUNCE_MS } from "../src/shell/usePaletteSearch";
+import { PALETTE_SEARCH_DEBOUNCE_MS, sectionsNotice } from "../src/shell/usePaletteSearch";
+import { searchErrorMessage, searchPoolCode } from "../src/search/searchApi";
 import { candidateOf } from "../src/ui/links/WorkLinks";
 import { ApiError } from "../src/api";
 import type { SearchSection } from "../shared/workspaceSearch";
@@ -115,6 +116,35 @@ test("a rate limit or an outage is a status line; the local entries still work",
   await settle();
   expect(document.querySelector(".palette-status")!.textContent).toContain("Searching too quickly");
   expect([...document.querySelectorAll(".palette-heading")].map((heading) => heading.textContent)).toContain("Apps");
+});
+
+test("T860: a section stopped at the deadline or not run says so in the status line; the other apps' results still show", async () => {
+  const tree = buildNavTree({ disabledModules: [], features, role: "member", active: "tasks" });
+  const entries = paletteEntries({ tree, searchNotes: true });
+  const stopped: SearchSection[] = [
+    { scope: "notes", label: "Notes", truncated: false, results: [], error: "This search took too long and was stopped. Try more specific words.", code: "SEARCH_TOO_SLOW" },
+    ...sections.slice(1, 2)
+  ];
+  let asked = 0;
+  const run = () => { asked += 1; return Promise.resolve(stopped); };
+  await render(<CommandPalette entries={entries} searchNotes search={{ run, groups: (found) => resultGroups(found, paletteResultRenderers(), shownApps(tree)) }} onRun={() => undefined} onClose={() => undefined} initialQuery="launch" />);
+  await settle();
+  expect(document.querySelector(".palette-status")!.textContent).toBe("Some apps took too long to search and were stopped. Try more specific words.");
+  expect([...document.querySelectorAll(".palette-heading")].map((heading) => heading.textContent)).toContain("Tasks");
+  expect(sectionsNotice([{ scope: "files", label: "Files", truncated: false, results: [], error: "x", code: "SEARCH_BUSY" }])).toBe("Too many searches are running, so some apps were not searched. Try again in a moment.");
+  expect(sectionsNotice([{ scope: "files", label: "Files", truncated: false, results: [], error: "This section could not be searched" }])).toBeUndefined();
+  expect(sectionsNotice(sections)).toBeUndefined();
+  expect(asked).toBe(1);
+});
+
+test("T860: the search page, Files and the pickers show a stopped or refused search in the server's words, never as no results", () => {
+  const slow = new ApiError("This search took too long and was stopped. Try more specific words.", 503, { error: "This search took too long and was stopped. Try more specific words.", code: "SEARCH_TOO_SLOW" });
+  const busy = new ApiError("Too many searches are running. Try again in a moment.", 429, { error: "Too many searches are running. Try again in a moment.", code: "SEARCH_BUSY" }, 2);
+  expect(searchPoolCode(slow)).toBe("SEARCH_TOO_SLOW");
+  expect(searchErrorMessage(slow)).toBe("This search took too long and was stopped. Try more specific words.");
+  expect(searchErrorMessage(busy)).toBe("Too many searches are running. Try again in a moment.");
+  expect(searchErrorMessage(new ApiError("Too many searches. Try again in a moment.", 429, { code: "RATE_LIMITED" }))).toBe("Searching too quickly. Wait a moment, then type again.");
+  expect(searchPoolCode(new Error("x"))).toBeNull();
 });
 
 test("the link picker reads every built-in hit by its ref; chats are not linkable", () => {

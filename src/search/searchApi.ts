@@ -33,7 +33,15 @@ export function searchNotes(query: string, folder: string, signal: AbortSignal) 
   return api<NoteSearchResponse>(searchPath(query, folder), { signal });
 }
 
+/** T860: the server stopped the search at its deadline (`SEARCH_TOO_SLOW`) or had too many to run it (`SEARCH_BUSY`). */
+export function searchPoolCode(reason: unknown): "SEARCH_TOO_SLOW" | "SEARCH_BUSY" | null {
+  const code = reason instanceof ApiError ? (reason.payload as { code?: unknown } | undefined)?.code : undefined;
+  return code === "SEARCH_TOO_SLOW" || code === "SEARCH_BUSY" ? code : null;
+}
+
 export function searchErrorMessage(reason: unknown) {
+  // Said in the server's words ("took too long… try more specific words"), never as "no results".
+  if (searchPoolCode(reason)) return (reason as ApiError).message;
   if (reason instanceof ApiError && reason.status === 429) return "Searching too quickly. Wait a moment, then type again.";
   if (reason instanceof ApiError) return reason.message;
   return "Search is unavailable right now. Showing title matches.";

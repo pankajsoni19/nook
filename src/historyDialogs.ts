@@ -225,11 +225,24 @@ export function layerIdOf(state: unknown): string | null {
   return typeof id === "string" ? id : null;
 }
 
+// The page entry under a stack of sentinels: its URL and depth, written into each sentinel pushed
+// over it (a sentinel over a sentinel keeps the lowest), so a reload of a sentinel can step back to it.
+const dialogBaseKey = "mynotes.dialog-base";
+
 function withoutDialogHint(state: unknown) {
   const rest = { ...(state as Record<string, unknown>) };
   delete rest[dialogHintKey];
   delete rest[layerKey];
+  delete rest[dialogBaseKey];
   return rest;
+}
+
+/** The page entry a sentinel sits on, when it recorded one. */
+function dialogBaseOf(state: unknown): { url: string; depth: number } | null {
+  const base = isDialogSentinelState(state) ? (state as Record<string, unknown>)[dialogBaseKey] : null;
+  if (!base || typeof base !== "object") return null;
+  const { url, depth } = base as Record<string, unknown>;
+  return typeof url === "string" && typeof depth === "number" && Number.isInteger(depth) && depth >= 0 ? { url, depth } : null;
 }
 
 /**
@@ -240,13 +253,27 @@ function withoutDialogHint(state: unknown) {
 let landingDepth = 0;
 
 /**
- * Reads the landing entry when the page loads (once, at import). A reload of a sentinel entry drops
- * its hint: no dialog holds it any more, and it is the landing entry now.
+ * Reads the landing entry when the page loads (once, at import). A reload of a sentinel entry: no
+ * layer holds it any more. When the page entry under it has the same URL (the layer did not change
+ * the address), the tab steps back onto that entry before anything shows, so the next Back leaves the
+ * page instead of landing on the same page again (a dead Back); the sentinels stay as Forward entries,
+ * which step back off themselves as any closed layer's do. Otherwise the entry drops its hint and is
+ * the landing entry now.
  */
-export function readLandingEntry(history: Pick<History, "state" | "replaceState"> | undefined, href = "") {
+export function readLandingEntry(history: (Pick<History, "state" | "replaceState"> & Partial<Pick<History, "go">>) | undefined, href = "") {
   if (!history) return 0;
   landingDepth = readHistoryDepth(history.state);
-  if (isDialogSentinelState(history.state)) history.replaceState(withoutDialogHint(history.state), "", href);
+  if (!isDialogSentinelState(history.state)) return landingDepth;
+  const base = dialogBaseOf(history.state);
+  if (base && base.url === href && base.depth < landingDepth && history.go) {
+    const steps = landingDepth - base.depth;
+    landingDepth = base.depth;
+    ignoreNextPop();
+    popInFlight = true;
+    history.go(-steps);
+    return landingDepth;
+  }
+  history.replaceState(withoutDialogHint(history.state), "", href);
   return landingDepth;
 }
 
@@ -261,11 +288,13 @@ export function needsDialogSentinel(state: unknown, options: { landingDepth: num
 }
 
 /** The sentinel entry's state: the current entry's state, one level deeper, with the dialog hint and the layer's id. */
-export function dialogSentinelState(state: unknown, id?: string) {
+export function dialogSentinelState(state: unknown, id?: string, href?: string) {
   const base = state && typeof state === "object" ? state as Record<string, unknown> : {};
   const next: Record<string, unknown> = { ...base, [dialogHintKey]: true };
   if (id === undefined) delete next[layerKey];
   else next[layerKey] = id;
+  // Over the page entry: remember it (`href` is its URL); over another sentinel: keep that one's.
+  if (href !== undefined && !isDialogSentinelState(state)) next[dialogBaseKey] = { url: href, depth: readHistoryDepth(state) };
   return withHistoryDepth(next, readHistoryDepth(state) + 1);
 }
 
@@ -380,7 +409,8 @@ function armLayer(layer: Layer) {
   const overTop = top !== undefined && id === top.id && readHistoryDepth(state) === top.depth;
   if (top ? !overTop : !needsDialogSentinel(state, { landingDepth: layer.env.landingDepth(), active: false })) return;
   const entry: Entry = { id: newLayerId(), depth: readHistoryDepth(state) + 1, env: layer.env, released: false, key: layer.key };
-  history.pushState(dialogSentinelState(state, entry.id), "", layer.env.href());
+  const href = layer.env.href();
+  history.pushState(dialogSentinelState(state, entry.id, href), "", href);
   // The push dropped every forward entry, and with them the layers Back had closed.
   backClosed.clear();
   held.push(entry);

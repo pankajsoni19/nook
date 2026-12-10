@@ -1,4 +1,5 @@
 import { audit, db } from "../db";
+import { SearchPoolError } from "../searchPool";
 import { KNOWLEDGE_BOUNDS, KNOWLEDGE_TOOL } from "../../shared/knowledge";
 import { shareLevel } from "../agents/sharing";
 import { presentHits, searchBases, type SearchPayer } from "./search";
@@ -70,7 +71,14 @@ export async function runKnowledgeTool(spec: KnowledgeToolSpec, args: Record<str
   if (args.kb !== undefined && (typeof args.kb !== "string" || !offered.has(args.kb))) return fail("INVALID_ARGUMENTS", "kb must be one of the attached knowledge bases");
   const live = liveAttachedBases(context.agent).filter((kb) => offered.has(kb.id) && (args.kb === undefined || kb.id === args.kb));
   if (live.length === 0) return fail("TOOL_UNAVAILABLE", "This knowledge base is no longer available to this agent");
-  const outcome = await searchBases(live, query, k, context.runner, context.signal);
+  let outcome: Awaited<ReturnType<typeof searchBases>>;
+  try {
+    outcome = await searchBases(live, query, k, context.runner, context.signal);
+  } catch (error) {
+    // T860: a keyword search stopped at the deadline or refused: the agent reads why, in words.
+    if (error instanceof SearchPoolError) return fail(error.code, error.message);
+    throw error;
+  }
   const names = new Map(live.map((kb) => [kb.id, kb.name]));
   const hits = presentHits(outcome.hits, context.runner.userId, names).map((hit) => ({ heading: hit.heading, source: hit.source, kb: hit.kb.name, score: hit.score, text: hit.text }));
   audit(context.runner.userId, null, "knowledge.search", { via: "agent", runId: context.runId, agentId: context.agent.id, bases: live.length, hits: hits.length, mode: outcome.mode });

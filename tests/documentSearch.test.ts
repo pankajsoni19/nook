@@ -177,7 +177,9 @@ describe("Files search index: ranking", () => {
     // Another person's private file is never on any page.
     expect(ids((await page(other, "0", 50)).body as any)).toEqual([theirs]);
     expect((await page(owner, "5")).body).toEqual({ results: [], truncated: false });
-    for (const bad of ["-1", "1.5", "x", "201"]) expect((await page(owner, bad)).status).toBe(400);
+    for (const bad of ["-1", "1.5", "x", "1001"]) expect((await page(owner, bad)).status).toBe(400);
+    // D1749: "Check more matches" reads past the page's own three pages, up to offset 1,000.
+    for (const deep of ["201", "1000"]) expect((await page(owner, deep)).body).toEqual({ results: [], truncated: false });
     resetSearchRateLimit();
     expect((await api(owner, "GET", `/search?${new URLSearchParams({ q: term, scope: "notes", offset: "2" })}`)).status).toBe(400);
   });

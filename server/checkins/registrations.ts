@@ -26,7 +26,9 @@ import { checkinHref, checkinLevel, checkinRow, readableCheckinSql, readsAllAnsw
 import { dateLabel, roundSummaryLine, answerableRound } from "./rounds";
 import { dueRounds, roundView } from "./views";
 import { answerTool } from "./mcp";
-import { pageSnippets, PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
+import { PLAIN_MODULE_SNIPPETS, type FtsTextSource } from "../searchSnippets";
+import { rankedMatches, type SearchTask, type SearchTaskResult } from "../searchTask";
+import { runSearch } from "../searchPool";
 
 /** Where standup answers are (migration 100): previews are built for the returned rows only (D1721). */
 export const CHECKIN_TEXT: FtsTextSource = Object.freeze({ table: "checkins_fts", body: "body", bodyIndex: 1 });
@@ -122,25 +124,43 @@ export const todayProvider: TodayProvider = {
 
 export const searchScope: SearchScopeDef = {
   scope: "standups", label: "Standups", module: "checkins", roles: ["admin", "member", "viewer", "guest"],
-  search: ({ userId, q, limit }) => {
-    const words = q.trim().split(/\s+/).filter(Boolean).slice(0, 8).map((word) => `"${word.replace(/"/g, "")}"*`).join(" ");
-    if (!words) return { results: [], truncated: false };
-    const fetch = Math.min(limit, 50) + 1;
-    const rows = db.query(`SELECT r.id, c.name, c.short_id, rd.round_date, f.rowid AS fts_rowid, u.display_name, r.updated_at
-      FROM checkins_fts f JOIN responses r ON r.id = f.response_id JOIN checkin_rounds rd ON rd.id = r.subject_id JOIN checkins c ON c.id = r.host_id LEFT JOIN users u ON u.id = r.respondent_user_id
-      WHERE checkins_fts MATCH $q AND c.anonymous = 0 AND ${readableCheckinSql("c")}
-        AND (c.private_answers = 0 OR r.respondent_user_id = $userId OR ${readableContainerSql("checkin", "c", { minLevel: "manage" })})
-      ORDER BY rank LIMIT $limit`).all({ q: words, userId, limit: fetch }) as Array<{ id: string; name: string; short_id: string; round_date: string; fts_rowid: number; display_name: string | null; updated_at: string }>;
-    const names = db.query(`SELECT c.* FROM checkins c WHERE ${readableCheckinSql("c")} AND instr(lower(c.name), lower($q)) > 0 ORDER BY c.name LIMIT 5`).all({ userId, q: q.trim() }) as CheckinRow[];
-    // Previews for the rows shown only (after the standups whose name matched; D1721).
-    const snippets = pageSnippets(CHECKIN_TEXT, words, rows.slice(0, Math.max(0, limit - names.length)).map((row) => row.fts_rowid), PLAIN_MODULE_SNIPPETS);
-    const results = [
-      ...names.map((row) => ({ kind: "checkin" as const, id: row.id, title: row.name, snippet: "Standup", href: checkinHref(row), updatedAt: row.updated_at })),
-      ...rows.map((row, index) => ({ kind: "checkin_round" as const, id: row.id, title: `${row.name} · ${dateLabel(row.round_date)}`, snippet: `${row.display_name ?? "Former member"}: ${snippets[index] ?? ""}`, href: `${checkinHref({ name: row.name, short_id: row.short_id })}/${row.round_date}`, updatedAt: row.updated_at }))
-    ];
-    return { results: results.slice(0, limit), truncated: results.length > limit || rows.length === fetch };
+  search: async ({ userId, q, limit }) => {
+    const plan = planStandupsScope(userId, q, limit);
+    if (plan === null) return { results: [], truncated: false };
+    return shapeStandupsScope(await runSearch(plan.task, userId), plan, limit);
   }
 };
+
+/**
+ * The `standups` scope: standups whose name matches (a short scan of the names the caller can read,
+ * run here), then the ranked query over answers, with previews for the rows shown only (after the
+ * standups whose name matched; D1721).
+ */
+export function planStandupsScope(userId: string, q: string, limit: number) {
+  const words = q.trim().split(/\s+/).filter(Boolean).slice(0, 8).map((word) => `"${word.replace(/"/g, "")}"*`).join(" ");
+  if (!words) return null;
+  const fetch = Math.min(limit, 50) + 1;
+  const names = db.query(`SELECT c.* FROM checkins c WHERE ${readableCheckinSql("c")} AND instr(lower(c.name), lower($q)) > 0 ORDER BY c.name LIMIT 5`).all({ userId, q: q.trim() }) as CheckinRow[];
+  const task: SearchTask = {
+    sql: `SELECT r.id, c.name, c.short_id, rd.round_date, m.fts_rowid, u.display_name, r.updated_at
+      FROM ${rankedMatches("checkins_fts", "$q")} CROSS JOIN checkins_fts f ON f.rowid = m.fts_rowid JOIN responses r ON r.id = f.response_id JOIN checkin_rounds rd ON rd.id = r.subject_id JOIN checkins c ON c.id = r.host_id LEFT JOIN users u ON u.id = r.respondent_user_id
+      WHERE c.anonymous = 0 AND ${readableCheckinSql("c")}
+        AND (c.private_answers = 0 OR r.respondent_user_id = $userId OR ${readableContainerSql("checkin", "c", { minLevel: "manage" })})
+      ORDER BY m.fts_rank, m.fts_rowid LIMIT $limit`,
+    params: { q: words, userId, limit: fetch },
+    page: { limit: Math.max(0, limit - names.length), source: CHECKIN_TEXT, query: words, style: PLAIN_MODULE_SNIPPETS }
+  };
+  return { task, names, fetch };
+}
+
+export function shapeStandupsScope(found: SearchTaskResult, plan: { names: CheckinRow[]; fetch: number }, limit: number) {
+  const rows = found.rows as Array<{ id: string; name: string; short_id: string; round_date: string; fts_rowid: number; display_name: string | null; updated_at: string }>;
+  const results = [
+    ...plan.names.map((row) => ({ kind: "checkin" as const, id: row.id, title: row.name, snippet: "Standup", href: checkinHref(row), updatedAt: row.updated_at })),
+    ...rows.map((row, index) => ({ kind: "checkin_round" as const, id: row.id, title: `${row.name} · ${dateLabel(row.round_date)}`, snippet: `${row.display_name ?? "Former member"}: ${found.texts[index]?.marked ?? ""}`, href: `${checkinHref({ name: row.name, short_id: row.short_id })}/${row.round_date}`, updatedAt: row.updated_at }))
+  ];
+  return { results: results.slice(0, limit), truncated: results.length > limit || rows.length === plan.fetch };
+}
 
 // ---------------------------------------------------------------- datasets (§B.10)
 

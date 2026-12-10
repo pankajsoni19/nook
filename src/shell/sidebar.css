@@ -105,6 +105,11 @@
 .app-drawer .app-sidebar-head { height: 56px; padding-top: env(safe-area-inset-top); }
 .app-drawer .app-sidebar-toggle { width: 44px; height: 44px; }
 .app-drawer .app-sidebar-link { height: 44px; font-size: .95rem; }
+/* D1747: Search and Home stay above the drawer's scrolling list. */
+.app-drawer .app-sidebar-pins { position: relative; z-index: 1; flex: none; padding: 2px 8px 6px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+/* While the list is scrolled, a soft shade under Search and Home says rows are hidden above. */
+.app-drawer .app-sidebar-pins::after { content: ""; position: absolute; top: calc(100% + 1px); left: 0; right: 0; height: 12px; background: linear-gradient(rgb(0 0 0 / 55%), transparent); opacity: 0; pointer-events: none; transition: opacity .12s; }
+.app-drawer .app-sidebar[data-scrolled] .app-sidebar-pins::after { opacity: 1; }
 .app-drawer .app-sidebar-sublink { height: 44px; font-size: .9rem; }
 .app-drawer .app-sidebar-account-button { height: 48px; }
 @keyframes app-drawer-in { from { transform: translateX(-24px); opacity: .4; } }

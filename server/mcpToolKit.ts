@@ -129,6 +129,9 @@ export type McpErrorCode =
   | "STORAGE_UNAVAILABLE"
   // Messages (D1505): list_message_events got a cursor older than the 7-day event log (start again without one).
   | "CURSOR_EXPIRED"
+  // T860: a search stopped at the server's deadline, or not run because too many were (Retry-After).
+  | "SEARCH_TOO_SLOW"
+  | "SEARCH_BUSY"
   | "INTERNAL";
 
 /**

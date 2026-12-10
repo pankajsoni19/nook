@@ -356,7 +356,8 @@ export function startEdit(instructionId: string, hooks: EditHooks): boolean {
   const docsJson = runDocs.length > 1 || attached.length || focus ? JSON.stringify(runDocs.map(({ label, title, docId, snapshotId, instructionDocId }) => ({ label, title: title?.slice(0, 200) ?? null, ...(docId ? { docId } : {}), ...(snapshotId ? { snapshotId } : {}), ...(instructionDocId ? { instructionDocId } : {}) }))) : null;
   // B3: the doc tools the owner allowed, read with the doc server's credentials if the server is the owner's to use.
   const ownerRole = (db.query("SELECT role FROM users WHERE id = ?").get(report.owner_id) as { role: string } | null)?.role ?? "member";
-  const browseSource = browseSourceOf(report, { id: report.owner_id, role: ownerRole });
+  // Read as the owner; the searches count against the author of the instruction (T861).
+  const browseSource = browseSourceOf(report, { id: report.owner_id, role: ownerRole }, author?.id ?? report.owner_id);
   const ticked = storedBrowseTools(report.doc_browse_tools);
   // The browser needs the run id; the run is created below, so the names come from a throwaway first.
   const docToolNames = new DocBrowser({ reportId: report.id, runId: "", source: browseSource, ticked }).names;

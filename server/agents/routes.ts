@@ -1,6 +1,7 @@
 import type { Context, Hono, Next } from "hono";
 import { streamSSE } from "hono/streaming";
 import { keepRequestOpen, SSE_TIMING } from "../longRequests";
+import { SearchPoolError, searchPoolErrorResponse } from "../searchPool";
 import { z, ZodError } from "zod";
 import type { AppEnv } from "../auth";
 import { db } from "../db";
@@ -455,10 +456,18 @@ export function registerAgentRoutes(app: Hono<AppEnv>) {
   shareRoutes("chat", "/api/chats/:chatId/access", "chatId");
 
   // --- Chats (plan §6.1) ---
-  app.get("/api/chats", handle(chatter((c) => {
+  app.get("/api/chats", handle(chatter(async (c) => {
     const q = c.req.query("q")?.slice(0, 200);
     // AC-D: `?shared=1` lists the chats others shared with the caller ("Shared with me").
-    return c.req.query("shared") === "1" ? { chats: listSharedChats(c.get("user").id, { q }) } : { chats: listChats(c.get("user").id, { q }) };
+    if (c.req.query("shared") === "1") return { chats: listSharedChats(c.get("user").id, { q }) };
+    try {
+      return { chats: await listChats(c.get("user").id, { q }) };
+    } catch (error) {
+      // T860: a search stopped at its deadline or refused says so, with its code (and Retry-After).
+      if (!(error instanceof SearchPoolError)) throw error;
+      const { status, body, headers } = searchPoolErrorResponse(error);
+      return c.json(body, status, headers);
+    }
   })));
   app.post("/api/chats", handle(chatter(async (c) => c.json({ chat: createChat(c.get("user").id, (await parseJson(c.req.raw, chatCreateSchema)).agentId) }, 201))));
   app.get("/api/chats/:chatId", handle(chatter((c) => {

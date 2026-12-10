@@ -73,7 +73,8 @@ export function CommandPalette({ entries, searchNotes, search, onRun, onClose, i
   };
 
   let index = -1;
-  const status = searching ? "Searching your apps…" : remote.status === "error" ? remote.message ?? "" : "";
+  // A ready answer may carry a notice too: some apps' sections were stopped or not run (T860).
+  const status = searching ? "Searching your apps…" : remote.message ?? "";
   return <div className="palette-layer">
     <button type="button" className="palette-scrim" tabIndex={-1} aria-label="Close" onClick={onClose} />
     <div className="palette" role="dialog" aria-modal="true" aria-label="Go to or search" onKeyDown={onKeyDown}>
@@ -109,7 +110,7 @@ export function CommandPalette({ entries, searchNotes, search, onRun, onClose, i
             })}
           </div>;
         })}
-        {flat.length === 0 && !searching && <p className="palette-empty" role="presentation">Nothing matches “{query.trim()}”.</p>}
+        {flat.length === 0 && !searching && !remote.message && <p className="palette-empty" role="presentation">Nothing matches “{query.trim()}”.</p>}
       </div>
       {/* Outside the listbox: "Searching…", the rate limit, or an outage; never an option. */}
       <p className={`palette-status${status ? "" : " empty"}`} role="status" aria-live="polite">{status}</p>
