@@ -1118,3 +1118,17 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives / reasoning:** for the picker, focusing the search on open would bring up the phone keyboard for people who only tap an emoji; routing keys to it keeps both. For the read, a server-only fix cannot know what the screen drew, so the client says it and the server clamps it. For the count, recounting after every replay would need a request per frame; skipping frames the bootstrap already counted needs none.
 - **Fit:** D1605–D1607; T813.
 - **Status:** reversible, each one; no migration.
+
+## D1609: review G fixes
+
+- **Date:** 2026-12-10. **Decided by:** reviewer + fix worker + director sign-off.
+- **Context:** the combined review of MSG-G found that once the `@` list's code had failed to load (an old tab after a release, offline), its part suspended with no Suspense of its own: the suspension reached one above the app, which hid the composer; focus left it, the list closed, typed keys were lost and no notice showed. It also found that a file given while the upload work loads followed the composer rather than the place it was given, and could miss the message its author was sending.
+- **Decision detail:**
+  - **No lazy part may suspend an ancestor.** Every `lazyPart` has its own Suspense inside its failure boundary, showing the part's `hold` or `wait` (the placeholders the call sites used to give: card buttons, an agent's state, link previews, the views), else nothing. A place keeps the component it rendered for an attempt, so the loaded part is never swapped (and remounted, losing its state) on a later render. `useFailed()` tells a host that the code could not load and is not in.
+  - **A failed `@` list** shows "This part couldn't load." with Retry inside its popover, where the list would be; a press on it never takes focus from the box. The keys are the box's while it is failed: every key arrives, Enter sends the text as typed (plain text), Escape closes the notice. Retry, once the code loads, brings the list and its keys back.
+  - **A file belongs to the place it was given.** A hand-off waiting for the upload work remembers the composer's place; another conversation or thread in the same composer drops it. Files still being handed count as uploading, so Send waits ("Uploading 1 file…") and a message is never sent without a file its author just attached.
+  - **The main chunk: 58.61 → 58.93 KB gzip** of the 60 KB budget (the part's own Suspense and the list's failed state). Nothing was moved: the picker's key holding must catch keys before the picker's code exists, and the edit draft's store is already with the edit part (only the small Back-target rule stays).
+  - **A reply on screen for under a second stays unread**, whether a person's or an agent's: the read waits for 1 s visible, and the activity mark it sends is what was drawn (D1608). A conscious choice: a glance is not a read.
+- **Alternatives:** (a) a Suspense at each call site of the `@` list only: fixes the reported case, leaves the hole for every future part; (b) never render a lazy that is not loaded (the part loads itself and shows its stand-in): no Suspense at all, but a larger rewrite of the part's retry and notice logic; (c) the part's own Suspense, placeholders moved into the part (chosen). For files: (a) move a pending file along with the composer: wrong place; (b) drop it on a scope change and hold Send while one is pending (chosen).
+- **Fit:** D1588, D1604, D1608.
+- **Status:** reversible; no migration.

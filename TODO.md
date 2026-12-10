@@ -223,6 +223,10 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-F closing QA: a wrong-conversation thread link leaves a hidden second thread pane mounted (the kept pane of the conversation first named in the address); not visible, Back/Forward unaffected.
 - [ ] MSG-F closing QA: scrolling up through `#perf-5000` gave one long task of 74–92 ms per loaded page in one run of two (none in the other); first edit-box open at 390 through the action sheet counted a layout shift of 0.0015.
 - [ ] MSG-F closing QA: the QA instance's bot key was printed in a worker's own tool output (never in a file or report); it lives only in the lane's scratch folder and is replaced by the next reseed.
+- [ ] MSG-G closing QA: a scripted paste counts a layout shift of 0.011–0.019 from the composer growing for the file chip (a real paste has recent input, so it is not counted).
+- [ ] MSG-G closing QA: long tasks of 54–60 ms on load and one cold open in the closing run.
+- [ ] MSG-G review fixes (D1609): when the edit box's code cannot load, its notice shows in place of the edit but focus is left on the page (not back in the composer); Escape and Retry work.
+- [ ] MSG-G review fixes (D1609): the Messages main chunk is 58.93 KB gzip of 60 (58.61 before the fixes: a part's own Suspense and the @ list's failed state); the next feature needs room again (the picker's key holding must stay in the main chunk: it catches keys before the picker's code exists).
 
 ## Leftovers (update notice, v0.49.0)
 

@@ -11,7 +11,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - **An agent's answer that arrives just as you leave a thread stays unread.** Before, an answer that finished in the moment after the thread was shown could be marked read without being seen.
 - **The agent limit note reads the same for the same situation.** Any wait up to 90 seconds now says "Try again in about a minute." instead of sometimes "about 2 minutes".
 - **The Threads number no longer drops twice** when you come back to Messages with the browser's Back after reading a thread.
-- **Messages loads a little less code up front.** The @ list and file uploads load their parts in the background, and nothing you type while they load is lost.
+- **Messages loads a little less code up front.** The @ list and file uploads load their parts in the background, and nothing you type while they load is lost. If a part cannot load (offline, or an old tab after an update), typing carries on: the @ list shows "This part couldn't load." with Retry and Enter sends what you typed. A file attached while uploads get ready is sent with the message you were writing (Send waits for it), never in the next conversation.
 
 ## v0.56.0 — 2026-12-10
 
