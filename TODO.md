@@ -318,7 +318,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - Settings → Report owners past 50,000 reports: "You can't open" counts every live report on its first page (166 ms at 200,000); a blocked co-owner of a third of all reports slows the unmanaged list (205 ms at 200,000). Fix then: count the readable set from its parts, or cache the count for a minute (D506).
 - PDF worker memory: Bun 1.4.2 ignores Worker `resourceLimits` (D513); bounded by 16 MiB, 300 pages, 15 s, one at a time. Add a heap limit if Bun gains one.
 - `tests/restV1.test.ts` parity flake: not reproduced since lane FTS bracketed the REST call with two MCP reads; if it recurs, the failing tool name pins the shared state.
-- `tests/searchPoolFairness.test.ts` "with one executor nothing is stopped early": the heavy list was `[]` once in 10 runs (timing: the long search had not yet used 5 s when checked). If it recurs, wait for heavy to be set instead of reading it once.
 
 ## Standing rules for agent briefs
 

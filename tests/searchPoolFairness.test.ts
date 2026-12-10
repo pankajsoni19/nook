@@ -32,6 +32,27 @@ function calibrate(targetMs: number) {
   }
 }
 
+/**
+ * Makes `owner` heavy: searches of about `targetMs` as `owner` until the pool counts the person heavy
+ * (at most 5 s, within the scaled 6 s window). `calibrate` times the count in this process, and on a loaded
+ * machine one sample can be far off, so a "700 ms" search sometimes ran under the 500 ms that makes a person
+ * heavy (the heavy list was [] when read once). Each round is resized by what the executor itself took, and
+ * the returned function sizes later searches the same way.
+ */
+async function makeHeavy(owner: string, targetMs: number) {
+  let n = calibrate(targetMs);
+  let perMs = n / targetMs;
+  const until = Date.now() + 5_000;
+  for (;;) {
+    const started = performance.now();
+    await runSearch(counting(n), owner);
+    perMs = n / (performance.now() - started);
+    if (searchPoolStateForTests().heavy.includes(owner)) return (ms: number) => counting(Math.round(perMs * ms));
+    if (Date.now() > until) throw new Error(`${owner} is not heavy after 5 s of searches`);
+    n = Math.round(perMs * targetMs);
+  }
+}
+
 const outcome = (error: unknown) => error instanceof SearchPoolError ? `${error.code} ${error.status}` : `error ${(error as Error).message}`;
 const codeOf = async (promise: Promise<unknown>) => { try { await promise; return "ok"; } catch (error) { return outcome(error); } };
 const alive = (pid: number) => existsSync(`/proc/${pid}`) && !/^State:\s+Z/m.test((() => { try { return readFileSync(`/proc/${pid}/status`, "utf8"); } catch { return ""; } })());
@@ -165,9 +186,8 @@ describe("fairness under people who use a lot of executor time", () => {
   test("heavy people together hold at most one executor of two: one is kept for the others", async () => {
     configureSearchPoolForTests({ ...SCALED, deadlineMs: 3_000 });
     await searchPoolReadyForTests();
-    // Both become heavy with one search of 700 ms each.
-    const short = counting(calibrate(700));
-    await Promise.all([runSearch(short, "heavy-1"), runSearch(short, "heavy-2")]);
+    // Both become heavy with searches of 700 ms each (usually one).
+    await Promise.all([makeHeavy("heavy-1", 700), makeHeavy("heavy-2", 700)]);
     expect(searchPoolStateForTests().heavy).toEqual(["heavy-1", "heavy-2"]);
     const one = codeOf(runSearch(HOSTILE, "heavy-1"));
     const other = codeOf(runSearch(HOSTILE, "heavy-2"));
@@ -184,7 +204,7 @@ describe("fairness under people who use a lot of executor time", () => {
   test("with one executor nothing is kept back: a heavy search runs while nobody else waits", async () => {
     configureSearchPoolForTests({ ...SCALED, workers: 1 });
     await searchPoolReadyForTests();
-    await runSearch(counting(calibrate(700)), "heavy");
+    await makeHeavy("heavy", 700);
     expect(searchPoolStateForTests().heavy).toEqual(["heavy"]);
     expect(await codeOf(runSearch(ordinary, "heavy"))).toBe("ok");
   }, 10_000);
@@ -192,11 +212,11 @@ describe("fairness under people who use a lot of executor time", () => {
   test("with one executor nothing is stopped early: a heavy person's long search finishes while someone sends trivial searches, which are served afterwards or refused busy after the queue wait", async () => {
     configureSearchPoolForTests({ ...SCALED, workers: 1, deadlineMs: 3_000, limits: { ...SCALED.limits, queueWaitMs: 300 } });
     await searchPoolReadyForTests();
-    await runSearch(counting(calibrate(700)), "heavy");
+    const sized = await makeHeavy("heavy", 700);
     expect(searchPoolStateForTests().heavy).toEqual(["heavy"]);
     const from = performance.now();
     let longEnded = 0;
-    const long = codeOf(runSearch(counting(calibrate(1_200)), "heavy")).then((result) => { longEnded = performance.now() - from; return result; });
+    const long = codeOf(runSearch(sized(1_200), "heavy")).then((result) => { longEnded = performance.now() - from; return result; });
     await Bun.sleep(20);
     // At two executors this person's search would be stopped early after 100 ms for these.
     const trivial: Array<Promise<{ result: string; started: number; ended: number }>> = [];
