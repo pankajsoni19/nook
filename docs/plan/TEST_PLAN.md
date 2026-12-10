@@ -1300,6 +1300,20 @@ Server: `bun --no-env-file test tests/messagesHardeningF.test.ts tests/messagesM
 | `tests/cardMentionUnits.test.tsx` (+1 test) | The shared rule's new optional `live` parameter: by default a card's mention is still removed on Backspace before it (unchanged), a custom `live` keeps it. |
 | `tests/messagesMigrations.test.ts` (timeouts only) | "a database that ran the early 173…" and "a fresh database gets the same shape" run under a 30 s timeout. |
 
+### Messages wave MSG-G (D1606–D1608, T813)
+
+`bun --no-env-file test tests/messagesFixesG.test.tsx tests/messagesHardeningG.test.ts tests/messagesModelG.test.ts tests/messagesHardeningF.test.ts tests/messagesAgents.test.ts`
+
+| File | Covers |
+| --- | --- |
+| `tests/messagesFixesG.test.tsx` (15 tests, new) | Chunk room (D1608): `@p` typed at once while the `@` list's rows load shows the "Looking…" stand-in, keeps the keys in the box, and Enter picks once the rows arrive; two pastes while the upload work loads both become chips, in order, nothing refused. Phone picker: `typesIntoSearch` (one character, no Ctrl/⌘/Alt, not Space, arrows, Enter, Escape or mid-IME), `searchToTake`, `routeTypedKey`; at 390 the sheet opens on an emoji, typed letters go to its search and arrows still move in the grid; letters typed before the sheet's search exists are held and typed in, in order; the wide popover's opening keys go to its search, not the composer. Edit as a Back target (D1607): `editIsBackTarget`, `draftOnClose`; sheet → Edit → type → Back closes it and keeps the conversation, Forward does not reopen, Edit again shows the words, Cancel clears them; Save clears the draft and leaves no history entry. Review L2: `threadActivityMark`, and the thread pane's read sends the last reply's `seq` and the highest mark on screen. |
+| `tests/messagesHardeningG.test.ts` (11 tests, new) | T813: `readValueWithin` (no mark: the old value; with one: at most it, never below the `seq` read, never above the old value); the race (drawn before the answer finished, read after: still unread); a normal read reads everything; an older client without the mark behaves as before; huge and low marks clamped; a non-number, negative, fractional or unknown field is 400; only the reader's own state moves, an unreadable thread is 404 with or without the mark. The limit note's wait: "about a minute" up to 90 s, then minutes to the nearest, an hour from 59.5 minutes; every wait a second ask can give reads the same. `agentReplyState`'s `activitySeq` (the reply's `seq` while it runs, its activity mark after); a person's reply has no agent state. |
+| `tests/messagesModelG.test.ts` (4 tests, new) | The Threads number after a page restored from the browser cache: a replayed read the fresh count already has leaves 42 (not 41); a later live answer brings it back to 43; a replayed frame that made a thread unread, or one for a thread never seen here, leaves the bootstrap's number; `settleCoveredThreads` notes only the threads the frame moved. |
+| `tests/messagesHardeningF.test.ts`, `tests/messagesReviewE.test.ts`, `tests/messagesUiFixesE.test.tsx` (updated) | The limit note's expected words: "about a minute" for waits up to 90 s (61, 72, 90), "about 2 minutes" from 91 s. |
+| `tests/messagesAgents.test.ts`, `tests/messagesFixesE.test.ts`, `tests/messagesReviewE.test.ts` (updated) | An agent reply's `agent` view now carries `activitySeq`. |
+| `tests/messagesFixesB.test.tsx` (updated) | The thread read's body is `{ seq, activity }`. |
+| `tests/messagesFixesC.test.tsx`, `tests/messagesModelC.test.ts`, `tests/messagesModelFixesC.test.ts` (imports only) | The upload queue's functions are imported from `attachQueueModel` (moved out of `attachModel`). |
+
 ### Backlog lane: Files search snippets (D1701, D1708, D1714–D1716, T860)
 
 `bun --no-env-file test tests/documentSearch.test.ts`
