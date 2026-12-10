@@ -150,7 +150,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.57.1 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.57.2 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -162,10 +162,10 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.57.1):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.57.2):
 
-- **Messages on phones**: keys typed in the full emoji picker reach its search, also while it opens; Back closes an open edit box and keeps the conversation, with your unsaved words kept as that message's draft until you save or cancel.
-- **Messages fixes**: a reply on screen for under a second stays unread, so an agent's late answer is not marked read unseen; the agent limit note and the Threads count read right; a part that fails to load keeps your text and offers **Retry**, and a file pasted meanwhile stays with its message.
+- **Search notices say what happened**: after your own search took too long, the notice says search is paused for you and for about how many seconds (not "Too many searches are running"); the Files page shows the server's message, and the search page shows one notice, alone.
+- **Fairer search helpers and steadier backups**: a long search is stopped early for someone else only after their quick search waited 0.4 s with no free helper; backup jobs ignore a `bunfig.toml` in the server's folder; `SEARCH_BUSY` answers gain a `reason` for API users.
 - No migration and no new settings; upgrading needs no steps. On 0.56.0 or earlier, read the v0.57.0 notes too.
 
 ## Documentation

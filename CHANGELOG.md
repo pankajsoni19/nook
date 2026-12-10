@@ -2,13 +2,41 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.57.2 — 2026-12-10
 
-- **Long searches are no longer stopped for nothing.** When the server is busy, a long search of someone who searched a lot lately is stopped for another person only after that person has waited a moment with no free search helper; before, two people typing quick searches could keep stopping it.
-- **Search page: one clear message when a search fails.** A failed search no longer shows "No notes here" under its error, and the same message from the notes and files searches shows once instead of twice.
-- **Files: text search says why it stopped.** When a search of file text took too long, or search is paused for you, the Files page now says so in plain words (use more specific words, or how long to wait) instead of only "Couldn't search file text.", and it no longer shows "Searching file text…" for several seconds before a pause it cannot wait out.
-- **A paused search says so honestly.** After one of your searches took too long, search is paused for you for a short while; the message now says it is your own pause and for about how many seconds, instead of "Too many searches are running. Try again in a moment." ⌘K and the Link work picker say the same.
-- **Backup jobs ignore a `bunfig.toml` in the server's folder.** A backup or restore drill started by the server runs with exactly the server's own environment; a `bunfig.toml` (or `.env`) in the folder it starts from no longer changes it.
+Search fixes on top of v0.57.1: search notices say what happened, a long search is no longer stopped for nothing by other people's quick searches, and backup jobs ignore stray settings files in the server's folder.
+
+**Search**
+
+- **A paused search says so honestly.** After one of your own searches took too long, search is paused for you for a short while. The notice now reads "Your last search took too long, so search is paused for you for about N seconds. Try more specific words." instead of "Too many searches are running. Try again in a moment." ⌘K and the Link work picker say the same.
+- **Files: text search says why it stopped.** When a search of file text took too long, or search is paused for you, the Files page shows the server's message (use more specific words, or how long to wait) instead of only "Couldn't search file text.", and it no longer shows "Searching file text…" for several seconds before a pause it cannot wait out.
+- **Search page: one notice when a search fails.** A failed search shows its message alone, without a banner above "No notes here", and the same message from the notes and files searches shows once instead of twice.
+- **Long searches are no longer stopped for nothing.** When the server is busy, a long search by someone who searched a lot lately is stopped early only after another person's quick search has waited 0.4 s with no free search helper; before, two people's quick searches arriving in step could stop it almost every time.
+- **For API users:** the `SEARCH_BUSY` answer gains a `reason` (`cooldown`, `own_limit` or `server_busy`) in HTTP answers, `scope=all` sections and MCP tool errors.
+
+**Backups**
+
+- **Backup jobs ignore a `bunfig.toml` in the server's folder.** A backup or restore drill started by the server runs with exactly the server's own environment: a `bunfig.toml` (and its preload) in the folder it starts from no longer changes it, and a `.env` there is still ignored, as before. A test now plants both and checks that the job sees neither.
+
+**Tests**
+
+- Three load-sensitive tests are steadier: the backup snapshot test waits for the writer's rows instead of a fixed time, the time-entry start test no longer depends on the local clock and a timed-out test no longer breaks the client tests after it, and the search fairness tests make a person heavy by searching instead of one timing in the test process.
+
+**Review**
+
+- The independent review that v0.57.0 lacked has now been done on the final rules for sharing search helpers and on the environment fix for helper processes. It found one medium issue (the early stop described above), fixed in this release.
+
+**Known issues**
+
+- Under a deliberate attack by several accounts working together, some ordinary searches are still refused as busy: in the soak, about 1% with 2 attacking accounts and about 3.4% with 6. Waits are much shorter than before (p95 about 0.35 s).
+- The 0.4 s grace before a long search is stopped was tested and soaked but not separately reviewed.
+- The Litestream restore process (restore drill and `restore --from litestream`) still receives the server's whole environment; a reduced one could not be verified without a `litestream` binary at hand, and is recorded for later.
+- The seconds in the "search is paused for you" notice do not count down.
+- Image previews in Messages load the original image; smaller thumbnails are not made yet.
+
+**Upgrading**
+
+- No migration and no new settings; upgrading needs no steps beyond the usual. If you are on 0.56.0 or earlier, read *Upgrading to 0.57.0* first. Pull, rebuild with `APP_VERSION=0.57.2`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0572).
 
 ## v0.57.1 — 2026-12-10
 
