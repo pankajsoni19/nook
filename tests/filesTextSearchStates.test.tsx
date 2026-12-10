@@ -56,9 +56,15 @@ test("D3: a later page waits a moment, and a keystroke meanwhile (the abort) can
   expect(asked).toEqual([0]);
 });
 
-test("a 429 waits for its Retry-After, at most five seconds; other failures are not retried", () => {
+test("a 429 waits for its Retry-After when it is at most five seconds; a longer one and other failures are not retried", () => {
   expect(retryDelay(new ApiError("x", 429, {}, 2))).toBe(2000);
-  expect(retryDelay(new ApiError("x", 429, {}, 60))).toBe(FILE_SEARCH_RETRY_MAX_MS);
+  expect(retryDelay(new ApiError("x", 429, {}, 5))).toBe(5000);
+  // D1752: a person's pause after a too-slow search (20 s or more) is said at once, not after a silent wait.
+  expect(retryDelay(new ApiError("x", 429, { code: "SEARCH_BUSY", reason: "cooldown" }, 20))).toBeNull();
+  expect(retryDelay(new ApiError("x", 429, {}, 60))).toBeNull();
+  // A server with no room (SEARCH_BUSY 503, Retry-After 2) is retried once like a 429; a too-slow search never.
+  expect(retryDelay(new ApiError("x", 503, { code: "SEARCH_BUSY", reason: "server_busy" }, 2))).toBe(2000);
+  expect(retryDelay(new ApiError("x", 503, { code: "SEARCH_TOO_SLOW" }))).toBeNull();
   expect(FILE_SEARCH_RETRY_MAX_MS).toBe(5000);
   expect(retryDelay(new ApiError("x", 429))).toBe(1000);
   expect(retryDelay(new ApiError("x", 500))).toBeNull();
@@ -118,6 +124,29 @@ test("D2: while the text search runs the list says so (no \"No matches\"); a fai
   await view.waitFor(() => document.querySelector('[aria-label="Files whose text matches"]'));
   expect(api.calls.filter((call) => call.path === searchPath("launch"))).toHaveLength(2);
   expect(document.querySelector(".file-count")!.textContent).toBe("1 in file text");
+});
+
+test("D1752: a search stopped as too slow, or refused during the person's pause, shows the server's words at once (Try again stays)", async () => {
+  const slow = "This search took too long and was stopped. Try more specific words.";
+  const paused = "Your last search took too long, so search is paused for you for about 20 seconds. Try more specific words.";
+  const api = mockApi({
+    ...base,
+    [`GET ${searchPath("slow")}`]: () => reply(503, { error: slow, code: "SEARCH_TOO_SLOW" }),
+    [`GET ${searchPath("paused")}`]: () => reply(429, { error: paused, code: "SEARCH_BUSY", reason: "cooldown" }, { "Retry-After": "20" })
+  });
+  const view = await render(<FilesApp {...props} />);
+  await view.waitFor(() => document.querySelector(".file-row"));
+  await typeFilter(view, "slow");
+  await view.waitFor(() => textOf().includes(slow));
+  expect(textOf()).not.toContain("Couldn’t search file text.");
+  expect([...document.querySelectorAll("#file-list button")].some((button) => button.textContent === "Try again")).toBe(true);
+  const started = performance.now();
+  await typeFilter(view, "paused");
+  await view.waitFor(() => textOf().includes(paused));
+  // At once (after the typing pause, not a silent five-second retry), and asked once.
+  expect(performance.now() - started).toBeLessThan(2_000);
+  expect(api.calls.filter((call) => call.path === searchPath("paused"))).toHaveLength(1);
+  expect(textOf()).not.toContain("Searching file text…");
 });
 
 test("D2: \"No matches\" only once the text search has found nothing too, and its words say both were searched", async () => {

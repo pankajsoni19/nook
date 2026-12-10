@@ -1058,7 +1058,8 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
           <p className="file-text-hits-title" role="status">Searching file text…</p>
         </div>}
         {data && inFolder.length > 0 && textSearch.active && textSearch.status === "error" && <div role="listitem" className="file-text-hits file-text-status file-text-error">
-          <p className="file-text-hits-title" role="alert">Couldn’t search file text.</p>
+          {/* D1752: a search stopped at the deadline or refused says so in the server's words (more specific words; when to try again). */}
+          <p className="file-text-hits-title" role="alert">{textSearch.code ? textSearch.error : "Couldn’t search file text."}</p>
           <button type="button" className="secondary-button" onClick={textSearch.retry}><RotateCcw aria-hidden="true" />Try again</button>
         </div>}
         {data && inFolder.length > 0 && !visible.length && !textHits.length && (textSearch.status === "idle" || textSearch.status === "ready") && <div className="empty-state"><div><Search /></div><h2>No matches</h2>

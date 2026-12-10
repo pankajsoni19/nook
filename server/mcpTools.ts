@@ -216,7 +216,7 @@ async function runToolChecked(spec: McpToolSpec, args: unknown, keyId: string, s
     if (error instanceof StorageUnavailableError) return errorResult("STORAGE_UNAVAILABLE", "File storage is unavailable. Try again later.");
     // T860: a search stopped at its deadline or refused; SEARCH_BUSY says whose limit (scope) and when to retry.
     if (error instanceof SearchPoolError) {
-      return errorResult(error.code, error.message, error.retryAfterSeconds === undefined ? undefined : { retryAfterSeconds: error.retryAfterSeconds, scope: error.status === 429 ? "person" : "instance" });
+      return errorResult(error.code, error.message, error.retryAfterSeconds === undefined ? undefined : { retryAfterSeconds: error.retryAfterSeconds, scope: error.status === 429 ? "person" : "instance", ...(error.reason ? { reason: error.reason } : {}) });
     }
     // The 046 triggers' backstop (T342): a write that would put something into a system folder.
     if (isSystemFolderError(error)) return errorResult("INVALID", SYSTEM_FOLDER_MESSAGE, { reason: "SYSTEM_FOLDER" });

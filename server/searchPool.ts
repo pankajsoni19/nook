@@ -35,7 +35,8 @@ const slog = logger("search");
  *   still running counts) is *heavy*. Searches that are not heavy go first, and heavy people
  *   together may hold at most `SEARCH_WORKERS - 1` executors (at least one), so with two or more
  *   one is kept for the others. When a search that is not heavy waits with no executor free or
- *   starting, a heavy person's search that has itself run at least `preemptAfterMs` (1 s) is
+ *   starting for at least `preemptGraceMs` (400 ms; an executor that frees on its own serves it
+ *   first, D1751), a heavy person's search that has itself run at least `preemptAfterMs` (1 s) is
  *   stopped early (the one that started last): `SEARCH_BUSY` (503, Retry-After `retryAfterS`), not
  *   too slow: no strike, no cooldown, and that person's waiting searches stay in line. Only a
  *   deadline or an executor's death is a strike. With `SEARCH_WORKERS=1` nothing is kept back and
@@ -57,33 +58,52 @@ const slog = logger("search");
  *   it before it hears its answer, `SEARCH_BUSY` and `SEARCH_TOO_SLOW` included.
  * - **Logs** never hold a query or its words: counts and codes only.
  */
-export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, idleMarginMs: 5_000, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2, heavyMs: 5_000, budgetWindowMs: 60_000, preemptAfterMs: 1_000, strikeResetMs: 600_000, busyDeaths: 3, respawnBackoffMs: 1_000, respawnBackoffMaxMs: 30_000 });
+export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, idleMarginMs: 5_000, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2, heavyMs: 5_000, budgetWindowMs: 60_000, preemptAfterMs: 1_000, preemptGraceMs: 400, strikeResetMs: 600_000, busyDeaths: 3, respawnBackoffMs: 1_000, respawnBackoffMaxMs: 30_000 });
 
 const QUEUE_WAIT_MS = 3_000;
 
 export const SEARCH_TOO_SLOW_MESSAGE = "This search took too long and was stopped. Try more specific words.";
 export const SEARCH_BUSY_MESSAGE = "Too many searches are running. Try again in a moment.";
+export const SEARCH_OWN_LIMIT_MESSAGE = "Your earlier searches are still running. Try again in a few seconds.";
+/** The person's own pause after a search of theirs passed the deadline, with the seconds left (rounded up). */
+export const searchCooldownMessage = (seconds: number) =>
+  `Your last search took too long, so search is paused for you for about ${seconds} ${seconds === 1 ? "second" : "seconds"}. Try more specific words.`;
 
-/** A search that was stopped at its deadline (`SEARCH_TOO_SLOW`), or not run (`SEARCH_BUSY`). */
+/**
+ * Why a search was not run (`SEARCH_BUSY` only): `cooldown` (this person's pause after a search of
+ * theirs passed the deadline; 429), `own_limit` (this person already has a search running and four
+ * waiting; 429), `server_busy` (the server's queue or executors; 503).
+ */
+export type SearchBusyReason = "cooldown" | "own_limit" | "server_busy";
+
+/** A search that was stopped at its deadline (`SEARCH_TOO_SLOW`), or not run (`SEARCH_BUSY`, with its `reason`). */
 export class SearchPoolError extends Error {
-  constructor(readonly code: "SEARCH_TOO_SLOW" | "SEARCH_BUSY", readonly status: 429 | 503, message: string, readonly retryAfterSeconds?: number) {
+  constructor(readonly code: "SEARCH_TOO_SLOW" | "SEARCH_BUSY", readonly status: 429 | 503, message: string, readonly retryAfterSeconds?: number, readonly reason?: SearchBusyReason) {
     super(message);
     this.name = "SearchPoolError";
   }
 }
 /**
- * An HTTP answer for a stopped or refused search: `{ error, code }` with its status, and Retry-After
- * for `SEARCH_BUSY` only. Never rows, never how long it ran.
+ * An HTTP answer for a stopped or refused search: `{ error, code }` (and `reason` for `SEARCH_BUSY`)
+ * with its status, and Retry-After for `SEARCH_BUSY` only. Never rows, never how long it ran.
  */
 export function searchPoolErrorResponse(error: SearchPoolError) {
   return {
     status: error.status,
-    body: { error: error.message, code: error.code },
+    body: error.reason === undefined ? { error: error.message, code: error.code } : { error: error.message, code: error.code, reason: error.reason },
     headers: error.retryAfterSeconds === undefined ? {} as Record<string, string> : { "Retry-After": String(error.retryAfterSeconds) }
   };
 }
 const tooSlow = () => new SearchPoolError("SEARCH_TOO_SLOW", 503, SEARCH_TOO_SLOW_MESSAGE);
-const busy = (status: 429 | 503, retryAfterSeconds = limits.retryAfterS) => new SearchPoolError("SEARCH_BUSY", status, SEARCH_BUSY_MESSAGE, retryAfterSeconds);
+/** The server's queue or executors are full (503), or this person's own waiting limit (429). */
+const busy = (status: 429 | 503) => status === 429
+  ? new SearchPoolError("SEARCH_BUSY", 429, SEARCH_OWN_LIMIT_MESSAGE, limits.retryAfterS, "own_limit")
+  : new SearchPoolError("SEARCH_BUSY", 503, SEARCH_BUSY_MESSAGE, limits.retryAfterS, "server_busy");
+/** This person's pause after a too-slow search, `leftMs` still to go. */
+const coolingDown = (leftMs: number) => {
+  const seconds = Math.max(1, Math.ceil(leftMs / 1000));
+  return new SearchPoolError("SEARCH_BUSY", 429, searchCooldownMessage(seconds), seconds, "cooldown");
+};
 
 const settings = { workers: config.search.workers, deadlineMs: config.search.deadlineMs, forceInline: false };
 /** The clock for cooldowns, strikes and executor time (tests move it). */
@@ -96,6 +116,8 @@ type Job = {
   timer: ReturnType<typeof setTimeout> | null;
   /** When it was sent to an executor (`now()`), while it runs. */
   startedAt: number | null;
+  /** When it started waiting (`now()`). */
+  enqueuedAt: number;
 };
 type Slot = {
   proc: Subprocess; state: "starting" | "ready" | "busy";
@@ -285,11 +307,12 @@ function stopped(job: Job, message: string) {
   const count = last && at - last.at < limits.strikeResetMs ? last.count + 1 : 1;
   strikes.set(job.owner, { count, at });
   if (strikes.size > 1000) for (const [owner, each] of strikes) if (at - each.at >= limits.strikeResetMs) strikes.delete(owner);
-  cooldowns.set(job.owner, at + limits.cooldownMs * 3 ** (Math.min(count, 3) - 1));
+  const pauseMs = limits.cooldownMs * 3 ** (Math.min(count, 3) - 1);
+  cooldowns.set(job.owner, at + pauseMs);
   for (const waiting of [...(queues.get(job.owner) ?? [])]) {
     dequeue(waiting);
     if (waiting.timer) clearTimeout(waiting.timer);
-    waiting.reject(busy(429));
+    waiting.reject(coolingDown(pauseMs));
   }
   // Under the search's own person, never the request that happened to start the timer; never the query.
   withLogContext({ user: shortId(job.owner) }, () => slog.warn(message, { deadlineMs: settings.deadlineMs }));
@@ -387,10 +410,10 @@ function pump() {
 }
 
 /**
- * A search that is not heavy waits and no executor is free or starting: of the running searches whose
- * person is heavy and that have run `preemptAfterMs` themselves, the one that started last is stopped
- * early (`preempted`). When none qualifies yet, this looks again when the first one would. Never with
- * one executor.
+ * A search that is not heavy has waited at least `preemptGraceMs` and no executor is free or starting:
+ * of the running searches whose person is heavy and that have run `preemptAfterMs` themselves, the one
+ * that started last is stopped early (`preempted`). When none qualifies yet, this looks again when the
+ * first one would (the grace counted from when the waiter began to wait, D1751). Never with one executor.
  */
 function preempt() {
   if (preemptTimer) { clearTimeout(preemptTimer); preemptTimer = null; }
@@ -398,16 +421,19 @@ function preempt() {
   // keep another's long search from ever finishing: searches are served in turn instead.
   if (degraded || queued === 0 || settings.workers < 2) return;
   const at = now();
-  let lightWaits = false;
-  for (const owner of queues.keys()) if ((running.get(owner) ?? 0) === 0 && !heavy(owner, at)) { lightWaits = true; break; }
-  if (!lightWaits || slots.some((slot) => slot.state !== "busy") || slots.length < settings.workers) return;
+  // D1751: the longest-waiting search that is not heavy (the head of its person's line), by when it began to wait.
+  let lightSince = Number.POSITIVE_INFINITY;
+  for (const [owner, queue] of queues) if ((running.get(owner) ?? 0) === 0 && !heavy(owner, at)) lightSince = Math.min(lightSince, queue[0]!.enqueuedAt);
+  if (!Number.isFinite(lightSince) || slots.some((slot) => slot.state !== "busy") || slots.length < settings.workers) return;
+  // A waiter that an executor freeing on its own serves within the grace costs nobody a stop.
+  const graceLeft = Math.max(0, lightSince + limits.preemptGraceMs - at);
   let last: Slot | null = null;
   let soonest = Number.POSITIVE_INFINITY;
   for (const slot of slots) {
     const job = slot.job;
     if (!job || job.startedAt === null) continue;
-    // Until its person is heavy (its own run counts) and until it has run long enough itself.
-    const left = Math.max(limits.heavyMs - usedMs(job.owner, at) + 1, job.startedAt + limits.preemptAfterMs - at, 0);
+    // Until its person is heavy (its own run counts), until it has run long enough itself, and until the waiter has waited the grace.
+    const left = Math.max(limits.heavyMs - usedMs(job.owner, at) + 1, job.startedAt + limits.preemptAfterMs - at, graceLeft, 0);
     if (left === 0) { if (!last || job.startedAt >= last.job!.startedAt!) last = slot; }
     else soonest = Math.min(soonest, left);
   }
@@ -482,7 +508,7 @@ export function runSearch(task: SearchTask, owner: string, options: { signal?: A
   const until = cooldowns.get(owner);
   if (until !== undefined) {
     const left = until - now();
-    if (left > 0) return Promise.reject(busy(429, Math.ceil(left / 1000)));
+    if (left > 0) return Promise.reject(coolingDown(left));
     cooldowns.delete(owner);
   }
   if ((queues.get(owner)?.length ?? 0) >= limits.perPerson) return Promise.reject(busy(429));
@@ -494,7 +520,7 @@ export function runSearch(task: SearchTask, owner: string, options: { signal?: A
     const onAbort = () => abandon(job);
     const settle = () => signal?.removeEventListener("abort", onAbort);
     const job: Job = {
-      id: ++nextId, owner, task, timer: null, startedAt: null,
+      id: ++nextId, owner, task, timer: null, startedAt: null, enqueuedAt: now(),
       resolve: (value) => { settle(); resolve(value); },
       reject: (error) => { settle(); reject(error); }
     };

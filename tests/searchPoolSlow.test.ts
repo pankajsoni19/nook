@@ -73,8 +73,10 @@ describe("a search that ranks too slowly", () => {
     // That person waits (429 SEARCH_BUSY, Retry-After the cooldown left: 60 s); the neighbour does not.
     const refused = await request(`/search?${new URLSearchParams({ q: "quarterly", scope: "files" })}`, {}, hostile);
     expect(refused.status).toBe(429);
-    expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThanOrEqual(59);
-    expect(await refused.json()).toEqual({ error: "Too many searches are running. Try again in a moment.", code: "SEARCH_BUSY" });
+    const left = Number(refused.headers.get("Retry-After"));
+    expect(left).toBeGreaterThanOrEqual(59);
+    // Their own pause, said as theirs and with its length (not "too many searches are running").
+    expect(await refused.json()).toEqual({ error: `Your last search took too long, so search is paused for you for about ${left} seconds. Try more specific words.`, code: "SEARCH_BUSY", reason: "cooldown" });
     expect((await request(`/search?${new URLSearchParams({ q: "quarterly", scope: "files" })}`, {}, neighbour)).status).toBe(200);
   }, 30_000);
 
@@ -88,7 +90,7 @@ describe("a search that ranks too slowly", () => {
     const notes = sections.find((section) => section.scope === "notes")!;
     expect(notes.error).toBeUndefined();
     // After the stop, that person's later sections are refused while the cooldown lasts, and say so.
-    for (const section of sections.slice(sections.indexOf(files) + 1).filter((each) => each.code)) expect(section.code).toBe("SEARCH_BUSY");
+    for (const section of sections.slice(sections.indexOf(files) + 1).filter((each) => each.code)) expect(section).toMatchObject({ code: "SEARCH_BUSY", reason: "cooldown", error: expect.stringMatching(/^Your last search took too long, so search is paused for you for about \d+ seconds\./) });
     expect(sections.filter((section) => section.code === undefined && section.error)).toEqual([]);
   }, 30_000);
 
@@ -101,7 +103,7 @@ describe("a search that ranks too slowly", () => {
     // In the cooldown: SEARCH_BUSY, the person's own limit.
     resetMcpLimits();
     const busy = await invokeMcpToolForTests("search_documents", { query: "quarterly" }, key.id);
-    expect(JSON.parse(busy.content[0]!.text)).toEqual({ error: "Too many searches are running. Try again in a moment.", code: "SEARCH_BUSY", retryAfterSeconds: 60, scope: "person" });
+    expect(JSON.parse(busy.content[0]!.text)).toMatchObject({ error: expect.stringMatching(/^Your last search took too long, so search is paused for you for about (59|60) seconds\. Try more specific words\.$/), code: "SEARCH_BUSY", scope: "person", reason: "cooldown" });
     fresh();
     const rest = await fetch(`${new URL("/api/v1/tools/search_documents", (await import("./support/harness")).origin)}`, {
       method: "POST", headers: { Authorization: `Bearer ${key.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ query: HOSTILE_Q })

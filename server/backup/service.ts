@@ -35,19 +35,30 @@ const REALERT_MS = 86_400_000;
 export type JobKind = "backup" | "drill";
 type Runner = (kind: JobKind, trigger: Trigger) => Promise<number>;
 
-/** The real runner: a niced child with the server's own environment; its log lines go to the server's output. */
-const spawnRunner: Runner = async (kind, trigger) => {
-  const script = join(import.meta.dir, "..", "backup-admin.ts");
-  const args = [process.execPath, "--no-env-file", script, kind === "backup" ? "backup" : "restore-drill", "--trigger", trigger];
+let scriptOverride: string | null = null;
+
+/**
+ * The real runner: a niced child with the server's own environment; its log lines go to the server's output.
+ * `--no-env-file` and `--config=/dev/null`: a .env or a bunfig.toml (its preload) in the working directory
+ * must not change the child, which gets exactly the server's environment.
+ */
+export const spawnBackupRunner: Runner = async (kind, trigger) => {
+  const script = scriptOverride ?? join(import.meta.dir, "..", "backup-admin.ts");
+  const args = [process.execPath, "--no-env-file", "--config=/dev/null", script, kind === "backup" ? "backup" : "restore-drill", "--trigger", trigger];
   const nice = Bun.which("nice");
   const child = Bun.spawn(nice ? [nice, "-n", "10", ...args] : args, { stdin: "ignore", stdout: "inherit", stderr: "inherit", env: process.env });
   return child.exited;
 };
 
-let runner: Runner = spawnRunner;
+let runner: Runner = spawnBackupRunner;
 /** Test hook: run jobs in process (null restores the child process). */
 export function setBackupRunnerForTests(next: Runner | null) {
-  runner = next ?? spawnRunner;
+  runner = next ?? spawnBackupRunner;
+}
+
+/** Test hook: the child runs this script instead of server/backup-admin.ts (null restores it). */
+export function setBackupScriptForTests(path: string | null) {
+  scriptOverride = path;
 }
 
 let running: { kind: JobKind; trigger: Trigger; startedAt: string; done: Promise<void> } | null = null;

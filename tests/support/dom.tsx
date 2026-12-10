@@ -39,7 +39,18 @@ export function installDom(url = "http://nook.test/settings/team") {
   });
 }
 
+/**
+ * Bumped by each cleanup. A test that timed out keeps running in the background (bun does not stop it),
+ * so its `waitFor` loop would keep opening act() scopes over the next tests' ("overlapping act() calls"
+ * in every later client test of the process): the loop stops once its test's cleanup has run, and the
+ * cleanup first lets the act() it has open finish.
+ */
+let generation = 0;
+const openActs = new Set<Promise<unknown>>();
+
 async function cleanup() {
+  generation += 1;
+  await Promise.allSettled([...openActs]);
   const { act } = await import("react");
   for (const { root, container } of mounted) {
     try {
@@ -59,8 +70,9 @@ async function cleanup() {
 export type ApiCall = { method: string; path: string; body: unknown };
 /** A handler's answer: a JSON body (status 200), or `{ status, body }` via `reply`. */
 export type ApiAnswer = unknown | Reply;
-type Reply = { __reply: true; status: number; body: unknown };
-export const reply = (status: number, body: unknown): Reply => ({ __reply: true, status, body });
+type Reply = { __reply: true; status: number; body: unknown; headers?: Record<string, string> };
+/** `headers`: extra response headers (a Retry-After, say). */
+export const reply = (status: number, body: unknown, headers?: Record<string, string>): Reply => ({ __reply: true, status, body, ...(headers ? { headers } : {}) });
 export type ApiRoutes = Record<string, (call: ApiCall) => ApiAnswer | Promise<ApiAnswer>>;
 
 /**
@@ -79,8 +91,8 @@ export function mockApi(routes: ApiRoutes) {
     calls.push(call);
     const handler = routes[`${method} ${path}`];
     const answer = handler ? await handler(call) : reply(404, { error: "Not found" });
-    const { status, body } = isReply(answer) ? answer : { status: 200, body: answer };
-    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    const { status, body, headers } = isReply(answer) ? answer : { status: 200, body: answer, headers: undefined };
+    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
   }) as typeof fetch;
   afterEachOnce(() => { globalThis.fetch = original; });
   return { calls, routes };
@@ -139,6 +151,7 @@ export async function render(node: ReactNode): Promise<Rendered> {
     // The deadline only matters when the condition never holds; a loaded host needed more than 2 s.
     waitFor: async (check, timeout = 10_000) => {
       const deadline = Date.now() + timeout;
+      const started = generation;
       let lastError: unknown = null;
       for (;;) {
         try {
@@ -149,7 +162,16 @@ export async function render(node: ReactNode): Promise<Rendered> {
           lastError = error;
         }
         if (Date.now() > deadline) throw lastError;
-        await settle();
+        if (generation !== started) throw new Error("waitFor: the test ended (timed out?) before the check held", { cause: lastError });
+        // Awaited through one plain promise: each `then` on act()'s own thenable closes its scope again
+        // (a second awaiter, the cleanup, would trip React's "overlapping act() calls").
+        const open = (async () => { await settle(); })();
+        openActs.add(open);
+        try {
+          await open;
+        } finally {
+          openActs.delete(open);
+        }
       }
     },
     rerender: async (next) => { await act(async () => { root.render(next); }); },

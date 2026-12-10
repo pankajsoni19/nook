@@ -165,8 +165,9 @@ describe("a keyword ranking stopped or refused by the search executors (T860)", 
       expect(await stopped.json()).toEqual({ error: "This search took too long and was stopped. Try more specific words.", code: "SEARCH_TOO_SLOW" });
       const refused = await request(`/knowledge/${kbId}/search`, { method: "POST", body: JSON.stringify({ query: "refunds" }) }, owner);
       expect(refused.status).toBe(429);
-      expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThanOrEqual(19);
-      expect(await refused.json()).toEqual({ error: "Too many searches are running. Try again in a moment.", code: "SEARCH_BUSY" });
+      const left = Number(refused.headers.get("Retry-After"));
+      expect(left).toBeGreaterThanOrEqual(19);
+      expect(await refused.json()).toEqual({ error: `Your last search took too long, so search is paused for you for about ${left} seconds. Try more specific words.`, code: "SEARCH_BUSY", reason: "cooldown" });
       const key = createApiKey(owner.userId, { name: "Stopped key", surfaces: "mcp", grants: [{ module: "agents", permission: "read", resourceKind: null, resourceId: null }], expiresInDays: 30 });
       const viaMcp = await invokeMcpToolForTests("search_knowledge", { query: "pause subscription", kb: kbId }, key.id);
       expect(viaMcp.isError).toBe(true);

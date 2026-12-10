@@ -162,6 +162,7 @@ describe("people and links", () => {
     mockApi({
       "GET /search?scope=all&q=slow": () => ({ sections: [section("files", "SEARCH_TOO_SLOW"), section("notes")] }),
       "GET /search?scope=all&q=busy": () => ({ sections: [section("files", "SEARCH_BUSY"), section("tasks", undefined, [card])] }),
+      "GET /search?scope=all&q=paused": () => ({ sections: [{ ...section("files", "SEARCH_BUSY"), reason: "cooldown", error: "Your last search took too long, so search is paused for you for about 42 seconds. Try more specific words." }, section("notes")] }),
       "GET /search?scope=all&q=none": () => ({ sections: [section("notes")] })
     });
     const { act } = await import("react");
@@ -181,6 +182,9 @@ describe("people and links", () => {
     await search("busy");
     await view.waitFor(() => text().includes("Too many searches are running, so some apps were not searched. Try again in a moment."));
     await view.waitFor(() => text().includes("Ship it"));
+    await search("paused");
+    await view.waitFor(() => text().includes("Your last search took too long, so search is paused for you for about 42 seconds. Try more specific words."));
+    expect(text()).not.toContain("Too many searches");
     await search("none");
     await view.waitFor(() => text().includes("Nothing found you can open."));
     expect(text()).not.toContain("Too many searches");

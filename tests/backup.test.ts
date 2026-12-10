@@ -97,10 +97,20 @@ describe("an online backup to the local folder", () => {
   test("the snapshot is consistent while another process writes", async () => {
     const made = fixture("consistency");
     made.db.exec("CREATE TABLE pair_a (n INTEGER NOT NULL, filler TEXT); CREATE TABLE pair_b (n INTEGER NOT NULL)");
-    const writer = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "support", "backupWriter.ts"), made.databasePath, "2500"], { stdout: "pipe", stderr: "inherit" });
-    await Bun.sleep(400);
+    // The writer runs until its stdin closes (60 s at most). The backups start once it has committed more
+    // than 50 pairs, and it keeps writing until all three are done: a fixed sleep and a fixed writing
+    // window let a loaded machine run the backups with the writer barely started (16 pairs once).
+    const writer = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "support", "backupWriter.ts"), made.databasePath, "60000"], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    const pairs = made.db.prepare("SELECT COUNT(*) AS c FROM pair_b");
+    const waitUntil = Date.now() + 20_000;
+    while ((pairs.get() as { c: number }).c <= 50 && writer.exitCode === null && Date.now() < waitUntil) await Bun.sleep(20);
+    pairs.finalize();
     const runs = [];
-    for (let index = 0; index < 3; index += 1) runs.push(await runBackup(jobOptions(made)));
+    try {
+      for (let index = 0; index < 3; index += 1) runs.push(await runBackup(jobOptions(made)));
+    } finally {
+      await writer.stdin.end();
+    }
     const committed = Number((await new Response(writer.stdout).text()).trim());
     expect(await writer.exited).toBe(0);
     expect(committed).toBeGreaterThan(50);

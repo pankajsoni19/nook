@@ -126,6 +126,18 @@ export function NoteDeleteConfirm({ title, onConfirm, onCancel }: { title: strin
   return <ConfirmDialog title="Move to the Bin?" message={noteDeleteMessage(title)} confirmLabel="Move to Bin" danger onConfirm={onConfirm} onCancel={onCancel} />;
 }
 
+/**
+ * D1752: the search page's error lines: the notes search's and the open facet's (whiteboards, files),
+ * each text once (both refused alike say it once). `null` for a facet that is not shown.
+ */
+export function searchErrorTexts(searches: ReadonlyArray<{ status: string; error: string } | null>): string[] {
+  const texts = searches.flatMap((each) => each && each.status === "error" && each.error ? [each.error] : []);
+  return [...new Set(texts)];
+}
+
+/** D1752: the notes list's empty state ("No notes here"); never under a failed search, whose error shows alone. */
+export const notesEmptyShown = (visible: number, query: string, searchStatus: string) => visible === 0 && !(query && searchStatus === "error");
+
 export const noteDeleteMessage = (title: string) => `Move “${title || "Untitled"}” to the Bin? You can restore it for 30 days.`;
 
 /** The panels beside a note: Version history, the Access sheet, and Comments (D1445). */
@@ -385,12 +397,10 @@ export function NotesApp(props: NotesAppProps) {
         </header>
         <ReadOnlyBanner />
         <div className="note-list">
-          {search.status === "error" && <p className="search-error" role="alert">{search.error}</p>}
-          {showingBoards && boardSearch.status === "error" && <p className="search-error" role="alert">{boardSearch.error}</p>}
+          {searchErrorTexts([search, showingBoards ? boardSearch : null, showingFiles ? fileSearch : null]).map((text) => <p key={text} className="search-error" role="alert">{text}</p>)}
           {showingBoards && boardSearch.status === "loading" && <p className="search-status" role="status">Searching whiteboards…</p>}
           {showingBoards && boardSearch.status === "ready" && <WhiteboardSearchResults results={boardSearch.results} truncated={boardSearch.truncated} relativeTime={relativeTime} onOpen={(hit) => { void openContentPath(`/whiteboards/${hit.id}`); }} />}
           {showingBoards && boardSearch.status === "ready" && !boardSearch.results.length && <div className="empty-state"><div><PenTool /></div><h2>No whiteboards match</h2><p>Names and the text on boards you can open are searched.</p></div>}
-          {showingFiles && fileSearch.status === "error" && <p className="search-error" role="alert">{fileSearch.error}</p>}
           {showingFiles && fileSearch.status === "loading" && <p className="search-status" role="status">Searching files…</p>}
           {showingFiles && fileSearch.status === "ready" && <FileSearchResults results={fileSearch.results} truncated={fileSearch.truncated} relativeTime={relativeTime} onOpen={(hit) => { void openFileHit(hit.id); }} />}
           {showingFiles && fileSearch.status === "ready" && !fileSearch.results.length && <div className="empty-state"><div><FolderIcon /></div><h2>No files match</h2><p>Names, text files, and PDF text you can open are searched.</p></div>}
@@ -425,7 +435,8 @@ export function NotesApp(props: NotesAppProps) {
             </button>
             {item.is_owner === 1 && canWrite && <button className="note-delete-button" disabled={editorLocked} onClick={(event) => askDeleteNote(item.id, item.title, event.currentTarget)} aria-label={`Delete ${item.title}`} title="Delete note"><Trash2 /></button>}
           </article>)}
-          {!showingSearchResults && !showingFacet && !visibleNotes.length && <div className="empty-state"><div><FilePlus2 /></div><h2>No notes here</h2><p>{query ? (search.status === "loading" ? "Searching note text…" : "Try another search.") : selectedFolder === "shared" ? "Notes shared with you will appear here." : (canWrite ? "Create a note and start writing." : "Notes shared with you appear here.")}</p>{!query && selectedFolder !== "shared" && canWrite && <button onClick={createNote}>New note</button>}</div>}
+          {/* D1752: a failed search shows its error alone, never "no results" under it. */}
+          {!showingSearchResults && !showingFacet && notesEmptyShown(visibleNotes.length, query, search.status) && <div className="empty-state"><div><FilePlus2 /></div><h2>No notes here</h2><p>{query ? (search.status === "loading" ? "Searching note text…" : "Try another search.") : selectedFolder === "shared" ? "Notes shared with you will appear here." : (canWrite ? "Create a note and start writing." : "Notes shared with you appear here.")}</p>{!query && selectedFolder !== "shared" && canWrite && <button onClick={createNote}>New note</button>}</div>}
         </div>
       </section>
 

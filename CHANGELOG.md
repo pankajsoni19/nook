@@ -2,6 +2,14 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+- **Long searches are no longer stopped for nothing.** When the server is busy, a long search of someone who searched a lot lately is stopped for another person only after that person has waited a moment with no free search helper; before, two people typing quick searches could keep stopping it.
+- **Search page: one clear message when a search fails.** A failed search no longer shows "No notes here" under its error, and the same message from the notes and files searches shows once instead of twice.
+- **Files: text search says why it stopped.** When a search of file text took too long, or search is paused for you, the Files page now says so in plain words (use more specific words, or how long to wait) instead of only "Couldn't search file text.", and it no longer shows "Searching file text…" for several seconds before a pause it cannot wait out.
+- **A paused search says so honestly.** After one of your searches took too long, search is paused for you for a short while; the message now says it is your own pause and for about how many seconds, instead of "Too many searches are running. Try again in a moment." ⌘K and the Link work picker say the same.
+- **Backup jobs ignore a `bunfig.toml` in the server's folder.** A backup or restore drill started by the server runs with exactly the server's own environment; a `bunfig.toml` (or `.env`) in the folder it starts from no longer changes it.
+
 ## v0.57.1 — 2026-12-10
 
 Fixes in Messages on top of v0.57.0: the phone emoji picker's search gets your keys, Back closes an open edit on a phone, late answers stay unread, and a part that fails to load no longer costs you what you typed.
