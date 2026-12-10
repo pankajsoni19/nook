@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,23 +53,28 @@ describe("search executors", () => {
     // Bun loads .env files from the working directory into a child even with `env: {}`, and reads a
     // bunfig.toml there (its preload runs first); the server runs from its own folder, often holding .env.
     const dir = mkdtempSync(join(tmpdir(), "nook-envfile-"));
-    for (const name of [".env", ".env.local", ".env.development", ".env.production", ".env.test"]) {
-      writeFileSync(join(dir, name), `NOOK_ENVFILE_MARKER_${name.replace(/\W/g, "_").toUpperCase()}=leaked\n`);
-    }
-    writeFileSync(join(dir, "preload.ts"), "process.env.NOOK_BUNFIG_MARKER = \"leaked\";\n");
-    writeFileSync(join(dir, "bunfig.toml"), "preload = [\"./preload.ts\"]\n");
-    const cwd = process.cwd();
-    stopSearchPool();
-    configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000 });
-    process.chdir(dir);
     try {
-      await searchPoolReadyForTests();
+      for (const name of [".env", ".env.local", ".env.development", ".env.production", ".env.test"]) {
+        writeFileSync(join(dir, name), `NOOK_ENVFILE_MARKER_${name.replace(/\W/g, "_").toUpperCase()}=leaked\n`);
+      }
+      writeFileSync(join(dir, "preload.ts"), "process.env.NOOK_BUNFIG_MARKER = \"leaked\";\n");
+      writeFileSync(join(dir, "bunfig.toml"), "preload = [\"./preload.ts\"]\n");
+      const cwd = process.cwd();
+      stopSearchPool();
+      configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000 });
+      process.chdir(dir);
+      try {
+        await searchPoolReadyForTests();
+      } finally {
+        process.chdir(cwd);
+      }
+      expect((await runSearch(ordinary(3), "a")).rows).toEqual([{ value: 3 }]);
+      const [probe] = await probeSearchExecutorsForTests();
+      expect(probe!.envKeys).toEqual([]);
     } finally {
-      process.chdir(cwd);
+      // The planted folder goes (the executors started in it keep running; Linux lets a cwd be removed).
+      rmSync(dir, { recursive: true, force: true });
     }
-    expect((await runSearch(ordinary(3), "a")).rows).toEqual([{ value: 3 }]);
-    const [probe] = await probeSearchExecutorsForTests();
-    expect(probe!.envKeys).toEqual([]);
   });
 
   test("the executor reads every commit made before the search was sent", async () => {

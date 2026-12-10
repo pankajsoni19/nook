@@ -4,6 +4,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 ## Unreleased
 
+- **Long searches are no longer stopped for nothing.** When the server is busy, a long search of someone who searched a lot lately is stopped for another person only after that person has waited a moment with no free search helper; before, two people typing quick searches could keep stopping it.
 - **Search page: one clear message when a search fails.** A failed search no longer shows "No notes here" under its error, and the same message from the notes and files searches shows once instead of twice.
 - **Files: text search says why it stopped.** When a search of file text took too long, or search is paused for you, the Files page now says so in plain words (use more specific words, or how long to wait) instead of only "Couldn't search file text.", and it no longer shows "Searching file text…" for several seconds before a pause it cannot wait out.
 - **A paused search says so honestly.** After one of your searches took too long, search is paused for you for a short while; the message now says it is your own pause and for about how many seconds, instead of "Too many searches are running. Try again in a moment." ⌘K and the Link work picker say the same.

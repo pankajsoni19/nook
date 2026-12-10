@@ -35,7 +35,8 @@ const slog = logger("search");
  *   still running counts) is *heavy*. Searches that are not heavy go first, and heavy people
  *   together may hold at most `SEARCH_WORKERS - 1` executors (at least one), so with two or more
  *   one is kept for the others. When a search that is not heavy waits with no executor free or
- *   starting, a heavy person's search that has itself run at least `preemptAfterMs` (1 s) is
+ *   starting for at least `preemptGraceMs` (400 ms; an executor that frees on its own serves it
+ *   first, D1751), a heavy person's search that has itself run at least `preemptAfterMs` (1 s) is
  *   stopped early (the one that started last): `SEARCH_BUSY` (503, Retry-After `retryAfterS`), not
  *   too slow: no strike, no cooldown, and that person's waiting searches stay in line. Only a
  *   deadline or an executor's death is a strike. With `SEARCH_WORKERS=1` nothing is kept back and
@@ -57,7 +58,7 @@ const slog = logger("search");
  *   it before it hears its answer, `SEARCH_BUSY` and `SEARCH_TOO_SLOW` included.
  * - **Logs** never hold a query or its words: counts and codes only.
  */
-export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, idleMarginMs: 5_000, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2, heavyMs: 5_000, budgetWindowMs: 60_000, preemptAfterMs: 1_000, strikeResetMs: 600_000, busyDeaths: 3, respawnBackoffMs: 1_000, respawnBackoffMaxMs: 30_000 });
+export const SEARCH_POOL_LIMITS = Object.freeze({ queueWaitMs: 0, idleMarginMs: 5_000, perPerson: 4, queuedTotal: 32, cooldownMs: 20_000, readyMs: 5_000, startFailures: 3, retryMs: 60_000, retryAfterS: 2, heavyMs: 5_000, budgetWindowMs: 60_000, preemptAfterMs: 1_000, preemptGraceMs: 400, strikeResetMs: 600_000, busyDeaths: 3, respawnBackoffMs: 1_000, respawnBackoffMaxMs: 30_000 });
 
 const QUEUE_WAIT_MS = 3_000;
 
@@ -115,6 +116,8 @@ type Job = {
   timer: ReturnType<typeof setTimeout> | null;
   /** When it was sent to an executor (`now()`), while it runs. */
   startedAt: number | null;
+  /** When it started waiting (`now()`). */
+  enqueuedAt: number;
 };
 type Slot = {
   proc: Subprocess; state: "starting" | "ready" | "busy";
@@ -407,10 +410,10 @@ function pump() {
 }
 
 /**
- * A search that is not heavy waits and no executor is free or starting: of the running searches whose
- * person is heavy and that have run `preemptAfterMs` themselves, the one that started last is stopped
- * early (`preempted`). When none qualifies yet, this looks again when the first one would. Never with
- * one executor.
+ * A search that is not heavy has waited at least `preemptGraceMs` and no executor is free or starting:
+ * of the running searches whose person is heavy and that have run `preemptAfterMs` themselves, the one
+ * that started last is stopped early (`preempted`). When none qualifies yet, this looks again when the
+ * first one would (the grace counted from when the waiter began to wait, D1751). Never with one executor.
  */
 function preempt() {
   if (preemptTimer) { clearTimeout(preemptTimer); preemptTimer = null; }
@@ -418,16 +421,19 @@ function preempt() {
   // keep another's long search from ever finishing: searches are served in turn instead.
   if (degraded || queued === 0 || settings.workers < 2) return;
   const at = now();
-  let lightWaits = false;
-  for (const owner of queues.keys()) if ((running.get(owner) ?? 0) === 0 && !heavy(owner, at)) { lightWaits = true; break; }
-  if (!lightWaits || slots.some((slot) => slot.state !== "busy") || slots.length < settings.workers) return;
+  // D1751: the longest-waiting search that is not heavy (the head of its person's line), by when it began to wait.
+  let lightSince = Number.POSITIVE_INFINITY;
+  for (const [owner, queue] of queues) if ((running.get(owner) ?? 0) === 0 && !heavy(owner, at)) lightSince = Math.min(lightSince, queue[0]!.enqueuedAt);
+  if (!Number.isFinite(lightSince) || slots.some((slot) => slot.state !== "busy") || slots.length < settings.workers) return;
+  // A waiter that an executor freeing on its own serves within the grace costs nobody a stop.
+  const graceLeft = Math.max(0, lightSince + limits.preemptGraceMs - at);
   let last: Slot | null = null;
   let soonest = Number.POSITIVE_INFINITY;
   for (const slot of slots) {
     const job = slot.job;
     if (!job || job.startedAt === null) continue;
-    // Until its person is heavy (its own run counts) and until it has run long enough itself.
-    const left = Math.max(limits.heavyMs - usedMs(job.owner, at) + 1, job.startedAt + limits.preemptAfterMs - at, 0);
+    // Until its person is heavy (its own run counts), until it has run long enough itself, and until the waiter has waited the grace.
+    const left = Math.max(limits.heavyMs - usedMs(job.owner, at) + 1, job.startedAt + limits.preemptAfterMs - at, graceLeft, 0);
     if (left === 0) { if (!last || job.startedAt >= last.job!.startedAt!) last = slot; }
     else soonest = Math.min(soonest, left);
   }
@@ -514,7 +520,7 @@ export function runSearch(task: SearchTask, owner: string, options: { signal?: A
     const onAbort = () => abandon(job);
     const settle = () => signal?.removeEventListener("abort", onAbort);
     const job: Job = {
-      id: ++nextId, owner, task, timer: null, startedAt: null,
+      id: ++nextId, owner, task, timer: null, startedAt: null, enqueuedAt: now(),
       resolve: (value) => { settle(); resolve(value); },
       reject: (error) => { settle(); reject(error); }
     };

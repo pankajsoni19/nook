@@ -57,8 +57,8 @@ const outcome = (error: unknown) => error instanceof SearchPoolError ? `${error.
 const codeOf = async (promise: Promise<unknown>) => { try { await promise; return "ok"; } catch (error) { return outcome(error); } };
 const alive = (pid: number) => existsSync(`/proc/${pid}`) && !/^State:\s+Z/m.test((() => { try { return readFileSync(`/proc/${pid}/status`, "utf8"); } catch { return ""; } })());
 
-/** Scaled by a tenth: deadline 1 s, heavy past 500 ms of executor time in 6 s, stopped early after 100 ms of its own, a 2 s cooldown. */
-const SCALED = { workers: 2, deadlineMs: 1_000, limits: { heavyMs: 500, budgetWindowMs: 6_000, preemptAfterMs: 100, cooldownMs: 2_000 } };
+/** Scaled by a tenth: deadline 1 s, heavy past 500 ms of executor time in 6 s, stopped early after 100 ms of its own once a waiter waited 40 ms, a 2 s cooldown. */
+const SCALED = { workers: 2, deadlineMs: 1_000, limits: { heavyMs: 500, budgetWindowMs: 6_000, preemptAfterMs: 100, preemptGraceMs: 40, cooldownMs: 2_000 } };
 
 async function siege(attackers: number, runForMs: number) {
   configureSearchPoolForTests(SCALED);
@@ -154,15 +154,89 @@ describe("fairness under people who use a lot of executor time", () => {
   }, 10_000);
 
   test("a heavy person's search is not stopped early before it has run preemptAfterMs itself", async () => {
-    configureSearchPoolForTests({ workers: 1, deadlineMs: 5_000, limits: { heavyMs: 100, preemptAfterMs: 1_000 } });
+    // Two executors (with one nothing is ever stopped early), no grace: only preemptAfterMs holds the stop back.
+    configureSearchPoolForTests({ workers: 2, deadlineMs: 5_000, limits: { heavyMs: 400, preemptAfterMs: 1_000, preemptGraceMs: 0 } });
     await searchPoolReadyForTests();
-    const short = counting(calibrate(300));
-    expect(await codeOf(runSearch(short, "h"))).toBe("ok");
+    const sized = await makeHeavy("h", 500);
     expect(searchPoolStateForTests().heavy).toEqual(["h"]);
-    const heavyOne = codeOf(runSearch(short, "h"));
+    const heavyOne = codeOf(runSearch(sized(300), "h"));
+    // The second executor is held by someone who is not heavy (a 250 ms search, under the 400 ms that makes a person heavy).
+    const lightLong = codeOf(runSearch(sized(250), "light"));
     await Bun.sleep(20);
+    expect(searchPoolStateForTests().states).toEqual(["busy", "busy"]);
+    expect(searchPoolStateForTests().heavy).toEqual(["h"]);
+    // A search waits with both executors busy: the heavy search has not run 1 s, so it is not stopped.
     expect(await codeOf(runSearch(ordinary, "other"))).toBe("ok");
     expect(await heavyOne).toBe("ok");
+    expect(await lightLong).toBe("ok");
+  }, 15_000);
+
+  /**
+   * D1751 (review of the reserve): two light people sending cheap searches in step kept one executor
+   * busy for a millisecond at a time, and each time the other one's search waited behind it, the heavy
+   * person's long search on the other executor was stopped, though the waiter would have been served a
+   * millisecond later. Now a waiter must wait the grace (40 ms scaled) with no executor free first.
+   */
+  for (const pauseMs of [5, 30, 100]) {
+    test(`a heavy person's long searches finish while two light people search every ${pauseMs} ms; the light ones are never refused and wait less than the grace`, async () => {
+      configureSearchPoolForTests(SCALED);
+      await searchPoolReadyForTests();
+      const sized = await makeHeavy("H", 700);
+      const long = sized(400);
+      const heavy: Record<string, number> = {};
+      const light: Record<string, number> = {};
+      let longestLightMs = 0;
+      let stop = false;
+      const lights = ["L0", "L1"].map(async (owner) => {
+        while (!stop) {
+          const started = performance.now();
+          const result = await codeOf(runSearch(ordinary, owner));
+          longestLightMs = Math.max(longestLightMs, performance.now() - started);
+          light[result] = (light[result] ?? 0) + 1;
+          await Bun.sleep(pauseMs);
+        }
+      });
+      for (let loop = 0; loop < 10; loop += 1) {
+        const result = await codeOf(runSearch(long, "H"));
+        heavy[result] = (heavy[result] ?? 0) + 1;
+        if (result !== "ok") await Bun.sleep(50);
+      }
+      stop = true;
+      await Promise.all(lights);
+      console.log(`heavy + two light at ${pauseMs} ms: heavy ${JSON.stringify(heavy)}, light ${JSON.stringify(light)}, longest light ${longestLightMs.toFixed(0)} ms`);
+      // Without the grace H finished 1 of 15–29; a stop now needs a light search to wait 40 ms behind a 1 ms one.
+      expect(heavy.ok ?? 0).toBeGreaterThanOrEqual(8);
+      expect(Object.keys(light)).toEqual(["ok"]);
+      expect(longestLightMs).toBeLessThan(40 + 110);
+    }, 30_000);
+  }
+
+  test("a light search that waits past the grace behind two long searches still gets the heavy one stopped, at the grace", async () => {
+    configureSearchPoolForTests({ ...SCALED, deadlineMs: 3_000 });
+    await searchPoolReadyForTests();
+    const sized = await makeHeavy("H", 700);
+    expect(searchPoolStateForTests().heavy).toEqual(["H"]);
+    let stoppedAt = 0;
+    const heavyOne = codeOf(runSearch(sized(1_500), "H")).then((result) => { stoppedAt = performance.now(); return result; });
+    await Bun.sleep(120);
+    // Someone who is not heavy holds the other executor for 400 ms (under the 500 ms that makes a person heavy).
+    const lightLong = codeOf(runSearch(sized(400), "M"));
+    await Bun.sleep(20);
+    expect(searchPoolStateForTests().states).toEqual(["busy", "busy"]);
+    const waitedFrom = performance.now();
+    const waiter = codeOf(runSearch(ordinary, "L"));
+    expect(await heavyOne).toBe("SEARCH_BUSY 503");
+    const stopAfter = stoppedAt - waitedFrom;
+    expect(await waiter).toBe("ok");
+    const served = performance.now() - waitedFrom;
+    console.log(`waiter past the grace: heavy stopped after ${stopAfter.toFixed(0)} ms, waiter served after ${served.toFixed(0)} ms`);
+    // Stopped once the waiter had waited the grace (the re-check is armed from when it began to wait), not before and not much later.
+    expect(stopAfter).toBeGreaterThanOrEqual(35);
+    expect(stopAfter).toBeLessThan(40 + 60);
+    // Served by the replacement executor (or M's executor), well before H's search would have ended.
+    expect(served).toBeLessThan(1_000);
+    expect(await lightLong).toBe("ok");
+    expect(searchPoolStateForTests().cooldowns).toBe(0);
   }, 15_000);
 
   test("someone with ten 300 ms searches in a row (typing in ⌘K) is not heavy: with others waiting, never stopped, never cooled down", async () => {
@@ -237,7 +311,9 @@ describe("fairness under people who use a lot of executor time", () => {
     expect(await codeOf(runSearch(ordinary, "other"))).toBe("ok");
   }, 20_000);
 
-  test("with one executor two people sending long searches in turn both make progress", async () => {
+  // Guards against the withdrawn yield rule (a long search giving way to the next person's at one
+  // executor): served in turn, two people sending long searches must both finish theirs.
+  test("with one executor two people sending long searches in turn both make progress (no yielding to each other)", async () => {
     configureSearchPoolForTests({ ...SCALED, workers: 1 });
     await searchPoolReadyForTests();
     const long = counting(calibrate(400));

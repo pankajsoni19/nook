@@ -675,6 +675,15 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Fit:** b5039f9f (search executors get an empty environment) and fb70bcab (backup children ignore `bunfig.toml`); D615 (Litestream supervises the server; credentials only through the environment); D616.
 - **Status:** open (see TODO.md, lane BACKLOG).
 
+## D1751: a heavy search is stopped early only after a light search has waited 400 ms with no executor free
+
+- **Date:** 2026-12-10. **Decided by:** lane director (BACKLOG).
+- **Context:** an independent review of the second-review fairness rule (amendment 2026-12-10 to D1726): with two executors, a heavy person's search that had run 1 s was stopped the instant any light person's search waited with both executors busy. Two light people sending cheap searches in step triggered it constantly: while one's 1 ms search held executor B, the other's waited, and the heavy search on A was killed, though B freed a millisecond later and served the waiter before the replacement executor was even ready. The stop bought nothing and cost the heavy person their search (measured at the tests' scale: 1 of about 15–29 long searches finished).
+- **Decision:** a strict narrowing (it can only remove stops): the waiting light search must have waited at least `preemptGraceMs` (400 ms; 40 ms in the scaled tests) and still find no executor free; the re-check is armed from the moment the waiter began to wait, so the stop comes at the grace's end, not later. Unchanged: the reserve (heavy people hold at most `SEARCH_WORKERS − 1`), the 1 s minimum run, `SEARCH_BUSY` 503 with Retry-After 2 and no strike or cooldown, and no early stop with one executor.
+- **Alternatives:** *keep the instant stop* (lowest wait for a light search behind two long ones, but the heavy person is starved by any two light people, and the stop rarely helps the waiter); *stop only when the waiter's predicted wait exceeds the respawn time* (needs a respawn estimate that varies with load; the grace is a simple stand-in for it); *a longer grace, about 1 s* (fewer stops still, but a light search behind two long ones would wait up to 1 s plus a respawn); *no early stop at all* (the reserve alone keeps one executor for light people, but two light people with long searches and a heavy one could then wait the whole deadline).
+- **Fit:** T860, T861, D1726 (amendments of 2026-12-10). Tests: `tests/searchPoolFairness.test.ts` (the reviewer's matrix: a heavy person looping 10 long searches while two light people search every 5 / 30 / 100 ms; a light search past the grace behind two long searches still gets the heavy one stopped, at the grace; the 1 s minimum at two executors; 4 / 6 / 8 attackers).
+- **Status:** final.
+
 ## D1752: a refused or stopped search is said in the person's own terms wherever it shows
 
 - **Date:** 2026-12-10. **Decided by:** lane director (BACKLOG).
