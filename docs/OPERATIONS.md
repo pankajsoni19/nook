@@ -8,7 +8,7 @@ Internal identifiers keep the original `mynotes` prefix for compatibility with e
 
 1. Clone the repository and copy `.env.example` to `.env` if you need to override the defaults.
 2. Ensure `/srv/mynotes` exists and is writable by UID 1000, or set `MYNOTES_DATA_DIR` to another host directory.
-3. Run `APP_VERSION=0.55.1 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build`.
+3. Run `APP_VERSION=0.56.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build`.
 4. Open `http://localhost:2026` and create the first account.
 
 ### Accounts
@@ -365,7 +365,7 @@ Creating, rotating (a new URL or secret; the old one stops at once) and revoking
 - **What a hostile message can do.** Make the answer wrong or wasteful, or make the agent repeat its own system prompt (and allowed knowledge) into the thread. It cannot make the agent read anything else, act, notify people, post elsewhere, or start another run (docs/plan/THREAT_MODEL.md T798). Keep secrets out of system prompts of agents shared widely.
 - **Turning it off.** Switch it off in Settings → Workspace: new mentions are refused at once and the `@` list stops offering agents (open pages update); answers under way stop (the run re-checks the switch before each step and while it streams, and the row says "Couldn't answer: this is no longer allowed here."). Answers already posted stay (delete them like any message). Removing a person from Chat's roles, or unsharing an agent, stops their mentions too.
 - **Restarts.** An answer under way when the server stops is marked "the server restarted during the answer" at the next start.
-- **Logs and audit.** No message text is logged or audited: `messages.agent_run_started`, `…_finished`, `…_failed` and `…_cancelled` carry ids only (conversation, message, agent, run, the person who ran it); the Chat module's `agents.run.start` / `agents.run.finish` carry `via: "messages"` (and the tokens). With knowledge on, each search is audited as `messages.agent_knowledge_search` with the length of the query, the knowledge bases searched and the ids of the sources found (never the query or a passage). These runs are not listed in Chat's Audit log page; their `agent_runs` rows are pruned with the agent audit retention (`AGENT_AUDIT_RETENTION_DAYS` / Settings → AI).
+- **Logs and audit.** No message text is logged or audited: `messages.agent_run_started`, `…_finished`, `…_failed` and `…_cancelled` carry ids only (conversation, message, agent, run, the person who ran it); the Chat module's `agents.run.start` / `agents.run.finish` carry `via: "messages"` (and the tokens). With knowledge on, each search is audited as `messages.agent_knowledge_search` with the length of the query, the knowledge bases searched and the ids of the sources found (never the query or a passage). Chat's Audit log page lists these runs as metadata-only rows marked **In Messages** (who asked, the agent, when, tokens and the outcome; never the question, the answer or the conversation); their `agent_runs` rows are pruned with the agent audit retention (`AGENT_AUDIT_RETENTION_DAYS` / Settings → AI).
 
 **Link previews** need no setting: a message's links to things inside Nook (up to 3) show a small card to readers who can open the target, resolved by the server for each reader; nothing is fetched from the network and links to other sites never get a preview.
 
@@ -513,7 +513,7 @@ Compose passes these variables from `.env` (see `.env.example`). Invalid values 
 | `MAIL_FILE_PATH` | empty | With `MAIL_TRANSPORT=file`: the absolute path of the JSON file messages are written to. |
 | `GOOGLE_OIDC_TEST_BASE_URL` | empty | Tests and local QA only: a fake Google issuer (`tests/support/fakeGoogle.ts`). Refused when `NODE_ENV=production`. |
 | `AGENT_IMAGE_PROXY_TEST_HOSTS` | empty | Tests and local QA only: hosts (names, addresses, or CIDR ranges) the chat image proxy may reach over http on any port, standing in for a public picture host. Refused at startup when `NODE_ENV=production`. The proxy never uses `AGENT_ALLOWED_PRIVATE_HOSTS`: in production it loads public https addresses on port 443 only. |
-| `APP_VERSION` | `0.55.1` | Build metadata shown in Settings → About and reported by the MCP server. |
+| `APP_VERSION` | `0.56.0` | Build metadata shown in Settings → About and reported by the MCP server. |
 | `GIT_SHA` | `development` | Commit shown in Settings → About (first 40 characters). |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, or `debug` (see *Logs*). `debug` adds health checks, static files, single 401/404s, successful polls, and query SQL. Any other value means `info`. |
 | `LOG_FORMAT` | `pretty` | `pretty` (one readable line per event with `key=value` fields) or `json` (one JSON object per line, for a log shipper). |
@@ -799,9 +799,9 @@ curl http://localhost:2026/api/health
 
 Every image carries immutable numbered migrations under `server/migrations`. They run transactionally and are recorded in SQLite's `schema_migrations` table before the HTTP server accepts requests. New schema changes are always added as a new migration; released migrations are never edited.
 
-### Upgrading past 0.55.1 (unreleased: migrations 178–180)
+### Upgrading to 0.56.0
 
-Back up first (`./scripts/backup.sh --force`). Migration 178 (`messages_activity_seq`) adds one nullable column to `messages` (when an agent's reply last changed, so a late answer counts as unread). Migration 179 (`messages_file_names_search`) rebuilds the message search index once with a second column for file names (every message's text is copied; about a second per 100,000 messages), keeps its purge trigger, and adds three triggers that keep the names current. Migration 180 (`messages_audit_indexes`) adds three small partial indexes to the Chat module's `agent_runs` table that hold only the runs agents made in Messages, so the Audit log never reads through Chat's own turns; it is instant, as the indexes start nearly empty.
+Back up first (`./scripts/backup.sh --force`). Three migrations run once on the first boot, before the server accepts requests. Migration 178 (`messages_activity_seq`) adds one nullable column to `messages` (when an agent's reply last changed, so a late answer counts as unread). Migration 179 (`messages_file_names_search`) rebuilds the message search index once with a second column for file names (every message's text is copied; about a second per 100,000 messages), keeps its purge trigger, and adds three triggers that keep the names current. Migration 180 (`messages_audit_indexes`) adds three small partial indexes to the Chat module's `agent_runs` table that hold only the runs agents made in Messages, so the Audit log never reads through Chat's own turns; it is instant, as the indexes start nearly empty. No new settings. If you are on 0.55.0 or earlier, read the sections below too. Pull, rebuild with `APP_VERSION=0.56.0`, and restart.
 
 ### Upgrading to 0.55.1
 

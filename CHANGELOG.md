@@ -2,25 +2,54 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.56.0 — 2026-12-10
+
+Messages polish: late agent answers count as unread, quick replies from Threads, mentions that act as one piece, file names in search, and agent answers in the Audit log.
+
+**Agents in conversations**
 
 - **An agent's late answer is new to you.** If you read a thread while an agent was still "Thinking…", its answer (or the sentence saying it could not answer) now counts as unread in the thread and in Threads when it arrives, in the same place in the thread.
 - **Agent limits say how long.** When you have asked agents too often, the note under your message now says about how long to wait ("Try again in about 2 minutes."), worked out from the limit itself instead of always "a minute".
-- **Searching pinned messages** (`has:pin`) finds them all at once: no more pages that come back empty with "Search older messages".
-- **Search finds file names.** Searching messages also matches the names of the files on them, so `q3-report` finds a message that only carries `q3-report.pdf`; a file you remove or put in the Bin stops matching, and only people who can read the message ever find it.
-- **Removing a file before sending cleans up.** A file you upload in the message box and then remove (its ×) goes to your Bin at once, instead of waiting a day in Files › Attachments; restore it from the Bin if you change your mind.
 - **Agent answers in Messages show in the Audit log.** Each one is listed, marked **In Messages**, with who asked, which agent, when, the tokens and the outcome; the question and the answer stay in the conversation, which the log never names.
 - **The @ list keeps up with agent changes.** When an agent is shared or deleted, a provider is added or removed, or the roles allowed to use agents change, open conversations fetch the @ list anew the next time you type @.
-- **Long pinned messages fold.** In the Pins pane a long pin fades out over its last line with **Show more**; **Show less** folds it again. Short pins show neither.
-- **A thread link under the wrong conversation finds its way.** A link to a thread with another conversation's name in it now opens the thread in its own conversation; if you cannot read that conversation, it says the thread is not available, as for a link that never existed.
-- **Formatting while you edit.** Editing a message shows the same formatting row as the message box, with the same keyboard shortcuts, Ctrl+Shift+U (⌘⇧U) for a link included.
+- **Turning Agents in Messages off stops answers under way** (they say "Couldn't answer: this is no longer allowed here."). This was already so in v0.55.0; the operations guide said they would finish and now says what happens.
+
+**Threads**
+
 - **Reply from Threads.** Each card on the Threads page has a reply box: type and press Enter to answer that thread without opening it. A reply that fails says **Not sent** with **Retry**, as in a thread; there is no box where you cannot post. What you type there is the thread's draft (the same one its thread box keeps), so Back and Forward find it, and Esc moves to the card's **View thread**.
 - **The Threads count is exact.** The number next to Threads counts every followed thread with new replies, also those beyond the first page.
-- **`@channel` asks first in big conversations.** Sending a message (or saving an edit) that notifies everyone in a large conversation asks once, naming how many people it will notify; Enter sends, Cancel takes you back to your text as you left it.
-- **Public channels say where messages go.** A public channel whose messages are also sent to another service shows the same line under its header as a private one does.
+- **A thread link under the wrong conversation finds its way.** A link to a thread with another conversation's name in it now opens the thread in its own conversation; if you cannot read that conversation, it says the thread is not available, as for a link that never existed.
+
+**Writing and editing**
+
 - **A mention is one piece in Messages.** In the message box, a thread's box, the edit box and the Threads reply box, an @mention behaves as one unit: Backspace right after it (or Delete right before it) removes the whole "@Name", the cursor never stops inside a name, selecting part of a name selects all of it, text typed right next to a mention keeps it a mention (as in Slack: "@Priya Patel's"), and Ctrl+Z (⌘Z) brings a removed mention back still linked to the same person. A caret right after a mention no longer opens the @ list for that name.
-- **Messages opens with less code to load,** and searching messages builds the preview lines only for the results shown, with the same results and previews as before. What a click or a key opens (the edit box, the full emoji picker, the sheets) is fetched in the background once Messages is on screen, so it appears at once, and what you type while it opens is never lost.
-- Upgrade: migrations 178–180 (see [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades)); 179 rebuilds the message search index once (about a second per 100,000 messages); 180 adds three small indexes for the Audit log.
+- **Formatting while you edit.** Editing a message shows the same formatting row as the message box, with the same keyboard shortcuts, Ctrl+Shift+U (⌘⇧U) for a link included.
+- **`@channel` asks first in big conversations.** Sending a message (or saving an edit) that notifies everyone in a large conversation asks once, naming how many people it will notify; Enter sends, Cancel takes you back to your text as you left it.
+- **Removing a file before sending cleans up.** A file you upload in the message box and then remove (its ×) goes to your Bin at once, instead of waiting a day in Files › Attachments; restore it from the Bin if you change your mind.
+
+**Search and channels**
+
+- **Search finds file names.** Searching messages also matches the names of the files on them, so `q3-report` finds a message that only carries `q3-report.pdf`; a file you remove or put in the Bin stops matching, and only people who can read the message ever find it.
+- **Searching pinned messages** (`has:pin`) finds them all at once: no more pages that come back empty with "Search older messages".
+- **Long pinned messages fold.** In the Pins pane a long pin fades out over its last line with **Show more**; **Show less** folds it again. Short pins show neither.
+- **Public channels say where messages go.** A public channel whose messages are also sent to another service shows the same line under its header as a private one does.
+
+**Under the hood**
+
+- **Messages opens with less code to load,** and searching messages builds the preview lines only for the results shown, after ranking, with the same results and previews as before. What a click or a key opens (the edit box, the full emoji picker, the sheets) is fetched in the background once Messages is on screen, so it appears at once, and what you type while it opens is never lost.
+- Every row count in Messages' server code goes through the same check as the rest of the app, and a few tests that could fail on a busy machine or after other tests now pass.
+
+**Known issues**
+
+- The search cost noted in v0.55.1 is still open: a member who deliberately uploads about a thousand specially crafted large files can make one search hold up the server for seconds to about a minute. A fix is planned as its own wave.
+- On phones, the full emoji picker's search can miss keys typed right after the picker opens.
+- On phones, Back does not close an open edit box: it leaves the conversation, and Forward brings the edit box back with your text intact.
+- Image previews in Messages load the original image; smaller thumbnails are not made yet.
+
+**Upgrading**
+
+- Back up first (`./scripts/backup.sh --force`). Migrations 178, 179 and 180 run automatically on the first boot. 179 rebuilds the Messages search index once, which takes about a second per 100,000 messages at that first start; 178 and 180 are quick (a column for late answers, and three small indexes for the Audit log).
+- No new settings. If you are on 0.55.0 or earlier, read the earlier upgrade notes too. Pull, rebuild with `APP_VERSION=0.56.0`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0560).
 
 ## v0.55.1 — 2026-12-09
 
