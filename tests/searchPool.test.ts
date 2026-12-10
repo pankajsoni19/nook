@@ -516,7 +516,8 @@ await Bun.sleep(60_000);
 describe("over HTTP", () => {
   test("a request that waits for the pool keeps its connection past the server's idle limit and hears its 503; a waiting search is refused after 3 s", async () => {
     const { serveRequest } = await import("../server/longRequests");
-    configureSearchPoolForTests({ workers: 1, deadlineMs: 6_000, limits: { heavyMs: 60_000 } });
+    // No early stop (heavy or the 2 s rule): the waiting search waits out its 3 s.
+    configureSearchPoolForTests({ workers: 1, deadlineMs: 6_000, limits: { heavyMs: 60_000, yieldAfterMs: 60_000 } });
     await searchPoolReadyForTests();
     // Bun closes a connection silent for its idle limit (checked every few seconds): here 1 s, so ~4 s.
     const server = Bun.serve({
