@@ -8,7 +8,7 @@ Internal identifiers keep the original `mynotes` prefix for compatibility with e
 
 1. Clone the repository and copy `.env.example` to `.env` if you need to override the defaults.
 2. Ensure `/srv/mynotes` exists and is writable by UID 1000, or set `MYNOTES_DATA_DIR` to another host directory.
-3. Run `APP_VERSION=0.56.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build`.
+3. Run `APP_VERSION=0.57.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build`.
 4. Open `http://localhost:2026` and create the first account.
 
 ### Accounts
@@ -515,7 +515,7 @@ Compose passes these variables from `.env` (see `.env.example`). Invalid values 
 | `MAIL_FILE_PATH` | empty | With `MAIL_TRANSPORT=file`: the absolute path of the JSON file messages are written to. |
 | `GOOGLE_OIDC_TEST_BASE_URL` | empty | Tests and local QA only: a fake Google issuer (`tests/support/fakeGoogle.ts`). Refused when `NODE_ENV=production`. |
 | `AGENT_IMAGE_PROXY_TEST_HOSTS` | empty | Tests and local QA only: hosts (names, addresses, or CIDR ranges) the chat image proxy may reach over http on any port, standing in for a public picture host. Refused at startup when `NODE_ENV=production`. The proxy never uses `AGENT_ALLOWED_PRIVATE_HOSTS`: in production it loads public https addresses on port 443 only. |
-| `APP_VERSION` | `0.56.0` | Build metadata shown in Settings → About and reported by the MCP server. |
+| `APP_VERSION` | `0.57.0` | Build metadata shown in Settings → About and reported by the MCP server. |
 | `GIT_SHA` | `development` | Commit shown in Settings → About (first 40 characters). |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, or `debug` (see *Logs*). `debug` adds health checks, static files, single 401/404s, successful polls, and query SQL. Any other value means `info`. |
 | `LOG_FORMAT` | `pretty` | `pretty` (one readable line per event with `key=value` fields) or `json` (one JSON object per line, for a log shipper). |
@@ -800,6 +800,10 @@ curl http://localhost:2026/api/health
 ```
 
 Every image carries immutable numbered migrations under `server/migrations`. They run transactionally and are recorded in SQLite's `schema_migrations` table before the HTTP server accepts requests. New schema changes are always added as a new migration; released migrations are never edited.
+
+### Upgrading to 0.57.0
+
+No migration. Searches now run in search executor processes with a deadline (see `SEARCH_WORKERS` and `SEARCH_DEADLINE_MS` under *Environment variables*): by default each install runs 2 extra small child processes of the server, about 23 MB of memory each, and a search past 10 s is stopped and answers `SEARCH_TOO_SLOW`; too many searches at once answer `SEARCH_BUSY`. Both settings are optional and the defaults suit most installs; `SEARCH_WORKERS=0` runs searches on the server's own connection with no deadline, as before. A reverse proxy in front needs a read timeout above `SEARCH_DEADLINE_MS` plus 8 s (nginx's default 60 s is enough for the default). If you are on 0.55.1 or earlier, read *Upgrading to 0.56.0* first: its migrations run on the same first boot. Pull, rebuild with `APP_VERSION=0.57.0`, and restart.
 
 ### Upgrading to 0.56.0
 

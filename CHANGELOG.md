@@ -2,7 +2,9 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.57.0 — 2026-12-10
+
+One expensive search can no longer freeze Nook for everyone, Back and Forward close what is open before leaving the page, and an unposted card comment waits for you.
 
 **Back and Forward, drafts, and the phone menu**
 
@@ -18,16 +20,31 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 **Search**
 
-- **One slow search no longer slows down everyone.** Searches now run in separate helper processes with a time limit (10 seconds by default), so a search over very large or repetitive texts can no longer hold up the rest of Nook for other people. If a search runs past the limit it is stopped and you see "This search took too long and was stopped. Try more specific words." instead of an empty list; in ⌘K the other apps' results still show. Results are unchanged. Two new settings, `SEARCH_WORKERS` and `SEARCH_DEADLINE_MS`, are described in docs/OPERATIONS.md.
+- **One slow search no longer slows down everyone.** Searches now run in separate helper processes with a time limit (10 seconds by default), so a search over very large or repetitive texts can no longer hold up the rest of Nook for other people. If a search runs past the limit it is stopped and you see "This search took too long and was stopped. Try more specific words." instead of an empty list; in ⌘K the other apps' results still show. Results are unchanged. Measured on one machine with 1,000 specially crafted large files: one search used to stall the whole server for 37 seconds; now that search alone is stopped at 10 seconds, while another person's search answers in about 30 ms. Ordinary searches are 0.3–1.9 ms slower, and each helper uses about 23 MB of memory.
+- **What runs in the helpers:** search in notes, Files, whiteboards, collection rows, forms, goals, standups, contacts, Time and Bookings (on the search page, in ⌘K, Files, the pickers, MCP and the REST API), Knowledge's keyword ranking, Chat's search of your own chats, and the standup feed's word filter. Reports' schema search and Messages search still run as before.
 - **Search stays fair when someone searches heavily.** A person who has used a lot of search time in the last minute (more than 5 seconds) can no longer take every search helper: one is always kept for everyone else, and a long search of theirs may be stopped early if someone else is waiting (with one helper, searches take turns instead and none is stopped early), with "Too many searches are running. Try again in a moment." (they can search again right away). Searching as you type in ⌘K does not count as heavy use. Someone whose searches keep running past the time limit waits longer each time (20 seconds, then a minute, then three minutes). A search that has to wait gives up after 3 seconds with "Too many searches are running", and you always get that message or "took too long" instead of a broken connection. Closing the page drops a search that is still waiting; one already running finishes on its own.
-- **Results that rank exactly the same now always come back in the same order,** in every app's search and from page to page, and forms, goals and standup searches stay as fast as before.
-- **Chat search and the standup feed's word filter** run in the search helpers too, so they also no longer slow down others.
+- **Two new settings.** `SEARCH_WORKERS` (default 2, from 0 to 8) sets how many helpers run; `0` runs searches inside the server as before, with no time limit. `SEARCH_DEADLINE_MS` (default 10000, from 100 to 240000) sets the time limit. Apps and scripts get two new answers: `SEARCH_TOO_SLOW` (the search was stopped) and `SEARCH_BUSY` (too many searches are running; try again shortly). See [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0570).
+- **Results that rank exactly the same now always come back in the same order,** in every app's search and from page to page (before, the order of exact ties was not fixed), and forms, goals and standup searches stay as fast as before.
 - **Link to work** says when some apps were not searched (stopped or too busy), as ⌘K does, instead of "Nothing found you can open".
-- `/api/health` no longer says whether the search helpers are running (the server log does), and `SEARCH_DEADLINE_MS` now goes up to 240000.
+- `/api/health` no longer says whether the search helpers are running (the server log does).
 
 **Files**
 
 - **Files tells you when its text search stopped looking, and can look further.** When the best matches for your filter are all files with the word in their name, the page now says how many matches it checked instead of showing nothing, and **Check more matches** looks through the next hundred, up to about a thousand. "No matches" no longer says that no file text matches when the search had not looked that far.
+
+**Known issues**
+
+- Under a deliberate attack by several accounts working together, some ordinary searches can be refused with "Too many searches are running" while the attack lasts: in a test with 6 such accounts, about 2% of ordinary searches were (with 2, under 0.5%). Nobody else's search is slowed down by it.
+- The last two small changes to how search helpers are shared (taking turns with one helper, and no early stop between two people's long searches) are covered by tests and the full test suite but did not get a separate independent review.
+- The "took too long" and "Too many searches are running" notices are covered by unit tests but were not checked on screen.
+- On phones, Back does not close an open message edit box in Messages: it leaves the conversation, and Forward brings the edit box back with your text intact.
+- On phones, the full emoji picker's search can miss keys typed right after the picker opens.
+- Image previews in Messages load the original image; smaller thumbnails are not made yet.
+
+**Upgrading**
+
+- No migration. Back up as usual (`./scripts/backup.sh --force`), pull, rebuild with `APP_VERSION=0.57.0`, and restart. If you are on 0.55.1 or earlier, read the earlier upgrade notes too.
+- Two new optional settings, `SEARCH_WORKERS` and `SEARCH_DEADLINE_MS`; the defaults suit most installs. Each install now runs 2 extra small processes (about 23 MB each) for searches by default; set `SEARCH_WORKERS=0` to run searches inside the server as before. A reverse proxy in front needs a read timeout above the search time limit plus 8 seconds (nginx's default 60 s is enough). Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0570).
 
 ## v0.56.0 — 2026-12-10
 
