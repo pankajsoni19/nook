@@ -1,11 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createUser, db, request } from "./support/harness";
 import { config } from "../server/config";
 import { runBackup } from "../server/backup/job";
 import { runDrill } from "../server/backup/drill";
 import { acquireLock, readAlert, recordRun, type BackupRun } from "../server/backup/state";
-import { backupInProgress, backupTick, checkAlerts, nextBackupAt, runningJob, setBackupRunnerForTests, startJob, FIRST_BACKUP_DELAY_MS, RETRY_AFTER_MS } from "../server/backup/service";
+import { backupInProgress, backupTick, checkAlerts, nextBackupAt, runningJob, setBackupRunnerForTests, setBackupScriptForTests, spawnBackupRunner, startJob, FIRST_BACKUP_DELAY_MS, RETRY_AFTER_MS } from "../server/backup/service";
 import type { BackupsView } from "../shared/backups";
 
 // Settings → Backups and its jobs (lane BACKUP, D614, D618), on the shared server. Jobs run in process
@@ -140,4 +142,39 @@ describe("the schedule and alerts", () => {
     expect(startJob("drill", "manual")).toBeNull();
     return runningJob()?.done;
   }, 60_000);
+});
+
+describe("the backup child process", () => {
+  test("started from a folder holding .env files and a bunfig.toml, it reads none of them", async () => {
+    // The child gets the server's environment as it is; Bun would add a .env from the working directory
+    // and run a bunfig.toml's preload there first. The probe stands in for server/backup-admin.ts.
+    const work = mkdtempSync(join(tmpdir(), "nook-backup-child-"));
+    for (const name of [".env", ".env.local", ".env.production"]) {
+      writeFileSync(join(work, name), `NOOK_ENVFILE_MARKER_${name.replace(/\W/g, "_").toUpperCase()}=leaked\n`);
+    }
+    writeFileSync(join(work, "preload.ts"), "process.env.NOOK_BUNFIG_MARKER = \"leaked\";\n");
+    writeFileSync(join(work, "bunfig.toml"), "preload = [\"./preload.ts\"]\n");
+    const probeDir = mkdtempSync(join(tmpdir(), "nook-backup-probe-"));
+    const probe = join(probeDir, "probe.ts");
+    const out = join(probeDir, "out.json");
+    writeFileSync(probe, `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({ argv: process.argv.slice(2), keys: Object.keys(process.env).filter((key) => key.startsWith("NOOK_")) }));\n`);
+    process.env.NOOK_PARENT_MARKER = "kept";
+    const cwd = process.cwd();
+    setBackupScriptForTests(probe);
+    process.chdir(work);
+    try {
+      expect(await spawnBackupRunner("backup", "manual")).toBe(0);
+    } finally {
+      process.chdir(cwd);
+      setBackupScriptForTests(null);
+      delete process.env.NOOK_PARENT_MARKER;
+    }
+    const seen = JSON.parse(readFileSync(out, "utf8")) as { argv: string[]; keys: string[] };
+    expect(seen.argv).toEqual(["backup", "--trigger", "manual"]);
+    // The server's own environment arrives; nothing from the folder does.
+    expect(seen.keys).toContain("NOOK_PARENT_MARKER");
+    expect(seen.keys.filter((key) => key !== "NOOK_PARENT_MARKER" && key.includes("MARKER"))).toEqual([]);
+    rmSync(work, { recursive: true, force: true });
+    rmSync(probeDir, { recursive: true, force: true });
+  });
 });

@@ -2,6 +2,10 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+- **Backup jobs ignore a `bunfig.toml` in the server's folder.** A backup or restore drill started by the server runs with exactly the server's own environment; a `bunfig.toml` (or `.env`) in the folder it starts from no longer changes it.
+
 ## v0.57.1 — 2026-12-10
 
 Fixes in Messages on top of v0.57.0: the phone emoji picker's search gets your keys, Back closes an open edit on a phone, late answers stay unread, and a part that fails to load no longer costs you what you typed.
