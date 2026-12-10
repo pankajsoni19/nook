@@ -63,27 +63,46 @@ const QUEUE_WAIT_MS = 3_000;
 
 export const SEARCH_TOO_SLOW_MESSAGE = "This search took too long and was stopped. Try more specific words.";
 export const SEARCH_BUSY_MESSAGE = "Too many searches are running. Try again in a moment.";
+export const SEARCH_OWN_LIMIT_MESSAGE = "Your earlier searches are still running. Try again in a few seconds.";
+/** The person's own pause after a search of theirs passed the deadline, with the seconds left (rounded up). */
+export const searchCooldownMessage = (seconds: number) =>
+  `Your last search took too long, so search is paused for you for about ${seconds} ${seconds === 1 ? "second" : "seconds"}. Try more specific words.`;
 
-/** A search that was stopped at its deadline (`SEARCH_TOO_SLOW`), or not run (`SEARCH_BUSY`). */
+/**
+ * Why a search was not run (`SEARCH_BUSY` only): `cooldown` (this person's pause after a search of
+ * theirs passed the deadline; 429), `own_limit` (this person already has a search running and four
+ * waiting; 429), `server_busy` (the server's queue or executors; 503).
+ */
+export type SearchBusyReason = "cooldown" | "own_limit" | "server_busy";
+
+/** A search that was stopped at its deadline (`SEARCH_TOO_SLOW`), or not run (`SEARCH_BUSY`, with its `reason`). */
 export class SearchPoolError extends Error {
-  constructor(readonly code: "SEARCH_TOO_SLOW" | "SEARCH_BUSY", readonly status: 429 | 503, message: string, readonly retryAfterSeconds?: number) {
+  constructor(readonly code: "SEARCH_TOO_SLOW" | "SEARCH_BUSY", readonly status: 429 | 503, message: string, readonly retryAfterSeconds?: number, readonly reason?: SearchBusyReason) {
     super(message);
     this.name = "SearchPoolError";
   }
 }
 /**
- * An HTTP answer for a stopped or refused search: `{ error, code }` with its status, and Retry-After
- * for `SEARCH_BUSY` only. Never rows, never how long it ran.
+ * An HTTP answer for a stopped or refused search: `{ error, code }` (and `reason` for `SEARCH_BUSY`)
+ * with its status, and Retry-After for `SEARCH_BUSY` only. Never rows, never how long it ran.
  */
 export function searchPoolErrorResponse(error: SearchPoolError) {
   return {
     status: error.status,
-    body: { error: error.message, code: error.code },
+    body: error.reason === undefined ? { error: error.message, code: error.code } : { error: error.message, code: error.code, reason: error.reason },
     headers: error.retryAfterSeconds === undefined ? {} as Record<string, string> : { "Retry-After": String(error.retryAfterSeconds) }
   };
 }
 const tooSlow = () => new SearchPoolError("SEARCH_TOO_SLOW", 503, SEARCH_TOO_SLOW_MESSAGE);
-const busy = (status: 429 | 503, retryAfterSeconds = limits.retryAfterS) => new SearchPoolError("SEARCH_BUSY", status, SEARCH_BUSY_MESSAGE, retryAfterSeconds);
+/** The server's queue or executors are full (503), or this person's own waiting limit (429). */
+const busy = (status: 429 | 503) => status === 429
+  ? new SearchPoolError("SEARCH_BUSY", 429, SEARCH_OWN_LIMIT_MESSAGE, limits.retryAfterS, "own_limit")
+  : new SearchPoolError("SEARCH_BUSY", 503, SEARCH_BUSY_MESSAGE, limits.retryAfterS, "server_busy");
+/** This person's pause after a too-slow search, `leftMs` still to go. */
+const coolingDown = (leftMs: number) => {
+  const seconds = Math.max(1, Math.ceil(leftMs / 1000));
+  return new SearchPoolError("SEARCH_BUSY", 429, searchCooldownMessage(seconds), seconds, "cooldown");
+};
 
 const settings = { workers: config.search.workers, deadlineMs: config.search.deadlineMs, forceInline: false };
 /** The clock for cooldowns, strikes and executor time (tests move it). */
@@ -285,11 +304,12 @@ function stopped(job: Job, message: string) {
   const count = last && at - last.at < limits.strikeResetMs ? last.count + 1 : 1;
   strikes.set(job.owner, { count, at });
   if (strikes.size > 1000) for (const [owner, each] of strikes) if (at - each.at >= limits.strikeResetMs) strikes.delete(owner);
-  cooldowns.set(job.owner, at + limits.cooldownMs * 3 ** (Math.min(count, 3) - 1));
+  const pauseMs = limits.cooldownMs * 3 ** (Math.min(count, 3) - 1);
+  cooldowns.set(job.owner, at + pauseMs);
   for (const waiting of [...(queues.get(job.owner) ?? [])]) {
     dequeue(waiting);
     if (waiting.timer) clearTimeout(waiting.timer);
-    waiting.reject(busy(429));
+    waiting.reject(coolingDown(pauseMs));
   }
   // Under the search's own person, never the request that happened to start the timer; never the query.
   withLogContext({ user: shortId(job.owner) }, () => slog.warn(message, { deadlineMs: settings.deadlineMs }));
@@ -482,7 +502,7 @@ export function runSearch(task: SearchTask, owner: string, options: { signal?: A
   const until = cooldowns.get(owner);
   if (until !== undefined) {
     const left = until - now();
-    if (left > 0) return Promise.reject(busy(429, Math.ceil(left / 1000)));
+    if (left > 0) return Promise.reject(coolingDown(left));
     cooldowns.delete(owner);
   }
   if ((queues.get(owner)?.length ?? 0) >= limits.perPerson) return Promise.reject(busy(429));

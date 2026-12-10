@@ -4,6 +4,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 ## Unreleased
 
+- **A paused search says so honestly.** After one of your searches took too long, search is paused for you for a short while; the message now says it is your own pause and for about how many seconds, instead of "Too many searches are running. Try again in a moment." ⌘K and the Link work picker say the same.
 - **Backup jobs ignore a `bunfig.toml` in the server's folder.** A backup or restore drill started by the server runs with exactly the server's own environment; a `bunfig.toml` (or `.env`) in the folder it starts from no longer changes it.
 
 ## v0.57.1 — 2026-12-10

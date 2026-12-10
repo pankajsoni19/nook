@@ -132,7 +132,8 @@ describe("search executors", () => {
     // The message never carries rows or time.
     try { await runSearch(HOSTILE, "other hostile"); } catch (error) {
       expect((error as Error).message).toBe("This search took too long and was stopped. Try more specific words.");
-      expect(Object.keys(error as object).sort()).toEqual(["code", "name", "retryAfterSeconds", "status"]);
+      expect(Object.keys(error as object).sort()).toEqual(["code", "name", "reason", "retryAfterSeconds", "status"]);
+      expect((error as InstanceType<typeof SearchPoolError>).reason).toBeUndefined();
       expect((error as InstanceType<typeof SearchPoolError>).retryAfterSeconds).toBeUndefined();
     }
   });
@@ -145,6 +146,8 @@ describe("search executors", () => {
     expect(error).toBeInstanceOf(SearchPoolError);
     // Retry-After: the cooldown left, in whole seconds (rounded up).
     expect([error.code, error.status, error.retryAfterSeconds]).toEqual(["SEARCH_BUSY", 429, 1]);
+    // Said as the person's own pause, with its length: not "too many searches are running".
+    expect([error.reason, error.message]).toEqual(["cooldown", "Your last search took too long, so search is paused for you for about 1 second. Try more specific words."]);
     expect(await codeOf(runSearch(ordinary(2), "b"))).toBe("ok");
     await Bun.sleep(450);
     expect(await codeOf(runSearch(ordinary(3), "a"))).toBe("ok");
@@ -166,9 +169,11 @@ describe("search executors", () => {
     await Bun.sleep(20);
     for (let at = 0; at < 4; at += 1) outcomes.push(codeOf(runSearch(ordinary(at), "a")));
     expect(searchPoolStateForTests().queued).toBe(4);
-    expect(await codeOf(runSearch(ordinary(9), "a"))).toBe("SEARCH_BUSY 429");
+    const own = await runSearch(ordinary(9), "a").catch((error) => error);
+    expect([own.code, own.status, own.reason, own.retryAfterSeconds, own.message]).toEqual(["SEARCH_BUSY", 429, "own_limit", 2, "Your earlier searches are still running. Try again in a few seconds."]);
     outcomes.push(codeOf(runSearch(ordinary(10), "b")), codeOf(runSearch(ordinary(11), "c")));
-    expect(await codeOf(runSearch(ordinary(12), "d"))).toBe("SEARCH_BUSY 503");
+    const full = await runSearch(ordinary(12), "d").catch((error) => error);
+    expect([full.code, full.status, full.reason, full.message]).toEqual(["SEARCH_BUSY", 503, "server_busy", "Too many searches are running. Try again in a moment."]);
     stopSearchPool();
     expect((await Promise.all(outcomes)).every((outcome) => outcome === "error Search stopped")).toBe(true);
     expect(searchPoolStateForTests().queued).toBe(0);

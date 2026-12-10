@@ -37,13 +37,17 @@ export const resolveRef = (ref: string, signal?: AbortSignal) => api<{ summary: 
  * the server's deadline (`SEARCH_TOO_SLOW`) or not run (`SEARCH_BUSY`). The other apps' results still
  * show. The ⌘K palette and the Link to work picker say the same.
  */
-export function sectionsNotice(sections: ReadonlyArray<Pick<SearchSection, "code">>): string | undefined {
+export function sectionsNotice(sections: ReadonlyArray<Pick<SearchSection, "code" | "reason" | "error">>): string | undefined {
   if (sections.some((section) => section.code === "SEARCH_TOO_SLOW")) return "Some apps took too long to search and were stopped. Try more specific words.";
+  // The person's own pause after a too-slow search: the server's words say for how long.
+  const paused = sections.find((section) => section.code === "SEARCH_BUSY" && section.reason === "cooldown" && section.error);
+  if (paused) return paused.error;
+  if (sections.some((section) => section.code === "SEARCH_BUSY" && section.reason === "own_limit")) return "Your earlier searches are still running, so some apps were not searched. Try again in a few seconds.";
   if (sections.some((section) => section.code === "SEARCH_BUSY")) return "Too many searches are running, so some apps were not searched. Try again in a moment.";
   return undefined;
 }
 
-export const searchWork = (q: string, signal?: AbortSignal) => api<{ sections: Array<{ scope: string; label: string; results: unknown[]; code?: SearchSection["code"] }> }>(`/search?${new URLSearchParams({ scope: "all", q: q.slice(0, 200) })}`, { signal });
+export const searchWork = (q: string, signal?: AbortSignal) => api<{ sections: Array<{ scope: string; label: string; results: unknown[]; code?: SearchSection["code"]; reason?: SearchSection["reason"]; error?: string }> }>(`/search?${new URLSearchParams({ scope: "all", q: q.slice(0, 200) })}`, { signal });
 
 /** The ⌘K palette's search across apps (D1340): the All scope's sections. One stable function (the palette's effect depends on it). */
 export const searchAllSections = (q: string, signal: AbortSignal) => api<AllSearchResponse>(`/search?${new URLSearchParams({ scope: "all", q: q.slice(0, 200) })}`, { signal }).then((body) => body.sections);

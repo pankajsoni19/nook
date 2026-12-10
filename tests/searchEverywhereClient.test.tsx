@@ -132,6 +132,14 @@ test("T860: a section stopped at the deadline or not run says so in the status l
   expect(document.querySelector(".palette-status")!.textContent).toBe("Some apps took too long to search and were stopped. Try more specific words.");
   expect([...document.querySelectorAll(".palette-heading")].map((heading) => heading.textContent)).toContain("Tasks");
   expect(sectionsNotice([{ scope: "files", label: "Files", truncated: false, results: [], error: "x", code: "SEARCH_BUSY" }])).toBe("Too many searches are running, so some apps were not searched. Try again in a moment.");
+  // The person's own pause after a too-slow search is said as theirs, with its length (the server's words).
+  const paused = "Your last search took too long, so search is paused for you for about 18 seconds. Try more specific words.";
+  expect(sectionsNotice([
+    { scope: "notes", label: "Notes", truncated: false, results: [] },
+    { scope: "files", label: "Files", truncated: false, results: [], error: paused, code: "SEARCH_BUSY", reason: "cooldown" }
+  ])).toBe(paused);
+  expect(sectionsNotice([{ scope: "files", label: "Files", truncated: false, results: [], error: "x", code: "SEARCH_BUSY", reason: "own_limit" }])).toBe("Your earlier searches are still running, so some apps were not searched. Try again in a few seconds.");
+  expect(sectionsNotice([{ scope: "files", label: "Files", truncated: false, results: [], error: "x", code: "SEARCH_BUSY", reason: "server_busy" }])).toBe("Too many searches are running, so some apps were not searched. Try again in a moment.");
   expect(sectionsNotice([{ scope: "files", label: "Files", truncated: false, results: [], error: "This section could not be searched" }])).toBeUndefined();
   expect(sectionsNotice(sections)).toBeUndefined();
   expect(asked).toBe(1);

@@ -36,6 +36,8 @@ export type SearchSection = {
   error?: string;
   /** With `error`: `SEARCH_TOO_SLOW` (stopped at the deadline) or `SEARCH_BUSY` (not run: too many searches); absent for other failures. */
   code?: string;
+  /** With `SEARCH_BUSY`: `cooldown` (the caller's own pause after a too-slow search), `own_limit` or `server_busy`. */
+  reason?: string;
 };
 
 export type AllSearchResponse = { sections: SearchSection[] };
