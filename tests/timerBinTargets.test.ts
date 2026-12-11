@@ -12,20 +12,22 @@ const px = (rule: string, property: string) => {
   return found ? Number(found[1]) : null;
 };
 
-test("the timer chip's buttons: a 44 px target on touch screens, the same 30 px in the chip's layout", async () => {
+test("the timer chip's buttons: a 44 px target on touch screens, the same size in the chip's layout as before", async () => {
   const sheet = await css("ui/workspace.css");
   const base = /\n\.ui-timer-button \{([^}]*)\}/.exec(sheet)![1]!;
   expect(px(base, "width")).toBe(30);
-  const touch = /@media \(pointer: coarse\), \(max-width: 760px\) \{\s*\.ui-timer-button \{([^}]*)\}/.exec(sheet);
-  expect(touch).not.toBeNull();
-  const rule = touch![1]!;
-  const size = px(rule, "width")!;
-  expect(size).toBeGreaterThanOrEqual(LINT_LIMITS.target);
-  expect(px(rule, "height")).toBe(size);
-  // What the button takes in the chip's row is unchanged, and the hover circle stays 30 px.
-  expect(size + 2 * px(rule, "margin")!).toBe(30);
-  expect(size - 2 * px(rule, "padding")!).toBe(30);
-  expect(rule).toContain("background-clip: content-box");
+  // Phones (the 760 px block): the button was 40 px; touch screens wider than that keep the 30 px one.
+  const phone = /@media \(max-width: 760px\) \{\s*\.ui-timer \{[^}]*\}[\s\S]*?\.ui-timer-button \{([^}]*)\}/.exec(sheet)![1]!;
+  const tablet = /@media \(pointer: coarse\) and \(min-width: 761px\) \{\s*\.ui-timer-button \{([^}]*)\}/.exec(sheet)![1]!;
+  for (const [rule, before] of [[phone, 40], [tablet, 30]] as const) {
+    const size = px(rule, "width")!;
+    expect(size).toBeGreaterThanOrEqual(LINT_LIMITS.target);
+    expect(px(rule, "height")).toBe(size);
+    // What the button takes in the chip's row is unchanged, and the hover circle keeps its size.
+    expect(size + 2 * px(rule, "margin")!).toBe(before);
+    expect(size - 2 * px(rule, "padding")!).toBe(before);
+    expect(rule).toContain("background-clip: content-box");
+  }
   // The drawer's timer row keeps its own plain 44 px buttons.
   expect(await css("shell/sidebar.css")).toContain(".app-drawer .app-sidebar-timer .ui-timer-button { margin: 0; padding: 0; background-clip: border-box; }");
 });
