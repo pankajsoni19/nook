@@ -3,7 +3,7 @@ import { TODAY_APPS } from "../src/today/todayApps";
 import { createAppHistoryState, readAppHistorySection, withHistoryDepth } from "../src/appShellNavigation";
 import { carriedCalendarState, createCalendarHistoryState, occurrenceFor, readCalendarHint, selectedDayFor } from "../src/calendarNavigation";
 import { addDays, agendaRoute, calendarBackAction, calendarHomeRoute, eventRoute, monthGridDays, monthRoute, parentCalendarRoute, resolveMonth, shiftMonth } from "../src/calendarRoute";
-import { formToInput, formFromEvent, newEventForm, occurrenceDays, repeatSummary, sameForm } from "../src/calendar/calendarFormat";
+import { chipTimeLabel, formToInput, formFromEvent, newEventForm, occurrenceDays, occurrenceTimeLabel, repeatSummary, sameForm } from "../src/calendar/calendarFormat";
 import type { EventDetail, Occurrence } from "../src/calendar/calendarApi";
 import { formatRoute, parseRoute, type Route } from "../src/router";
 import { guardDialogPop } from "../src/calendar/hooks";
@@ -125,6 +125,26 @@ test("occurrences cover the right local days and rules read naturally", () => {
   expect(repeatSummary({ freq: "weekly", interval: 1, byDay: ["MO", "WE"] }, "2026-05-04")).toBe("Every week on Mon, Wed");
   expect(repeatSummary({ freq: "daily", interval: 2, count: 5 }, "2026-05-04")).toBe("Every 2 days, 5 times");
   expect(repeatSummary({ freq: "monthly", interval: 1 }, "2026-01-31")).toBe("Every month on day 31");
+});
+
+test("a timed event across midnight: the month chip says Until on the day it continues into; the agenda names the end", () => {
+  // 23:30–00:30 in Kolkata.
+  const late = { allDay: false, start: "2026-12-14T18:00:00.000Z", end: "2026-12-14T19:00:00.000Z" } as Occurrence;
+  const zone = "Asia/Kolkata";
+  expect(chipTimeLabel(late, zone, "2026-12-14", "en-GB")).toBe("23:30");
+  expect(chipTimeLabel(late, zone, "2026-12-15", "en-GB")).toBe("Until 00:30");
+  expect(chipTimeLabel(late, zone, "2026-12-15", "en-US")).toMatch(/^Until 12:30\sAM$/);
+  expect(occurrenceTimeLabel(late, zone, "2026-12-14")).toBe("23:30 → 00:30");
+  expect(occurrenceTimeLabel(late, zone, "2026-12-15")).toBe("Until 00:30");
+  // A day in the middle of a longer event shows no time on the chip; the agenda keeps "→" for it.
+  const long = { ...late, end: "2026-12-16T19:00:00.000Z" } as Occurrence;
+  expect(chipTimeLabel(long, zone, "2026-12-15", "en-GB")).toBeNull();
+  expect(chipTimeLabel(long, zone, "2026-12-17", "en-GB")).toBe("Until 00:30");
+  expect(occurrenceTimeLabel(long, zone, "2026-12-14")).toBe("23:30→");
+  // Inside one day, and all-day events: as before.
+  expect(chipTimeLabel({ ...late, end: "2026-12-14T18:30:00.000Z" } as Occurrence, zone, "2026-12-14", "en-GB")).toBe("23:30");
+  expect(occurrenceTimeLabel({ ...late, end: "2026-12-14T18:15:00.000Z" } as Occurrence, zone, "2026-12-14")).toBe("23:30–23:45");
+  expect(chipTimeLabel({ allDay: true, start: "2026-12-14", end: "2026-12-15" } as Occurrence, zone, "2026-12-14")).toBeNull();
 });
 
 test("a forced dialog pop closes everything, or restores the URL when the dialog is kept", () => {

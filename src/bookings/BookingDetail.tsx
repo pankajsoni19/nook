@@ -7,7 +7,7 @@ import { answerText } from "../ui/questions/ResponseViewer";
 import { LOCATION_LABELS } from "../../shared/bookings";
 
 const SOURCE_LABEL: Record<Booking["source"], string> = { public: "Booked on your page", secret_link: "Booked with a private link", internal: "Booked by a member", mcp: "Booked through an API key" };
-import { bookingsApi, dayLabel, durationLabel, timeLabel, viewerZone, type Booking } from "./api";
+import { bookingsApi, dayLabel, durationLabel, guestTimeLabel, spanLabel, timeLabel, viewerZone, type Booking } from "./api";
 import { SlotPicker } from "./SlotPicker";
 import { useUnitPreferences } from "../ui/units";
 import { module as bookingsModule } from "./module";
@@ -63,8 +63,8 @@ export function BookingDetail({ bookingRef, onBack, onOpenPath, flash, readOnly 
             <StatusChip status={booking.status} />
           </div>
           <ul className="bk-facts">
-            <li><CalendarDays aria-hidden="true" /><span>{dayLabel(booking.start, tz, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}, {timeLabel(booking.start, tz)}–{timeLabel(booking.end, tz)} <span className="bk-muted">({durationLabel(booking.durationMin)})</span></span></li>
-            {booking.bookerTz !== tz && <li><Clock aria-hidden="true" /><span className="bk-muted">For {booking.bookerName}: {timeLabel(booking.start, booking.bookerTz)} ({booking.bookerTz.replace(/_/g, " ")})</span></li>}
+            <li><CalendarDays aria-hidden="true" /><span>{dayLabel(booking.start, tz, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}, {spanLabel(booking.start, booking.end, tz)} <span className="bk-muted">({durationLabel(booking.durationMin)})</span></span></li>
+            {booking.bookerTz !== tz && <li><Clock aria-hidden="true" /><span className="bk-muted">For {booking.bookerName}: {guestTimeLabel(booking.start, booking.end, tz, booking.bookerTz)} ({booking.bookerTz.replace(/_/g, " ")})</span></li>}
             <li><Mail aria-hidden="true" /><a href={`mailto:${booking.bookerEmail}`}>{booking.bookerEmail}</a></li>
             {booking.guests.length > 0 && <li><Users aria-hidden="true" /><span>Guests: {booking.guests.join(", ")}</span></li>}
             <li><Icon aria-hidden="true" /><span>{booking.location || LOCATION_LABELS[booking.locationKind]}</span></li>

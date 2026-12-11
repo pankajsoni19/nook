@@ -692,3 +692,97 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** *client-only wording from status and Retry-After* (429 + a long Retry-After would mostly mean a cooldown, but the own-limit case also answers 429 and the client would guess); *a new code `SEARCH_PAUSED`* (clear, but every caller, MCP client and REST v1 mapping keyed on `SEARCH_BUSY` would change; a `reason` field is additive); *no silent retry at all on the Files page* (a 2 s server-busy refusal usually clears by itself; one short retry is kept).
 - **Fit:** T860, T861, D1726, D1749. Tests: `tests/searchPool.test.ts` and `tests/searchPoolSlow.test.ts` (reason and words for each case, HTTP and MCP), `tests/knowledgeKeywordOnly.test.ts`, `tests/searchEverywhereClient.test.tsx` and `tests/workspaceUi.test.tsx` (⌘K and the picker), the Files page and search page tests.
 - **Status:** final.
+
+## D1753: a booking slot may cross midnight when a 24:00 end meets the next day's 00:00 start
+
+- **Date:** 2026-12-11. **Decided by:** operator (that slots may cross midnight, 2026-12-10, and "Build now", 2026-12-11); worker (BACKLOG) for the rule below.
+- **Context:** D1703 found that `computeSlots` (D1000) fits every slot inside one day's range, so an all-day (00:00–24:00) schedule never offers a 60-minute call at 23:30, nor 23:45 for 30 minutes.
+- **Decision:** in `shared/bookings.ts`, a range whose end is 24:00 gets a joined end (`joinedEnd`): when the next local date's first range starts exactly at 00:00, the range runs on to that range's end, and on through further all-day dates as far as the slot's length needs. Starts are still produced only for the range's own date, stepping in wall-clock time from its start, as before; a joined range is bounded by its real end instant instead of the wall-clock 24:00. Every other range is computed exactly as before (same code path, the wall-clock bound kept). One pure function for the server, MCP and the tests; the client never computes slots.
+- **Alternatives:** *merge all of a schedule's ranges into one continuous interval list first* (general, but changes how starts are stepped: a 20:00–24:00 + 00:00–01:00 pair would step from 20:00 across the join, and nothing else could be proved unchanged as easily); *allow crossing only for days that are exactly 00:00–24:00* (simpler, but an override 20:00–24:00 followed by 00:00–02:00 could not offer 23:30, which the operator's "join" covers); *join at any range boundary that touches* (no other boundary can touch: ranges in one day never overlap, and only 24:00 meets the next day).
+- **Fit:** D1000 (slots in the schedule's zone, wall-clock steps), D1703 (the finding; its test no longer steps back from 23:30), D1124 (a reschedule keeps its own length, up to 24 h: the chain covers it).
+- **Status:** final.
+
+## D1754: what joins: both days' overrides first; a blocked or late-starting next day is never crossed
+
+- **Date:** 2026-12-11. **Decided by:** worker (BACKLOG).
+- **Context:** the joining rule had to be exact about days off, overrides and chains.
+- **Decision:** the ranges of both dates are taken after overrides (an override replaces the weekday's ranges; a day off closes the date). Day N joins only when one of its ranges ends at exactly 24:00 and day N+1's first range starts at exactly 00:00. A day off on N+1, an override on N+1 starting at 00:30, or an override on N ending at 23:00 means no crossing. Chains: each further date is joined while the previous joined range ended at 24:00, up to ceil(length / 24 h) dates (types allow at most 12 h and a reschedule keeps at most 24 h, so in practice one midnight). The module has no holiday list: days off are date overrides.
+- **Alternatives:** *join by weekday rules only, ignoring overrides* (a day off would be crossed); *let a 00:00 start on N+1 join even when N ends before 24:00* (would offer time the host never offered); *unbounded chains* (needless work: no slot reaches further than its length).
+- **Fit:** D1000 overrides, D1753. Tests: `tests/bookingsMidnight.test.ts` "the joining rule" (blocked next day, late override, early override, 20:00–24:00 + 00:00–01:00, chains up to 1441 minutes, a 24:00 end whose next day starts at 09:00).
+- **Status:** final.
+
+## D1755: joining uses the host's midnight; a visitor sees instants and finds them under their own start day
+
+- **Date:** 2026-12-11. **Decided by:** worker (BACKLOG).
+- **Context:** a host in Asia/Kolkata and a visitor in America/New_York have different midnights.
+- **Decision:** joining happens in the schedule's zone only. The public page, the book-time sheet and MCP's `get_availability` group starts by the viewer's local date (`slotsByDate`, unchanged), so a slot is listed under the day it starts for that viewer: a Kolkata 23:30 slot is 13:00 (winter) in New York and listed there on the same date; a slot that crosses only the visitor's midnight is listed under the visitor's start day, as before.
+- **Alternatives:** *join at the viewer's midnight* (the host's availability would change with who looks); *list a crossing slot under both days* (a time offered twice, counted twice in "N times").
+- **Fit:** D1000, T581 (instants in UTC; zones only shape wall times). Tests: `tests/bookingsMidnight.test.ts` "a slot that only crosses the visitor's midnight…", `tests/bookingsMidnightServer.test.ts` "the public page lists 23:30 under the day it starts, in the host's zone and in New York"; QA screenshots `*-g-new-york.png`.
+- **Status:** final.
+
+## D1756: on DST days, 24:00 of one date is the instant of the next date's 00:00, whatever the clock does
+
+- **Date:** 2026-12-11. **Decided by:** worker (BACKLOG).
+- **Context:** 23- and 25-hour days, and zones whose change is at midnight (America/Havana: 00:00 does not exist on 8 March 2026; Asia/Beirut: 23:00–24:00 happens twice on 24 October 2026; America/Santiago changes at 24:00).
+- **Decision:** the join point is `zonedToUtc(<next date>T00:00)`, the instant D1000 already used for a 24:00 end: a missing 00:00 maps to the first valid time after the jump (the previous date's 24:00), a repeated hour maps to its first occurrence, so a joined range has no gap or overlap. Starts are real instants and slots last their real length (a Havana call at 23:30 on 7 March ends at 01:30 local, 60 minutes later). Starts that land on the same instant are offered once.
+- **Alternatives:** *compute the join in wall-clock minutes* (on a 23-hour day a "24:00 + 30 minutes" end would be an hour off).
+- **Fit:** D1000's DST rules. Tests: `tests/bookingsMidnight.test.ts` "all-day schedules in many zones, durations and steps" (7 zones × 5 lengths × 3 steps over windows around each zone's 2026 changes: every wall step that exists is offered once, none off-step) and "DST at midnight".
+- **Status:** final.
+- **Amendment 2026-12-11:** a joined range keeps the old wall-clock bound for every slot that ends by its 24:00 instant; only a slot whose span contains the joined midnight is new. On a 25-hour day whose repeated hour is 23:00–24:00 (Asia/Beirut 24 Oct 2026, America/Santiago 4 Apr 2026) the first 23:30 plus 60 minutes ends at the second 23:30: it crosses nothing, the old function never offered it, and it is not offered now ("23:30–23:30" is gone); the later occurrence of that wall time, which ends 00:30, is offered instead. Wall times whose slot would end before midnight past the wall-clock bound (90 minutes from 22:45 on that day) stay out exactly as before. Tests: "a 25-hour day whose repeated hour is 23:00–24:00" and "schedules that join: old slots kept, every extra slot crosses a joined midnight" (3 joining shapes × 8 zones × 4 rule sets × 3 windows: old ⊆ new, every extra slot's span contains a joined local midnight).
+
+## D1757: wherever an end is shown, it carries its own date when it falls on a later local date
+
+- **Date:** 2026-12-11. **Decided by:** worker (BACKLOG), from screenshots at 390, 1280 and 1585 px.
+- **Context:** "23:30–00:30" under Monday reads as a call ending Monday morning.
+- **Decision:** `endsOnLaterDate(start, end, tz)` (shared) decides in the zone shown. Mail and the public confirmation and manage pages (`formatWhen`): "Mon, 14 Dec 2026, 23:30 – Tue, 15 Dec 2026, 00:30 (Asia/Kolkata)". The public form's chosen time and the book-time sheet: both days with their times. Booking detail: "…, 23:30 – Tue 15 Dec, 00:30". The host's list rows keep "23:30–00:30" and add a small "ends Tue 15 Dec" line (the long form wrapped into three lines in the 128 px and 76 px time column). A booking that ends exactly at 00:00 of the next day names that day too. Same-day bookings are shown exactly as before. ICS needed no change: DTSTART and DTEND are UTC instants. The calendar's agenda already shows a multi-day event as "23:30→" under its start day.
+- **Alternatives:** *"(+1 day)" after the end* (short, but vague in mail read later); *always show both dates* (changes every booking's line).
+- **Fit:** D1054 (ICS attached), the calendar's multi-day rendering. Tests: `tests/bookingsMidnight.test.ts` "dates in mail and on pages", `tests/bookingsMidnightServer.test.ts` "mail and ICS…", `tests/bookingsMidnightClient.test.tsx` (labels, the host's list, the public form and confirmation).
+- **Status:** final.
+- **Amendment 2026-12-11 (calendar):** the month grid's chip on a day a timed event continues into showed the start time as if it began there ("23:30 Late call" on the next day). The chip now uses the day list's logic and wording (`chipTimeLabel`): the start on its first day, "Until 00:30" on the day it ends, no time on a day it covers whole. A 24-hour clock writes two-digit hours on chips ("00:30", not "0:30"). The agenda's "23:30→" becomes "23:30 → 00:30" when the end is the next day (an end further away keeps "23:30→"; a short date did not fit the 74 px column at 390). This applies to every timed event across midnight, not only bookings (same cause); nothing else on the calendar changed. Test: `tests/calendarRoute.test.tsx` "a timed event across midnight…".
+- **Amendment 2026-12-11 (host detail):** the "For <guest>: 07:00 (Pacific/Auckland)" line gave the guest's time without its date. It now names the guest's date when it differs from the date shown to the host ("Wed 23 Dec, 07:00"), and the guest's end with its date when the call crosses the guest's midnight ("Tue 22 Dec, 23:30 – Wed 23 Dec, 00:30"); otherwise it is the time alone, as before (`guestTimeLabel`). Test: `tests/bookingsMidnightClient.test.tsx` "the guest's own time on the host's detail".
+- **Amendment 2026-12-11 (public pages):** in a 12-hour locale the form said "Tuesday, December 29, 11:30 PM – …" and the confirmation right after "Tue, 29 Dec 2026, 23:30 – …" (the server's en-GB mail text). The public confirmation and the manage page (which also serves reschedule and cancel) now format the booking's instants in the browser (`publicWhen`): the visitor's locale and clock like the form, the zone they chose (the booking's booker zone, which is what the form sent), with the year and the zone named as the zone field names it ("America/New York"). Mail keeps the server's text. The space before AM/PM is non-breaking on the form and these pages (`keepTimeTogether`). The server's `when` stays in the response and is shown if the instants are unusable. Test: `tests/bookingsMidnightClient.test.tsx` "the public confirmation's time" (en-US and en-GB) and the flow test.
+## D1758: notice, booking window, buffers, caps and conflicts count a crossing slot by its start and its whole span
+
+- **Date:** 2026-12-11. **Decided by:** worker (BACKLOG).
+- **Context:** a crossing slot meets every existing rule; each needed a choice of which day it belongs to.
+- **Decision:** today's rules, applied to the whole span. Minimum notice, the booking window (days ahead) and the type's date range count the start (a slot starting on the last allowed day and ending the next is offered). Buffers need the time to be free of other bookings and busy time, not inside availability (today's rule, kept: a buffer may reach into a closed next day). Daily and weekly caps count a booking on the date it starts in the schedule's zone; `computeSlots` already counted held bookings that way, so stored crossing bookings agree, and nothing else counts per day. Existing bookings of the same host (any type, with their own buffers), calendar events and outside feeds on the next day block a crossing slot when they overlap its span plus buffers (the busy and held windows already reach a day past the request). Booking, reschedule (public and host) and MCP re-check with the same `slotHosts` → `computeSlots`; the unique host-and-start index and the transaction are unchanged. REST v1 has no booking endpoints.
+- **Alternatives:** *count caps on both dates* (one call would use two days' allowance); *require buffers inside availability* (a change for every schedule, not asked).
+- **Fit:** D1000, D1012 (buffers), T576 (race). Tests: `tests/bookingsMidnight.test.ts` "rules around a crossing slot" and "unchanged behaviour…" (6 schedule shapes × 8 zones × 4 rule sets × 2 sixty-day windows around DST changes, compared with a frozen copy of the v0.57.2 function in `tests/support/bookingSlotsV0.ts`); `tests/bookingsMidnightServer.test.ts`.
+- **Status:** final.
+
+## D1759: the public booking flow keeps one history entry per step
+
+- **Date:** 2026-12-11. **Decided by:** worker (BACKLOG), from the 390 px Back/Forward trace.
+- **Context:** the public page changed steps in state only: Back on the form left the page, and so did Back after booking.
+- **Decision:** picking a time pushes an entry (`{ bkStep: "details", start }`); "Change the time" is `history.back()`; the confirmation replaces the form's entry (`{ bkStep: "done", done }`), so Back from it returns to the times and never to a sent form, and Forward (even after a reload) shows the confirmation from its entry without posting again. Coming back to the picker opens it on the picked day. Picking a day is a selection, not a step. The URL does not change.
+- **Alternatives:** *the step in the URL (`?time=`)* (shareable, but a shared link would open a form for a time that may be gone); *leave history alone* (Back leaves the flow half-way).
+- **Fit:** the repo's Back/Forward parity rule at 390 px. Test: `tests/bookingsMidnightClient.test.tsx` "23:30 shows its next-day end on the form; Back and Forward step one layer; the form posts once".
+- **Status:** final.
+- **Amendment 2026-12-11:** Back after a reload on the confirmation (or after leaving and coming Forward) opened the picker on the first day with times, because the picked time lived only in memory. Picking a time now also writes it to the picker's own entry (`{ bkStep: "pick", picked, tz }`) before pushing the form's entry, and every step's entry carries the chosen zone; the page reads them on load and on popstate, so Back reopens the picker on the picked day in the chosen zone. Test: "Back after a reload on the confirmation…".
+
+## D1760: the confirmation's "Add to calendar" button shows its label again
+
+- **Date:** 2026-12-11. **Decided by:** worker (BACKLOG), from screenshots.
+- **Context:** the public confirmation showed a filled accent button with no text: `PublicDone` wraps its content in `.ui-public-text`, whose link colour (`.ui-public-text a`, the accent) is more specific than `.bk-pub-button` (white), so the label was accent on accent. Present since the page was built.
+- **Decision:** `.ui-public-text a.bk-pub-button:not(.secondary, .danger)` sets the filled button's own label colour (white; `--public-on-accent` in dark mode), in the bookings stylesheet only.
+- **Alternatives:** *change `.ui-public-text a` in the shared public stylesheet* (touches every public page's links); *make the button secondary* (a design change).
+- **Fit:** D1122 (the button is there only for confirmed bookings). Test: `tests/bookingsMidnightClient.test.tsx` "keeps its own label colour…"; screenshots `*-c-confirmed.png`.
+- **Status:** final.
+
+## D1761: a date override's end works like the weekly end (23:59 typed saves as 24:00); stored overrides are left alone
+
+- **Date:** 2026-12-11. **Decided by:** worker (BACKLOG), from the QA pass.
+- **Context:** weekly hours show a 24:00 end as "23:59" and save "23:59" as 24:00 (the time input has no 24:00), but the date override form saved "23:59" literally, so an override evening ended at 23:59: its last 60-minute slot was 22:30 and it could never join the next day.
+- **Decision:** the override form's "to" input uses the same two helpers as the weekly rows (`endInputValue`, `endFromInput` in `AvailabilityEditor.tsx`): 24:00 shows as 23:59, 23:59 saves as 24:00. The server validates override ranges with the same `rangesProblem` as weekly hours and, like weekly hours, stores what it is sent (it accepts 24:00 and does not rewrite 23:59), so nothing changes there. Stored overrides ending 23:59 are not reread as 24:00: weekly hours never reinterpreted stored data (the conversion has always been in the editor only), an API or MCP client may have meant 23:59, and a host who wants the evening to run on re-saves the override. Overrides are dated, so old ones age out.
+- **Alternatives:** *read a stored 23:59 as 24:00 when computing slots* (silently changes existing availability and differs from weekly hours); *a migration rewriting 23:59 ends* (the same, permanently); *convert 23:59 on the server* (weekly hours do not; one rule for both).
+- **Fit:** D1753 (a 24:00 end joins a 00:00 start), D1000 overrides. Tests: `tests/bookingsMidnightClient.test.tsx` "the date override editor", `tests/bookingsMidnightServer.test.ts` "a date override that runs to midnight", `tests/bookingsMidnight.test.ts` "an override 18:00–24:00 followed by a day from 00:00…".
+- **Status:** final.
+
+## D1762: the confirmation kept in history holds the manage link only when no email carries it
+
+- **Date:** 2026-12-11. **Decided by:** director (BACKLOG), from the review.
+- **Context:** D1759 keeps the public confirmation in its history entry (`history.state`), including the manage link, whose token can reschedule or cancel the booking.
+- **Decision:** keep the link when no email was sent (mail off, or the send failed): the page itself tells the visitor to save that link, so losing it on Back, Forward or reload would strand them. It stays in this tab's session history only (never storage), and the same token is in the address bar history anyway once the manage page is opened. When the confirmation email was queued, the entry is stored without the link; the confirmation restored from it shows "Use the links in that email…" instead of "Add to calendar" and "Reschedule or cancel" (the page shown right after booking still has both).
+- **Alternatives:** *always store without the link and say "see your mail"* (rejected: strands the visitor when mail is off); *store nothing and show the time picker on Back/Forward* (D1759's problem again).
+- **Fit:** D1759, D1122. Test: `tests/bookingsMidnightClient.test.tsx` (the flow test: mail sent, no token in the entry, the restored page points to the email; "Back after a reload…": no mail, the link is restored).
+- **Status:** final.

@@ -4,9 +4,9 @@ import { PublicDone, PublicNotFound, PublicPageShell } from "../../public/Public
 import { QuestionRenderer } from "../../ui/questions/QuestionRenderer";
 import { appName } from "../../appName";
 import { SlotPicker } from "../SlotPicker";
-import { durationLabel, viewerZone, type SlotDays } from "../api";
+import { dayLabel, durationLabel, keepTimeTogether, publicWhenOr, timeLabel, viewerZone, type SlotDays } from "../api";
 import { HONEYPOT_FIELD } from "../../../shared/publicPages";
-import { bookingPrefillFrom, type LocationKind, type PublicTypeSummary } from "../../../shared/bookings";
+import { bookingPrefillFrom, endsOnLaterDate, type LocationKind, type PublicTypeSummary } from "../../../shared/bookings";
 import type { Answers, QuestionSet } from "../../../shared/questions";
 import "./bookingPublic.css";
 
@@ -97,6 +97,16 @@ function ProfilePage({ handle }: { handle: string }) {
   </Shell>;
 }
 
+const longWhen = (iso: string, tz: string) => new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+/** The chosen start; a call that ends on a later date in the viewer's zone shows that end too (D1757). */
+function chosenLabel(start: string, duration: number, tz: string) {
+  const end = new Date(Date.parse(start) + duration * 60_000).toISOString();
+  if (!endsOnLaterDate(start, end, tz)) return keepTimeTogether(longWhen(start, tz));
+  // Both ends as "Thursday 24 December, 23:30" (the clock's own style, so 00:30 and not 0:30).
+  const at = (iso: string) => `${dayLabel(iso, tz, { weekday: "long", day: "numeric", month: "long" })}, ${keepTimeTogether(timeLabel(iso, tz))}`;
+  return `${at(start)} – ${at(end)}`;
+}
+
 function TypeSummary({ page, duration, start, tz }: { page: TypePage; duration: number; start?: string | null; tz: string }) {
   const Icon = LOCATION_ICONS[page.type.locationKind];
   return <aside className="bk-pub-summary">
@@ -105,21 +115,49 @@ function TypeSummary({ page, duration, start, tz }: { page: TypePage; duration: 
     <ul className="bk-pub-facts">
       <li><Clock aria-hidden="true" />{durationLabel(duration)}</li>
       <li><Icon aria-hidden="true" />{page.type.location || page.type.locationLabel}</li>
-      {start && <li className="bk-pub-chosen"><CalendarPlus aria-hidden="true" />{new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }).format(new Date(start))}</li>}
+      {start && <li className="bk-pub-chosen"><CalendarPlus aria-hidden="true" />{chosenLabel(start, duration, tz)}</li>}
     </ul>
     {page.type.description && <p className="ui-public-text bk-pub-description">{page.type.description}</p>}
     {page.type.confirm === "manual" && <p className="bk-pub-note">The host confirms each request.</p>}
   </aside>;
 }
 
+/** The booking step this history entry holds (D1759), if any. */
+type StepState = { bkStep?: string; start?: string; done?: Confirmation; picked?: string; tz?: string } | null;
+const historyStep = (): StepState => typeof window === "undefined" ? null : window.history.state as StepState;
+
 function TypePageView({ base }: { base: string }) {
   const { data, error } = useLoad(() => call<TypePage>(base), base);
-  const [tz, setTz] = useState(viewerZone);
+  // Every entry carries the chosen zone, and the picker's own entry the picked time, so Back after a reload (or
+  // after leaving and coming Forward) reopens the picker on the picked day in the chosen zone.
+  const [tz, setTz] = useState(() => historyStep()?.tz ?? viewerZone());
   const [duration, setDuration] = useState<number | null>(null);
-  const [start, setStart] = useState<string | null>(null);
-  const [step, setStep] = useState<"pick" | "details" | "verify" | "done">("pick");
-  const [done, setDone] = useState<Confirmation | null>(null);
+  // A reload on the details entry opens the form again for that time (the server re-checks it on booking).
+  // The confirmation is kept in its entry, so Forward to it after the page was reloaded shows it again.
+  const [start, setStart] = useState<string | null>(() => historyStep()?.bkStep === "details" ? historyStep()?.start ?? null : historyStep()?.bkStep === "pick" ? historyStep()?.picked ?? null : null);
+  const [done, setDone] = useState<Confirmation | null>(() => historyStep()?.bkStep === "done" ? historyStep()?.done ?? null : null);
+  const [step, setStep] = useState<"pick" | "details" | "verify" | "done">(() => historyStep()?.bkStep === "done" && historyStep()?.done ? "done" : historyStep()?.bkStep === "details" && historyStep()?.start ? "details" : "pick");
   const [verify, setVerify] = useState<{ id: string } | null>(null);
+  // Each step is one history entry (D1759): picking a time pushes the details step, so Back returns to the
+  // times and Forward to the form; the confirmation replaces the form's entry, so Back never re-opens a
+  // sent form (and nothing is sent again: the form only posts on its button).
+  useEffect(() => {
+    const onPop = (event: PopStateEvent) => {
+      const state = event.state as StepState;
+      if (state?.tz) setTz(state.tz);
+      if (state?.bkStep === "details" && state.start) { setStart(state.start); setStep("details"); }
+      else if (state?.bkStep === "done" && state.done) { setDone(state.done); setStep("done"); }
+      else {
+        if (state?.bkStep === "pick" && state.picked) setStart(state.picked);
+        setStep("pick");
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  // The entry keeps the manage link (its token) only when no email carries it (D1762): without mail the page
+  // itself is the visitor's only copy, so losing it on Back, Forward or reload would strand them.
+  const finish = (result: Confirmation) => { setDone(result); setStep("done"); window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "done", done: result.mailQueued ? { ...result, manageUrl: "" } : result }, ""); };
   if (error) return <PublicNotFound appName={appName()} />;
   if (!data) return <Loading />;
   const minutes = duration ?? data.type.durations[0]!;
@@ -134,11 +172,16 @@ function TypePageView({ base }: { base: string }) {
           {data.type.durations.length > 1 && <div className="bk-pub-durations" role="radiogroup" aria-label="Length">
             {data.type.durations.map((value) => <button key={value} type="button" role="radio" aria-checked={value === minutes} className={value === minutes ? "selected" : ""} onClick={() => { setDuration(value); setStart(null); }}>{durationLabel(value)}</button>)}
           </div>}
-          <SlotPicker key={`${minutes}`} load={load} tz={tz} onTz={setTz} picked={start} onPick={(iso) => { setStart(iso); setStep("details"); }} />
+          <SlotPicker key={`${minutes}`} load={load} tz={tz} onTz={setTz} picked={start} onPick={(iso) => {
+            setStart(iso);
+            setStep("details");
+            window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "pick", picked: iso, tz }, "");
+            window.history.pushState({ ...(window.history.state ?? {}), bkStep: "details", start: iso, tz }, "");
+          }} />
         </>}
-        {step === "details" && start && <Details page={data} base={base} start={start} duration={minutes} tz={tz} onBack={() => setStep("pick")}
-          onDone={(result) => { setDone(result); setStep("done"); }} onVerify={(id) => { setVerify({ id }); setStep("verify"); }} />}
-        {step === "verify" && verify && <Verify base={base} id={verify.id} onDone={(result) => { setDone(result); setStep("done"); }} />}
+        {step === "details" && start && <Details page={data} base={base} start={start} duration={minutes} tz={tz} onBack={() => window.history.back()}
+          onDone={finish} onVerify={(id) => { setVerify({ id }); setStep("verify"); }} />}
+        {step === "verify" && verify && <Verify base={base} id={verify.id} onDone={finish} />}
       </section>
     </div>
   </Shell>;
@@ -224,19 +267,22 @@ function Verify({ base, id, onDone }: { base: string; id: string; onDone: (resul
 
 function Confirmed({ done, mail }: { done: Confirmation; mail: boolean }) {
   const token = done.manageUrl.split("/").pop() ?? "";
+  // Restored from history after mail was sent: the links are in that email, not kept in the tab's history (D1762).
+  const linked = Boolean(done.manageUrl);
   const pending = done.status === "pending";
   return <PublicDone title={pending ? "Request sent" : "You're booked"}>
     <div className="bk-pub-done">
       <p><strong>{done.booking.typeTitle}</strong> with {done.booking.hostName}</p>
-      <p>{done.booking.when}</p>
+      {/* Formatted here like the form (the visitor's locale and clock, the zone they chose); mail keeps the server's text. */}
+      <p>{publicWhenOr(done.booking.when, done.booking.start, done.booking.end, done.booking.tz)}</p>
       {done.booking.location && <p>{done.booking.location}</p>}
       {pending && <p>The host will confirm it. You'll get an email when they do.</p>}
       <p>{done.mailQueued ? "A confirmation is on its way to your inbox." : mail ? "We could not email you this time; keep this page's link." : "No email will be sent: save the link below to change or cancel."}</p>
-      <div className="bk-pub-actions">
+      {linked ? <div className="bk-pub-actions">
         {/* A request is added to a calendar once the host confirms it (D1122). */}
         {!pending && <a className="bk-pub-button" href={`/api/public/bookings/manage/${encodeURIComponent(token)}/ics`} rel="noreferrer" download="booking.ics"><CalendarPlus aria-hidden="true" />Add to calendar</a>}
         <a className="bk-pub-link" href={done.manageUrl} rel="noreferrer">Reschedule or cancel</a>
-      </div>
+      </div> : <p>Use the links in that email to add it to your calendar, reschedule or cancel.</p>}
     </div>
   </PublicDone>;
 }
@@ -275,7 +321,7 @@ function ManagePage({ token }: { token: string }) {
       <h1 className="ui-public-title">{booking.typeTitle}</h1>
       <p className={`bk-pub-status ${booking.status}`}>{cancelled ? "Cancelled" : booking.status === "pending" ? "Awaiting the host's confirmation" : booking.status === "confirmed" ? "Confirmed" : booking.status === "completed" ? "Completed" : booking.status}</p>
       <ul className="bk-pub-facts">
-        <li><Clock aria-hidden="true" />{booking.when}</li>
+        <li><Clock aria-hidden="true" />{publicWhenOr(booking.when, booking.start, booking.end, tz)}</li>
         <li><Icon aria-hidden="true" />{booking.location || booking.locationLabel}</li>
         <li><Users aria-hidden="true" />{[booking.bookerName, ...booking.guests].join(", ")}</li>
       </ul>

@@ -23,6 +23,10 @@ export function nextRange(ranges: readonly TimeRange[]): TimeRange | null {
   return { from: timeOf(from), to: timeOf(Math.min(from + 60, 24 * 60)) };
 }
 
+/** A range's end in a time input: 24:00 (midnight at the day's end) shows as 23:59, and 23:59 typed saves as 24:00. */
+export const endInputValue = (to: string) => to === "24:00" ? "23:59" : to;
+export const endFromInput = (value: string) => value === "23:59" ? "24:00" : value;
+
 export function AvailabilityEditor({ weekly, onChange, weekStart = 1, disabled = false }: {
   weekly: WeeklyRules;
   onChange: (weekly: WeeklyRules) => void;
@@ -69,8 +73,8 @@ function RangeRow({ label, index, range, disabled, onChange, onRemove }: { label
   return <span className="ui-availability-range">
     <input type="time" step={300} value={range.from} disabled={disabled} aria-label={`${label} range ${index + 1} from`} onChange={(event) => onChange({ ...range, from: event.target.value })} />
     <span aria-hidden="true">–</span>
-    <input type="time" step={300} value={range.to === "24:00" ? "23:59" : range.to} disabled={disabled} aria-label={`${label} range ${index + 1} to`}
-      onChange={(event) => onChange({ ...range, to: event.target.value === "23:59" ? "24:00" : event.target.value })} />
+    <input type="time" step={300} value={endInputValue(range.to)} disabled={disabled} aria-label={`${label} range ${index + 1} to`}
+      onChange={(event) => onChange({ ...range, to: endFromInput(event.target.value) })} />
     <button type="button" className="icon-button" disabled={disabled} aria-label={`Remove ${label} range ${index + 1}`} onClick={onRemove}><X /></button>
   </span>;
 }
@@ -109,7 +113,7 @@ export function OverridesEditor({ overrides, onPut, onRemove, today, disabled = 
       {!closed && <span className="ui-availability-range">
         <input type="time" step={300} value={range.from} aria-label="Override from" onChange={(event) => setRange({ ...range, from: event.target.value })} />
         <span aria-hidden="true">–</span>
-        <input type="time" step={300} value={range.to} aria-label="Override to" onChange={(event) => setRange({ ...range, to: event.target.value })} />
+        <input type="time" step={300} value={endInputValue(range.to)} aria-label="Override to" onChange={(event) => setRange({ ...range, to: endFromInput(event.target.value) })} />
       </span>}
       <label className="ui-field"><span>Note</span><input value={note} maxLength={100} placeholder="Holiday" disabled={disabled} onChange={(event) => setNote(event.target.value)} /></label>
       {problem && <span className="ui-field-error" role="alert">{problem}</span>}
