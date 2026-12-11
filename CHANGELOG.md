@@ -7,6 +7,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 **Notes**
 
 - **Readers no longer see "Draft saved".** On a note shared with you to view or comment, the header showed "Draft saved" whenever the owner had unpublished changes, which told you a draft existed. It now shows the published version you are reading; only the owner and editors see that a draft is waiting.
+- **The @ list in note comments no longer covers the Comment button.** Typing @ in a note's comment or reply box opened the list of people over the box's Comment, Reply and attach buttons. The list now opens above the line you are typing on (or, with no room there, below the buttons), on phones and computers.
 
 **Sidebar**
 

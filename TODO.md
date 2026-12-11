@@ -130,7 +130,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] The Access level menu cuts the longer hints at 1280 and 1585 px ("Write the draft and publish; …" for Can edit; older than the lane, shared menu). The Can comment hint fits.
 - [ ] The phone layout with the on-screen keyboard up, and long-press selection, were not checked on a real device.
 - [ ] Not built: comment search, a per-note Follow switch, live updates.
-- [ ] The @mention popover covers the composer's Send row while it is open.
 - [ ] The note column is about 340 px wide at 1280 px with the comments panel docked.
 - [ ] The bell popover path of a note comment notification was not clicked in the browser (sign-in rows filled the popover); it runs the same `openNotificationPath` as the Notifications page, which was.
 
