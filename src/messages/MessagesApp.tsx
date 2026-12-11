@@ -34,7 +34,7 @@ import { agentsHint } from "../ui/mentions/mentionTokensModel";
 import { mentionsRowCount, threadActivityMark, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel, type PendingMessage } from "./timelineModel";
-import { asksChannelMention, channelKeysAllowed, forwardNoteAsks, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
+import { asksChannelMention, channelKeysAllowed, forwardNoteAsks, mayHoldStoredChannelMention, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
 import { useMessageStream, type StreamState } from "./useMessageStream";
 import { beginSwitch, endSwitch } from "./perf";
 import { cardBlockedReason } from "./cardActionsModel";
@@ -373,7 +373,7 @@ export default function MessagesApp(props: WorkspaceAppProps) {
       send: (thread, markdown) => store.replyFromCard(thread.channel.id, thread.root.id, markdown).clientId,
       // MSG-I review (D1618): an `@channel` for the thread's own large conversation asks first, as in the composer.
       askChannel: (thread, texts, opener) => {
-        if (!texts.some((text) => text.includes("@channel") || text.includes("(channel:"))) return true;
+        if (!texts.some((text) => text.includes("@channel") || mayHoldStoredChannelMention(text))) return true;
         return (async () => {
           const view = store.state.caches[thread.channel.id]?.view ?? await store.loadChannel(thread.channel.id).catch(() => null);
           if (!view) return true;

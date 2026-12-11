@@ -8,6 +8,7 @@ import { DmAvatar } from "./ChannelList";
 import { conversationTitle } from "./dmModel";
 import { addTarget, FORWARD_MAX, FORWARD_TOO_LARGE_TEXT, filesToConfirm, forwardHint, forwardTargets, refusalText, removeTarget, shareFilesText, type ForwardTarget, type ShareFile } from "./forwardModel";
 import { plainMentions } from "../ui/mentions/mentionTokensModel";
+import { mayHoldStoredChannelMention } from "./composerModel";
 import { channelNameHint, tidyChannelName } from "./routeModel";
 import { LAYER } from "./layers";
 
@@ -65,7 +66,7 @@ export function ForwardDialog({ message, channels, me, onClose, onForward, askCh
     if (!chosen.length || busy || asking.current) return;
     const note = comment.current?.value ?? "";
     // Asked once, before the first try (a files confirm after it is the same send).
-    if (!confirmFiles && askChannel && note.includes("(channel:")) {
+    if (!confirmFiles && askChannel && mayHoldStoredChannelMention(note)) {
       asking.current = true;
       const go = await Promise.resolve(askChannel(chosen, note, opener)).catch(() => true).finally(() => { asking.current = false; });
       if (!go) return;

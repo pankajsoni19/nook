@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { forwardNoteAsks } from "../src/messages/composerModel";
+import { asksChannelMention, forwardNoteAsks, holdsStoredChannelMention, mayHoldStoredChannelMention } from "../src/messages/composerModel";
 import { briefFiles } from "../src/messages/viewsPageModel";
 
 /** Messages MSG-J (D1620): pure rules. */
@@ -21,6 +21,18 @@ describe("forwardNoteAsks (item A)", () => {
     // Inside code or a link's text it is not counted either.
     expect(forwardNoteAsks("`@[channel](channel:" + ID + ")`", large, ID)).toBe(false);
     expect(forwardNoteAsks(`[@[channel](channel:${ID})](https://example.test)`, large, ID)).toBe(false);
+  });
+
+  test("review (D1621): an upper-case prefix or id is the same mention, as on the server", () => {
+    expect(mayHoldStoredChannelMention(`@[channel](Channel:${ID})`)).toBe(true);
+    expect(mayHoldStoredChannelMention("@channel")).toBe(false);
+    for (const note of [`@[channel](Channel:${ID})`, `@[channel](CHANNEL:${ID.toUpperCase()})`, `@[Channel](channel:${ID})`]) {
+      expect(holdsStoredChannelMention(note, ID)).toBe(true);
+      expect(holdsStoredChannelMention(note, ID.toUpperCase())).toBe(true);
+      expect(forwardNoteAsks(note, large, ID)).toBe(true);
+      expect(asksChannelMention(note, large, ID)).toBe(true);
+    }
+    expect(holdsStoredChannelMention(`@[channel](CHANNEL:${OTHER})`, ID)).toBe(false);
   });
 });
 

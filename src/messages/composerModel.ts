@@ -186,8 +186,14 @@ export function storedStanding(text: string, tokens: readonly MentionToken[], op
  * this conversation's id). A link to another conversation's id is plain text on the server too.
  */
 export function holdsStoredChannelMention(text: string, channelId: string): boolean {
-  return text.includes("(channel:") && extractMentions(text).channelIds.includes(channelId.toLowerCase());
+  return mayHoldStoredChannelMention(text) && extractMentions(text).channelIds.includes(channelId.toLowerCase());
 }
+
+/**
+ * MSG-J review (D1621): the cheap pre-check before the full reading; case-insensitive, as the server's
+ * `CHANNEL_MENTION_PATTERN` is (`@[channel](Channel:<ID>)` is the same mention there).
+ */
+export const mayHoldStoredChannelMention = (text: string) => /\(channel:/i.test(text);
 
 /**
  * MSG-I (T811, D1597): whether sending (or saving an edit) asks first: a typed or picked `@channel`, as
