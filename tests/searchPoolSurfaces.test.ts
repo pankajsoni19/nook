@@ -208,6 +208,56 @@ describe("inline and executor answers are identical", () => {
     }
   });
 
+  test("Reports' schema search (D1765): the function, the Schema browser route and the report tools answer the same either way; ties come back in rowid order", async () => {
+    const { startFakeClickhouse, generatedTables } = await import("./support/fakeClickhouse");
+    const { syncSchema, searchSchema } = await import("../server/reports/schemaCatalog");
+    const { datasourceRow } = await import("../server/reports/datasources");
+    const { searchSchemaTool } = await import("../server/reports/schemaTools");
+    const fake = startFakeClickhouse(0);
+    try {
+      const admin = await createUser("Pool equal schema admin");
+      db.query("UPDATE users SET role = 'admin' WHERE id = ?").run(admin.userId);
+      const created = await request("/reports/admin/datasources", { method: "POST", body: JSON.stringify({ name: `Pool ${crypto.randomUUID().slice(0, 8)}`, url: fake.url, username: "nook_ro", database: "analytics", allowlist: ["analytics", "staging.orders_*"] }) }, admin);
+      const id = ((await created.json()) as { datasource: { id: string } }).datasource.id;
+      await syncSchema(id).catch(() => undefined); // the sync started when it was saved
+      // 300 tables: 30 per topic with comments of equal length ("Table N about orders"), so many exact ties.
+      fake.state.tables = generatedTables(300);
+      await syncSchema(id);
+      const row = datasourceRow(id);
+      const sqls: string[] = [];
+      pool.observeSearchTasksForTests((task, owner) => { if (task.sql.includes("report_schema_fts")) { sqls.push(task.sql); expect(owner).toBe(admin.userId); } });
+      try {
+        for (const [query, limit] of [["orders", 20], ["orders", 5], ["payments amount", 20], ["staging.orders_0001", 20], ["about", 20]] as Array<[string, number]>) {
+          const { inline, executed, ranInExecutor } = await bothWays(() => searchSchema(row, query, limit, admin.userId));
+          expect(ranInExecutor).toBe(true);
+          expect({ query, executed }).toEqual({ query, executed: inline });
+          expect((JSON.parse(executed) as unknown[]).length).toBeGreaterThan(0);
+        }
+        const tool = await bothWays(() => searchSchemaTool(row, admin.userId, { query: "events", limit: 20 }));
+        expect(tool.executed).toBe(tool.inline);
+        const report = await request("/reports", { method: "POST", body: JSON.stringify({ title: "Pool schema", datasourceId: id }) }, admin);
+        const reportId = ((await report.json()) as { report: { id: string } }).report.id;
+        const rest = await bothWays(async () => {
+          const response = await request(`/reports/${reportId}/schema/search?q=sessions`, {}, admin);
+          return { status: response.status, body: await response.json() };
+        });
+        expect(rest.executed).toBe(rest.inline);
+        expect(JSON.parse(rest.executed).status).toBe(200);
+      } finally {
+        pool.observeSearchTasksForTests(null);
+      }
+      // Its ORDER BY ends with the FTS rowid, a unique key; and it is one SELECT the executors accept.
+      const { refusedSearchSql } = await import("../server/searchTask");
+      expect(sqls.length).toBeGreaterThan(0);
+      for (const sql of sqls) {
+        expect(refusedSearchSql(sql)).toBeNull();
+        expect(sql.slice(sql.lastIndexOf("ORDER BY") + "ORDER BY".length).replace(/\s+LIMIT[\s\S]*$/, "").trim()).toMatch(/(\browid|\.id|\.fts_rowid)( (ASC|DESC))?$/);
+      }
+    } finally {
+      fake.stop();
+    }
+  }, 30_000);
+
   test("REST: every scope and ⌘K's scope=all; MCP: search_notes, search_documents, search_workspace, search_crm, search_forms, list_whiteboards", async () => {
     const term = word("rs");
     for (const kind of KINDS) kind.seed(me.userId, `Rest ${kind.name}`, `${term} through rest`);

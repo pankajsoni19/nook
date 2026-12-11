@@ -201,7 +201,7 @@ export async function runDataTool(spec: DataToolSpec, args: Record<string, unkno
     rateLimit(context.userId);
     switch (spec.tool) {
       case "search_schema": {
-        const result = searchSchemaTool(row, { query: str(args.query, "query"), limit: typeof args.limit === "number" ? args.limit : undefined });
+        const result = await searchSchemaTool(row, context.userId, { query: str(args.query, "query"), limit: typeof args.limit === "number" ? args.limit : undefined });
         auditCall({ ok: true, rows: result.results.length });
         return { ok: true, text: JSON.stringify({ datasource: row.name, ...result }), preview: `${result.results.length} ${result.results.length === 1 ? "table" : "tables"} found in ${row.name}` };
       }

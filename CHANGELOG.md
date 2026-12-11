@@ -8,6 +8,10 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 - **Older date overrides that end at 23:59 now run to midnight.** Before v0.58.0 the date override form saved "to midnight" as 23:59, so those evenings lost their last times and could never continue past midnight. A date override ending at exactly 23:59 now means the end of the day everywhere (the public page, your own views, rescheduling, the MCP tools) and is shown as 24:00; nothing needs saving again. This also applies to an override sent through the API with an end of 23:59.
 
+**Reports**
+
+- **Table search keeps to the search time limit.** Searching a data source's tables (the Schema browser, and the assistant while it writes or edits a report or answers in chat) now runs in the search helper processes like every other search. A search that runs too long is stopped with "This search took too long and was stopped. Try more specific words.", and the assistant is told the same instead of a generic failure. Results are unchanged; tables that rank exactly equal now always come back in the same order.
+
 ## v0.58.0 — 2026-12-11
 
 A booking can now run past midnight, the end of a late call shows its own date, and files in Messages show an icon for their type.

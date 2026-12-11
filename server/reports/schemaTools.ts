@@ -26,9 +26,10 @@ import { isWorkspaceRow, notOnWorkspace } from "./workspaceSource";
 export const SAMPLE_READ_ROWS = 100_000;
 export const SCHEMA_QUERY_ROWS = 200;
 
-export function searchSchemaTool(row: DatasourceRow, input: { query: string; limit?: number }): { results: SchemaSearchHit[] } {
+/** `search_schema` for `userId` (the person the search runs for: its executor time is counted to them, T860). */
+export async function searchSchemaTool(row: DatasourceRow, userId: string, input: { query: string; limit?: number }): Promise<{ results: SchemaSearchHit[] }> {
   if (isWorkspaceRow(row)) throw notOnWorkspace("search_schema");
-  return { results: searchSchema(row, input.query.slice(0, 200), Math.min(input.limit ?? REPORT_LIMITS.searchResults, REPORT_LIMITS.searchResults)) };
+  return { results: await searchSchema(row, input.query.slice(0, 200), Math.min(input.limit ?? REPORT_LIMITS.searchResults, REPORT_LIMITS.searchResults), userId) };
 }
 
 export function listTablesTool(row: DatasourceRow, input: { db?: string; like?: string; page?: number }): { tables: TableListItem[]; page: number; hasMore: boolean; databases: string[] } {

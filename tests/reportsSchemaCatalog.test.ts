@@ -101,30 +101,30 @@ describe("search, list, describe", () => {
     fake.requests.length = 0;
   });
 
-  test("FTS ranks names over comments over columns, an exact name first, with no ClickHouse round trip", () => {
+  test("FTS ranks names over comments over columns, an exact name first, with no ClickHouse round trip", async () => {
     const row = datasourceRow(id);
-    const hits = searchSchema(row, "revenue");
+    const hits = (await searchSchema(row, "revenue", 20, admin.userId));
     expect(hits[0]!.table).toBe("analytics.revenue_daily");
     expect(hits.map((hit) => hit.table)).toContain("analytics.churn");
     expect(hits.map((hit) => hit.table)).not.toContain("raw.revenue_secret");
     expect(hits.find((hit) => hit.table === "analytics.churn")!.matchingColumns).toEqual(["lost_revenue"]);
-    expect(searchSchema(row, "churn")[0]).toEqual({ table: "analytics.churn", comment: "Monthly churn", totalRows: null, matchingColumns: ["lost_revenue"] });
+    expect((await searchSchema(row, "churn", 20, admin.userId))[0]).toEqual({ table: "analytics.churn", comment: "Monthly churn", totalRows: null, matchingColumns: ["lost_revenue"] });
     // An exact name beats prefix matches of other tables.
-    expect(searchSchema(row, "orders_0030")[0]!.table).toBe("analytics.orders_0030");
-    expect(searchSchema(row, "analytics.orders_0030")[0]!.table).toBe("analytics.orders_0030");
-    const payments = searchSchema(row, "payments amount", 20);
+    expect((await searchSchema(row, "orders_0030", 20, admin.userId))[0]!.table).toBe("analytics.orders_0030");
+    expect((await searchSchema(row, "analytics.orders_0030", 20, admin.userId))[0]!.table).toBe("analytics.orders_0030");
+    const payments = (await searchSchema(row, "payments amount", 20, admin.userId));
     expect(payments.length).toBe(20);
     expect(payments.every((hit) => hit.table.includes("payments") || hit.matchingColumns.some((name) => name.includes("amount")))).toBe(true);
-    expect(searchSchema(row, "  ")).toEqual([]);
+    expect((await searchSchema(row, "  ", 20, admin.userId))).toEqual([]);
     // Every term is quoted in the MATCH, so OR and NEAR are words, never operators.
     expect(searchTerms("Net-Revenue (\"x\") OR *")).toEqual(["net", "revenue", "or"]);
     expect(fake.requests).toHaveLength(0);
   });
 
-  test("a narrowed allowlist hides cached tables at once", () => {
+  test("a narrowed allowlist hides cached tables at once", async () => {
     db.query("UPDATE report_datasources SET allowlist_json = '[\"analytics.churn\"]' WHERE id = ?").run(id);
     const row = datasourceRow(id);
-    expect(searchSchema(row, "revenue").map((hit) => hit.table)).toEqual(["analytics.churn"]);
+    expect((await searchSchema(row, "revenue", 20, admin.userId)).map((hit) => hit.table)).toEqual(["analytics.churn"]);
     expect(listTables(row).tables.map((table) => table.table)).toEqual(["analytics.churn"]);
   });
 
@@ -181,4 +181,38 @@ describe("search, list, describe", () => {
     expect(described.missing).toEqual(["raw.revenue_secret"]);
     expect((await request(`/reports/${reportId}/schema/search?q=churn`, {}, admin)).status).toBe(404);
   });
+
+  test("a schema search stopped by its executor: the route answers 503 SEARCH_TOO_SLOW, then 429 SEARCH_BUSY; the report tools carry the same code (D1765)", async () => {
+    const pool = await import("../server/searchPool");
+    const { reportErrorOf } = await import("../server/reports/specValidate");
+    const { searchSchemaTool } = await import("../server/reports/schemaTools");
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const owner = await createUser("Catalog slow author");
+    const report = await request("/reports", { method: "POST", body: JSON.stringify({ title: "Slow", datasourceId: id }) }, owner);
+    const reportId = ((await report.json()) as { report: { id: string } }).report.id;
+    // An executor that opens and then never answers: every search passes the deadline.
+    const silent = join(mkdtempSync(join(tmpdir(), "nook-schema-executor-")), "silent.ts");
+    writeFileSync(silent, `process.on("message", (m) => { if (m.kind === "open") process.send({ kind: "opened", ok: true }); });\nprocess.on("disconnect", () => process.exit(0));\nprocess.send({ kind: "ready" });\n`);
+    const before = pool.searchPoolSettingsForTests();
+    pool.setSearchExecutorForTests(silent);
+    pool.configureSearchPoolForTests({ workers: 1, deadlineMs: 200 });
+    try {
+      const stopped = await request(`/reports/${reportId}/schema/search?q=churn`, {}, owner);
+      expect(stopped.status).toBe(503);
+      expect(await stopped.json()).toEqual({ error: "This search took too long and was stopped. Try more specific words.", code: "SEARCH_TOO_SLOW" });
+      const refused = await request(`/reports/${reportId}/schema/search?q=churn`, {}, owner);
+      expect(refused.status).toBe(429);
+      expect(refused.headers.get("Retry-After")).toMatch(/^\d+$/);
+      expect(await refused.json()).toMatchObject({ code: "SEARCH_BUSY", reason: "cooldown" });
+      // The generation, edit and chat data tools map a thrown error through reportErrorOf / asReportError.
+      const thrown = await searchSchemaTool(datasourceRow(id), owner.userId, { query: "churn" }).then(() => null, (error: unknown) => error);
+      const known = reportErrorOf(thrown);
+      expect({ status: known.status, code: known.code, reason: known.details.reason }).toEqual({ status: 429, code: "SEARCH_BUSY", reason: "cooldown" });
+    } finally {
+      pool.setSearchExecutorForTests(null);
+      pool.configureSearchPoolForTests(before);
+    }
+  }, 20_000);
 });
