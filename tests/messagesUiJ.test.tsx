@@ -256,3 +256,33 @@ describe("the @ list's failure notice sits directly above the message box (MSG-J
     expect(css).toMatch(/\.msg-mention-failed-inline \.msg-part-failed \{ margin: 0 0 6px; border: 1px solid #4a2a30; \}/);
   });
 });
+
+// ---------------------------------------------------------------- D1: a stalled card fetch ends the first-paint hold
+
+describe("the first-paint hold for card code ends after about 1.5 s (MSG-J D1)", () => {
+  test("a card import that never settles: no rows before the hold ends, rows after it, the card when its code comes", async () => {
+    const { setBlocksImportForTests, CARD_HOLD_MS } = await import("../src/messages/cardHost");
+    expect(CARD_HOLD_MS).toBe(1500);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    setBlocksImportForTests(() => gate.then(() => import("../src/messages/Blocks")));
+    resetLazyParts();
+    try {
+      const blocks = [{ type: "header", text: "Deploy v1 to production?" }];
+      const fake = data([message(1, { author: PRIYA, markdown: "", text: "Deploy v1?", blocks, updatedAt: null } as Partial<MessageView>)]);
+      emulate({});
+      fakeServer(fake);
+      const view = await mountMessages({ role: "admin", path: [SEGMENT] });
+      await wait(400);
+      expect(rowWith("Latest from Priya")).toBeNull();
+      const started = Date.now();
+      await view.waitFor(() => rowWith("Latest from Priya"), 3000);
+      expect(Date.now() - started).toBeLessThan(1600);
+      expect(q(`${ACTIVE} .msg-card`)).toBeNull();
+      await act(async () => { release(); await wait(30); });
+      await view.waitFor(() => q(`${ACTIVE} .msg-card .msg-card-header`));
+    } finally {
+      setBlocksImportForTests(null);
+    }
+  });
+});

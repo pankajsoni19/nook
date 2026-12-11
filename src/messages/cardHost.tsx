@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import type { ActionElement, MessageBlock } from "../../shared/messageBlocks";
 import type { MessageView } from "../../shared/messages";
@@ -42,7 +42,10 @@ function ActionsPlaceholder({ elements, live }: { elements: readonly ActionEleme
 }
 
 /** The card code with its buttons' parts handed in (Blocks.tsx imports nothing of this chunk). */
-export const loadBlocks = () => import("./Blocks").then((module) => { module.setCardParts({ CardActions, CardChoiceLine }); return module; });
+let blocksImport = () => import("./Blocks");
+/** Test hook: how the card code is imported (null restores it). */
+export const setBlocksImportForTests = (load: typeof blocksImport | null) => { blocksImport = load ?? (() => import("./Blocks")); };
+export const loadBlocks = () => blocksImport().then((module) => { module.setCardParts({ CardActions, CardChoiceLine }); return module; });
 /** The card renderer, as a part (its own Suspense and failure notice; rendered directly once loaded). */
 export const BlockCard = lazyPart("blocks", () => loadBlocks().then((module) => module.BlockCard));
 // At idle with Messages; the buttons' code (a few KB) right after, so the first card with buttons usually finds it there.
@@ -51,7 +54,10 @@ warmLater(BlockCard.preload, CardActions.preload, CardChoiceLine.preload);
 /** The signed-in person: click states and "You chose" lines are theirs alone (another person in the tab starts empty, D1578). */
 export const setCardUser = (userId: string | null) => { void loadCardActions().then((module) => module.cardClicks.forUser(userId)).catch(() => undefined); };
 
-const showsCard = (message: Pick<MessageView, "blocks" | "forward">) =>
+/** MSG-J (D1620): the longest the first paint waits for the card code. */
+export const CARD_HOLD_MS = 1500;
+
+const showsCard = (message:Pick<MessageView, "blocks" | "forward">) =>
   Boolean((message.blocks?.length && hasKnownBlock(message.blocks)) || (message.forward?.blocks?.length && hasKnownBlock(message.forward.blocks)));
 
 /**
@@ -63,8 +69,16 @@ const showsCard = (message: Pick<MessageView, "blocks" | "forward">) =>
 export function useCardsHeld(loaded: boolean, messages: readonly Pick<MessageView, "blocks" | "forward">[]): boolean {
   const settled = BlockCard.useSettled();
   const shown = useRef(false);
-  const held = loaded && !settled && !shown.current && messages.some(showsCard);
-  useEffect(() => { if (held) void BlockCard.preload(); }, [held]);
+  // MSG-J (D1620): a fetch that neither arrives nor fails (a stalled network) holds the rows at most
+  // CARD_HOLD_MS; they then paint and the card fills in when its code comes (the one accepted shift).
+  const [stalled, setStalled] = useState(false);
+  const held = loaded && !settled && !stalled && !shown.current && messages.some(showsCard);
+  useEffect(() => {
+    if (!held) return undefined;
+    void BlockCard.preload();
+    const timer = window.setTimeout(() => setStalled(true), CARD_HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [held]);
   useEffect(() => { if (loaded && !held) shown.current = true; }, [loaded, held]);
   return held;
 }
