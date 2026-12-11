@@ -95,4 +95,13 @@ export const crossingEnd = (startIso: string, durationMin: number, tz: string) =
   const endIso = new Date(Date.parse(startIso) + durationMin * 60_000).toISOString();
   return endsOnLaterDate(startIso, endIso, tz) ? spanLabel(startIso, endIso, tz) : null;
 };
+/**
+ * The guest's own time on the host's detail: "07:00" when the guest's date is the host's; "Wed 23 Dec, 07:00"
+ * when it is another date; with the guest's end and its date when the call crosses the guest's midnight.
+ */
+export const guestTimeLabel = (startIso: string, endIso: string, hostTz: string, guestTz: string) => {
+  const otherDate = dayLabel(startIso, guestTz, { year: "numeric", month: "2-digit", day: "2-digit" }) !== dayLabel(startIso, hostTz, { year: "numeric", month: "2-digit", day: "2-digit" });
+  const start = otherDate ? `${dayLabel(startIso, guestTz)}, ${timeLabel(startIso, guestTz)}` : timeLabel(startIso, guestTz);
+  return endsOnLaterDate(startIso, endIso, guestTz) ? `${start} – ${endLabel(startIso, endIso, guestTz)}` : start;
+};
 export const durationLabel = (minutes: number) => minutes % 60 === 0 ? `${minutes / 60} h` : minutes > 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;

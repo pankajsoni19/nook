@@ -5,7 +5,7 @@ import { installDom, mockApi, render } from "./support/dom";
 import BookingPublicPage from "../src/bookings/public/BookingPublicPage";
 import BookingsApp from "../src/bookings/BookingsApp";
 import type { Booking } from "../src/bookings/api";
-import { crossingEnd, spanLabel, viewerZone } from "../src/bookings/api";
+import { crossingEnd, guestTimeLabel, spanLabel, viewerZone } from "../src/bookings/api";
 import { primeUnits } from "../src/ui/units";
 import { endFromInput, endInputValue, OverridesEditor, type OverrideRow } from "../src/ui/schedule/AvailabilityEditor";
 
@@ -117,6 +117,21 @@ describe("public booking page across midnight", () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+});
+
+describe("the guest's own time on the host's detail", () => {
+  test("names the guest's date when it differs from the host's, and the guest's end across the guest's midnight", () => {
+    // 23:30 in Kolkata on Tue 22 Dec is 07:00 on Wed 23 Dec in Auckland.
+    const start = "2026-12-22T18:00:00.000Z";
+    const end = "2026-12-22T19:00:00.000Z";
+    const auckland = guestTimeLabel(start, end, "Asia/Kolkata", "Pacific/Auckland");
+    expect(auckland).toMatch(/^Wed,? (23 Dec|Dec 23), (07:00|7:00\sAM)$/);
+    // Same date for both: the time alone, as before.
+    expect(guestTimeLabel("2026-12-22T04:30:00.000Z", "2026-12-22T05:30:00.000Z", "Asia/Kolkata", "Asia/Dubai")).toMatch(/^(08:30|8:30\sAM)$/);
+    // The call crosses the guest's midnight (23:30–00:30 in Dubai, 01:00–02:00 the next day in Kolkata).
+    const crossing = guestTimeLabel("2026-12-22T19:30:00.000Z", "2026-12-22T20:30:00.000Z", "Asia/Kolkata", "Asia/Dubai");
+    expect(crossing).toMatch(/^Tue,? (22 Dec|Dec 22), (23:30|11:30\sPM) – Wed,? (23 Dec|Dec 23), (00:30|12:30\sAM)$/);
   });
 });
 
