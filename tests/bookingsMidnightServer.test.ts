@@ -146,3 +146,21 @@ describe("offered and booked across midnight", () => {
     cancelBooking(bookingRow(booked.id)!, "host", host.userId, null);
   });
 });
+
+describe("a date override that runs to midnight (D1761)", () => {
+  test("18:00–24:00 is saved as given and, followed by a day from 00:00, offers 23:00 and 23:30", async () => {
+    const date = addDays(day, 9);
+    const saved = await api(`/bookings/schedules/${scheduleId}/overrides`, host, "PUT", { date, ranges: [{ from: "18:00", to: "24:00" }], note: "" });
+    expect(saved.status).toBe(200);
+    expect(JSON.stringify(saved.body)).toContain('"to":"24:00"');
+    const listed = (await slots(TZ, date, addDays(date, 1))).days[date] as string[];
+    expect(listed).toContain(iso(`${date}T23:00`));
+    expect(listed).toContain(iso(`${date}T23:30`));
+    expect(listed[0]).toBe(iso(`${date}T18:00`));
+    // Stored data is never reinterpreted: an override saved literally as 23:59 ends there (D1761).
+    expect((await api(`/bookings/schedules/${scheduleId}/overrides`, host, "PUT", { date, ranges: [{ from: "18:00", to: "23:59" }], note: "" })).status).toBe(200);
+    const literal = (await slots(TZ, date, addDays(date, 1))).days[date] as string[];
+    expect(literal.at(-1)).toBe(iso(`${date}T22:30`));
+    expect((await api(`/bookings/schedules/${scheduleId}/overrides/${date}`, host, "DELETE", {})).status).toBe(200);
+  });
+});

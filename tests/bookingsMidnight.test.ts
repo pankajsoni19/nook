@@ -51,6 +51,15 @@ describe("the joining rule", () => {
     expect(has(slotsOf(schedule, rules({ durationMin: 90 }), day("2026-12-14", tz)), "2026-12-14T23:45", tz)).toBe(false);
   });
 
+  test("an override 18:00–24:00 followed by a day from 00:00 offers 23:00 and 23:30; one ending 23:59 stops at 22:30", () => {
+    const schedule: ScheduleInput = { tz, weekly: ALL_DAY, overrides: { "2026-12-16": [{ from: "18:00", to: "24:00" }] } };
+    const slots = slotsOf(schedule, rules(), day("2026-12-16", tz)).filter((slot) => utcToZoned(slot, tz).startsWith("2026-12-16"));
+    expect(slots.map((slot) => utcToZoned(slot, tz).slice(11)).slice(-3)).toEqual(["22:30", "23:00", "23:30"]);
+    expect(utcToZoned(slots[0]!, tz)).toBe("2026-12-16T18:00");
+    const literal = slotsOf({ ...schedule, overrides: { "2026-12-16": [{ from: "18:00", to: "23:59" }] } }, rules(), day("2026-12-16", tz)).filter((slot) => utcToZoned(slot, tz).startsWith("2026-12-16"));
+    expect(utcToZoned(literal.at(-1)!, tz)).toBe("2026-12-16T22:30");
+  });
+
   test("chains: three all-day days carry a 12-hour call over midnight; a 24-hour reschedule length too", () => {
     const schedule: ScheduleInput = { tz, weekly: {}, overrides: { "2026-12-14": [{ from: "00:00", to: "24:00" }], "2026-12-15": [{ from: "00:00", to: "24:00" }], "2026-12-16": [{ from: "00:00", to: "24:00" }] } };
     expect(has(slotsOf(schedule, rules({ durationMin: 720 }), day("2026-12-14", tz)), "2026-12-14T23:30", tz)).toBe(true);

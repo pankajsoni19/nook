@@ -7,6 +7,7 @@ import BookingsApp from "../src/bookings/BookingsApp";
 import type { Booking } from "../src/bookings/api";
 import { crossingEnd, spanLabel, viewerZone } from "../src/bookings/api";
 import { primeUnits } from "../src/ui/units";
+import { endFromInput, endInputValue, OverridesEditor, type OverrideRow } from "../src/ui/schedule/AvailabilityEditor";
 
 /**
  * Crossing midnight on screen (D1757, D1759): the end shows its own date when it falls on a later
@@ -116,5 +117,23 @@ describe("public booking page across midnight", () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+});
+
+describe("the date override editor (D1761)", () => {
+  test("its end works like the weekly end: 23:59 saves as 24:00, and 24:00 shows as 23:59", async () => {
+    const put: OverrideRow[] = [];
+    const view = await render(<OverridesEditor overrides={[]} today="2030-01-01" onPut={(row) => { put.push(row); }} onRemove={() => undefined} />);
+    const set = (selector: string, value: string) => { const input = view.container.querySelector<HTMLInputElement>(selector)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); };
+    await act(async () => { set("input[type=date]", "2030-01-05"); });
+    await view.click(view.container.querySelector<HTMLInputElement>(".ui-availability-switch input")!);
+    await act(async () => { set("input[aria-label='Override from']", "18:00"); });
+    await act(async () => { set("input[aria-label='Override to']", "23:59"); });
+    expect(view.container.querySelector<HTMLInputElement>("input[aria-label='Override to']")!.value).toBe("23:59");
+    await view.click(view.button("Add override")!);
+    expect(put).toEqual([{ date: "2030-01-05", ranges: [{ from: "18:00", to: "24:00" }], note: "" }]);
+    expect(endInputValue("24:00")).toBe("23:59");
+    expect(endFromInput("23:59")).toBe("24:00");
+    expect(endFromInput("23:55")).toBe("23:55");
   });
 });

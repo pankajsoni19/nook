@@ -765,3 +765,12 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** *change `.ui-public-text a` in the shared public stylesheet* (touches every public page's links); *make the button secondary* (a design change).
 - **Fit:** D1122 (the button is there only for confirmed bookings). Test: `tests/bookingsMidnightClient.test.tsx` "keeps its own label colour…"; screenshots `*-c-confirmed.png`.
 - **Status:** final.
+
+## D1761: a date override's end works like the weekly end (23:59 typed saves as 24:00); stored overrides are left alone
+
+- **Date:** 2026-12-11. **Decided by:** worker (BACKLOG), from the QA pass.
+- **Context:** weekly hours show a 24:00 end as "23:59" and save "23:59" as 24:00 (the time input has no 24:00), but the date override form saved "23:59" literally, so an override evening ended at 23:59: its last 60-minute slot was 22:30 and it could never join the next day.
+- **Decision:** the override form's "to" input uses the same two helpers as the weekly rows (`endInputValue`, `endFromInput` in `AvailabilityEditor.tsx`): 24:00 shows as 23:59, 23:59 saves as 24:00. The server validates override ranges with the same `rangesProblem` as weekly hours and, like weekly hours, stores what it is sent (it accepts 24:00 and does not rewrite 23:59), so nothing changes there. Stored overrides ending 23:59 are not reread as 24:00: weekly hours never reinterpreted stored data (the conversion has always been in the editor only), an API or MCP client may have meant 23:59, and a host who wants the evening to run on re-saves the override. Overrides are dated, so old ones age out.
+- **Alternatives:** *read a stored 23:59 as 24:00 when computing slots* (silently changes existing availability and differs from weekly hours); *a migration rewriting 23:59 ends* (the same, permanently); *convert 23:59 on the server* (weekly hours do not; one rule for both).
+- **Fit:** D1753 (a 24:00 end joins a 00:00 start), D1000 overrides. Tests: `tests/bookingsMidnightClient.test.tsx` "the date override editor", `tests/bookingsMidnightServer.test.ts` "a date override that runs to midnight", `tests/bookingsMidnight.test.ts` "an override 18:00–24:00 followed by a day from 00:00…".
+- **Status:** final.
