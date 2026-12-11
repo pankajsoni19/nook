@@ -1,16 +1,60 @@
 import { db, type NoteRow } from "./db";
-import { AUDIENCE_ALL_USERS } from "./team/roles";
+import { AUDIENCE_ALL_USERS, ROLES, can } from "./team/roles";
 import { groupGrantExists } from "./access/groups";
-import { atLeast, audienceLevel, type ItemLevel } from "./access/levels";
+import { atLeast, audienceLevel, levelListSql, levelsFrom, type ItemLevel } from "./access/levels";
 import { canWriteContent } from "./team/userRole";
+
+/** The Team roles that write content (`content.write`): an `edit` share counts only for them. */
+const WRITER_ROLES = ROLES.filter((role) => can(role, "content.write")).map((role) => `'${role}'`).join(",");
+const EDIT_LEVELS = levelListSql(levelsFrom("edit"));
+
+/**
+ * Whether `$userId` may write note `n`'s draft, in SQL: the same answer as `editableNote` (the
+ * check PUT /api/notes/:id/draft makes): the owner, or a live account whose role writes content
+ * holding `edit` through the note's own `selected` shares and groups or, when it inherits, its
+ * folder's (`all_users` never gives more than comment). tests/noteDraftTitlePrivacy.test.ts
+ * compares the two for every actor.
+ */
+export const editableNotePredicate = `(
+  n.owner_id = $userId OR (EXISTS (SELECT 1 FROM users ew WHERE ew.id = $userId AND ew.disabled_at IS NULL AND ew.role IN (${WRITER_ROLES})) AND (
+    (n.sharing_override = 1 AND n.visibility = 'selected' AND (EXISTS (
+      SELECT 1 FROM note_shares es WHERE es.note_id = n.id AND es.user_id = $userId AND es.level IN (${EDIT_LEVELS})
+    ) OR ${groupGrantExists("note", "n.id", "$userId", levelsFrom("edit"))}))
+    OR (n.sharing_override = 0 AND EXISTS (SELECT 1 FROM folders ef WHERE ef.id = n.folder_id AND ef.visibility = 'selected' AND (EXISTS (
+      SELECT 1 FROM folder_shares efs WHERE efs.folder_id = ef.id AND efs.user_id = $userId AND efs.level IN (${EDIT_LEVELS})
+    ) OR ${groupGrantExists("folder", "ef.id", "$userId", levelsFrom("edit"))})))
+  ))
+)`;
+
+/** The published version's `column` of note `n` (UNIQUE(note_id, version_number) makes it one index probe). */
+const publishedVersionColumn = (column: "title" | "created_at") =>
+  `(SELECT pv.${column} FROM note_versions pv WHERE pv.note_id = n.id AND pv.version_number = n.current_version)`;
+
+/**
+ * D1764: the title of note `n` as `$userId` may see it. People who may edit it see the live title
+ * (the draft's, `notes.title`); everyone else sees the published version's, so a draft's title never
+ * reaches a reader. Use it wherever a note is listed, named, or sorted for a caller.
+ */
+export const callerNoteTitleSql = `(CASE WHEN ${editableNotePredicate} THEN n.title ELSE COALESCE(${publishedVersionColumn("title")}, '') END)`;
+
+/**
+ * D1764: the "updated" time of note `n` as `$userId` may see it: `notes.updated_at` (moved by every
+ * draft save) for editors, the published version's time for everyone else. Readers' lists sort by it.
+ */
+export const callerNoteUpdatedAtSql = `(CASE WHEN ${editableNotePredicate} THEN n.updated_at ELSE COALESCE(${publishedVersionColumn("created_at")}, n.created_at) END)`;
 
 /**
  * Whether `$userId` may read note `n` (binned or not; callers add
  * `n.deleted_at IS NULL`): the owner; a note-level override (all users, or
  * selected with a share row); or, when inheriting, the immediate folder's
  * visibility and shares. Shared by readableNote and the search API.
+ *
+ * D1764: a note with no published version does not exist for anyone who may not edit it: it is
+ * left out of every list, search, and count, and opening it is the same 404 as a note they cannot
+ * see. The editable check runs only for never-published notes.
  */
 export const readableNotePredicate = `(
+  (n.current_version > 0 OR ${editableNotePredicate}) AND (
   n.owner_id = $userId OR (n.sharing_override = 1 AND (
     (n.visibility = 'all_users' AND ${AUDIENCE_ALL_USERS}) OR (n.visibility = 'selected' AND (EXISTS (
       SELECT 1 FROM note_shares s WHERE s.note_id = n.id AND s.user_id = $userId
@@ -22,7 +66,7 @@ export const readableNotePredicate = `(
       ) OR ${groupGrantExists("folder", "f.id")}))
     )
   ))
-)`;
+))`;
 
 /**
  * `n.folder_id` as `$userId` may see it (`f` is the note's folder, LEFT JOINed): the owner always,
@@ -35,8 +79,31 @@ export const visibleNoteFolderIdExpression = `CASE WHEN n.owner_id = $userId OR 
 
 const readableSql = `SELECT n.* FROM notes n WHERE n.id = $noteId AND n.deleted_at IS NULL AND ${readableNotePredicate}`;
 
+const readableRow = (noteId: string, userId: string) => db.query(readableSql).get({ noteId, userId }) as NoteRow | null;
+
+/** `editableNote`'s check on a row already read: the owner, or `edit` with a Team role that writes content. */
+const mayEditRow = (note: NoteRow, userId: string) => note.owner_id === userId || (atLeast(noteLevel(note, userId), "edit") && canWriteContent(userId));
+
+const publishedMetaQuery = db.query("SELECT title, created_at FROM note_versions WHERE note_id = ? AND version_number = ?");
+
+/**
+ * D1764: `note` as someone who may not edit it sees it: the published version's title and time, and
+ * no trace of a draft (revision, checksum, writing key), so no surface that names or spreads the row
+ * can tell a reader what an unpublished draft is called, when it was saved, or that it exists.
+ */
+function asReaderSees(note: NoteRow): NoteRow {
+  const published = publishedMetaQuery.get(note.id, note.current_version) as { title: string; created_at: string } | null;
+  return { ...note, title: published?.title ?? "", updated_at: published?.created_at ?? note.created_at, draft_revision: null, draft_checksum: null, draft_mcp_key_id: null };
+}
+
+/**
+ * A live note `userId` may read, as they may see it: editors and the owner get the row as it is;
+ * everyone else gets the published title and time and no draft fields (D1764). A never-published
+ * note is null for anyone who may not edit it, like a note they cannot see at all.
+ */
 export function readableNote(noteId: string, userId: string) {
-  return db.query(readableSql).get({ noteId, userId }) as NoteRow | null;
+  const note = readableRow(noteId, userId);
+  return note && !mayEditRow(note, userId) ? asReaderSees(note) : note;
 }
 
 /**
@@ -101,10 +168,8 @@ export function noteLevel(note: Pick<NoteRow, "id" | "owner_id" | "folder_id" | 
  * publish; sharing, moving, discarding, restoring versions, and deleting stay `ownedNote`.
  */
 export function editableNote(noteId: string, userId: string) {
-  const note = readableNote(noteId, userId);
-  if (!note) return null;
-  if (note.owner_id === userId) return note;
-  return atLeast(noteLevel(note, userId), "edit") && canWriteContent(userId) ? note : null;
+  const note = readableRow(noteId, userId);
+  return note && mayEditRow(note, userId) ? note : null;
 }
 
 export function ownedNote(noteId: string, userId: string) {

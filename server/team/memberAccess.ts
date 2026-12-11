@@ -70,9 +70,9 @@ export const KIND_MODULE: Record<AccessKind, "notes" | "files" | "tasks" | "coll
   note: "notes", folder: "notes", document: "files", board: "tasks", task_view: "tasks", collection: "collections", calendar: "calendar"
 };
 
-/** Items shared with everyone signed in that `$userId` does not own (never guests: AUDIENCE_ALL_USERS). */
+/** Items shared with everyone signed in that `$userId` does not own (never guests: AUDIENCE_ALL_USERS). An audience never edits, so a never-published note is not counted (D1764). */
 const AUDIENCE_COUNTS: Record<AccessKind, string> = {
-  note: `SELECT COUNT(*) AS count FROM notes n LEFT JOIN folders f ON f.id = n.folder_id WHERE n.deleted_at IS NULL AND n.owner_id <> $userId
+  note: `SELECT COUNT(*) AS count FROM notes n LEFT JOIN folders f ON f.id = n.folder_id WHERE n.deleted_at IS NULL AND n.owner_id <> $userId AND n.current_version > 0
     AND ((n.sharing_override = 1 AND n.visibility = 'all_users' AND ${AUDIENCE_ALL_USERS}) OR (n.sharing_override = 0 AND f.visibility = 'all_users' AND ${AUDIENCE_ALL_USERS}))`,
   folder: `SELECT COUNT(*) AS count FROM folders f WHERE f.owner_id <> $userId AND f.visibility = 'all_users' AND ${AUDIENCE_ALL_USERS}`,
   document: `SELECT COUNT(*) AS count FROM documents d LEFT JOIN folders f ON f.id = d.folder_id WHERE d.deleted_at IS NULL AND d.purpose = 'file' AND d.owner_id <> $userId

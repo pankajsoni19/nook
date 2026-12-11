@@ -202,16 +202,18 @@ describe("review M2: anchors on text that is not published", () => {
     }
   });
 
-  test("review M2: a never-published note hides every anchor from non-editors; an ex-editor keeps no draft text", async () => {
+  test("review M2: a never-published note's threads are not there for non-editors (D1764); an ex-editor keeps no draft text", async () => {
     const noteId = (await api(owner, "POST", "/notes", {})).body.note.id as string;
     await save(owner, noteId, "# Draft only\n\nNothing is published yet.");
     await share(owner, noteId, people());
     const threadId = (await start(editor, noteId, { body: "Hmm", anchor: { quote: "Nothing is published" } })).body.thread.id as string;
     expect((await anchorOf(owner, noteId, threadId)).anchorHidden).toBe(false);
-    expect(await anchorOf(commenter, noteId, threadId)).toEqual({ anchor: null, anchorHidden: true });
-    // The editor who wrote it is moved down to Can comment: their own thread's draft quote is gone too.
+    // D1764: a note never published does not exist for someone who may not edit it, threads included.
+    expect((await getThread(commenter, noteId, threadId)).status).toBe(404);
+    expect((await threads(commenter, noteId)).status).toBe(404);
+    // The editor who wrote it is moved down to Can comment: their own thread (and its draft quote) is gone too.
     await share(owner, noteId, people().map((person) => person.id === editor.userId ? { ...person, level: "comment" } : person));
-    expect(await anchorOf(editor, noteId, threadId)).toEqual({ anchor: null, anchorHidden: true });
+    expect((await getThread(editor, noteId, threadId)).status).toBe(404);
   });
 
   test("review M2: the comparison drops Markdown syntax and link destinations, and fails closed", () => {

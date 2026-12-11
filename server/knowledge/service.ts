@@ -1,6 +1,6 @@
 import { audit, changedRows, db, now } from "../db";
 import { purgeAfterFrom } from "../bin";
-import { readableNotePredicate } from "../access";
+import { callerNoteUpdatedAtSql, readableNotePredicate } from "../access";
 import { readableDocumentPredicate } from "../documentAccess";
 import { DEFAULT_EMBEDDING_DIMS, policyAllowsModel, policyMaxDims, providerEmbeds } from "../../shared/agents";
 import { isKeywordOnly, KEYWORD_ONLY_MODEL, KNOWLEDGE_BOUNDS, KNOWLEDGE_DOCUMENT_TYPES, type KnowledgeCandidate, type KnowledgeCreateOptions, type KnowledgeChunkPage, type KnowledgeDetail, type KnowledgeLevel, type KnowledgeSource, type KnowledgeStatus, type KnowledgeSummary, type SourceKind, type SourceStatus } from "../../shared/knowledge";
@@ -368,10 +368,10 @@ export function sourceCandidates(actor: { userId: string }, kbId: string, kind: 
   const ownerNote = readableNotePredicate.replaceAll("$userId", "$ownerId");
   const ownerDocument = readableDocumentPredicate.replaceAll("$userId", "$ownerId");
   if (kind === "note") {
-    const rows = db.query(`SELECT n.id, v.title, n.updated_at, u.display_name AS owner_name FROM notes n
+    const rows = db.query(`SELECT n.id, v.title, ${callerNoteUpdatedAtSql} AS updated_at, u.display_name AS owner_name FROM notes n
         JOIN note_versions v ON v.note_id = n.id AND v.version_number = n.current_version JOIN users u ON u.id = n.owner_id
       WHERE n.deleted_at IS NULL AND n.current_version > 0 AND ${readableNotePredicate} AND ${ownerNote} AND v.title LIKE $like ESCAPE '\\'
-      ORDER BY n.updated_at DESC LIMIT 50`).all({ userId: actor.userId, ownerId: kb.owner_id, like }) as Array<{ id: string; title: string; updated_at: string; owner_name: string }>;
+      ORDER BY 3 DESC, n.id LIMIT 50`).all({ userId: actor.userId, ownerId: kb.owner_id, like }) as Array<{ id: string; title: string; updated_at: string; owner_name: string }>;
     return rows.map((row) => ({ id: row.id, title: row.title || "Untitled", detail: `Note · ${row.owner_name}`, added: added.has(row.id) }));
   }
   const types = KNOWLEDGE_DOCUMENT_TYPES.map((type) => `'${type}'`).join(",");

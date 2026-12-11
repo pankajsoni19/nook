@@ -509,7 +509,7 @@ export function documentUsage(documentId: string, ownerId: string) {
   let hiddenCount = 0;
   for (const link of links) {
     const spec = (HOSTS as Record<string, HostSpec | undefined>)[link.host_kind];
-    if (spec && hostReadable(spec.kind, link.host_id, ownerId)) uses.push({ hostKind: spec.kind, hostId: link.host_id, title: spec.title(link.host_id) });
+    if (spec && hostReadable(spec.kind, link.host_id, ownerId)) uses.push({ hostKind: spec.kind, hostId: link.host_id, title: spec.title(link.host_id, ownerId) });
     else {
       hiddenCount += 1;
       if (spec) hidden.push({ hostKind: spec.kind, hostId: link.host_id });

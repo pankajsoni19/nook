@@ -21,7 +21,7 @@ import { SERVICE_EMAIL_DOMAIN } from "../config";
 import { audit, db, ensureDefaultFolder, now } from "../db";
 import { recordAccessEvent } from "../access/events";
 import { adminRevokeKey, chosenResources, KeyError, type AnyGrantInput } from "../apiKeys";
-import { listReadableFolders, readableNotePredicate } from "../access";
+import { callerNoteTitleSql, callerNoteUpdatedAtSql, listReadableFolders, readableNotePredicate } from "../access";
 import { editableBoardPredicate, readableBoardPredicate } from "../tasks/access";
 import { editableCollectionPredicate, readableCollectionPredicate } from "../collections/access";
 import { editableCalendarPredicate, readableCalendarPredicate } from "../calendar/access";
@@ -369,8 +369,8 @@ export function integrationResources(id: string, module: GrantModule, adminId: s
     }
     case "notes": {
       const folders = listReadableFolders(id).slice(0, LIST_MAX);
-      const notes = db.query(`SELECT n.id, COALESCE(NULLIF(n.title, ''), 'Untitled') AS name, n.owner_id, u.display_name AS owner_name FROM notes n JOIN users u ON u.id = n.owner_id
-        WHERE n.deleted_at IS NULL AND ${readableNotePredicate} ORDER BY n.updated_at DESC LIMIT ${LIST_MAX}`).all(params) as Owned[];
+      const notes = db.query(`SELECT n.id, COALESCE(NULLIF(${callerNoteTitleSql}, ''), 'Untitled') AS name, n.owner_id, u.display_name AS owner_name FROM notes n JOIN users u ON u.id = n.owner_id
+        WHERE n.deleted_at IS NULL AND ${readableNotePredicate} ORDER BY ${callerNoteUpdatedAtSql} DESC, n.id LIMIT ${LIST_MAX}`).all(params) as Owned[];
       return [
         ...folders.map((folder) => ({ value: `folder:${folder.id}`, label: folder.name, description: labelled("Folder", ownerNote(folder, id) ?? "notes directly in it"), writable: folder.owner_id === id })),
         ...notes.map((note) => ({ value: `note:${note.id}`, label: note.name, description: labelled("Note", ownerNote(note, id)), writable: note.owner_id === id }))

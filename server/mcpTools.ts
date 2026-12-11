@@ -2,7 +2,7 @@ import { notePath } from "./friendlyPaths";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { listReadableFolders, ownedNote, readableNote, readableNotePredicate } from "./access";
+import { callerNoteUpdatedAtSql, listReadableFolders, ownedNote, readableNote, readableNotePredicate } from "./access";
 import { config } from "./config";
 import { audit, db, withSurfaceAuditContext, type DocumentRow, type NoteRow } from "./db";
 import { listableDocument, listableDocumentSummary, listReadableDocuments } from "./documentAccess";
@@ -228,12 +228,12 @@ async function runToolChecked(spec: McpToolSpec, args: unknown, keyId: string, s
 // ---------------------------------------------------------------- notes:read
 
 const listNotesSql = (keyCondition: string) => `
-  SELECT n.id, v.title, n.current_version, n.updated_at, u.display_name AS owner_name,
+  SELECT n.id, v.title, n.current_version, ${callerNoteUpdatedAtSql} AS updated_at, u.display_name AS owner_name,
          CASE WHEN n.owner_id = $userId THEN 1 ELSE 0 END AS is_owner
   FROM notes n JOIN users u ON u.id = n.owner_id
   JOIN note_versions v ON v.note_id = n.id AND v.version_number = n.current_version
   WHERE n.deleted_at IS NULL AND n.current_version > 0 AND ${readableNotePredicate} AND ${keyCondition}
-  ORDER BY n.updated_at DESC LIMIT 200
+  ORDER BY 4 DESC, n.id LIMIT 200
 `;
 const listNotesQuery = db.query(listNotesSql("1"));
 
