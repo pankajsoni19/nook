@@ -140,7 +140,7 @@ describe("rules around a crossing slot", () => {
 });
 
 /** Every wall step of each date that exists in the zone and lies in the window is a slot; no instant twice; each on a step. */
-function expectComplete(slots: number[], tz: string, from: string, days: number, step: number, window: { from: number; to: number }) {
+function expectComplete(slots: number[], tz: string, from: string, days: number, step: number, window: { from: number; to: number }, durationMin: number) {
   expect(new Set(slots).size).toBe(slots.length);
   const set = new Set(slots);
   for (let index = 0; index < days; index += 1) {
@@ -149,7 +149,17 @@ function expectComplete(slots: number[], tz: string, from: string, days: number,
       const wall = `${date}T${timeOf(minute)}`;
       const instant = zonedToUtc(wall, tz);
       if (utcToZoned(instant, tz) !== wall || instant < window.from || instant >= window.to) continue;
-      if (!set.has(instant)) throw new Error(`${tz} ${wall} missing (step ${step})`);
+      // In a repeated hour a late wall time may be offered at its later occurrence only (the one that
+      // crosses midnight): the first would end before midnight past the old wall-clock bound, and a
+      // slot that ends there without crossing stays out exactly as before (no later occurrence to use).
+      const later = [30, 60].map((shift) => instant + shift * MINUTE).find((other) => utcToZoned(other, tz) === wall);
+      const midnight = zonedToUtc(`${addDays(date, 1)}T00:00`, tz);
+      const oldHole = minute + durationMin > 1440 && instant + durationMin * MINUTE <= midnight && (later === undefined || later + durationMin * MINUTE <= midnight);
+      if (oldHole) {
+        expect(set.has(instant)).toBe(false);
+        continue;
+      }
+      if (!set.has(instant) && !(later !== undefined && set.has(later))) throw new Error(`${tz} ${wall} missing (step ${step})`);
     }
   }
   const offStep = slots.filter((slot) => Number(utcToZoned(slot, tz).slice(14)) % step !== 0);
@@ -168,7 +178,7 @@ describe("all-day schedules in many zones, durations and steps", () => {
         const from = at(`${window.from}T00:00`, tz);
         const to = at(`${addDays(window.from, window.days)}T00:00`, tz);
         const slots = slotsOf({ tz, weekly: ALL_DAY, overrides: {} }, rules({ durationMin, intervalMin }), { now: from - 86_400_000, from, to });
-        expectComplete(slots, tz, window.from, window.days, intervalMin, { from, to });
+        expectComplete(slots, tz, window.from, window.days, intervalMin, { from, to }, durationMin);
       }
     });
   }
@@ -186,6 +196,31 @@ describe("all-day schedules in many zones, durations and steps", () => {
     const beirut = slotsOf({ tz: "Asia/Beirut", weekly: ALL_DAY, overrides: {} }, rules(), day("2026-10-24", "Asia/Beirut"));
     expect(beirut.filter((slot) => utcToZoned(slot, "Asia/Beirut") === "2026-10-24T23:30")).toHaveLength(1);
   });
+});
+
+const WEEKDAY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
+const weekdayOf = (date: string) => WEEKDAY[new Date(`${date}T12:00:00Z`).getUTCDay()]!;
+
+describe("a 25-hour day whose repeated hour is 23:00–24:00", () => {
+  // Beirut 24 Oct 2026 and Santiago 4 Apr 2026 repeat 23:00–24:00: the first 23:30 + 60 min ends at
+  // the second 23:30, before midnight, so it crosses nothing and stays out as it always was.
+  for (const [tz, date] of [["Asia/Beirut", "2026-10-24"], ["America/Santiago", "2026-04-04"]] as const) {
+    test(`${tz} ${date}: the only new slot is the one that crosses the joined midnight`, () => {
+      const schedule: ScheduleInput = { tz, weekly: { [weekdayOf(date)]: [{ from: "22:00", to: "24:00" }], [weekdayOf(addDays(date, 1))]: [{ from: "00:00", to: "01:00" }] }, overrides: {} };
+      const window = day(date, tz);
+      const slots = slotsOf(schedule, rules(), window);
+      const midnight = at(`${addDays(date, 1)}T00:00`, tz);
+      // Never "23:30–23:30": the first 23:30 is not offered (the old list never had it either).
+      expect(slots).not.toContain(at(`${date}T23:30`, tz));
+      const old = computeSlotsV0(schedule, rules(), { busy: [], held: [], nowMs: window.now, fromMs: window.from, toMs: window.to });
+      expect(old.filter((slot) => !slots.includes(slot))).toEqual([]);
+      const extra = slots.filter((slot) => !old.includes(slot));
+      // The second 23:30, ending 00:30, is the one new slot.
+      expect(extra).toEqual([midnight - 30 * MINUTE]);
+      expect(utcToZoned(extra[0]!, tz)).toBe(`${date}T23:30`);
+      expect(utcToZoned(extra[0]! + 60 * MINUTE, tz)).toBe(`${addDays(date, 1)}T00:30`);
+    });
+  }
 });
 
 describe("dates in mail and on pages", () => {
@@ -244,4 +279,50 @@ describe("unchanged behaviour for every schedule that does not join", () => {
     });
   }
   test("the matrix compared real slot lists", () => expect(compared).toBeGreaterThan(50_000));
+});
+
+/**
+ * Schedules that DO join, over the same zones, variants and windows: every old slot is still offered,
+ * and every extra slot's span contains a joined local midnight (a 24:00 end meeting a 00:00 start).
+ */
+describe("schedules that join: old slots kept, every extra slot crosses a joined midnight", () => {
+  const shapes: Record<string, (tz: string) => ScheduleInput> = {
+    "all day every day": (tz) => ({ tz, weekly: ALL_DAY, overrides: {} }),
+    "evenings into early mornings": (tz) => ({ tz, weekly: Object.fromEntries(WEEKDAY.map((key) => [key, [{ from: "00:00", to: "01:30" }, { from: "18:00", to: "24:00" }]])), overrides: {} }),
+    "22–24 then 00–01, with overrides": (tz) => ({ tz, weekly: { fri: [{ from: "22:00", to: "24:00" }], sat: [{ from: "00:00", to: "01:00" }, { from: "22:00", to: "24:00" }], sun: [{ from: "00:00", to: "01:00" }] },
+      overrides: { "2026-03-14": [{ from: "21:00", to: "24:00" }], "2026-03-15": [{ from: "00:00", to: "24:00" }], "2026-04-04": [{ from: "22:00", to: "24:00" }], "2026-10-24": [{ from: "22:00", to: "24:00" }], "2026-10-25": [{ from: "00:00", to: "02:00" }] } })
+  };
+  const zones = ["UTC", "Asia/Kolkata", "Europe/London", "America/New_York", "Pacific/Auckland", "America/Havana", "Asia/Beirut", "America/Santiago"];
+  const variants: SlotRules[] = [rules({ durationMin: 30 }), rules({ intervalMin: 15, bufferBeforeMin: 10, bufferAfterMin: 20 }), rules({ durationMin: 90 }), rules({ durationMin: 180, intervalMin: 60 })];
+  const windows = ["2026-03-01", "2026-03-28", "2026-10-01"];
+  const rangesOf = (schedule: ScheduleInput, date: string) => Object.hasOwn(schedule.overrides, date) ? schedule.overrides[date] ?? [] : schedule.weekly[weekdayOf(date)] ?? [];
+  /** The instants of local midnights that join: a date with a range ending 24:00 whose next date starts 00:00. */
+  const joinedMidnights = (schedule: ScheduleInput, from: string, days: number) => {
+    const out: number[] = [];
+    for (let index = -1; index <= days; index += 1) {
+      const date = addDays(from, index);
+      if (rangesOf(schedule, date).some((range) => range.to === "24:00") && rangesOf(schedule, addDays(date, 1))[0]?.from === "00:00") out.push(at(`${addDays(date, 1)}T00:00`, schedule.tz));
+    }
+    return out;
+  };
+  let extras = 0;
+  for (const [shapeName, shape] of Object.entries(shapes)) for (const tz of zones) {
+    test(`${shapeName} in ${tz}`, () => {
+      for (const variant of variants) for (const start of windows) {
+        const schedule = shape(tz);
+        const from = at(`${start}T00:00`, tz);
+        const input = { busy: [], held: [], nowMs: from - 12 * 3_600_000, fromMs: from, toMs: at(`${addDays(start, 30)}T00:00`, tz) };
+        const now = computeSlots(schedule, variant, input);
+        const before = computeSlotsV0(schedule, variant, input);
+        const kept = new Set(now);
+        expect(before.filter((slot) => !kept.has(slot))).toEqual([]);
+        const midnights = joinedMidnights(schedule, start, 31);
+        const old = new Set(before);
+        const stray = now.filter((slot) => !old.has(slot) && !midnights.some((midnight) => slot < midnight && slot + variant.durationMin * MINUTE > midnight));
+        expect(stray.map((slot) => utcToZoned(slot, tz))).toEqual([]);
+        extras += now.length - before.length;
+      }
+    });
+  }
+  test("the joined matrix found extra slots to check", () => expect(extras).toBeGreaterThan(1000));
 });

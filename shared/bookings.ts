@@ -191,9 +191,20 @@ export function computeSlots(schedule: ScheduleInput, rules: SlotRules, input: {
       const rangeEnd = joined ?? (range.to === "24:00" ? zonedToUtc(`${addDays(date, 1)}T00:00`, schedule.tz) : zonedToUtc(`${date}T${range.to}`, schedule.tz));
       // Unjoined ranges keep the wall-clock bound they always had; a joined one is bounded by its real end only.
       const endMinute = joined !== null ? Number.POSITIVE_INFINITY : range.to === "24:00" ? 1440 : minutesOf(range.to);
+      // A joined range still keeps the wall-clock bound for slots ending by its 24:00: only a slot that
+      // crosses that midnight is new (on a 25-hour day 23:30 + 60 min would otherwise end at 23:30 again, D1758).
+      const midnight = joined !== null ? zonedToUtc(`${addDays(date, 1)}T00:00`, schedule.tz) : 0;
       for (let minute = minutesOf(range.from); minute + rules.durationMin <= endMinute; minute += rules.intervalMin) {
         if (minute >= 1440) break;
-        const start = zonedToUtc(`${date}T${timeOf(minute)}`, schedule.tz);
+        let start = zonedToUtc(`${date}T${timeOf(minute)}`, schedule.tz);
+        // In a repeated hour the first occurrence of a late wall time may end before midnight without
+        // crossing it: then only its later occurrence, which does cross, is the joined slot.
+        if (joined !== null && start + duration <= midnight && minute + rules.durationMin > 1440) {
+          const wall = `${date}T${timeOf(minute)}`;
+          const later = [15, 30, 60, 120].map((step) => start + step * MINUTE).find((instant) => utcToZoned(instant, schedule.tz) === wall);
+          if (later === undefined || later + duration <= midnight) continue;
+          start = later;
+        }
         const end = start + duration;
         // A wall time a DST jump skipped lands later; it must still fit the range and be on this date.
         if (end > rangeEnd || localDate(start, schedule.tz) !== date) continue;

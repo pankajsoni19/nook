@@ -728,6 +728,7 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** *compute the join in wall-clock minutes* (on a 23-hour day a "24:00 + 30 minutes" end would be an hour off).
 - **Fit:** D1000's DST rules. Tests: `tests/bookingsMidnight.test.ts` "all-day schedules in many zones, durations and steps" (7 zones × 5 lengths × 3 steps over windows around each zone's 2026 changes: every wall step that exists is offered once, none off-step) and "DST at midnight".
 - **Status:** final.
+- **Amendment 2026-12-11:** a joined range keeps the old wall-clock bound for every slot that ends by its 24:00 instant; only a slot whose span contains the joined midnight is new. On a 25-hour day whose repeated hour is 23:00–24:00 (Asia/Beirut 24 Oct 2026, America/Santiago 4 Apr 2026) the first 23:30 plus 60 minutes ends at the second 23:30: it crosses nothing, the old function never offered it, and it is not offered now ("23:30–23:30" is gone); the later occurrence of that wall time, which ends 00:30, is offered instead. Wall times whose slot would end before midnight past the wall-clock bound (90 minutes from 22:45 on that day) stay out exactly as before. Tests: "a 25-hour day whose repeated hour is 23:00–24:00" and "schedules that join: old slots kept, every extra slot crosses a joined midnight" (3 joining shapes × 8 zones × 4 rule sets × 3 windows: old ⊆ new, every extra slot's span contains a joined local midnight).
 
 ## D1757: wherever an end is shown, it carries its own date when it falls on a later local date
 
