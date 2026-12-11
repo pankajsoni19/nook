@@ -2,7 +2,7 @@ import * as z from "zod/v4";
 import { db } from "../db";
 import { defineTool, McpToolError, notFound, BIN_BUCKETS, BIN_DESCRIPTION, restoreResult, type McpKeyContext, type McpToolSpec } from "../mcpToolKit";
 import { restoreItem } from "../bin";
-import { keyFilter, keyReach } from "../keyResources";
+import { keyFilter } from "../keyResources";
 import { config } from "../config";
 import { ownedNote } from "../access";
 import { checksum, storage, withNoteLock } from "../storage";
@@ -96,11 +96,8 @@ export const formsMcpTools: McpToolSpec[] = [
     description: "Full-text search over form titles, descriptions, and question titles (never answers).",
     scopes: ["forms:read"], access: { mode: "list", lists: ["form"] }, write: false,
     inputSchema: z.object({ q: z.string().min(1).max(200), limit: z.number().int().min(1).max(50).default(20) }),
-    handler: async ({ q, limit }, key) => {
-      const reach = keyReach(key, "forms:read");
-      const allowed = reach === "all" ? null : new Set(reach === null ? [] : [...(reach.kinds.get("form") ?? [])]);
-      return { items: (await searchForms(key.userId, q, limit)).filter((item) => !allowed || allowed.has(item.id)) };
-    }
+    // The key's reach is part of the query, so LIMIT counts only forms the key may see.
+    handler: async ({ q, limit }, key) => ({ items: await searchForms(key.userId, q, limit, keyFilter(key, "forms:read", { form: "f.id" })) })
   }),
   defineTool({
     name: "get_form", title: "Get a form",

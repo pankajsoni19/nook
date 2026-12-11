@@ -8,6 +8,10 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 - **Readers no longer see "Draft saved".** On a note shared with you to view or comment, the header showed "Draft saved" whenever the owner had unpublished changes, which told you a draft existed. It now shows the published version you are reading; only the owner and editors see that a draft is waiting.
 
+**Forms**
+
+- **Form search through an API key limited to some forms finds all of them.** The assistant's form search with a key that may see only chosen forms could return fewer of them than match, or none, when many other forms matched too. It now searches only the forms the key may see, so the limit counts those.
+
 **Bookings**
 
 - **Reloading the booking form keeps the length you chose.** On a booking type with several lengths (for example 30 minutes or 1 hour), choosing 1 hour, picking a time and then reloading the page (or going Back and Forward after a reload) brought the form back with the first length, so it would have booked 30 minutes. The page now remembers the length with the time and the time zone. A damaged or unexpected saved page state now opens the time picker instead of failing.

@@ -109,7 +109,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] Files: the filter text is not part of a history entry: Back from a folder to All files keeps the filter typed in the folder.
 - [ ] A card opened from the board leaves keyboard focus on the card face behind the dialog, and Tab can reach the sidebar behind a card opened by URL (the card page has no focus trap).
 - [ ] A drawer or palette move waits about 80 ms when another layer is open (`afterDialogsReleased` steps until every layer has released its entry).
-- [ ] `server/forms/mcp.ts` filters the key's allowed forms after LIMIT, so `search_forms` can return fewer rows than exist.
 - [ ] For lane MESSAGES: the conversation and thread panes were not walked by lane BACKLOG with D1744/D1746 (no seeded channels on the QA server); Messages' Create a channel and New message dialogs were (reload and Back, bl3fix).
 - [ ] Button lint at 1280: the Bin's row actions (Restore, Delete forever) have 11 px side padding, under the lint's 12 px; they show only when the Bin holds items (none in the lint's usual empty Bin). Nothing overflows (screenshot at 1280 with 4 binned files); either 12 px in `src/bin/bin.css` or an allowlist entry.
 - [ ] Button lint at 390, with a timer running on the QA server: the timer chip's "Stop timer" button on Home and Today is under the 44 px target (not seen with no timer running).
