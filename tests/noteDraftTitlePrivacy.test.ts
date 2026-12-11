@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createUser, db, origin, request, type Session } from "./support/harness";
 import { api, userWithRole } from "./support/attachments";
+import { addRow, call, newCollection, shareCollection } from "./support/collections";
 
 const { createApiKey } = await import("../server/apiKeys");
 const { resetMcpLimits } = await import("../server/mcpRateLimit");
@@ -9,6 +10,8 @@ const { resetTodayRateLimit } = await import("../server/today/rateLimit");
 const { callerNoteTitleSql, callerNoteUpdatedAtSql, editableNote, editableNotePredicate, readableNote } = await import("../server/access");
 const { sharedItem } = await import("../server/mail/resolve");
 const { workKindAdapter } = await import("../server/links/adapters");
+const { HOSTS } = await import("../server/attachments/hosts");
+const { integrationResources } = await import("../server/team/serviceAccounts");
 
 /**
  * D1764, T862: a person who may not edit a note learns nothing of its unpublished draft. Its title
@@ -186,8 +189,23 @@ describe("a published note with a newer draft", () => {
     expect(((await rest("search_notes", { query: "layoffs" })).body.results as Json[]).length).toBe(0);
   });
 
+  test("a collection row linking the note names it by the published title for a reader", async () => {
+    const collection = await newCollection(owner, { name: "Dt plans", fields: [{ name: "Name", type: "text" }, { name: "Note", type: "note" }] });
+    const [name, note] = collection.fields;
+    const added = await addRow(owner, collection.id, { [name!.id]: "Plan", [note!.id]: noteId });
+    await shareCollection(owner, collection.id, "selected", [viewer.userId]);
+    expect((await call(owner, "GET", `/rows/${added.id}`)).body.row.links[note!.id]).toEqual({ id: noteId, title: DRAFT });
+    expect((await call(viewer, "GET", `/rows/${added.id}`)).body.row.links[note!.id]).toEqual({ id: noteId, title: PUBLISHED });
+  });
+
   test("names resolved for other modules (mail, link titles, server helpers) are the published title", () => {
     expect(sharedItem("note", noteId, viewer.userId)?.title).toBe(PUBLISHED);
+    // Files' "where is this used" names a host note as its file's owner may see it.
+    expect(HOSTS.note.title(noteId, viewer.userId)).toBe(PUBLISHED);
+    expect(HOSTS.note.title(noteId, owner.userId)).toBe(DRAFT);
+    // An integration's resource picker lists what is shared with it, by the title it may see.
+    expect(integrationResources(viewer.userId, "notes", owner.userId).find((item) => item.value === `note:${noteId}`)?.label).toBe(PUBLISHED);
+    expect(integrationResources(viewer.userId, "notes", owner.userId).map((item) => item.value)).not.toContain(`note:${hiddenId}`);
     expect(workKindAdapter("note")!.resolve([noteId], { userId: viewer.userId }).get(noteId)?.title).toBe(PUBLISHED);
     for (const session of readers()) {
       const note = readableNote(noteId, session.userId)!;
