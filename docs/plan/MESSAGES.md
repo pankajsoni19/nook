@@ -437,3 +437,13 @@ The operator lifted the usage stop on 2026-12-12 and asked for the leftovers to 
 Not in this wave: scroll restore for the views, the phone format row's overflow menu, the phone header's dot for Messages (a shell file), a visual mention token, merging the mention models, the note-comment items (another lane's files).
 
 Threat row T815: a file line on a Threads card or mention row showing the name of a file the viewer cannot read (the line is built from the same per-viewer message view as the row; "File not shared" and removed files show as in the timeline; no new query).
+
+## 15. MSG-J design: closing what MSG-I left (2026-12-12)
+
+A small wave on top of MSG-I, in the root director's order (D1619). Decisions from D1619, threat row T815, no migration expected (181 is next).
+
+1. `tests/messagesMentionCount.test.ts` ran 4.91 s alone against a 5 s limit and failed once under load: the test gets cheaper (preferred) or an honest timeout.
+2. MSG-I's review fixes (the `@` in front of a link, `@channel` inside a link's text, the quick reply's `@channel` confirm) get a browser pass; the forward note's `@channel` gets the same confirm as the message box.
+3. Files on Threads cards and in Mentions: a message that is only a file showed as an empty row; cards and mention rows get the compact file line search hits have (kind icon, first name, "+N"). T815: the line is built from the same per-viewer message view as the row; "File not shared" and removed files show as in the timeline; an unreadable file's name never appears.
+4. When the edit box's code cannot load, focus goes to its Retry and Escape closes the edit; the failed-`@`-list notice at 390 sits directly above the box.
+5. If time remains: the first-paint hold for card code ends after about 1.5 s; a menu opened by keyboard shows a loading row until its list arrives, and Escape closes it.

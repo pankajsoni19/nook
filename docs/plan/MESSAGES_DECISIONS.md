@@ -1234,3 +1234,12 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** keeping the label class wide and relying on (1) only (leaves `@[Pri[ya](user:…)`); asking in the quick reply from the channel summary (it has no member count or `canMentionChannel`); always asking on the card for any `@channel` (over-asks in small conversations).
 - **Fit:** D1617 (link text rule), D1597 (`@channel` question), T811 (courtesy, not a control: server rules unchanged).
 - **Status:** reversible; no migration, no access rule changed, no MCP tool added.
+
+## D1619: MSG-J closes MSG-I's leftovers, the fragile test first
+
+- **Date:** 2026-12-12. **Decided by:** root director (order), feature director (cut).
+- **Context:** MSG-I was accepted at b57f46f0 with one host-suite failure (a test at 4.91 s against a 5 s limit), review fixes that had no browser pass, and three unbuilt items from the ranked shortlist (D1616). Usage allows one more small wave.
+- **Alternatives:** (a) start the next ranked items (scroll restore, the phone format row): larger, and they would leave MSG-I's edges open; (b) only the test fix: wastes the remaining room; (c) the test first because it can fail the release gate, then the unverified fixes, then the unbuilt shortlist items in rank order (chosen).
+- **Reasoning:** a release gate that fails by chance costs everyone; fixes without a browser pass are unverified by this lane's own rule; files on Threads cards is the highest-ranked item not yet built.
+- **Fit:** D1616 (ranking), D1618 (review fixes).
+- **Status:** reversible.
