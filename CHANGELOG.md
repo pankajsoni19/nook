@@ -17,6 +17,11 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - Screen readers say a file's name once on its row; its button is read as **Download**.
 - Agent names on Threads cards at phone width are shown in full, with "run by" on its own line.
 - Messages loads a little less code up front: card rendering and menu lists load as their own parts, before they are needed and without moving anything on screen.
+- **Forwarding asks before `@channel` too.** A message added to a forward that holds the stored `@channel` of a large conversation asks "Notify all N people?" before it is sent; Cancel keeps the dialog and your message.
+- **Files on Threads cards and in Mentions.** A message with files shows them in one line (kind icon, first name, "+2 more"); a message that is only a file no longer shows as an empty row.
+- **When part of Messages can't load.** If the edit box's code fails, the edit stays in place with the notice inside it, Retry has the focus, Escape closes the edit, and a working Retry brings the box back with what you typed. The `@` list's notice sits directly above the message box instead of floating over the conversation.
+- If the code for cards is slow to arrive, the conversation shows after about 1.5 seconds and the card fills in; a menu opened from the keyboard before its list arrived shows "Loading…" and Escape closes it.
+- On a phone, the attach menu opens on the screen again (it opened off its left edge in the narrow message box).
 
 ## v0.58.0 — 2026-12-11
 

@@ -1336,6 +1336,19 @@ Server: `bun --no-env-file test tests/messagesHardeningF.test.ts tests/messagesM
 | `tests/fileKinds.test.ts` (6 tests; rows changed) | Text as its own kind: `.txt`, `.md`, `.rtf`, `.log` by type and by name under `text/plain` and octet-stream; Word and OpenDocument stay Document; the chip's kind equals the stored one. |
 | `tests/messagesUiH.test.tsx`, `tests/messagesModel.test.ts` (rows changed) | The kind names include Text (11 icon classes); a junk `t/` segment is kept for the pane. |
 
+### Messages wave MSG-J (D1619, D1620, T815)
+
+`bun --no-env-file test tests/messagesUiJ.test.tsx tests/messagesModelJ.test.ts tests/messagesFilesBrief.test.ts tests/messagesForwardNote.test.ts`
+
+| File | Covers |
+| --- | --- |
+| `tests/messagesForwardNote.test.ts` (3 tests, new) | A forward's note is posted with the TARGET conversation's mention rules: its stored `@channel` notifies the target's members; a plain "@channel" or the source's id notifies nobody; with two targets each counts only its own id. |
+| `tests/messagesFilesBrief.test.ts` (2 tests, new) | T815: Threads and Mentions carry the timeline's own file view (readable names equal the timeline copy; a removed file's name appears nowhere; a forward's left-behind file has no id or address there and is 404 to the reader; an outsider gets no name). |
+| `tests/messagesModelJ.test.ts` (2 tests, new) | `forwardNoteAsks` (only the target's own stored `@channel`, large conversation, outside code and link text); `briefFiles` (none, one, "+N more", "File removed", "File not shared" without the name). |
+| `tests/messagesUiJ.test.tsx` (13 tests, new) | The forward dialog's confirm (Cancel keeps dialog and note; Send forwards; no question for plain text, a small conversation or another id); file-only root and reply, text + 3 files, the icon's accessible name, removed / not-shared lines, no line without files; the failed edit box (notice inside, Retry focused, Save off, Escape closes with no draft, Retry keeps typed text and focus); the `@` list notice in the slot before the box, Retry; CSS rules for the slot and the narrow attach menu; the card hold ending after 1.5 s with a never-settling import; the keyboard-opened loading menu (id, focus, Escape, first item on arrival). |
+
+Browser pass (QA instance, `pptr/msgj.ts`): shots 01–06 at 1585/1280/390, first keystrokes, a 390 Back/Forward trace and layout shift on opening Threads and Mentions (0 within Messages).
+
 ### Backlog lane: Files search snippets (D1701, D1708, D1714–D1716, T860)
 
 `bun --no-env-file test tests/documentSearch.test.ts`
