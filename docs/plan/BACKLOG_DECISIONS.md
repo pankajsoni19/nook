@@ -823,3 +823,12 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** *one guard per sheet* (pro: each its own key; con: switching from one to the other in a tick would release and re-push an entry for nothing); *leave them* (Back leaves the page: the parity rule says no).
 - **Fit:** D1744, D1746, D479. Tests: `tests/shellLayersHistory.test.tsx` "the "?" sheet is a layer…", "Customize sidebar is a layer…".
 - **Status:** final.
+
+## D1768: BL-6 ranking: low effort and high benefit first
+
+- **Date:** 2026-12-12. **Decided by:** lane director, on the operator's request of 2026-12-12, after a triage of every open backlog line outside the Messages sections.
+- **Context:** the backlog holds many small lines of very different worth; the second half of the wave takes ten of them.
+- **Decision:** order (a) small fixes that remove a leak or a wrong result (a viewer seeing "Draft saved", the public booking page losing the chosen length on reload, `search_forms` filtering after its LIMIT); (b) what a daily phone user touches (the ☰ dot for module badges, the comment @-list covering Send, the timer chip's and Bin's tap targets, the Bookings header at 390, longer booking lengths and times in booking notifications, "Book another time" and next-day slot hints); (c) small hardening (the search task SQL check, the own-chat search order).
+- **Alternatives:** *finish the search residuals first* (a guaranteed-progress early stop for fresh accounts). Pro: closes the search track. Con: an independent review argued no load-only rule can do it; the honest fix is an account-age tier, one wave with its own review and soak, and its worth depends on whether sign-up is open, a question now with the operator. *"@Name" in the other comment boxes first*. Pro: one consistent mention behaviour. Con: each box needs its own browser QA, so it is a wave, not a small item. *The coordinator's earlier order* (carry-overs, search residuals, history layers). Pro: already written down. Con: the carry-overs and history layers were done first in this wave; the rest is better ranked by effort against benefit.
+- **Fit:** the operator's backlog triage of 2026-12-12; D1769 (the ☰ dot).
+- **Status:** final.
