@@ -43,6 +43,9 @@ export function insertNote(ownerId: string, title: string, options: { visibility
   const timestamp = new Date().toISOString();
   db.query(`INSERT INTO notes (id, owner_id, folder_id, title, visibility, sharing_override, current_version, created_at, updated_at, deleted_at, purge_after)
     VALUES (?, ?, NULL, ?, ?, 1, 1, ?, ?, ?, ?)`).run(id, ownerId, title, options.visibility ?? "private", timestamp, timestamp, options.deleted ? timestamp : null, options.deleted ? timestamp : null);
+  // Its published version 1 (metadata only): readers are named by it (D1764).
+  db.query("INSERT INTO note_versions (id, note_id, version_number, title, checksum, author_id, created_at) VALUES (?, ?, 1, ?, '', ?, ?)")
+    .run(crypto.randomUUID(), id, title, ownerId, timestamp);
   return id;
 }
 
