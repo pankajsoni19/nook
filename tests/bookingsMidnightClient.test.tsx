@@ -3,6 +3,8 @@ import { describe, expect, test } from "bun:test";
 import { act } from "react";
 import { installDom, mockApi, render } from "./support/dom";
 import BookingPublicPage from "../src/bookings/public/BookingPublicPage";
+import BookingsApp from "../src/bookings/BookingsApp";
+import type { Booking } from "../src/bookings/api";
 import { crossingEnd, spanLabel, viewerZone } from "../src/bookings/api";
 import { primeUnits } from "../src/ui/units";
 
@@ -21,6 +23,34 @@ describe("labels", () => {
     expect(spanLabel("2026-12-14T18:00:00.000Z", "2026-12-14T19:00:00.000Z", "America/New_York")).toMatch(/^(13:00|1:00\sPM)–(14:00|2:00\sPM)$/);
     expect(crossingEnd("2026-12-14T18:00:00.000Z", 60, "Asia/Kolkata")).toMatch(/15/);
     expect(crossingEnd("2026-12-14T17:00:00.000Z", 60, "Asia/Kolkata")).toBeNull();
+  });
+});
+
+describe("the host's list", () => {
+  test("a booking across midnight shows its times and the day it ends; one inside a day does not", async () => {
+    const base: Booking = {
+      id: "b1", shortId: "k7f3q2ab01", href: "/bookings/b/k7f3q2ab01", typeId: "t1", typeTitle: "Late call", typeDeleted: false, color: "#f6c453", hostId: "u1", hostName: "Priya Shah",
+      cohosts: [], start: "2030-03-04T18:00:00.000Z", end: "2030-03-04T19:00:00.000Z", durationMin: 60, bookerTz: "Asia/Kolkata", status: "confirmed", bookerName: "Ana Silva", bookerEmail: "ana@example.org",
+      guests: [], locationKind: "video_link", location: "", contactId: null, cardId: null, eventId: null, rescheduledFromId: null, cancelReason: null, cancelledBy: null,
+      source: "public", createdAt: "2030-03-01T00:00:00.000Z", revision: 1
+    };
+    mockApi({
+      "GET /bookings?view=upcoming": () => ({ items: [base, { ...base, id: "b2", shortId: "k7f3q2ab02", start: "2030-03-05T10:00:00.000Z", end: "2030-03-05T11:00:00.000Z", bookerName: "Lena Fischer" }], nextCursor: null }),
+      "GET /bookings?view=pending": () => ({ items: [], nextCursor: null })
+    });
+    const view = await render(<BookingsApp route={{ app: "bookings", path: [], search: "" }} userId="u1" displayName="Priya" role="member" navigate={() => undefined}
+      onOpenPath={() => undefined} flash={() => undefined} onHome={() => undefined} onSettings={() => undefined} onSignOut={() => undefined} />);
+    await view.waitFor(() => view.container.querySelectorAll(".bk-row").length === 2);
+    const [late, day] = [...view.container.querySelectorAll(".bk-row-time")];
+    expect(late!.querySelector(".bk-row-ends")!.textContent).toMatch(/^ends .*5/);
+    expect(day!.querySelector(".bk-row-ends")).toBeNull();
+  });
+});
+
+describe("the confirmation's filled button", () => {
+  test("keeps its own label colour inside the confirmation's text block", async () => {
+    const css = await Bun.file(new URL("../src/bookings/public/bookingPublic.css", import.meta.url)).text();
+    expect(css).toContain(".ui-public-text a.bk-pub-button:not(.secondary, .danger) { color: #fff; }");
   });
 });
 

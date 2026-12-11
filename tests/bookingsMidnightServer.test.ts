@@ -108,13 +108,23 @@ describe("offered and booked across midnight", () => {
     expect(cancelBooking(again, "host", host.userId, null).status).toBe("cancelled");
   });
 
-  test("mail and ICS: the end carries the next day's date; DTSTART and DTEND are the real instants", () => {
+  test("mail and ICS: the end carries the next day's date; DTSTART and DTEND are the real instants", async () => {
     const type = typeRow(typeId)!;
     const created = createBooking({ type, start: late, durationMin: 60, booker: booker("mail@night.example"), source: "internal", actorId: host.userId, hostId: host.userId });
     const data = (bookingsMailTemplates()["bookings.confirmed"] as any).resolveExternal({ bookingId: created.booking.id }).data;
     const long = (iso2: string) => new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(new Date(iso2));
     expect(data.when).toBe(`${long(late)}, 23:30 – ${long(iso(`${next}T00:30`))}, 00:30 (Asia/Kolkata)`);
+    // The rendered confirmation (text and HTML) carries it, with the ICS attached.
+    const rendered = (bookingsMailTemplates()["bookings.confirmed"] as any).render(data, { instanceName: "Nook", tz: TZ });
+    expect(rendered.text).toContain(data.when);
+    expect(rendered.html).toContain("23:30 – ");
+    expect(rendered.attachments[0].filename).toBe("booking.ics");
     const ics = bookingIcs(bookingRow(created.booking.id)!);
+    // QA keeps the rendered mail and the calendar file when asked (BL5_MAIL_OUT=<folder>).
+    if (process.env.BL5_MAIL_OUT) {
+      await Bun.write(`${process.env.BL5_MAIL_OUT}/confirmation-email.txt`, `Subject: ${rendered.subject}\n\n${rendered.text}`);
+      await Bun.write(`${process.env.BL5_MAIL_OUT}/booking.ics`, ics);
+    }
     const compact = (value: string) => value.replace(/[-:]/g, "").replace(/\.\d{3}/, "");
     expect(ics).toContain(`DTSTART:${compact(late)}`);
     expect(ics).toContain(`DTEND:${compact(iso(`${next}T00:30`))}`);

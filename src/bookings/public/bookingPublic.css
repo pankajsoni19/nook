@@ -47,6 +47,9 @@
 .bk-pub-button.danger { border-color: var(--public-error); background: transparent; color: var(--public-error); }
 .bk-pub-button:disabled { opacity: .5; cursor: default; }
 @media (prefers-color-scheme: dark) { .bk-pub-button:not(.secondary, .danger) { color: var(--public-on-accent); } }
+/* On the confirmation, PublicDone wraps the buttons in .ui-public-text, whose link colour (the accent) hid the filled button's label. */
+.ui-public-text a.bk-pub-button:not(.secondary, .danger) { color: #fff; }
+@media (prefers-color-scheme: dark) { .ui-public-text a.bk-pub-button:not(.secondary, .danger) { color: var(--public-on-accent); } }
 .bk-pub-manage { display: grid; gap: 14px; }
 .bk-pub-status { justify-self: start; margin: 0; padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--public-accent) 14%, transparent); color: var(--public-text); font-size: .82rem; font-weight: 650; }
 .bk-pub-status.cancelled, .bk-pub-status.declined, .bk-pub-status.expired { background: color-mix(in srgb, var(--public-error) 12%, transparent); color: var(--public-error); }

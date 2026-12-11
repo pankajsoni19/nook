@@ -4,7 +4,7 @@ import { PublicDone, PublicNotFound, PublicPageShell } from "../../public/Public
 import { QuestionRenderer } from "../../ui/questions/QuestionRenderer";
 import { appName } from "../../appName";
 import { SlotPicker } from "../SlotPicker";
-import { durationLabel, viewerZone, type SlotDays } from "../api";
+import { dayLabel, durationLabel, timeLabel, viewerZone, type SlotDays } from "../api";
 import { HONEYPOT_FIELD } from "../../../shared/publicPages";
 import { bookingPrefillFrom, endsOnLaterDate, type LocationKind, type PublicTypeSummary } from "../../../shared/bookings";
 import type { Answers, QuestionSet } from "../../../shared/questions";
@@ -101,7 +101,10 @@ const longWhen = (iso: string, tz: string) => new Intl.DateTimeFormat(undefined,
 /** The chosen start; a call that ends on a later date in the viewer's zone shows that end too (D1757). */
 function chosenLabel(start: string, duration: number, tz: string) {
   const end = new Date(Date.parse(start) + duration * 60_000).toISOString();
-  return endsOnLaterDate(start, end, tz) ? `${longWhen(start, tz)} – ${longWhen(end, tz)}` : longWhen(start, tz);
+  if (!endsOnLaterDate(start, end, tz)) return longWhen(start, tz);
+  // Both ends as "Thursday 24 December, 23:30" (the clock's own style, so 00:30 and not 0:30).
+  const at = (iso: string) => `${dayLabel(iso, tz, { weekday: "long", day: "numeric", month: "long" })}, ${timeLabel(iso, tz)}`;
+  return `${at(start)} – ${at(end)}`;
 }
 
 function TypeSummary({ page, duration, start, tz }: { page: TypePage; duration: number; start?: string | null; tz: string }) {
