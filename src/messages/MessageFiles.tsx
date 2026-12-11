@@ -2,7 +2,8 @@ import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
 import { Download, FileX, X } from "lucide-react";
 import type { MessageFile } from "../../shared/messages";
 import { formatBytes } from "../files/filesApi";
-import { kindIcon } from "../files/format";
+import { fileKindOf } from "../../shared/fileKinds";
+import { FileKindIcon } from "../ui/FileKindIcon";
 import { HistoryDialogReopen } from "../ui/useHistoryDialogGuard";
 import { imageBox, imageGrid, IMAGE_MAX, IMAGE_MAX_PHONE_WIDTH, isPreviewImage, localPreview, nameParts } from "./attachModel";
 
@@ -98,10 +99,10 @@ function FileRow({ file, pending, onRemove, removing }: { file: MessageFile; pen
       {onRemove && <RemoveButton file={file} removing={removing} onRemove={onRemove} />}
     </li>;
   }
-  const Icon = kindIcon(file.previewKind ?? "none");
   const { stem, ext } = nameParts(file.name ?? "File");
+  // MSG-H (D1610, D1611): the icon for the file's kind, named for screen readers; a label only (T814).
   return <li className={`msg-file${removing ? " msg-file-removing" : ""}`}>
-    <span className="msg-file-icon" aria-hidden="true"><Icon /></span>
+    <span className="msg-file-icon"><FileKindIcon kind={fileKindOf(file.mime, file.name)} /></span>
     <span className="msg-file-text">
       <span className="msg-file-name" title={file.name ?? undefined}><span className="msg-file-stem">{stem}</span>{ext && <span className="msg-file-ext">{ext}</span>}</span>
       <span className="msg-file-meta">{removing ? "Will be removed" : pending ? "Sending…" : file.size !== null ? formatBytes(file.size) : ""}</span>
