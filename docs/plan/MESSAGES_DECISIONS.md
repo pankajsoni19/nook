@@ -1225,3 +1225,12 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Fit:** D1597 (`@channel` rules), D1609 (chunk budget 60 KB), D1611/D1614 (kinds), D1615, T811.
 - **Status:** reversible; no migration, no access rule changed, no MCP tool added.
 
+
+## D1618: review fixes for MSG-I
+
+- **Date:** 2026-12-12. **Decided by:** feature director after independent review.
+- **Context:** the MSG-I review found two MEDIUM issues and one over-ask. (1) `blankLinkText` treated any bracket preceded by `@` as a mention's own, so `@[click @[Priya](user:…)](https://…)` notified Priya, started an agent for the `agent:` form and drew a chip inside an outside link; `@[Pri[ya](user:…)` matched too. (2) The quick reply on a Threads card sent `@channel` to a large conversation with no question, unlike the composer, the thread box and the edit (D1597, T811). (3) The box asked "Notify all N people?" for `[@channel](https://…)`, which the server does not count.
+- **Decision detail:** (1) an `@`-prefixed bracket is a mention's own only when what follows its `]` starts with `(user:`, `(channel:` or `(agent:` (the targets the mention patterns accept); any other `@[…](…)` is a link and its text is blanked. The label class of `MENTION_PATTERN`, `CHANNEL_MENTION_PATTERN` and `AGENT_MENTION_PATTERN` excludes `[`, `]` and newline; every producer (`mentionMarkdown`, `agentMentionMarkdown`, `channelMentionMarkdown`) already strips brackets, and the tasks/notes tests that use `MENTION_PATTERN` pass unchanged. (2) The quick-reply host gets `askChannel`: when the text (as typed or as sent) holds `@channel` or the stored syntax, it reads the thread's conversation view (cached, else loaded) and asks with the same confirm and wording when `asksChannelMention` says so; Cancel keeps the text; a text with no `@channel` sends at once, as before. If the view cannot load, it sends and the server's rules stand. (3) `holdsChannelMention` scans `mentionScanText` (code and link text blanked) instead of `blankCode`; nothing else changes for any box that uses it.
+- **Alternatives:** keeping the label class wide and relying on (1) only (leaves `@[Pri[ya](user:…)`); asking in the quick reply from the channel summary (it has no member count or `canMentionChannel`); always asking on the card for any `@channel` (over-asks in small conversations).
+- **Fit:** D1617 (link text rule), D1597 (`@channel` question), T811 (courtesy, not a control: server rules unchanged).
+- **Status:** reversible; no migration, no access rule changed, no MCP tool added.

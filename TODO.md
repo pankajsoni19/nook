@@ -279,6 +279,9 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-I (D1617): a file row's links in the screen reader's links list all read "Download" (the file name is the description); accepted to say the name once on the row.
 - [x] MSG-I (D1617): `@channel` written inside a link's text in the box still counts for the confirm and the note under the box (the server does not notify: link text is not a mention). Fixed in the MSG-I review (D1618): the box scans with `mentionScanText`.
 - [ ] MSG-I (D1617): Messages' first load is still about 74 KB gzip beyond the app entry; the main chunk's 55.7 KB leaves room, but the next real saving needs a larger part (the forward dialog's model, pins host).
+- [ ] MSG-I review (D1618): first paint has no time limit while the card code loads; a stalled fetch holds the timeline (stop holding after about 1.5 s) (`src/messages/cardHost.tsx`).
+- [ ] MSG-I review (D1618): a menu opened by keyboard before its list loads shows nothing, and Escape does nothing in that window (`src/messages/Menu.tsx`).
+- [ ] MSG-I review (D1618): the forward note's `@channel` path (confirm and count) was not reviewed.
 
 ## Leftovers (update notice, v0.49.0)
 
