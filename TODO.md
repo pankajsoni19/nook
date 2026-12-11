@@ -31,7 +31,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] Bookings: the slot picker's time list: every time is its own Tab stop with no arrow keys, and a time button's label has no date or next-day end.
 - [ ] Bookings: host notifications (in-app) carry no time.
 - [ ] Bookings: the type editor offers lengths up to 2 hours only (the schedule and reschedule allow more).
-- [ ] Bookings across midnight: round-robin and collective types with crossing slots are reasoned about (they call the same slot function per host) but not tested end to end.
 - [ ] Bookings: in Chrome, opening the booking page's own address again in the same tab while the confirmation shows (address bar + Enter) is a reload and keeps the entry, so the confirmation shows again instead of a fresh picker (seen in QA; D1759 keeps the confirmation on reload by design). A "Book another time" link would cover it.
 - [ ] Bookings: a confirmation kept in history after the email failed to send keeps its manage link (D1762, by design); if mail is later retried, the entry still holds the token for that tab's session.
 - [ ] Bookings: the public confirmation shows the zone name the browser reports (Chrome may say "Asia/Calcutta" for Asia/Kolkata); the booker's zone is stored as sent.
