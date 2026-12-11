@@ -2,6 +2,15 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+**Bookings**
+
+- **Late calls can run past midnight.** When your hours run to midnight and the next day's hours start at midnight (for example, available all day), people can now book a time that starts late in the evening and ends after midnight, such as a one-hour call at 23:30. If the next day is a day off, or its hours start later than midnight, nothing changes.
+- **The end shows its own date.** Wherever a booking's end is shown (emails, the confirmation page, the booking form, your list and the booking's page), an end on the next day shows that day's date, for example "Mon, 14 Dec 2026, 23:30 – Tue, 15 Dec 2026, 00:30".
+- **Back and Forward on the booking page.** After choosing a time, Back returns to the times (on the day you picked) instead of leaving the page; after booking, Back returns to the times and Forward shows the confirmation again without booking twice.
+- **"Add to calendar" is readable again** on the public confirmation page (its label was the same colour as the button).
+
 ## v0.57.2 — 2026-12-10
 
 Search fixes on top of v0.57.1: search notices say what happened, a long search is no longer stopped for nothing by other people's quick searches, and backup jobs ignore stray settings files in the server's folder.
