@@ -128,3 +128,22 @@ describe("a pasted @channel asks too (MSG-I 3, T811)", () => {
     expect(patches().length).toBe(0);
   });
 });
+
+describe("a mention inside a link's text is not a mention (MSG-I 4, D1617)", () => {
+  test("no chip inside the link (an older message the server recorded included); a mention beside it is a chip", async () => {
+    const recorded = { users: { [PRIYA.id]: "Priya Patel" }, channel: false, me: false };
+    await open(data([
+      message(1, { markdown: `[see @[Priya](user:${PRIYA.id})](https://example.test/doc)`, mentions: recorded }),
+      message(2, { markdown: `@[Priya](user:${PRIYA.id}) has [the doc](https://example.test/doc)`, mentions: recorded })
+    ]));
+    const inLink = rowWith("see")!;
+    expect(inLink.querySelector(".msg-mention, .mention-chip")).toBeNull();
+    // The link reads as its plain text, "see @Priya" (the label as written), and still goes to its address.
+    const link = inLink.querySelector<HTMLAnchorElement>("a[href='https://example.test/doc']")!;
+    expect(link.firstChild?.textContent).toBe("see @");
+    expect(link.textContent?.replace(link.querySelector(".chat-md-link-host")?.textContent ?? "", "")).toBe("see @Priya");
+    const beside = rowWith("has")!;
+    expect(beside.querySelectorAll(".msg-mention")).toHaveLength(1);
+    expect(beside.querySelector("a[href='https://example.test/doc']")).not.toBeNull();
+  });
+});

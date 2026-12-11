@@ -216,23 +216,59 @@ export function blankCode(markdown: string): string {
 }
 
 /**
- * The people and `@channel` targets a message's Markdown mentions outside code (D1538): user ids in
- * order, at most 50, lower case; `channelIds` the conversations named by `@[channel](channel:<id>)`.
+ * MSG-I (D1617): the text of every Markdown link (`[text](destination)`, images' alt text too) blanked
+ * out (same length, spaces), so a mention written inside a link's text (`[see @[Priya](user:…)](https://…)`)
+ * is not a mention. A mention's own brackets (`@[…](…)`) are not a link's. Linear: brackets and
+ * parentheses are paired in one pass with stacks (a backslash escapes the next character), and only the
+ * outermost link of a nest is blanked. Run it on text whose code is already blanked (`blankCode`).
+ */
+export function blankLinkText(text: string): string {
+  if (!text.includes("](")) return text;
+  const closeOf = new Map<number, number>();
+  const parenClosed = new Set<number>();
+  const brackets: number[] = [];
+  const parens: number[] = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "\\") { index += 1; continue; }
+    if (char === "[") brackets.push(index);
+    else if (char === "]") { const open = brackets.pop(); if (open !== undefined) closeOf.set(open, index); }
+    else if (char === "(") parens.push(index);
+    else if (char === ")") { const open = parens.pop(); if (open !== undefined) parenClosed.add(open); }
+  }
+  const chars = text.split("");
+  let blankedTo = -1;
+  for (const open of [...closeOf.keys()].sort((left, right) => left - right)) {
+    const close = closeOf.get(open)!;
+    if (open <= blankedTo || text[open - 1] === "@" || text[close + 1] !== "(" || !parenClosed.has(close + 1)) continue;
+    for (let index = open + 1; index < close; index += 1) if (chars[index] !== "\n") chars[index] = " ";
+    blankedTo = close;
+  }
+  return chars.join("");
+}
+
+/** MSG-I (D1617): the text mentions are read from, on the server and in the timeline alike: code and link text blanked. */
+export const mentionScanText = (markdown: string) => blankLinkText(blankCode(markdown));
+
+/**
+ * The people and `@channel` targets a message's Markdown mentions outside code and outside a link's
+ * text (D1538, D1617): user ids in order, at most 50, lower case; `channelIds` the conversations named
+ * by `@[channel](channel:<id>)`.
  */
 export function extractMentions(markdown: string): { userIds: string[]; channelIds: string[] } {
-  const text = blankCode(markdown);
+  const text = mentionScanText(markdown);
   const userIds = [...new Set([...text.matchAll(MENTION_PATTERN)].map((match) => match[2]!.toLowerCase()))].slice(0, MESSAGE_LIMITS.mentionsMax);
   const channelIds = [...new Set([...text.matchAll(CHANNEL_MENTION_PATTERN)].map((match) => match[2]!.toLowerCase()))];
   return { userIds, channelIds };
 }
 
 /**
- * MSG-E (D1585): the agent a message's Markdown mentions: the FIRST `@[Name](agent:<id>)` outside code
+ * MSG-E (D1585): the agent a message's Markdown mentions: the FIRST `@[Name](agent:<id>)` outside code and link text
  * only (one agent per message; any later one is plain text), its id lower case; null when there is none.
  */
 export function extractAgentMention(markdown: string): string | null {
   if (!markdown.includes("(agent:")) return null;
-  const agent = new RegExp(AGENT_MENTION_PATTERN.source, "i").exec(blankCode(markdown));
+  const agent = new RegExp(AGENT_MENTION_PATTERN.source, "i").exec(mentionScanText(markdown));
   return agent ? agent[2]!.toLowerCase() : null;
 }
 

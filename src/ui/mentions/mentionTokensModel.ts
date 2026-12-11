@@ -1,4 +1,4 @@
-import { AGENT_MENTION_PATTERN, agentMentionMarkdown, blankCode, CHANNEL_MENTION_PATTERN, channelMentionMarkdown, MESSAGE_LIMITS, type ChannelKind, type MentionableAgent, type MentionablePerson, type MessageMentions, type MessageView } from "../../../shared/messages";
+import { AGENT_MENTION_PATTERN, agentMentionMarkdown, blankCode, CHANNEL_MENTION_PATTERN, channelMentionMarkdown, mentionScanText, MESSAGE_LIMITS, type ChannelKind, type MentionableAgent, type MentionablePerson, type MessageMentions, type MessageView } from "../../../shared/messages";
 import { MENTION_PATTERN, mentionMarkdown } from "../../../shared/itemActivity";
 import type { MentionTrigger } from "./mentionModel";
 
@@ -19,9 +19,9 @@ type Found = { start: number; end: number; kind: MentionKind; id: string; label:
 /** MSG-E: `agent` is `@[Name](agent:<id>)` (D1581). */
 export type MentionKind = "user" | "channel" | "agent";
 
-/** Every mention outside code, in order (positions in the original text). */
+/** Every mention outside code and outside a link's text (MSG-I, D1617: as the server reads them), in order (positions in the original text). */
 export function findMentions(markdown: string): Found[] {
-  const text = blankCode(markdown);
+  const text = mentionScanText(markdown);
   const found: Found[] = [];
   for (const match of text.matchAll(new RegExp(MENTION_PATTERN.source, "gi"))) found.push({ start: match.index!, end: match.index! + match[0].length, kind: "user", id: match[2]!.toLowerCase(), label: match[1]! });
   for (const match of text.matchAll(new RegExp(CHANNEL_MENTION_PATTERN.source, "gi"))) found.push({ start: match.index!, end: match.index! + match[0].length, kind: "channel", id: match[2]!.toLowerCase(), label: match[1]! });
