@@ -16,6 +16,45 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] **Keep building to use up the week's remaining usage (operator, 2026-12-12; replaces the 60% stop of 2026-12-10)** — the root director checks the weekly usage figure at every hand-back; no new wave is started once either weekly figure passes 95%, so both lanes end at a clean, committed, released point before the week resets (2026-12-13 15:30 IST). Until then the root director keeps lanes running without waiting for further input: lane MESSAGES on wave MSG-E (shipped in v0.55.0), MSG-F (shipped in v0.56.0) and MSG-G (shipped in v0.57.1), and lane BACKLOG (wave BL-2 shipped in v0.55.1, wave BL-3 in v0.57.0; own worktree, decisions D1700–D1749, threats T860–T889, migrations 190–194, QA at backlog.localhost:22340) working through the leftovers below that need no operator decision and do not touch Messages files. Each finished wave is reviewed from screenshots, merged, gated and released as usual.
 - [ ] **Messages module** (lane MESSAGES; research in docs/plan/research/2026-09-30-messages-module.md, reopened 2026-12-05 after the 2026-10-12 "not planned"; plan in docs/plan/MESSAGES.md, decision log in docs/plan/MESSAGES_DECISIONS.md; migrations 172–180 released, 181–189 reserved; D1500–D1699, T760–T859): Slack-style messaging with channels, DMs, threads, @mentions and a clean UI, and authenticated agents that send structured data in and get structured data out. Waves shipped: **MSG-A in v0.51.0** (channels, threads, realtime, unread, reactions, agent cards and tools); **MSG-B in v0.52.0** (DMs, mentions, notifications, thread follows, search, full emoji reactions); **MSG-C in v0.53.0** (files and images, pins, archive and delete, forward, notification levels and mute, star, conversions, search operators, formatting toolbar); **MSG-D in v0.54.0** (interactive agent cards, the feed held open, bots in DMs, incoming and outgoing webhooks, each behind an admin switch). **MSG-E in v0.55.0** (agents in conversations, previews of Nook links). **MSG-F in v0.56.0** (polish and hardening over the lane's leftovers). **MSG-G in v0.57.1** (chunk room, phone emoji search keys, edit as a Back target, read marks for late answers). **MSG-H in v0.58.0** (file-type icons on non-image attachments). All approved waves shipped in v0.51.0–v0.58.0.
 
+## Ranked shortlist (2026-12-12; directors' triage, decisions D1616 and lane BACKLOG's log)
+
+Both directors ranked every open line by effort and benefit. Small items that fix a leak, a wrong result or a daily annoyance come first. Lanes build from the top; a line is ticked in its own section when it ships.
+
+Found by BL-6's review on 2026-12-12, older behaviour, top of the list (lane BACKLOG, being fixed before the next release):
+- [ ] **Viewers and commenters see a draft's title** — every draft save writes the draft's first line into `notes.title` (server/noteDrafts.ts), and the note list and note read return it; `updated_at` moves too. Non-editors must get the published version's title and time.
+- [ ] **Never-published notes are listed to readers** — `readableNotePredicate` (server/access.ts) has no published check, so a draft-only note in a shared folder shows in every reader's list and opens as 409. Filter it for non-editors and answer 404.
+
+Lane MESSAGES, wave MSG-I, in order:
+1. Threads card header cut off at 390.
+2. Text files get their own icon, apart from Word documents.
+3. Pasting the stored `@channel` token skips the confirmation.
+4. A mention inside a link's text notifies.
+5. A junk thread segment in the address falls back to the channel without a word.
+6. An archived channel's intro still shows the "#" box.
+7. The Download link repeats the file name to screen readers.
+8. Split cards and agent parts out of the Messages chunk (58.97 KB to 57 KB or less).
+9. Narrow message box: tools under the text at 390 and in the 1280 thread pane.
+10. If time allows: files on Threads cards and in Mentions; failed-part notice position and failed edit focus.
+
+Lane BACKLOG, wave BL-6, in order:
+1. Viewers see "Draft saved" on a note comment (reveals a draft exists).
+2. Public booking page: a reload on the details step resets a chosen 60-minute length to the first one.
+3. MCP `search_forms` filters allowed forms after the limit, so it can return too few.
+4. Phone menu dot ignores Messages unread; the badge is not fetched while the drawer is closed.
+5. The @mention popover covers the Send row in note comments.
+6. "Stop timer" under 44 px on a phone; Bin row button padding.
+7. The /bookings header overflows at 390.
+8. Booking types stop at 2 hours; the host's in-app booking notice has no time.
+9. "Book another time" on the public confirmation; "ends next day" hints.
+10. Executor SQL check refuses WITH…INSERT/UPDATE/DELETE and pragma_* functions; Chat's own-chat step gets an ORDER BY.
+Already committed in BL-6, not yet gated: round-robin, collective and ICS feed tests with a crossing slot; Reports schema search on the executors; "?" sheet, Customize sidebar and the editor lists as history layers; stored overrides ending 23:59 read as end of day; independent review of the 0.4 s grace and the BL-5 fix round (clean).
+
+Moved to later, with the reason: guaranteed-progress early stop for search (no load-only rule can do it; needs an account-age tier, one wave of its own); "@Name" in the other comment boxes (each needs its own browser check).
+
+Proposed drops, not yet removed (waiting on the operator): 31 lines in the Messages, emoji and comments sections and about 25 elsewhere, each already fixed, a duplicate, by design, or a synthetic corner case. The full lists with reasons are in the two decision logs.
+
+Questions for the operator are in "Waiting on the operator" below.
+
 ## Leftovers (docs refresh)
 
 - [ ] The Settings lists in docs/USING.md were checked in the app for an admin and a member; for viewers and guests only in the code (`src/settings/hubModel.ts`): the QA instance has no viewer or guest account.
@@ -288,6 +327,8 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] **Litestream restore environment (D1750)** — asked 2026-12-10 where to verify (org VM or another host with the binary); no answer yet.
 
 ## Waiting on the operator
+
+- [ ] **Questions from the 2026-12-12 triage** — asked in chat the same day: whether anyone can register or only invited people (decides the search "busy" work); mail filter keeping the emoji joiner; note comments search / Follow / live updates; 44 px Copy button and links in the shared Markdown renderer; no label on a code block without a language; message events without a starting point; which Messages feature comes next; other tools' webhook formats; names of unshared forwarded files; whether "Nothing" on a DM still counts unread; automatic rewrite of saved reports using the older filter; whether the proposed drops may be removed.
 
 - [ ] **Real-model check of chat agents on data sources** (lane AGENTSQL, D592): only the scripted provider has called the data tools. On a host with a working model, give an agent a data source (Settings → Report data sources → Chat agents may use this data source) and check that it searches before it queries, aggregates in SQL rather than paging raw rows, and summarizes instead of repeating the table.
 
