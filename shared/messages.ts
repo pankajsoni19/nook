@@ -160,7 +160,7 @@ export const messagePath = (name: string | null, shortId: string, messageId: str
 // ---------------------------------------------------------------- mentions (D1538)
 
 /** `@channel` as stored: `@[channel](channel:<this conversation's id>)`. */
-export const CHANNEL_MENTION_PATTERN = /@\[([^\]\n]{1,120})\]\(channel:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
+export const CHANNEL_MENTION_PATTERN = /@\[([^\[\]\n]{1,120})\]\(channel:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
 export const channelMentionMarkdown = (channelId: string) => `@[channel](channel:${channelId})`;
 
 /**
@@ -215,11 +215,13 @@ export function blankCode(markdown: string): string {
   return chars.join("");
 }
 
+/** What follows a mention's own `]`: `(user:`, `(channel:` or `(agent:` (MSG-I review, D1618). */
+const MENTION_TARGET = /^\((?:user|channel|agent):/i;
 /**
  * MSG-I (D1617): the text of every Markdown link (`[text](destination)`, images' alt text too) blanked
  * out (same length, spaces), so a mention written inside a link's text (`[see @[Priya](user:…)](https://…)`)
- * is not a mention. A mention's own brackets (`@[…](…)`) are not a link's. Linear: brackets and
- * parentheses are paired in one pass with stacks (a backslash escapes the next character), and only the
+ * is not a mention. A mention's own brackets (`@[…](user:…)`, `channel:`, `agent:`) are not a
+ * link's; an `@` in front of a link to anything else is (D1618). Linear: brackets and parentheses are paired in one pass with stacks (a backslash escapes the next character), and only the
  * outermost link of a nest is blanked. Run it on text whose code is already blanked (`blankCode`).
  */
 export function blankLinkText(text: string): string {
@@ -240,7 +242,7 @@ export function blankLinkText(text: string): string {
   let blankedTo = -1;
   for (const open of [...closeOf.keys()].sort((left, right) => left - right)) {
     const close = closeOf.get(open)!;
-    if (open <= blankedTo || text[open - 1] === "@" || text[close + 1] !== "(" || !parenClosed.has(close + 1)) continue;
+    if (open <= blankedTo || (text[open - 1] === "@" && MENTION_TARGET.test(text.slice(close + 1, close + 10))) || text[close + 1] !== "(" || !parenClosed.has(close + 1)) continue;
     for (let index = open + 1; index < close; index += 1) if (chars[index] !== "\n") chars[index] = " ";
     blankedTo = close;
   }
@@ -273,7 +275,7 @@ export function extractAgentMention(markdown: string): string | null {
 }
 
 /** MSG-E (D1581): an agent mention as stored: `@[Agent name](agent:<agent id>)`. */
-export const AGENT_MENTION_PATTERN = /@\[([^\]\n]{1,120})\]\(agent:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
+export const AGENT_MENTION_PATTERN = /@\[([^\[\]\n]{1,120})\]\(agent:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
 export const agentMentionMarkdown = (name: string, agentId: string) => `@[${name.replace(/[[\]\n]/g, " ").slice(0, 120)}](agent:${agentId})`;
 
 export type AuthorKind = "person" | "integration" | "webhook" | "agent";

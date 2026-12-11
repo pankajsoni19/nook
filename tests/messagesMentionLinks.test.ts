@@ -35,7 +35,11 @@ export const LINK_FIXTURES: Array<[string, string[], string[], string | null, st
   [`\\[escaped ${user(P)}](https://example.test)`, [P], [], null, "an escaped [ opens no link"],
   [`\`[see ${user(P)}](https://e.test)\` ${user(Q, "Quinn")}`, [Q], [], null, "code stays excluded"],
   [`\`\`\`\n${user(P)}\n\`\`\`\n${agent(A)} ${channelMention(C)}`, [], [C], A, "a fenced block stays excluded"],
-  [`[outer [inner ${user(P)}](https://i.test)](https://o.test) ${user(Q, "Quinn")}`, [Q], [], null, "nested links: the outer one is blanked"]
+  [`[outer [inner ${user(P)}](https://i.test)](https://o.test) ${user(Q, "Quinn")}`, [Q], [], null, "nested links: the outer one is blanked"],
+  [`@[click ${user(P)}](https://evil.example) ${user(Q, "Quinn")}`, [Q], [], null, "an @ in front of a link does not make it a mention (D1618)"],
+  [`@[ask ${agent(A)}](https://evil.example)`, [], [], null, "an @ in front of a link: no agent run (D1618)"],
+  [`@[call ${channelMention(C)}](https://evil.example)`, [], [], null, "an @ in front of a link: no @channel (D1618)"],
+  [`@[Pri[ya](user:${P}) ${user(Q, "Quinn")}`, [Q], [], null, "a [ inside a mention's label makes no mention (D1618)"]
 ];
 
 describe("mentions inside a link's text (MSG-I 4, D1617)", () => {
