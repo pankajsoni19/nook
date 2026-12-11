@@ -25,13 +25,10 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] D1766: the editor lists were walked in a browser in a note only; card descriptions and comments use the same extensions (unit tests cover the mechanism, not those screens). The card → Move to… layer was not re-walked in BL-6 (no seeded board on the BACKLOG QA server); drawer and ⌘K were.
 - [ ] D1766: after Back closed a list, its entry stays as a Forward entry that steps back off itself (as for every layer with no reopen); typing `:` or @ drops the browser's other Forward entries (the D1746 trade-off). Real phones (on-screen keyboard, Android back gesture while the keyboard is up) not tried: only Chrome's touch emulation at 390.
 
-- [ ] Bookings across midnight (D1753): the public page's day list says "N times" per day but does not mark which late times end the next day; a small "ends Tue" hint on 23:30-style time buttons was not added (the form shows it once picked).
 - [x] Bookings across midnight: after Back to the page before the booking page and Forward again, the picker opens on the month's first free day, not the day picked earlier (that day lived in the next history entry; D1759): the picker's own entry now keeps the picked time and zone.
 - [ ] Bookings: the public page's slots can be up to about 30 s stale after the host changes an override (the public slot cache; older behaviour, not new with midnight crossing).
-- [ ] Bookings: the public confirmation has no "Book another time" link.
-- [ ] Bookings: "Move to …" buttons (host detail, public reschedule) name only the start, not a next-day end.
 - [ ] Bookings: mixed time formats across screens ("at 7:00" vs "07:00"; the public reschedule button uses numeric hours). Month chips now write two-digit 24-hour times.
-- [ ] Bookings: the slot picker's time list: every time is its own Tab stop with no arrow keys, and a time button's label has no date or next-day end.
+- [ ] Bookings: the slot picker's time list: every time is its own Tab stop with no arrow keys, and a time button's name has no date (a next-day end is now named and marked "+1").
 - [ ] Bookings: in Chrome, opening the booking page's own address again in the same tab while the confirmation shows (address bar + Enter) is a reload and keeps the entry, so the confirmation shows again instead of a fresh picker (seen in QA; D1759 keeps the confirmation on reload by design). A "Book another time" link would cover it.
 - [ ] Bookings: a confirmation kept in history after the email failed to send keeps its manage link (D1762, by design); if mail is later retried, the entry still holds the token for that tab's session.
 - [ ] Bookings: the public confirmation shows the zone name the browser reports (Chrome may say "Asia/Calcutta" for Asia/Kolkata); the booker's zone is stored as sent.

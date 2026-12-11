@@ -89,7 +89,9 @@ describe("public booking page across midnight", () => {
       const startLength = window.history.length;
       const view = await render(<BookingPublicPage path="/p/book/priya/late-call" search="" />);
       await view.waitFor(() => view.container.querySelector(".bk-slots-time"));
-      expect(view.container.querySelector(".bk-slots-time")!.textContent).toMatch(/^(23:30|11:30\sPM)$/);
+      // The time, with a "+1" mark: the hour-long call ends the next day (named so for screen readers).
+      expect(view.container.querySelector(".bk-slots-time")!.textContent).toMatch(/^(23:30|11:30\sPM)\+1$/);
+      expect(view.container.querySelector(".bk-slots-time")!.getAttribute("aria-label")).toMatch(/^(23:30|11:30\sPM), ends [A-Z][a-z]+day (00:30|12:30\sAM)$/);
       await view.click(view.container.querySelector(".bk-slots-time")!);
       expect(window.history.length).toBe(startLength + 1);
       // The chosen time on the form names the end on the next day.

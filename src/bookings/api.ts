@@ -95,6 +95,14 @@ export const crossingEnd = (startIso: string, durationMin: number, tz: string) =
   const endIso = new Date(Date.parse(startIso) + durationMin * 60_000).toISOString();
   return endsOnLaterDate(startIso, endIso, tz) ? spanLabel(startIso, endIso, tz) : null;
 };
+/**
+ * A "Move to …" button's text: the new start, and its end as well when the call ends on a later date
+ * in the zone ("Move to Mon 14 Dec 23:30 – Tue 15 Dec 00:30"). `at` formats one instant.
+ */
+export const moveToLabel = (startIso: string, durationMin: number, tz: string, at: (iso: string) => string) => {
+  const endIso = new Date(Date.parse(startIso) + durationMin * 60_000).toISOString();
+  return `Move to ${at(startIso)}${endsOnLaterDate(startIso, endIso, tz) ? ` – ${at(endIso)}` : ""}`;
+};
 /** Keeps "11:30 PM" on one line: the space between a time's digits and its AM/PM becomes non-breaking. */
 export const keepTimeTogether = (text: string) => text.replace(/(\d)[  ](?=\p{L})/gu, "$1 ");
 /**

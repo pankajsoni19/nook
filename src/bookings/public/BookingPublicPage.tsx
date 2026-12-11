@@ -4,7 +4,7 @@ import { PublicDone, PublicNotFound, PublicPageShell } from "../../public/Public
 import { QuestionRenderer } from "../../ui/questions/QuestionRenderer";
 import { appName } from "../../appName";
 import { SlotPicker } from "../SlotPicker";
-import { dayLabel, durationLabel, keepTimeTogether, publicWhenOr, timeLabel, viewerZone, type SlotDays } from "../api";
+import { dayLabel, durationLabel, keepTimeTogether, moveToLabel, publicWhenOr, timeLabel, viewerZone, type SlotDays } from "../api";
 import { HONEYPOT_FIELD } from "../../../shared/publicPages";
 import { bookingPrefillFrom, endsOnLaterDate, type LocationKind, type PublicTypeSummary } from "../../../shared/bookings";
 import type { Answers, QuestionSet } from "../../../shared/questions";
@@ -200,7 +200,14 @@ function TypePageView({ base }: { base: string }) {
   const minutes = duration !== null && data.type.durations.includes(duration) ? duration : data.type.durations[0]!;
   const load = (from: string, to: string, zone: string) => call<SlotDays>(`${base}/slots?${new URLSearchParams({ from, to, tz: zone, duration: String(minutes) })}`);
 
-  if (step === "done" && done) return <Shell meta={data.meta} accent={data.type.color}><Confirmed done={done} mail={data.mail} /></Shell>;
+  // "Book another time": the picker on a fresh entry, so a reload or Back-then-Forward there shows the picker, not the old confirmation.
+  const another = () => {
+    setDone(null);
+    setStart(null);
+    setStep("pick");
+    window.history.pushState({ bkStep: "pick", tz, duration: minutes }, "");
+  };
+  if (step === "done" && done) return <Shell meta={data.meta} accent={data.type.color}><Confirmed done={done} mail={data.mail} onAnother={another} /></Shell>;
   return <Shell meta={data.meta} accent={data.type.color}>
     <div className={`bk-pub-layout ${step}`}>
       <TypeSummary page={data} duration={minutes} start={step === "pick" ? null : start} tz={tz} />
@@ -213,7 +220,7 @@ function TypePageView({ base }: { base: string }) {
               window.history.replaceState({ ...(window.history.state ?? {}), picked: undefined, duration: value }, "");
             }}>{durationLabel(value)}</button>)}
           </div>}
-          <SlotPicker key={`${minutes}`} load={load} tz={tz} onTz={setTz} picked={start} onPick={(iso) => {
+          <SlotPicker key={`${minutes}`} load={load} tz={tz} onTz={setTz} picked={start} duration={minutes} onPick={(iso) => {
             setStart(iso);
             setStep("details");
             window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "pick", picked: iso, tz, duration: minutes }, "");
@@ -306,7 +313,7 @@ function Verify({ base, id, onDone }: { base: string; id: string; onDone: (resul
   </form>;
 }
 
-function Confirmed({ done, mail }: { done: Confirmation; mail: boolean }) {
+function Confirmed({ done, mail, onAnother }: { done: Confirmation; mail: boolean; onAnother: () => void }) {
   const token = done.manageUrl.split("/").pop() ?? "";
   // Restored from history after mail was sent: the links are in that email, not kept in the tab's history (D1762).
   const linked = Boolean(done.manageUrl);
@@ -324,6 +331,7 @@ function Confirmed({ done, mail }: { done: Confirmation; mail: boolean }) {
         {!pending && <a className="bk-pub-button" href={`/api/public/bookings/manage/${encodeURIComponent(token)}/ics`} rel="noreferrer" download="booking.ics"><CalendarPlus aria-hidden="true" />Add to calendar</a>}
         <a className="bk-pub-link" href={done.manageUrl} rel="noreferrer">Reschedule or cancel</a>
       </div> : <p>Use the links in that email to add it to your calendar, reschedule or cancel.</p>}
+      <div className="bk-pub-actions bk-pub-another"><button type="button" className="bk-pub-button secondary" onClick={onAnother}>Book another time</button></div>
     </div>
   </PublicDone>;
 }
@@ -373,10 +381,10 @@ function ManagePage({ token }: { token: string }) {
         {current.canCancel && <button type="button" className="bk-pub-button danger" onClick={() => setMode("cancel")}>Cancel booking</button>}
       </div>}
       {mode === "reschedule" && <section className="bk-pub-reschedule" aria-label="Choose a new time">
-        <SlotPicker load={(from, to, zone) => call<SlotDays>(`/bookings/manage/${encodeURIComponent(token)}/slots?${new URLSearchParams({ from, to, tz: zone })}`)} tz={tz} onTz={setTz} picked={picked} onPick={setPicked} label="Choose a new time" />
+        <SlotPicker load={(from, to, zone) => call<SlotDays>(`/bookings/manage/${encodeURIComponent(token)}/slots?${new URLSearchParams({ from, to, tz: zone })}`)} tz={tz} onTz={setTz} picked={picked} onPick={setPicked} label="Choose a new time" duration={booking.durationMin} />
         <Field label="Message to the host (optional)"><textarea maxLength={500} rows={2} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
         <div className="bk-pub-actions">
-          <button type="button" className="bk-pub-button" disabled={!picked} onClick={() => void act("reschedule")}>{picked ? `Move to ${new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(picked))}` : "Pick a new time"}</button>
+          <button type="button" className="bk-pub-button" disabled={!picked} onClick={() => void act("reschedule")}>{picked ? moveToLabel(picked, booking.durationMin, tz, (iso) => new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso))) : "Pick a new time"}</button>
           <button type="button" className="bk-pub-link" onClick={() => setMode("view")}>Keep the current time</button>
         </div>
       </section>}

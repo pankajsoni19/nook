@@ -33,6 +33,8 @@
 .bk-slots-time { width: 100%; min-height: 44px; border: 1px solid var(--bk-accent); border-radius: 8px; background: transparent; color: var(--bk-accent-text); font: inherit; font-weight: 650; font-variant-numeric: tabular-nums; cursor: pointer; }
 .bk-slots-time:hover { background: var(--bk-hover); }
 .bk-slots-time.picked { background: var(--bk-accent); color: var(--bk-on-accent); }
+/* A time whose call ends on the next day: a small raised "+1" after the time, on the same line (the button keeps its height). */
+.bk-slots-next { margin-left: 3px; font-size: .68em; font-weight: 700; vertical-align: super; line-height: 0; opacity: .85; }
 .bk-slots-note { margin: 0; color: var(--bk-muted); font-size: .9rem; }
 .bk-slots :focus-visible { outline: 2px solid var(--bk-accent); outline-offset: 2px; }
 @media (max-width: 760px) {
