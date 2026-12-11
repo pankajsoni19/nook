@@ -403,3 +403,15 @@ MSG-F is merged and released as v0.56.0. MSG-G is deliberately small (one implem
 6. **The two mention models in `src/ui/mentions/`.** Not merged in this wave unless it turns out trivial; the folder is shared with the backlog lane, so any change there goes through the root director first.
 
 Threat row T813: a client lying about the activity mark it rendered (it can only keep its own thread unread or mark read what it could already read; never another person's state, never beyond its own access).
+
+## 13. MSG-H design: file-type icons for attachments (2026-12-11)
+
+Operator decision (2026-12-11, D1610): in Messages, an image attachment keeps showing the image itself; every other file shows an icon for its type. No generated thumbnails and no image package on the server. This closes the question D1599 left open.
+
+- **Kinds:** PDF, document/text, spreadsheet, presentation, archive, audio, video, code, other. The kind comes from the stored MIME type, with the file name's extension as the fallback (and as the tie-breaker for generic types such as `application/octet-stream`); anything unknown is "other" with the generic file icon.
+- **One mapping.** The Files app's existing type mapping and icon set are looked at first; the mapping lives once, in a neutral module both use. Files' behaviour stays identical.
+- **Where:** everywhere a non-image attachment shows in Messages: composer chips, message file rows, the thread pane, pins, search hits, forwarded messages (including "File not shared" entries, which keep their own look), Threads cards.
+- **Accessible names:** each icon has a name for its kind ("PDF", "Spreadsheet"…) read with the file name; decorative duplication is avoided.
+- **No layout change:** the icon takes the box the generic icon has today; rows keep their size, so nothing shifts.
+- **Trust (T814):** the kind is a label only. It is derived from what the server stored at upload and the name; it never changes how a file is served or opened (downloads keep their existing content-type and disposition rules), so a file named `invoice.pdf.exe` or a mislabelled type cannot gain anything beyond a misleading icon; the full name stays visible, and the extension wins over a generic MIME type but a specific stored type is not overridden by a friendlier-looking extension.
+- **Chunk:** the main chunk is at 58.94 KB of 60 KB; the icons and mapping must not push it over. Icons already in the bundle are reused; the mapping goes where the file rows' code already lives.

@@ -1132,3 +1132,13 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** (a) a Suspense at each call site of the `@` list only: fixes the reported case, leaves the hole for every future part; (b) never render a lazy that is not loaded (the part loads itself and shows its stand-in): no Suspense at all, but a larger rewrite of the part's retry and notice logic; (c) the part's own Suspense, placeholders moved into the part (chosen). For files: (a) move a pending file along with the composer: wrong place; (b) drop it on a scope change and hold Send while one is pending (chosen).
 - **Fit:** D1588, D1604, D1608.
 - **Status:** reversible; no migration.
+
+## D1610: Attachments show the image itself or an icon for the file's type; no thumbnails
+
+- **Date:** 2026-12-11. **Decided by:** operator (relayed by the root director); design by the feature director.
+- **Context:** D1599 deferred server thumbnails and left two options with the operator (a native image package on the server, or browser-made thumbnails). The operator chose neither: images keep showing the image itself, every other file shows an icon for its type.
+- **Alternatives:** (a) a native image package on the server; (b) browser-made thumbnails; (c) no thumbnails, type icons for non-images (chosen by the operator). Within (c): a second mapping inside Messages (quick, two lists to keep in step) or one mapping in a neutral module shared with Files (chosen); kind from the extension only (simple, wrong for files without one) or from the stored MIME type with the extension as fallback (chosen).
+- **Reasoning:** no new dependency, no second stored image, nothing for the server to decode; people can tell a spreadsheet from an archive at a glance, which is what the generic icon failed at. The cost D1599 named (previews load the original image) stays as it is and is accepted.
+- **Decision detail:** nine kinds (PDF, document/text, spreadsheet, presentation, archive, audio, video, code, other); the kind is only a label (T814) and never changes how a file is served; rows keep their size.
+- **Fit:** closes D1599; the "Waiting on the operator" item is removed from TODO; prefer-packages does not apply (nothing is added).
+- **Status:** reversible (thumbnails can still be added later on top).
