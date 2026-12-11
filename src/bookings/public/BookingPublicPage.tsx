@@ -120,34 +120,33 @@ function TypeSummary({ page, duration, start, tz }: { page: TypePage; duration: 
 }
 
 /** The booking step this history entry holds (D1759), if any. */
-const historyStep = (): { start: string } | null => {
-  const state = typeof window === "undefined" ? null : window.history.state as { bkStep?: string; start?: string } | null;
-  return state?.bkStep === "details" && typeof state.start === "string" ? { start: state.start } : null;
-};
+type StepState = { bkStep?: string; start?: string; done?: Confirmation } | null;
+const historyStep = (): StepState => typeof window === "undefined" ? null : window.history.state as StepState;
 
 function TypePageView({ base }: { base: string }) {
   const { data, error } = useLoad(() => call<TypePage>(base), base);
   const [tz, setTz] = useState(viewerZone);
   const [duration, setDuration] = useState<number | null>(null);
   // A reload on the details entry opens the form again for that time (the server re-checks it on booking).
-  const [start, setStart] = useState<string | null>(() => historyStep()?.start ?? null);
-  const [step, setStep] = useState<"pick" | "details" | "verify" | "done">(() => historyStep()?.start ? "details" : "pick");
-  const [done, setDone] = useState<Confirmation | null>(null);
+  // The confirmation is kept in its entry, so Forward to it after the page was reloaded shows it again.
+  const [start, setStart] = useState<string | null>(() => historyStep()?.bkStep === "details" ? historyStep()?.start ?? null : null);
+  const [done, setDone] = useState<Confirmation | null>(() => historyStep()?.bkStep === "done" ? historyStep()?.done ?? null : null);
+  const [step, setStep] = useState<"pick" | "details" | "verify" | "done">(() => historyStep()?.bkStep === "done" && historyStep()?.done ? "done" : historyStep()?.bkStep === "details" && historyStep()?.start ? "details" : "pick");
   const [verify, setVerify] = useState<{ id: string } | null>(null);
   // Each step is one history entry (D1759): picking a time pushes the details step, so Back returns to the
   // times and Forward to the form; the confirmation replaces the form's entry, so Back never re-opens a
   // sent form (and nothing is sent again: the form only posts on its button).
   useEffect(() => {
     const onPop = (event: PopStateEvent) => {
-      const state = event.state as { bkStep?: string; start?: string } | null;
+      const state = event.state as StepState;
       if (state?.bkStep === "details" && state.start) { setStart(state.start); setStep("details"); }
-      else if (state?.bkStep === "done") setStep(done ? "done" : "pick");
+      else if (state?.bkStep === "done" && state.done) { setDone(state.done); setStep("done"); }
       else setStep("pick");
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [done]);
-  const finish = (result: Confirmation) => { setDone(result); setStep("done"); window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "done" }, ""); };
+  }, []);
+  const finish = (result: Confirmation) => { setDone(result); setStep("done"); window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "done", done: result }, ""); };
   if (error) return <PublicNotFound appName={appName()} />;
   if (!data) return <Loading />;
   const minutes = duration ?? data.type.durations[0]!;
