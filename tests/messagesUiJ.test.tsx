@@ -255,6 +255,13 @@ describe("the @ list's failure notice sits directly above the message box (MSG-J
     expect(css).toContain(".msg-composer-above:empty { display: none; }");
     expect(css).toMatch(/\.msg-mention-failed-inline \.msg-part-failed \{ margin: 0 0 6px; border: 1px solid #4a2a30; \}/);
   });
+
+  test("regression (seen at 390): in the narrow box the attach menu opens from attach's left edge, on the screen", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/messages/messages.css", import.meta.url), "utf8");
+    const narrow = css.slice(css.indexOf("@container msg-composer (max-width: 479px) {"));
+    expect(narrow.slice(0, narrow.indexOf("\n}\n"))).toContain(".msg-attach-menu > .ui-menu { right: auto; left: 0; }");
+  });
 });
 
 // ---------------------------------------------------------------- D1: a stalled card fetch ends the first-paint hold

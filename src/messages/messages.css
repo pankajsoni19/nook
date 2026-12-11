@@ -1179,4 +1179,6 @@ span.msg-image { cursor: default; }
   .msg-composer-input { padding-right: 14px; }
   .msg-composer-tools { justify-content: flex-start; padding: 0 5px 5px; }
   .msg-composer-tools > .msg-send { margin-left: auto; }
+  /* MSG-J: attach sits on the left here, so its menu opens from its left edge (it went off the screen). */
+  .msg-attach-menu > .ui-menu { right: auto; left: 0; }
 }
