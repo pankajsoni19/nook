@@ -21,6 +21,9 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (lane BACKLOG; decisions in docs/plan/BACKLOG_DECISIONS.md)
 
+- [ ] D1766: the editor lists were walked in a browser in a note only; card descriptions and comments use the same extensions (unit tests cover the mechanism, not those screens). The card → Move to… layer was not re-walked in BL-6 (no seeded board on the BACKLOG QA server); drawer and ⌘K were.
+- [ ] D1766: after Back closed a list, its entry stays as a Forward entry that steps back off itself (as for every layer with no reopen); typing `:` or @ drops the browser's other Forward entries (the D1746 trade-off). Real phones (on-screen keyboard, Android back gesture while the keyboard is up) not tried: only Chrome's touch emulation at 390.
+
 - [ ] Bookings across midnight (D1753): the public page's day list says "N times" per day but does not mark which late times end the next day; a small "ends Tue" hint on 23:30-style time buttons was not added (the form shows it once picked).
 - [x] Bookings across midnight: after Back to the page before the booking page and Forward again, the picker opens on the month's first free day, not the day picked earlier (that day lived in the next history entry; D1759): the picker's own entry now keeps the picked time and zone.
 - [ ] Bookings: the public page's slots can be up to about 30 s stale after the host changes an override (the public slot cache; older behaviour, not new with midnight crossing).
