@@ -285,6 +285,9 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] MSG-J (D1620): when the card code stalls past 1.5 s the rows paint without the card, and the row grows when the code arrives (the one accepted shift; not measured in the browser, the stalled request never answered there).
 - [ ] MSG-J (D1620): the `@` list's failure notice in the inline edit box and a Threads card's quick reply is still the popover (measured at its own height now); only the message boxes have the in-flow slot.
 - [ ] MSG-J (D1620): Threads cards and Mentions rows still show nothing for a forward with no comment of its own (the forward's card is not drawn there; only its left-behind files' line).
+- [ ] MSG-J review (D1621): text typed into the failed or slow edit stand-in is kept per message until Escape or Cancel, so an edit ended another way (switching conversation, editing another message) can bring old text back later in the same tab; decide with the edit-draft rule D1607 (`src/messages/MessageRow.tsx` `keptStandIns`).
+- [ ] MSG-J review (D1621): the forward dialog asks the `@channel` question once, before the first try; a note edited while the dialog asks to confirm files goes out unasked (`src/messages/ChannelDialogs.tsx`).
+- [ ] MSG-J review (D1621): `tests/messagesUiJ.test.tsx` and the blocked-user path of T815 were not independently reviewed.
 - [ ] Tests that run every migration per fixture could migrate once and copy the database (as messagesMentionCount does).
 
 ## Leftovers (update notice, v0.49.0)

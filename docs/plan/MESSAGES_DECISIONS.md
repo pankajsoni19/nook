@@ -1259,3 +1259,16 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** asking for any `@channel` text in the note (over-asks); a server-side brief files view (not needed: the views already carry the full view); the failure notice replacing the edit box (moves the row and loses the text); a fixed notice above the box (covers the last message); a reserved card stand-in (cards have no known height before their code).
 - **Fit:** D1597, D1607, D1609, D1615, D1617, D1618; T811, T815.
 - **Status:** reversible; no migration, no access rule changed, no MCP tool added.
+
+## D1621: review fixes for MSG-J
+
+- **Date:** 2026-12-12. **Decided by:** feature director after independent review.
+- **Context:** the independent review of MSG-J found that a forward could reach a large conversation with `@channel` and no question when the target's view failed to load (and a thrown check counted as yes), that an upper-case `Channel:` prefix skipped the question although the server reads it as the mention, and that a long first file name hid the "+N more" on the compact files line.
+- **Decision detail:**
+  - *A failure to load is never a yes:* in the forward host, a target whose view cannot load and whose own stored `@channel` the note holds is asked about anyway; in the Threads quick reply host, a conversation whose view cannot load asks when the text holds an `@channel` for it (typed or stored, `holdsAnyChannelMention`). A check that throws keeps the forward dialog open with its error line ("Could not forward the message") instead of sending.
+  - *The count-less question:* with no view there is no reach, so the confirm reads "Notify everyone in #name?" (`channelMentionQuestion(where, null)`), the same message line and Send label as the counted "Notify all N people in #name?".
+  - *Case-insensitive match:* the client's pre-checks (`mayHoldStoredChannelMention`, used by `holdsStoredChannelMention`, the forward dialog and the quick reply) match `(channel:` in any case, and ids are compared lower-cased, as the server's `CHANNEL_MENTION_PATTERN` (`/gi`) and `extractMentions` do.
+  - *Name and count apart:* `briefFiles` returns `name` and `more` ("+N more", null for one file); `FilesLine` (Threads cards, Mentions rows, search hits) draws the name in its own truncating span with `unicode-bidi: isolate` and the count in a `flex: none` span that never truncates, so a long name or one holding U+202E can neither hide nor reorder the count; short names look as before.
+- **Alternatives:** skipping a target whose view fails (the original bug); refusing the forward when a view fails (blocks a send the person may want; the question lets them choose); asking for any `@channel` text whatever its case or id (over-asks); truncating the joined string from the middle (still one bidi run).
+- **Fit:** D1597, D1618, D1620; T811, T815.
+- **Status:** reversible; no migration, no access rule changed, no MCP tool added.
