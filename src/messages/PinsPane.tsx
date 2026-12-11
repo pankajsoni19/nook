@@ -11,7 +11,7 @@ import { NO_MENTIONS } from "../ui/mentions/mentionTokensModel";
 import type { MessagesStore } from "./store";
 import type { PinEntry } from "./storeModel";
 import { fullTimeLabel, hasKnownBlock } from "./timelineModel";
-import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
+import { BlockCard, useCardHost, type CardConfirm } from "./cardHost";
 import { cardBlockedReason } from "./cardActionsModel";
 import { pinClamp, whenLabel } from "./viewsPageModel";
 

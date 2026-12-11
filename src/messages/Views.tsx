@@ -14,7 +14,7 @@ import { MessageMarkdown } from "./MessageText";
 import { displayMentions, NO_MENTIONS, plainMentions } from "../ui/mentions/mentionTokensModel";
 import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeModel";
 import { fullTimeLabel, hasKnownBlock, repliesLabel } from "./timelineModel";
-import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
+import { BlockCard, useCardHost, type CardConfirm } from "./cardHost";
 import { viewCardBlocked } from "./cardActionsModel";
 import { appendPage, cardReplies, cardUnread, conversationOptions, fresherCopy, highlightParts, pagingStep, quickReplyKey, quickReplyOpen, searchProblem, whenLabel } from "./viewsPageModel";
 import type { PendingMessage } from "./timelineModel";

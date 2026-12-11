@@ -8,7 +8,7 @@ import { MoreMenu } from "../ui/MoreMenu";
 import { EMOJI_LOAD_FAILED, emojiCatalogIfLoaded, loadEmojiCatalog, useEmojiCatalog } from "../ui/emojiData";
 import { preloadEmojiPicker } from "../ui/emojiPickerLazy";
 import type { RenderContext } from "../chat/markdown/render";
-import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
+import { BlockCard, useCardHost, type CardConfirm } from "./cardHost";
 import { failureText } from "./api";
 import { isTouchDevice } from "./composerModel";
 import { echoPainted } from "./perf";

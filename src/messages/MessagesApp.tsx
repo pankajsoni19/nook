@@ -38,7 +38,7 @@ import { channelKeysAllowed, lastChannelKey, navigationKeyAction, readDraft, sen
 import { useMessageStream, type StreamState } from "./useMessageStream";
 import { beginSwitch, endSwitch } from "./perf";
 import { cardBlockedReason } from "./cardActionsModel";
-import { setCardUser } from "./Blocks";
+import { BlockCard, setCardUser, useCardsHeld } from "./cardHost";
 import { outgoingBannerText, showsOutgoingBanner } from "./bannerModel";
 import { keepPane, prunePanes, type KeptPane } from "./layoutModel";
 import type { MessagesState } from "./storeModel";
@@ -62,7 +62,8 @@ const DetailsSheet = lazyPart("detailssheet", () => loadDetails().then((module) 
 const DmPeopleSheet = lazyPart("detailssheet", () => loadDetails().then((module) => module.DmPeopleSheet), true);
 const DmPicker = lazyPart("dmpicker", () => import("./DmPicker").then((module) => module.DmPicker), true);
 /** The Threads, Mentions and Search views (their own routes), loaded on first use and fetched once the list is ready. */
-const loadViews = () => import("./Views");
+// MSG-I (D1617): with the card code alongside (its preload never rejects), so a card on a view paints with it.
+const loadViews = () => Promise.all([import("./Views"), BlockCard.preload()]).then(([module]) => module);
 const ThreadsView = lazyPart("views", () => loadViews().then((module) => module.ThreadsView), { wait: () => <ViewFallback /> });
 const MentionsView = lazyPart("views", () => loadViews().then((module) => module.MentionsView), { wait: () => <ViewFallback /> });
 const SearchView = lazyPart("views", () => loadViews().then((module) => module.SearchView), { wait: () => <ViewFallback /> });
@@ -652,6 +653,8 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   activeRef.current = active;
   const channelId = useMessagesState(store, (state) => channelIdForShortId(state, route.shortId));
   const cache = useMessagesState(store, (state) => channelId ? state.caches[channelId] ?? null : null);
+  // MSG-I (D1617): a first page showing a card waits (a few ms) for the card code, so nothing moves when it lands.
+  const cardsHeld = useCardsHeld(Boolean(cache?.loaded), cache?.messages ?? NO_ROWS);
   const summary = useMessagesState(store, (state) => state.channels.find((item) => item.id === channelId) ?? null);
   // The channel's id for this visit, kept after its cache is dropped (removed, a 404), so the pane notices the drop.
   const idRef = useRef<string | null>(null);
@@ -913,7 +916,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
         <EmptyState icon={CircleAlert} title="This channel could not load" action={{ label: "Retry", onClick: () => setReload((value) => value + 1) }}>Check your connection, then try again.</EmptyState>
       </div> : actions && view && cache ? <RowActionsContext.Provider value={actions}>
         <Timeline key={view.id} active={active} reopen={reopen} scrollKey={view.id} me={shared.me} label={`Messages in ${named}`} messages={cache.messages} pending={cache.pending}
-          loaded={cache.loaded} hasMoreBefore={cache.hasMoreBefore} hasMoreAfter={cache.hasMoreAfter} newLineSeq={cache.newLineSeq ?? openNewLine}
+          loaded={cache.loaded && !cardsHeld} hasMoreBefore={cache.hasMoreBefore} hasMoreAfter={cache.hasMoreAfter} newLineSeq={cache.newLineSeq ?? openNewLine}
           head={dm ? <DmIntro channel={view} me={shared.me} /> : <ChannelIntro channel={view} empty={empty} />} editingId={editingId} pickingId={pickingId} flashId={flashId} permalinkId={route.messageId}
           onLoadOlder={() => { void store.loadOlder(view.id).catch(() => undefined); }} onLoadNewer={() => { void store.loadNewer(view.id).catch(() => undefined); }}
           onJumpLatest={() => { void store.loadLatest(view.id).catch(() => undefined); }} read={read} />
@@ -1070,6 +1073,7 @@ function closeThread(shared: Shared, channel: ChannelView, rootId: string) {
 
 /** MSG-I (D1617): what a malformed thread id shows: not available, nothing to load. */
 const MALFORMED_THREAD: ThreadCache = { ...emptyThread(""), loaded: true, gone: true };
+const NO_ROWS: MessageView[] = [];
 
 function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; channel: ChannelView; rootId: string; active: boolean }) {
   const { store } = shared;
@@ -1081,6 +1085,8 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   // address replaces this one (no new history entry), and nothing of it shows here meanwhile. When that
   // conversation cannot be opened, the thread is "not available", as a made-up id is (T810).
   const place = threadPlace(channel.id, thread);
+  const threadRows = useMemo(() => thread?.root ? [thread.root, ...thread.replies] : NO_ROWS, [thread?.root, thread?.replies]);
+  const cardsHeld = useCardsHeld(Boolean(thread?.loaded && thread.root), threadRows);
   const away = place.kind === "elsewhere";
   const elsewhere = away ? place.channelId : null;
   useEffect(() => {
@@ -1161,7 +1167,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
     {actions && <RowActionsContext.Provider value={actions}>
       {thread?.gone ? <div className="msg-state"><EmptyState compact icon={Hash} title="This thread is not available">Its first message was deleted, or you can no longer read it.</EmptyState></div>
         : <Timeline key={rootId} scrollKey={`thread:${rootId}`} me={shared.me} label="Replies" messages={away ? [] : thread?.replies ?? []} pending={away ? [] : thread?.pending ?? []}
-          loaded={Boolean(thread?.loaded && thread.root) && !away} hasMoreBefore={false} hasMoreAfter={false} newLineSeq={null} days={false} headFirst
+          loaded={Boolean(thread?.loaded && thread.root) && !away && !cardsHeld} hasMoreBefore={false} hasMoreAfter={false} newLineSeq={null} days={false} headFirst
           failed={thread?.failed ? <div className="msg-state msg-thread-state">
             <EmptyState compact icon={CircleAlert} title="This thread could not load" action={{ label: "Retry", onClick: () => setAttempt((value) => value + 1) }}>Check your connection, then try again.</EmptyState>
           </div> : undefined}

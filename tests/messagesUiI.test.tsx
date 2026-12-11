@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { installDom } from "./support/dom";
 import { browser, emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
-import { CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
+import { BOT, CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import type { ChannelYou, MessageFile, MessageView } from "../shared/messages";
 
 /**
@@ -220,5 +220,31 @@ describe("an archived channel's intro (MSG-I 6)", () => {
     expect(part("archived").querySelector("p")?.textContent).toBe("An archived channel: it can be read and searched, but not changed.");
     expect(part("archived-empty").querySelector("h3")?.textContent).toBe("Nothing was posted in #engineering");
     expect(part("archived-topic").querySelector("p")?.textContent).toBe("Builds");
+  });
+});
+
+describe("cards load as a part, still on first paint (MSG-I 8, D1617)", () => {
+  test("a first page with a card shows its rows only once the card is drawn (never rows without it)", async () => {
+    const blocks = [{ type: "header", text: "Deploy v1 to production?" }, { type: "actions", elements: [{ type: "button", text: "Approve", actionId: "approve", value: "v1", style: "primary" }] }];
+    const fake = data([message(1, { author: BOT, markdown: "", text: "Deploy v1?", blocks, updatedAt: null } as Partial<MessageView>)]);
+    let rowsWithoutCard = 0;
+    const observer = new MutationObserver(() => {
+      const row = qa(`${ACTIVE} .msg-rows > .msg-row`).find((item) => item.textContent?.includes("Latest from Priya"));
+      if (row && !q(`${ACTIVE} .msg-card`)) rowsWithoutCard += 1;
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      await open(fake);
+      await wait(50);
+    } finally {
+      observer.disconnect();
+    }
+    expect(q(`${ACTIVE} .msg-card .msg-card-header`)?.textContent).toBe("Deploy v1 to production?");
+    expect(rowsWithoutCard).toBe(0);
+  });
+
+  test("the card code imports nothing of the Messages chunk (the bundler keeps that chunk whole)", () => {
+    const source = readFileSync(new URL("../src/messages/Blocks.tsx", import.meta.url), "utf8");
+    expect(source).not.toMatch(/^import (?!type )[^;]*from "\.\/[^"]+"/m);
   });
 });
