@@ -120,7 +120,63 @@ const NORMALISING: Row[] = [
   ["  application/pdf  ", "x", "pdf", "spaces around the type"]
 ];
 
+/**
+ * D1612: a composer chip (the browser's declared type) and its sent row (the server's stored type) show the same kind.
+ * [declared, stored, name, kind]
+ */
+const OCTET = "application/octet-stream", TEXT = "text/plain; charset=utf-8";
+const CHIP_AND_SENT: Array<[declared: string, stored: string, name: string, kind: FileKind]> = [
+  ["text/vnd.trolltech.linguist", OCTET, "app.ts", "code"],
+  ["video/mp2t", OCTET, "app.ts", "code"],
+  ["application/x-typescript", OCTET, "app.ts", "code"],
+  ["text/csv", TEXT, "numbers.csv", "spreadsheet"],
+  ["application/json", TEXT, "data.json", "code"],
+  ["text/markdown", TEXT, "README.md", "document"],
+  ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", OCTET, "a.docx", "document"],
+  ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", OCTET, "a.xlsx", "spreadsheet"],
+  ["application/vnd.openxmlformats-officedocument.presentationml.presentation", OCTET, "a.pptx", "presentation"],
+  ["application/vnd.ms-excel.sheet.macroenabled.12", OCTET, "a.xlsm", "spreadsheet"],
+  ["application/vnd.ms-word.document.macroenabled.12", OCTET, "a.docm", "document"],
+  ["application/vnd.ms-powerpoint.presentation.macroenabled.12", OCTET, "a.pptm", "presentation"],
+  ["application/zip", OCTET, "bundle.zip", "archive"],
+  ["application/x-zip-compressed", OCTET, "bundle.zip", "archive"],
+  ["", OCTET, "thing.xyz", "other"],
+  ["", OCTET, "notes", "other"],
+  ["application/pdf", "application/pdf", "brief.pdf", "pdf"],
+  ["image/png", "image/png", "photo.png", "image"],
+  ["audio/mpeg", "audio/mpeg", "song.mp3", "audio"],
+  ["video/mp4", "video/mp4", "clip.mp4", "video"]
+];
+
+/** D1612: unmapped `text/*` and `video/mp2t` are ambiguous, the extension picks only among their honest kinds. */
+const AMBIGUOUS_MORE: Row[] = [
+  ["text/vnd.trolltech.linguist", "a.ts", "code", "an unmapped text type named .ts"],
+  ["text/vnd.trolltech.linguist", "a.csv", "spreadsheet", "an unmapped text type named .csv"],
+  ["text/vnd.trolltech.linguist", "a.pdf", "document", "an unmapped text type named .pdf is not a pdf"],
+  ["text/vnd.trolltech.linguist", "a.exe", "document", "an unmapped text type, unknown extension"],
+  ["video/mp2t", "a.tsx", "code", "mp2t named .tsx"],
+  ["video/mp2t", "a.mts", "code", "mp2t named .mts"],
+  ["video/mp2t", "a.cts", "code", "mp2t named .cts"],
+  ["video/mp2t", "a.js", "video", "mp2t named .js stays video (only the .ts family)"],
+  ["video/mp2t", "a.pdf", "video", "mp2t named .pdf stays video"],
+  ["video/mp2t", "capture", "video", "mp2t with no extension"],
+  ["application/vnd.ms-excel.sheet.binary.macroenabled.12", "a.exe", "spreadsheet", "vendor excel type, the type wins"],
+  ["application/vnd.ms-word.template.macroenabled.12", "a.dotm", "document", "vendor word template"],
+  ["application/vnd.ms-powerpoint.slideshow.macroenabled.12", "a.ppsm", "presentation", "vendor powerpoint slideshow"]
+];
+
 describe("fileKindOf (D1611)", () => {
+  test("D1612: a chip's kind (declared type) equals its sent row's kind (stored type)", () => {
+    for (const [declared, stored, name, kind] of CHIP_AND_SENT) {
+      expect({ name, declared, chip: fileKindOf(declared, name) }).toEqual({ name, declared, chip: kind });
+      expect({ name, stored, sent: fileKindOf(stored, name) }).toEqual({ name, stored, sent: kind });
+    }
+  });
+
+  test("D1612: unmapped text, mp2t and Microsoft vendor types", () => {
+    for (const [mime, name, kind, why] of AMBIGUOUS_MORE) expect({ why, kind: fileKindOf(mime, name) }).toEqual({ why, kind });
+  });
+
   for (const [group, rows] of [["specific types", SPECIFIC], ["generic type: the extension decides", FALLBACK], ["ambiguous types: the extension breaks the tie", TIE_BREAK], ["T814: a label only, a specific type is not overridden", T814], ["case and parameters", NORMALISING]] as const) {
     test(group, () => {
       for (const [mime, name, kind, why] of rows) expect({ why, kind: fileKindOf(mime, name) }).toEqual({ why, kind });

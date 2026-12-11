@@ -7,8 +7,10 @@
  *
  * Precedence: the stored MIME type first. The file name's extension (the last one: `a.pdf.exe` is `exe`)
  * is the fallback when the type is missing or generic (`application/octet-stream`, empty, `binary/…`),
- * and the tie-breaker for an ambiguous type (`text/plain`, `application/zip`, XML, `text/x-…`), where it
- * may only pick among the kinds that type can honestly be. A specific stored type is never overridden by
+ * and the tie-breaker for an ambiguous type (`text/plain` and any other unmapped `text/*`, `application/zip`,
+ * XML, `text/x-…`, `video/mp2t`), where it may only pick among the kinds that type can honestly be. That keeps a
+ * composer chip (the browser's declared type) and its sent row (the server's stored type) on the same kind
+ * (D1612): Chrome on Linux declares `.ts` as `text/vnd.trolltech.linguist`, other systems as `video/mp2t`. A specific stored type is never overridden by
  * a friendlier-looking extension (`application/x-msdownload` named `report.pdf` is `other`).
  */
 
@@ -49,7 +51,7 @@ const TYPES = new Map<string, FileKind>([
   ["application/vnd.ms-powerpoint", "presentation"], ["application/vnd.oasis.opendocument.presentation", "presentation"], ["application/vnd.apple.keynote", "presentation"],
   ["application/x-tar", "archive"], ["application/gzip", "archive"], ["application/x-gzip", "archive"], ["application/x-bzip2", "archive"], ["application/x-xz", "archive"],
   ["application/x-7z-compressed", "archive"], ["application/vnd.rar", "archive"], ["application/x-rar-compressed", "archive"], ["application/x-compressed-tar", "archive"], ["application/zstd", "archive"],
-  ["application/json", "code"], ["application/ld+json", "code"], ["text/javascript", "code"], ["application/javascript", "code"], ["application/typescript", "code"],
+  ["application/json", "code"], ["application/ld+json", "code"], ["text/javascript", "code"], ["application/javascript", "code"], ["application/typescript", "code"], ["application/x-typescript", "code"],
   ["text/css", "code"], ["text/html", "code"], ["application/xhtml+xml", "code"], ["application/x-sh", "code"], ["application/sql", "code"],
   ["application/yaml", "code"], ["application/x-yaml", "code"], ["text/yaml", "code"], ["application/toml", "code"]
 ]);
@@ -61,15 +63,23 @@ const OOXML: Array<[string, FileKind]> = [["wordprocessingml", "document"], ["sp
  * Ambiguous types: their own kind, and the kinds an extension may pick instead (the tie-breaker).
  * `text/plain` may be a `.csv` or a `.ts`; a zip may be an office file (they are zips); XML may be code or an office XML file.
  */
-const AMBIGUOUS = new Map<string, { kind: FileKind; extensionMay: ReadonlySet<FileKind> }>([
+type Ambiguous = { kind: FileKind; extensionMay: ReadonlySet<FileKind>; onlyExtensions?: ReadonlySet<string> };
+const AMBIGUOUS = new Map<string, Ambiguous>([
   ["text/plain", { kind: "document", extensionMay: new Set<FileKind>(["document", "spreadsheet", "code"]) }],
   ["application/zip", { kind: "archive", extensionMay: new Set<FileKind>(["archive", "document", "spreadsheet", "presentation"]) }],
   ["application/x-zip-compressed", { kind: "archive", extensionMay: new Set<FileKind>(["archive", "document", "spreadsheet", "presentation"]) }],
   ["application/xml", { kind: "code", extensionMay: new Set<FileKind>(["code", "document", "spreadsheet", "presentation"]) }],
-  ["text/xml", { kind: "code", extensionMay: new Set<FileKind>(["code", "document", "spreadsheet", "presentation"]) }]
+  ["text/xml", { kind: "code", extensionMay: new Set<FileKind>(["code", "document", "spreadsheet", "presentation"]) }],
+  // An MPEG transport stream shares `.ts` with TypeScript: only the TypeScript extensions make it code.
+  ["video/mp2t", { kind: "video", extensionMay: new Set<FileKind>(["video", "code"]), onlyExtensions: new Set(["ts", "tsx", "mts", "cts"]) }]
 ]);
+/** Any other `text/*` with no mapping of its own (`text/vnd.trolltech.linguist`, `text/richtext`…): plain text in effect. */
+const TEXT_OTHER: Ambiguous = AMBIGUOUS.get("text/plain")!;
 /** `text/x-…` (text/x-python, text/x-c…): code unless the extension says a document or a spreadsheet. */
-const TEXT_X = { kind: "code" as FileKind, extensionMay: new Set<FileKind>(["code", "document", "spreadsheet"]) };
+const TEXT_X: Ambiguous = { kind: "code", extensionMay: new Set<FileKind>(["code", "document", "spreadsheet"]) };
+
+/** Microsoft's macro-enabled and template variants (`application/vnd.ms-excel.sheet.macroenabled.12`…). */
+const MS_VENDOR: Array<[string, FileKind]> = [["application/vnd.ms-excel.", "spreadsheet"], ["application/vnd.ms-word.", "document"], ["application/vnd.ms-powerpoint.", "presentation"]];
 
 /** A type that says nothing about the bytes. */
 const isGeneric = (type: string) => type === "" || type === "application/octet-stream" || type === "application/unknown" || type.startsWith("binary/");
@@ -91,11 +101,12 @@ function kindOfType(type: string): FileKind | null {
   const known = TYPES.get(type);
   if (known) return known;
   if (type.startsWith("application/vnd.openxmlformats-officedocument.")) return OOXML.find(([part]) => type.includes(`.${part}.`))?.[1] ?? null;
+  const vendor = MS_VENDOR.find(([prefix]) => type.startsWith(prefix));
+  if (vendor) return vendor[1];
   if (type.startsWith("image/")) return "image";
   if (type.startsWith("audio/")) return "audio";
   if (type.startsWith("video/")) return "video";
   if (type.endsWith("+json") || type.endsWith("+xml")) return "code";
-  if (type.startsWith("text/")) return "document";
   return null;
 }
 
@@ -111,10 +122,13 @@ export const mimeOfPreviewKind = (kind: string | null | undefined) =>
 export function fileKindOf(mime: string | null | undefined, name: string | null | undefined): FileKind {
   const type = bareMime(mime);
   if (isGeneric(type)) return kindOfExtension(name);
-  const ambiguous = AMBIGUOUS.get(type) ?? (type.startsWith("text/x-") && !TYPES.has(type) ? TEXT_X : undefined);
+  const unmappedText = type.startsWith("text/") && !TYPES.has(type);
+  const ambiguous = AMBIGUOUS.get(type) ?? (unmappedText ? (type.startsWith("text/x-") ? TEXT_X : TEXT_OTHER) : undefined);
   if (ambiguous) {
+    const extension = extensionOf(name);
     const fromName = kindOfExtension(name);
-    return ambiguous.extensionMay.has(fromName) ? fromName : ambiguous.kind;
+    const allowed = !ambiguous.onlyExtensions || ambiguous.onlyExtensions.has(extension);
+    return allowed && ambiguous.extensionMay.has(fromName) ? fromName : ambiguous.kind;
   }
   return kindOfType(type) ?? "other";
 }

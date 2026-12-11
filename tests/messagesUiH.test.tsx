@@ -139,8 +139,9 @@ describe("composer chips (MSG-H)", () => {
       await view.waitFor(() => qa(`${ACTIVE} .msg-chip`).length === 6, 2000);
       const chips = qa(`${ACTIVE} .msg-chip`);
       const named = chips.map((chip) => chip.querySelector(".msg-chip-thumb svg[role='img']")?.getAttribute("aria-label") ?? null);
-      // `.ts` declared by the browser as an MPEG transport stream: the declared type wins (a label only).
-      expect(named).toEqual(["PDF", "Spreadsheet", "Presentation", "Archive", "Video", null]);
+      // `.ts` declared by the browser as an MPEG transport stream: ambiguous, the TypeScript extension makes it Code,
+      // the same kind its sent row shows from the stored type (D1612).
+      expect(named).toEqual(["PDF", "Spreadsheet", "Presentation", "Archive", "Code", null]);
       const image = chips[5]!.querySelector(".msg-chip-thumb")!;
       expect(image.getAttribute("aria-hidden")).toBe("true");
       expect(image.querySelector("img, svg")).not.toBeNull();
