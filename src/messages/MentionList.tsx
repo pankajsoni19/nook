@@ -24,6 +24,8 @@ export type MentionListProps = {
   optionId: (index: number) => string;
   onPick: (row: MentionRow) => void;
   onHover: (index: number) => void;
+  /** MSG-J: the box the list belongs to (where a failure notice goes: directly above a message box). */
+  anchorRef?: RefObject<HTMLTextAreaElement | null>;
 };
 
 export function MentionList({ listRef, listId, place, rows, active, fresh, status, emptyHint, userId, optionId, onPick, onHover }: MentionListProps) {

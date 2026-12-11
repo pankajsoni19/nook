@@ -49,8 +49,13 @@ function MentionListFrame({ listRef, listId, place }: MentionListProps) {
  * holds the part's notice with Retry, and the box keeps every key (Enter sends what was typed, as
  * text). A press in it never takes focus from the box.
  */
-function MentionListFailed({ place, notice }: MentionListProps & { notice: ReactNode }) {
-  return <div className="mention-popover msg-mention-popover msg-mention-failed" onMouseDown={(event) => event.preventDefault()}
+function MentionListFailed({ place, notice, anchorRef, listRef }: MentionListProps & { notice: ReactNode }) {
+  // MSG-J (D1620): in a message box the notice sits in the box's own column, directly above it, in the
+  // page's flow (the timeline gives it room and stays pinned to the bottom; it covers no message).
+  const slot = anchorRef?.current?.closest(".msg-composer")?.querySelector<HTMLElement>(":scope > .msg-composer-above") ?? null;
+  if (slot) return createPortal(<div className="msg-mention-failed msg-mention-failed-inline" onMouseDown={(event) => event.preventDefault()}>{notice}</div>, slot);
+  // Elsewhere (the edit box, a card's quick reply): the popover, measured at its own height (not the list's).
+  return <div ref={listRef} className="mention-popover msg-mention-popover msg-mention-failed" onMouseDown={(event) => event.preventDefault()}
     style={place ? { left: place.left, top: place.top, width: place.width } : { visibility: "hidden" }}>{notice}</div>;
 }
 let mentionListImport = () => import("./MentionList");
@@ -369,7 +374,7 @@ export function useComposerSuggest({ ref, value, onText, channelId, userId, canM
   const shownRows = fresh ? rows : [];
   const list = open && typeof document !== "undefined" ? createPortal(
     <MentionList listRef={listRef} listId={listId} place={place} rows={shownRows} active={active} fresh={fresh} status={status} emptyHint={emptyHint} userId={userId}
-      optionId={optionId} onPick={pick} onHover={setActive} />, document.body) : null;
+      optionId={optionId} onPick={pick} onHover={setActive} anchorRef={ref} />, document.body) : null;
 
   /** The box's text as it is sent or saved (D1545): picked `@Name`s, a typed `@channel` you may use, and resolved full names, in the stored syntax. */
   const stored = (text: string) => {

@@ -15,7 +15,7 @@ import { toggleAggregate } from "../tasks/reactionsModel";
 import type { RenderContext } from "../chat/markdown/render";
 import { ChannelList, DmAvatar, type ListView } from "./ChannelList";
 import { Composer } from "./Composer";
-import { emojiLoading, forgetEditDrafts, FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
+import { emojiLoading, forgetEditDrafts, forgetStandIns, FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
 import { dragHasFiles, useFileDrop } from "../ui/attachments/useFileDrop";
 import { BellMenu } from "./ChannelSettings";
 import type { SettingsState } from "./settingsModel";
@@ -1071,7 +1071,7 @@ function StreamBar({ state }: { state: StreamState }) {
  */
 const cameFrom = new Map<string, string>();
 /** Tests: forget this module's tab-level state (where each address was opened from). */
-export function resetMessagesAppForTests() { cameFrom.clear(); forgetEditDrafts(); }
+export function resetMessagesAppForTests() { cameFrom.clear(); forgetEditDrafts(); forgetStandIns(); }
 /** Tests: how many addresses remember where they were opened from. */
 export const cameFromSizeForTests = () => cameFrom.size;
 

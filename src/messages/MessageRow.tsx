@@ -1,4 +1,4 @@
-import { createContext, memo, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from "react";
+import { createContext, memo, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { Bell, BellOff, CircleAlert, CircleDot, CircleSlash, Copy, CornerUpRight, Forward, Link, LoaderCircle, MessageSquareText, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, SmilePlus, Trash2, Webhook, X } from "lucide-react";
 import { REACTIONS } from "../../shared/reactions";
 import type { MessageAuthor, MessageFile, MessagePreview, MessageView } from "../../shared/messages";
@@ -41,7 +41,8 @@ export const loadRowParts = () => rowPartsImport();
 /** Test hook: how the row's parts are imported (null restores it). */
 export const setRowPartsImportForTests = (load: typeof rowPartsImport | null) => { rowPartsImport = load ?? (() => import("./RowParts")); };
 /** MSG-F review (H1, D1604): until the box's code is there, a stand-in of the same shape takes the focus and the keys. */
-const EditBox = lazyPart("rowparts", () => loadRowParts().then((module) => module.EditBox), false, (props: { message: MessageView }) => <EditStandIn {...props} />);
+// MSG-J (D1620): when its code cannot load, the notice sits inside the stand-in (the box keeps its place and what was typed).
+const EditBox = lazyPart("rowparts", () => loadRowParts().then((module) => module.EditBox), { frame: (props: { message: MessageView }, notice) => <EditStandIn {...props} notice={notice} /> }, (props: { message: MessageView }) => <EditStandIn {...props} />);
 const PostNoticeBar = lazyPart("rowparts", () => loadRowParts().then((module) => module.PostNoticeBar));
 type PickerProps = Parameters<typeof import("./RowParts").FullReactionPicker>[0];
 export const FullReactionPicker = lazyPart("rowparts", () => loadRowParts().then((module) => module.FullReactionPicker), false, (props: PickerProps) => <PickerStandIn sheet={props.sheet ?? false} onClose={props.onClose} />);
@@ -59,29 +60,54 @@ onIntent("react", FullReactionPicker.preload, preloadEmojiPicker);
  * the focus at once, and the box, when it mounts, takes over its text, selection and focus
  * (`takeStandIn`), so nothing typed is lost or lands in the composer, and nothing moves.
  */
-let standIn: { id: string; element: HTMLTextAreaElement } | null = null;
+let standIn: { id: string; element: HTMLTextAreaElement; taken: boolean } | null = null;
+/**
+ * MSG-J (D1620): what was typed into a stand-in that went away without the box taking it over (its code
+ * failed and the notice's stand-in replaced it, or a Retry's): the next stand-in, or the box, starts from it.
+ */
+const keptStandIns = new Map<string, { value: string; start: number; end: number }>();
+export const forgetStandIns = () => keptStandIns.clear();
 export function takeStandIn(id: string) {
   const element = standIn?.id === id ? standIn.element : null;
-  return element ? { value: element.value, start: element.selectionStart, end: element.selectionEnd, focused: document.activeElement === element } : null;
+  const kept = keptStandIns.get(id);
+  keptStandIns.delete(id);
+  if (element) { standIn!.taken = true; return { value: element.value, start: element.selectionStart, end: element.selectionEnd, focused: document.activeElement === element }; }
+  // The stand-in was not mounted when the box arrived (a Retry that resolved at once): what it held, focused.
+  return kept ? { ...kept, focused: true } : null;
 }
-function EditStandIn({ message }: { message: MessageView }) {
+function EditStandIn({ message, notice = null }: { message: MessageView; notice?: ReactNode }) {
   const actions = useRowActions();
   const ref = useRef<HTMLTextAreaElement>(null);
-  const [text] = useState(() => displayMentions(editDrafts.get(message.id)?.markdown ?? message.markdown, message.mentions).text);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [kept] = useState(() => keptStandIns.get(message.id) ?? null);
+  const [text] = useState(() => kept?.value ?? displayMentions(editDrafts.get(message.id)?.markdown ?? message.markdown, message.mentions).text);
+  /** Escape or Cancel: the edit ends as in the loaded box (D1607: nothing is kept). */
+  const closed = useRef(false);
+  const close = () => { closed.current = true; keptStandIns.delete(message.id); actions.onCancelEdit(); };
   useLayoutEffect(() => {
     const element = ref.current!;
-    standIn = { id: message.id, element };
-    element.focus({ preventScroll: true });
-    element.setSelectionRange(text.length, text.length);
+    standIn = { id: message.id, element, taken: false };
+    // MSG-J: with the failure notice, focus goes to its button (Retry, or Reload after a second failure).
+    const action = notice ? formRef.current?.querySelector<HTMLButtonElement>(".msg-part-failed button") : null;
+    if (action) action.focus({ preventScroll: true });
+    else element.focus({ preventScroll: true });
+    element.setSelectionRange(kept?.start ?? text.length, kept?.end ?? text.length);
     grow(element);
-    return () => { if (standIn?.element === element) standIn = null; };
+    return () => {
+      if (standIn?.element !== element) return;
+      if (!standIn.taken && !closed.current) keptStandIns.set(message.id, { value: element.value, start: element.selectionStart, end: element.selectionEnd });
+      standIn = null;
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return <form className="msg-edit" noValidate onSubmit={(event) => event.preventDefault()}>
-    <textarea ref={ref} className="msg-edit-input" defaultValue={text} rows={1} aria-label="Edit message" onInput={(event) => grow(event.currentTarget)}
-      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); actions.onCancelEdit(); } else if (event.key === "Enter" && !event.shiftKey) event.preventDefault(); }} />
-    <div className="msg-format-wrap msg-format-loading" aria-hidden="true"><div className="msg-format-bar" /></div>
+  return <form ref={formRef} className={`msg-edit${notice ? " msg-edit-failed" : ""}`} noValidate onSubmit={(event) => event.preventDefault()}
+    onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); } }}>
+    <textarea ref={ref} className="msg-edit-input" defaultValue={text} rows={1} aria-label="Edit message"
+      // Kept as typed: a stand-in that replaces this one (the notice's, a Retry's) renders before this one is gone.
+      onInput={(event) => { const element = event.currentTarget; grow(element); keptStandIns.set(message.id, { value: element.value, start: element.selectionStart, end: element.selectionEnd }); }}
+      onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.preventDefault(); }} />
+    {notice ?? <div className="msg-format-wrap msg-format-loading" aria-hidden="true"><div className="msg-format-bar" /></div>}
     <div className="msg-edit-actions"><span className="msg-edit-hint">Escape to cancel · Enter to save</span>
-      <button type="button" className="msg-button" onClick={actions.onCancelEdit}>Cancel</button><button type="submit" className="msg-button msg-button-primary">Save</button></div>
+      <button type="button" className="msg-button" onClick={close}>Cancel</button><button type="submit" className="msg-button msg-button-primary" disabled={Boolean(notice)}>Save</button></div>
   </form>;
 }
 

@@ -1,8 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { act } from "react";
 import { installDom } from "./support/dom";
-import { emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, type FakeData } from "./support/messagesHarness";
+import { emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
 import { CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import type { ChannelYou, MessageFile, MessageView } from "../shared/messages";
+import { resetLazyParts } from "../src/messages/lazyPart";
+import { setRowPartsImportForTests } from "../src/messages/MessageRow";
+import { setMentionListImportForTests } from "../src/messages/useComposerMentions";
 
 /**
  * Messages MSG-J (D1619, D1620): the forward note's @channel question, files on Threads cards and in
@@ -12,6 +16,8 @@ import type { ChannelYou, MessageFile, MessageView } from "../shared/messages";
 
 installDom("http://nook.test/messages");
 useMessagesHarnessCleanup();
+// The import knobs go back to the real modules after every test (and the parts' state with them).
+afterEach(() => { setRowPartsImportForTests(null); setMentionListImportForTests(null); resetLazyParts(); });
 
 const SEGMENT = `engineering-${SHORT_ID}`;
 const ACTIVE = '.msg-channel-pane[data-active="true"]';
@@ -156,5 +162,97 @@ describe("files on Threads cards and in Mentions (MSG-J B, T815)", () => {
     const { view } = await open(data([], { b: { mentions: hits } }), { path: ["mentions"] });
     const row = await view.waitFor(() => q(".msg-brief"));
     expect(line(row)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------- C: failed lazy parts
+
+describe("the edit box whose code cannot load (MSG-J C1)", () => {
+  const own = () => data([message(2, { author: ME, markdown: "My own words" })]);
+  const composer = () => q(`${ACTIVE} > .msg-composer-slot .msg-composer-input`) as HTMLTextAreaElement;
+  const patches = (server: ReturnType<typeof fakeServer>) => server.callsTo("PATCH", /\/messages\/messages\//);
+  const failEdit = async () => {
+    let failing = true;
+    setRowPartsImportForTests(() => failing ? Promise.reject(new TypeError("Failed to fetch")) : import("../src/messages/RowParts"));
+    resetLazyParts();
+    const opened = await open(own());
+    await act(async () => { composer().focus(); });
+    await key(composer(), { key: "ArrowUp" });
+    const retry = await opened.view.waitFor(() => q(".msg-edit-failed .msg-part-failed button"));
+    return { ...opened, retry, heal: () => { failing = false; } };
+  };
+
+  test("the notice sits in the edit box (its place kept), focus goes to Retry, Save is off", async () => {
+    const { retry } = await failEdit();
+    expect(document.activeElement).toBe(retry);
+    expect(retry.textContent).toBe("Retry");
+    const form = q(".msg-edit-failed")!;
+    expect((form.querySelector(".msg-edit-input") as HTMLTextAreaElement).value).toBe("My own words");
+    expect(form.querySelector(".msg-part-failed")?.textContent).toContain("This part couldn't load.");
+    expect((form.querySelector("button[type=submit]") as HTMLButtonElement).disabled).toBe(true);
+    expect(composer().value).toBe("");
+  });
+
+  test("Escape on Retry closes the edit and keeps no draft (D1607)", async () => {
+    const { view, retry, server } = await failEdit();
+    await key(retry, { key: "Escape" });
+    await view.waitFor(() => q(".msg-edit") ? null : true);
+    expect(rowWith("My own words")).not.toBeNull();
+    expect(patches(server).length).toBe(0);
+    // Opening the edit again starts from the message (nothing typed was kept).
+    await act(async () => { composer().focus(); });
+    await key(composer(), { key: "ArrowUp" });
+    const again = await view.waitFor(() => q(".msg-edit-input") as HTMLTextAreaElement | null);
+    expect(again.value).toBe("My own words");
+  });
+
+  test("a Retry that loads puts focus in the edit box with what was typed", async () => {
+    const { view, heal, server } = await failEdit();
+    await typeInto(q(".msg-edit-failed .msg-edit-input") as HTMLTextAreaElement, "My own words, typed meanwhile");
+    heal();
+    await act(async () => { (q(".msg-edit-failed .msg-part-failed button") as HTMLButtonElement).click(); await wait(30); });
+    const box = await view.waitFor(() => q(".msg-edit:not(.msg-edit-failed) .msg-format-bar") && !q(".msg-format-loading") ? q(".msg-edit-input") as HTMLTextAreaElement : null);
+    expect(box.value).toBe("My own words, typed meanwhile");
+    expect(document.activeElement).toBe(box);
+    await key(box, { key: "Enter" });
+    await view.waitFor(() => patches(server).length === 1 ? true : null);
+    expect(patches(server)[0]!.body.markdown).toBe("My own words, typed meanwhile");
+  });
+});
+
+describe("the @ list's failure notice sits directly above the message box (MSG-J C2)", () => {
+  test("in the flow, in the box's column, before the box; Retry still works there", async () => {
+    let failing = true;
+    setMentionListImportForTests(() => failing ? Promise.reject(new TypeError("Failed to fetch")) : import("../src/messages/MentionList"));
+    resetLazyParts();
+    const fake = data();
+    fake.b = { mentionable: [{ ...PRIYA, member: true }] };
+    const { view } = await open(fake);
+    const box = q(`${ACTIVE} > .msg-composer-slot .msg-composer-input`) as HTMLTextAreaElement;
+    await act(async () => { box.focus(); });
+    await wait(30);
+    await typeInto(box, "@p");
+    const notice = await view.waitFor(() => q(".msg-mention-failed"));
+    // Not a floating popover: inside the composer, in the slot just before the box.
+    expect(notice.classList.contains("mention-popover")).toBe(false);
+    const slot = notice.parentElement!;
+    expect(slot.classList.contains("msg-composer-above")).toBe(true);
+    expect(slot.parentElement?.classList.contains("msg-composer")).toBe(true);
+    expect(slot.nextElementSibling?.classList.contains("msg-composer-box") || slot.parentElement!.querySelector(":scope > .msg-composer-box") !== null).toBe(true);
+    expect([...slot.parentElement!.children].indexOf(slot)).toBeLessThan([...slot.parentElement!.children].indexOf(slot.parentElement!.querySelector(":scope > .msg-composer-box")!));
+    expect(document.activeElement).toBe(box);
+    failing = false;
+    await act(async () => { (notice.querySelector("button") as HTMLButtonElement).click(); await wait(30); });
+    await view.waitFor(() => qa(".msg-mention-popover [role='option']").length > 0 ? true : null);
+    expect(q(".msg-mention-failed")).toBeNull();
+    // Nothing is left in the slot (it takes no room again).
+    expect(q(`${ACTIVE} .msg-composer-above`)?.childElementCount).toBe(0);
+  });
+
+  test("the CSS: the empty slot takes no room; the notice keeps its border there", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/messages/messages.css", import.meta.url), "utf8");
+    expect(css).toContain(".msg-composer-above:empty { display: none; }");
+    expect(css).toMatch(/\.msg-mention-failed-inline \.msg-part-failed \{ margin: 0 0 6px; border: 1px solid #4a2a30; \}/);
   });
 });

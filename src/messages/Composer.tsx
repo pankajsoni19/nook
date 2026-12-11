@@ -238,6 +238,8 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const failedFile = files.queue.some((item) => item.status === "failed");
   const hint = (failedFile ? null : gate.reason) ?? composerHint({ touch, length: value.length });
   return <div className="msg-composer">
+    {/* MSG-J (D1620): where a notice about the box goes (the `@` list's code failed): directly above it, in the flow. */}
+    <div className="msg-composer-above" />
     {/* MSG-E fixes (C): only while an agent picked here stands in the box (a removed token, an emptied box, a send: gone). */}
     {agentNote && canMentionAgents && emoji.holdsAgent && <Suspense fallback={null}><AgentFirstUse userId={scope.userId} onDone={() => setAgentNote(false)} /></Suspense>}
     <div ref={boxRef} className={`msg-composer-box${formatOpen ? " msg-format-open" : ""}`}>
