@@ -20,6 +20,10 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 Both directors ranked every open line by effort and benefit. Small items that fix a leak, a wrong result or a daily annoyance come first. Lanes build from the top; a line is ticked in its own section when it ships.
 
+Found by BL-6's review on 2026-12-12, older behaviour, top of the list (lane BACKLOG, being fixed before the next release):
+- [ ] **Viewers and commenters see a draft's title** — every draft save writes the draft's first line into `notes.title` (server/noteDrafts.ts), and the note list and note read return it; `updated_at` moves too. Non-editors must get the published version's title and time.
+- [ ] **Never-published notes are listed to readers** — `readableNotePredicate` (server/access.ts) has no published check, so a draft-only note in a shared folder shows in every reader's list and opens as 409. Filter it for non-editors and answer 404.
+
 Lane MESSAGES, wave MSG-I, in order:
 1. Threads card header cut off at 390.
 2. Text files get their own icon, apart from Word documents.
