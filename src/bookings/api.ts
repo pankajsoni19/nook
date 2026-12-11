@@ -95,6 +95,29 @@ export const crossingEnd = (startIso: string, durationMin: number, tz: string) =
   const endIso = new Date(Date.parse(startIso) + durationMin * 60_000).toISOString();
   return endsOnLaterDate(startIso, endIso, tz) ? spanLabel(startIso, endIso, tz) : null;
 };
+/** Keeps "11:30 PM" on one line: the space between a time's digits and its AM/PM becomes non-breaking. */
+export const keepTimeTogether = (text: string) => text.replace(/(\d)[  ](?=\p{L})/gu, "$1 ");
+/**
+ * A booking's time on the public confirmation and manage pages, formatted in the browser like the
+ * form ("Tuesday, December 29, 2026, 11:30 PM – Wednesday, December 30, 2026, 12:30 AM (Asia/Kolkata)"):
+ * the visitor's locale and clock, the zone they chose, the year, and the zone as the zone field names it.
+ */
+export function publicWhen(startIso: string, endIso: string, tz: string, locale?: string) {
+  const day = (iso: string) => new Intl.DateTimeFormat(locale, { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(iso));
+  const time = (iso: string) => keepTimeTogether(new Intl.DateTimeFormat(locale, { timeZone: tz, timeStyle: "short" }).format(new Date(iso)));
+  const zone = `(${tz.replace(/_/g, " ")})`;
+  if (endsOnLaterDate(startIso, endIso, tz)) return `${day(startIso)}, ${time(startIso)} – ${day(endIso)}, ${time(endIso)} ${zone}`;
+  return `${day(startIso)}, ${time(startIso)}–${time(endIso)} ${zone}`;
+}
+/** publicWhen when the instants and zone are usable, else the server's text. */
+export const publicWhenOr = (fallback: string, startIso: string, endIso: string, tz: string) => {
+  try {
+    return Number.isNaN(Date.parse(startIso)) || Number.isNaN(Date.parse(endIso)) ? fallback : publicWhen(startIso, endIso, tz);
+  } catch {
+    return fallback;
+  }
+};
+
 /**
  * The guest's own time on the host's detail: "07:00" when the guest's date is the host's; "Wed 23 Dec, 07:00"
  * when it is another date; with the guest's end and its date when the call crosses the guest's midnight.

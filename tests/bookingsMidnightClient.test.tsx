@@ -5,7 +5,7 @@ import { installDom, mockApi, render } from "./support/dom";
 import BookingPublicPage from "../src/bookings/public/BookingPublicPage";
 import BookingsApp from "../src/bookings/BookingsApp";
 import type { Booking } from "../src/bookings/api";
-import { crossingEnd, guestTimeLabel, spanLabel, viewerZone } from "../src/bookings/api";
+import { crossingEnd, guestTimeLabel, keepTimeTogether, publicWhen, spanLabel, viewerZone } from "../src/bookings/api";
 import { primeUnits } from "../src/ui/units";
 import { endFromInput, endInputValue, OverridesEditor, type OverrideRow } from "../src/ui/schedule/AvailabilityEditor";
 
@@ -72,7 +72,7 @@ describe("public booking page across midnight", () => {
       if (url.includes("/slots?")) return Response.json({ tz: "Asia/Kolkata", durations: [60], duration: 60, days: { [`${month}-28`]: [slot] } });
       if (url.endsWith("/bookings") && init?.method === "POST") {
         posts += 1;
-        return Response.json({ status: "confirmed", mailQueued: true, manageUrl: "/p/book/manage/TOKEN", booking: { typeTitle: "Late call", hostName: "Priya Shah", start: slot, end: "", tz: "Asia/Kolkata", when: "Mon, 28 Dec 2026, 23:30 – Tue, 29 Dec 2026, 00:30 (Asia/Kolkata)", location: "", locationKind: "video_link" } }, { status: 201 });
+        return Response.json({ status: "confirmed", mailQueued: true, manageUrl: "/p/book/manage/TOKEN", booking: { typeTitle: "Late call", hostName: "Priya Shah", start: slot, end: `${month}-28T19:00:00.000Z`, tz: "Asia/Kolkata", when: "Mon, 28 Dec 2026, 23:30 – Tue, 29 Dec 2026, 00:30 (Asia/Kolkata)", location: "", locationKind: "video_link" } }, { status: 201 });
       }
       return original(input, init);
     }) as typeof fetch;
@@ -105,7 +105,8 @@ describe("public booking page across midnight", () => {
       set("input[type=email]", "ana@example.org");
       await view.click(view.button("Confirm booking")!);
       await view.waitFor(() => view.container.textContent?.includes("You're booked"));
-      expect(view.container.textContent).toContain("23:30 – Tue, 29 Dec 2026, 00:30");
+      // Formatted in the browser like the form (locale, clock, chosen zone), not the server's mail text.
+      expect(view.container.querySelector(".bk-pub-done")!.textContent).toContain(publicWhen(slot, `${month}-28T19:00:00.000Z`, "Asia/Kolkata"));
       // The confirmation took the form's entry: Back goes to the times, Forward to the confirmation; nothing is posted again.
       expect(window.history.length).toBe(startLength + 1);
       await go("back");
@@ -117,6 +118,20 @@ describe("public booking page across midnight", () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+});
+
+describe("the public confirmation's time", () => {
+  test("is formatted like the form, in the visitor's locale and chosen zone, with the year and the zone; AM/PM never wraps", () => {
+    const start = "2026-12-29T18:00:00.000Z";
+    const end = "2026-12-29T19:00:00.000Z";
+    expect(publicWhen(start, end, "Asia/Kolkata", "en-US")).toBe("Tuesday, December 29, 2026, 11:30 PM – Wednesday, December 30, 2026, 12:30 AM (Asia/Kolkata)");
+    expect(publicWhen(start, end, "Asia/Kolkata", "en-GB")).toBe("Tuesday, 29 December 2026, 23:30 – Wednesday, 30 December 2026, 00:30 (Asia/Kolkata)");
+    // Same day in New York; the zone as the zone field names it.
+    expect(publicWhen(start, end, "America/New_York", "en-US")).toBe("Tuesday, December 29, 2026, 1:00 PM–2:00 PM (America/New York)");
+    expect(publicWhen(start, end, "America/New_York", "en-GB")).toBe("Tuesday, 29 December 2026, 13:00–14:00 (America/New York)");
+    expect(keepTimeTogether("11:30 PM")).toBe("11:30 PM");
+    expect(keepTimeTogether("11:30 PM")).toBe("11:30 PM");
   });
 });
 

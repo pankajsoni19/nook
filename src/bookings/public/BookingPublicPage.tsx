@@ -4,7 +4,7 @@ import { PublicDone, PublicNotFound, PublicPageShell } from "../../public/Public
 import { QuestionRenderer } from "../../ui/questions/QuestionRenderer";
 import { appName } from "../../appName";
 import { SlotPicker } from "../SlotPicker";
-import { dayLabel, durationLabel, timeLabel, viewerZone, type SlotDays } from "../api";
+import { dayLabel, durationLabel, keepTimeTogether, publicWhenOr, timeLabel, viewerZone, type SlotDays } from "../api";
 import { HONEYPOT_FIELD } from "../../../shared/publicPages";
 import { bookingPrefillFrom, endsOnLaterDate, type LocationKind, type PublicTypeSummary } from "../../../shared/bookings";
 import type { Answers, QuestionSet } from "../../../shared/questions";
@@ -101,9 +101,9 @@ const longWhen = (iso: string, tz: string) => new Intl.DateTimeFormat(undefined,
 /** The chosen start; a call that ends on a later date in the viewer's zone shows that end too (D1757). */
 function chosenLabel(start: string, duration: number, tz: string) {
   const end = new Date(Date.parse(start) + duration * 60_000).toISOString();
-  if (!endsOnLaterDate(start, end, tz)) return longWhen(start, tz);
+  if (!endsOnLaterDate(start, end, tz)) return keepTimeTogether(longWhen(start, tz));
   // Both ends as "Thursday 24 December, 23:30" (the clock's own style, so 00:30 and not 0:30).
-  const at = (iso: string) => `${dayLabel(iso, tz, { weekday: "long", day: "numeric", month: "long" })}, ${timeLabel(iso, tz)}`;
+  const at = (iso: string) => `${dayLabel(iso, tz, { weekday: "long", day: "numeric", month: "long" })}, ${keepTimeTogether(timeLabel(iso, tz))}`;
   return `${at(start)} – ${at(end)}`;
 }
 
@@ -258,7 +258,8 @@ function Confirmed({ done, mail }: { done: Confirmation; mail: boolean }) {
   return <PublicDone title={pending ? "Request sent" : "You're booked"}>
     <div className="bk-pub-done">
       <p><strong>{done.booking.typeTitle}</strong> with {done.booking.hostName}</p>
-      <p>{done.booking.when}</p>
+      {/* Formatted here like the form (the visitor's locale and clock, the zone they chose); mail keeps the server's text. */}
+      <p>{publicWhenOr(done.booking.when, done.booking.start, done.booking.end, done.booking.tz)}</p>
       {done.booking.location && <p>{done.booking.location}</p>}
       {pending && <p>The host will confirm it. You'll get an email when they do.</p>}
       <p>{done.mailQueued ? "A confirmation is on its way to your inbox." : mail ? "We could not email you this time; keep this page's link." : "No email will be sent: save the link below to change or cancel."}</p>
@@ -305,7 +306,7 @@ function ManagePage({ token }: { token: string }) {
       <h1 className="ui-public-title">{booking.typeTitle}</h1>
       <p className={`bk-pub-status ${booking.status}`}>{cancelled ? "Cancelled" : booking.status === "pending" ? "Awaiting the host's confirmation" : booking.status === "confirmed" ? "Confirmed" : booking.status === "completed" ? "Completed" : booking.status}</p>
       <ul className="bk-pub-facts">
-        <li><Clock aria-hidden="true" />{booking.when}</li>
+        <li><Clock aria-hidden="true" />{publicWhenOr(booking.when, booking.start, booking.end, tz)}</li>
         <li><Icon aria-hidden="true" />{booking.location || booking.locationLabel}</li>
         <li><Users aria-hidden="true" />{[booking.bookerName, ...booking.guests].join(", ")}</li>
       </ul>
