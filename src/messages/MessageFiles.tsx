@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useId, useRef, useState } from "react";
 import { Download, FileX, X } from "lucide-react";
 import type { MessageFile } from "../../shared/messages";
 import { formatBytes } from "../files/filesApi";
@@ -92,6 +92,7 @@ function ImageButton({ file, pending, onOpen, style, small = false }: { file: Me
 
 /** A file row: icon, name (the extension kept when the name is cut), size, Download; or "File removed". */
 function FileRow({ file, pending, onRemove, removing }: { file: MessageFile; pending: boolean; onRemove?: (file: MessageFile) => void; removing: boolean }) {
+  const nameId = useId();
   if (file.removed) {
     return <li className="msg-file msg-file-removed">
       <span className="msg-file-icon" aria-hidden="true"><FileX /></span>
@@ -104,11 +105,13 @@ function FileRow({ file, pending, onRemove, removing }: { file: MessageFile; pen
   return <li className={`msg-file${removing ? " msg-file-removing" : ""}`}>
     <span className="msg-file-icon"><FileKindIcon kind={fileKindOf(file.mime, file.name)} /></span>
     <span className="msg-file-text">
-      <span className="msg-file-name" title={file.name ?? undefined}><span className="msg-file-stem">{stem}</span>{ext && <span className="msg-file-ext">{ext}</span>}</span>
+      <span className="msg-file-name" id={nameId} title={file.name ?? undefined}><span className="msg-file-stem">{stem}</span>{ext && <span className="msg-file-ext">{ext}</span>}</span>
       <span className="msg-file-meta">{removing ? "Will be removed" : pending ? "Sending…" : file.size !== null ? formatBytes(file.size) : ""}</span>
     </span>
+    {/* MSG-I (D1617): the link is named "Download" and described by the row's name, so reading the row says
+        the name once; focusing the link (Tab) says "Download, link, <name>". At 390 the icon-only link keeps its name. */}
     {onRemove ? <RemoveButton file={file} removing={removing} onRemove={onRemove} />
-      : !pending && file.downloadUrl && <a className="msg-file-download" href={file.downloadUrl} download aria-label={`Download ${file.name ?? "file"}`} title="Download"><Download aria-hidden="true" /><span>Download</span></a>}
+      : !pending && file.downloadUrl && <a className="msg-file-download" href={file.downloadUrl} download aria-label="Download" aria-describedby={nameId} title="Download"><Download aria-hidden="true" /><span aria-hidden="true">Download</span></a>}
   </li>;
 }
 

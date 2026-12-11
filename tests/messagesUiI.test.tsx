@@ -177,6 +177,25 @@ describe("a junk thread segment says so (MSG-I 5, D1617)", () => {
   });
 });
 
+describe("the Download link is named once (MSG-I 7)", () => {
+  test("named \"Download\", described by the row's name element (distinct per row); the name is not repeated in its name", async () => {
+    await open(data([message(1, { markdown: "Two files", files: [file(1, "q3-report.pdf", "application/pdf", "pdf"), file(2, "notes.txt", "text/plain; charset=utf-8", "text")] })]));
+    const row = rowWith("Two files")!;
+    const links = [...row.querySelectorAll<HTMLAnchorElement>("a.msg-file-download")];
+    expect(links).toHaveLength(2);
+    expect(links.map((link) => link.getAttribute("aria-label"))).toEqual(["Download", "Download"]);
+    const described = links.map((link) => document.getElementById(link.getAttribute("aria-describedby") ?? "")?.textContent);
+    expect(described).toEqual(["q3-report.pdf", "notes.txt"]);
+    expect(new Set(links.map((link) => link.getAttribute("aria-describedby"))).size).toBe(2);
+    expect(links.every((link) => !link.getAttribute("aria-label")!.includes(".pdf") && !link.getAttribute("aria-label")!.includes(".txt"))).toBe(true);
+    // The row reads: kind, name, size, then the link: the file name once.
+    const first = row.querySelector(".msg-file")!;
+    const spoken = [...first.querySelectorAll("svg[aria-label], .msg-file-name, .msg-file-meta, a[aria-label]")].map((element) => element.getAttribute("aria-label") ?? element.textContent);
+    expect(spoken).toEqual(["PDF", "q3-report.pdf", "2 KB", "Download"]);
+    expect(links[0]!.getAttribute("href")).toBe(`/api/files/${uuid(1)}/content`);
+  });
+});
+
 describe("an archived channel's intro (MSG-I 6)", () => {
   test("no # box and no invitation to post; an open channel keeps its box", async () => {
     const { render } = await import("./support/dom");
