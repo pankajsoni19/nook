@@ -154,7 +154,8 @@ describe("public booking", () => {
     const mail = db.query("SELECT template, payload FROM mail_outbox WHERE to_address = 'ana@acme.example' ORDER BY created_at").all() as any[];
     expect(mail.map((row) => row.template)).toContain("bookings.confirmed");
     expect(JSON.parse(mail[0].payload).manageUrl).toBe(result.body.manageUrl);
-    expect(db.query("SELECT title FROM notifications WHERE user_id = ? AND module = 'bookings' AND topic = 'bookings.new'").get(host.userId)).toBeTruthy();
+    // The title is what the in-app list shows: it carries the start in the host's zone.
+    expect((db.query("SELECT title FROM notifications WHERE user_id = ? AND module = 'bookings' AND topic = 'bookings.new'").get(host.userId) as { title: string }).title).toMatch(/^New booking: Intro call with Ana Silva · [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d\d:\d\d$/);
     // Reminders and completion are scheduled.
     expect((db.query("SELECT purpose FROM schedules WHERE owner_kind = 'booking' AND owner_id = ? ORDER BY purpose").all(booking.id) as any[]).map((row) => row.purpose)).toEqual(["bookings.complete", "bookings.remind_1", "bookings.remind_2"]);
     // The booked slot is gone from the page.

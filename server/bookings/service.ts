@@ -13,7 +13,7 @@ import { mailEnabled } from "../mail";
 import { createCard } from "../tasks/service";
 import { isValidTimeZone, utcToZoned } from "../../shared/calendarRecurrence";
 import { isEmail, normalizeEmail, type QuestionSet } from "../../shared/questions";
-import { DEFAULT_CARD_TITLE, fillTemplate, formatWhen, LIVE_STATUSES, MAX_GUESTS, STATUS_LABELS, UPCOMING_PER_EMAIL, type BookingSource, type BookingStatus } from "../../shared/bookings";
+import { DEFAULT_CARD_TITLE, fillTemplate, formatWhen, notificationWhen, titleWithWhen, LIVE_STATUSES, MAX_GUESTS, STATUS_LABELS, UPCOMING_PER_EMAIL, type BookingSource, type BookingStatus } from "../../shared/bookings";
 import { slotHosts, pickRoundRobin } from "./availability";
 import { BookingError, bookingHref, bookingRow, cardTemplateOf, cohostsOf, hostsOf, invalid, notFound, parseJson, remindersOf, typeRow, userName, type BookingRow, type TypeRow } from "./model";
 import { profileRow } from "./setup";
@@ -153,8 +153,10 @@ function mailBooker(booking: BookingRow, template: string, extra: Record<string,
 }
 
 function notifyHosts(booking: BookingRow, topic: string, title: string, actorId: string | null, nowMs: number, email = true) {
+  // The in-app list shows the title alone: it carries the start in the host's zone (and a next-day end).
+  const when = notificationWhen(booking.start_utc, booking.end_utc, hostTz(booking.host_id));
   notify({
-    userIds: [booking.host_id, ...cohostsOf(booking.id)], module: "bookings", topic, title: title.slice(0, 200),
+    userIds: [booking.host_id, ...cohostsOf(booking.id)], module: "bookings", topic, title: titleWithWhen(title, when),
     body: `${formatWhen(booking.start_utc, booking.end_utc, hostTz(booking.host_id))}`, href: bookingHref(booking), item: { kind: "booking", id: booking.id },
     actor: actorId, dedupeKey: `booking:${booking.id}:${topic}`, nowMs, ...(email ? { email: { template: "bookings.host_update", payload: { bookingId: booking.id, topic } } } : {})
   });

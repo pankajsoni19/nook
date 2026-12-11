@@ -27,7 +27,10 @@ const SECTIONS = [
   { id: "activity", label: "Activity" }
 ] as const;
 const COLORS = ["#f6c453", "#60a5fa", "#34d399", "#f472b6", "#a78bfa", "#fb923c", "#94a3b8"];
-const DURATION_CHOICES = [15, 20, 30, 45, 60, 90, 120];
+/** The lengths offered as chips, up to 8 hours (the server allows 5 minutes to 12 hours). */
+export const DURATION_CHOICES = [15, 20, 30, 45, 60, 90, 120, 150, 180, 240, 360, 480] as const;
+/** The chips: the usual lengths and any other length the type already has (set through the API or an MCP tool), in order. */
+export const durationChips = (current: readonly number[]) => [...new Set<number>([...DURATION_CHOICES, ...current])].sort((a, b) => a - b);
 
 type Draft = BookingType;
 type Option = { id: string; name: string };
@@ -168,7 +171,7 @@ export function TypeEditor({ typeRef, onBack, flash, readOnly, userId, onReplace
         <fieldset id="bk-sec-when" className="bk-panel" disabled={!editable}>
           <legend>When</legend>
           <div className="ui-field"><span id="bk-durations">Length (the booker chooses one)</span><div className="bk-chips" role="group" aria-labelledby="bk-durations">
-            {DURATION_CHOICES.map((minutes) => <button key={minutes} type="button" className="ui-filter-chip" aria-pressed={draft.durations.includes(minutes)}
+            {durationChips(draft.durations).map((minutes) => <button key={minutes} type="button" className="ui-filter-chip" aria-pressed={draft.durations.includes(minutes)}
               onClick={() => { const next = draft.durations.includes(minutes) ? draft.durations.filter((value) => value !== minutes) : [...draft.durations, minutes].sort((a, b) => a - b); if (next.length) set("durations", next.slice(0, 6)); }}>{durationLabel(minutes)}</button>)}
           </div></div>
           <div className="bk-grid">

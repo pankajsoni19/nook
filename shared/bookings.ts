@@ -268,6 +268,27 @@ export function formatWhen(startIso: string, endIso: string, tz: string, locale 
   return `${day}, ${time.format(start)}–${time.format(end)} (${tz.replace(/_/g, " ")})`;
 }
 
+/**
+ * The start for a one-line notification title, in `tz`: "Tue 3 Mar, 09:30", and the end with its own
+ * date when it falls on a later local day ("Mon 14 Dec, 23:30 – Tue 15 Dec, 00:30"). formatWhen's style,
+ * without the year and the zone (the host reads their own zone).
+ */
+export function notificationWhen(startIso: string, endIso: string, tz: string, locale = "en-GB") {
+  const at = (iso: string) => {
+    const date = new Date(iso);
+    const day = new Intl.DateTimeFormat(locale, { timeZone: tz, weekday: "short", day: "numeric", month: "short" }).format(date);
+    return `${day}, ${new Intl.DateTimeFormat(locale, { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date)}`;
+  };
+  return endsOnLaterDate(startIso, endIso, tz) ? `${at(startIso)} – ${at(endIso)}` : at(startIso);
+}
+
+/** A notification title with its time: the head is shortened (never the time) to fit `max`. */
+export function titleWithWhen(head: string, when: string, max = 200) {
+  const tail = ` · ${when}`;
+  const room = max - tail.length;
+  return `${head.length > room ? `${head.slice(0, Math.max(0, room - 1))}…` : head}${tail}`;
+}
+
 export type PublicTypeSummary = {
   slug: string; title: string; description: string; durations: number[]; locationKind: LocationKind; color: string;
 };
