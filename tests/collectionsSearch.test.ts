@@ -45,7 +45,7 @@ describe("collection row search", () => {
     const stranger = await createUser("Search stranger");
     const mine = await newCollection(owner, { name: "Pantry", fields: [{ name: "Item", type: "text" }, { name: "Where", type: "select", options: [{ label: "Cupboard" }] }, { name: "Note", type: "note" }] });
     const [item, where, noteField] = mine.fields;
-    const secretNote = insertNote(owner.userId, "Zanzibar spice secret");
+    const secretNote = await insertNote(owner.userId, "Zanzibar spice secret");
     const saffron = await addRow(owner, mine.id, { [item!.id]: "Zanzibar saffron", [where!.id]: where!.options![0]!.id, [noteField!.id]: secretNote });
     await addRow(owner, mine.id, { [item!.id]: "Zanzibar cloves" });
     // Many matches in a collection the reader cannot see must not crowd out their own hits.

@@ -105,7 +105,7 @@ describe("attachment tools over MCP and REST", () => {
 
   test("notes need notes:read; chats need a whole-module agents:read; a key over chosen knowledge bases is not offered the tools", async () => {
     const owner = await createUser("MCP attach notes");
-    const noteId = insertNote(owner.userId, "Published");
+    const noteId = await insertNote(owner.userId, "Published");
     const image = await uploadAttachment(owner, "diagram.txt", "boxes and arrows", "note");
     syncDerivedLinks("note", noteId, owner.userId, [image]);
     const notesKey = key(owner, [all("notes", "read")]);

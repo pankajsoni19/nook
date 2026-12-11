@@ -174,8 +174,8 @@ describe("MCP collection tools", () => {
 
   test("links come back as titles or restricted, and attachments as ids and names", async () => {
     const s = await setup("Collections links");
-    const readable = insertNote(s.owner.userId, "Grandma's soup", { visibility: "all_users" });
-    const hidden = insertNote(s.owner.userId, "Owner private note");
+    const readable = await insertNote(s.owner.userId, "Grandma's soup", { visibility: "all_users" });
+    const hidden = await insertNote(s.owner.userId, "Owner private note");
     const withReadable = await addRow(s.owner, s.editable.id, { [s.f("Name").id]: "Readable", [s.f("Recipe note").id]: readable });
     const withHidden = await addRow(s.owner, s.editable.id, { [s.f("Name").id]: "Hidden link", [s.f("Recipe note").id]: hidden });
     const upload = new FormData();
@@ -228,7 +228,7 @@ describe("MCP collection tools", () => {
     expect((await direct(editor, "create_row", { collectionId: s.editable.id, values: { Name: "x", Photo: ["a"] } })).value.code).toBe("INVALID");
     expect((await direct(editor, "create_row", { collectionId: s.editable.id, values: { Servings: 1 } })).value.fieldErrors).toEqual({ Name: "This field is required" });
     // A key without notes:read cannot link a note at all (T203); with it, the editor's own access decides.
-    const unreadable = insertNote(s.owner.userId, "Not readable by editor");
+    const unreadable = await insertNote(s.owner.userId, "Not readable by editor");
     expect((await direct(editor, "create_row", { collectionId: s.editable.id, values: { Name: "x", "Recipe note": unreadable } })).value.code).toBe("NOT_FOUND");
     const editorWithNotes = makeKey(s.editor, ["collections:write", "notes:read"], "Kitchen bot with notes");
     expect((await direct(editorWithNotes, "create_row", { collectionId: s.editable.id, values: { Name: "x", "Recipe note": unreadable } })).value.fieldErrors).toEqual({ "Recipe note": "You can't link this note" });

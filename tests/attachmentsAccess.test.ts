@@ -200,7 +200,7 @@ describe("notes (D408, the G1 regression), chat messages, whiteboards, cards, an
     const owner = await createUser("Note owner");
     const recipient = await createUser("Note recipient");
     const other = await createUser("Note other");
-    const noteId = insertNote(owner.userId, "Shared note");
+    const noteId = await insertNote(owner.userId, "Shared note");
     db.query("UPDATE notes SET visibility = 'selected' WHERE id = ?").run(noteId);
     db.query("INSERT INTO note_shares (note_id, user_id, created_at, level) VALUES (?, ?, ?, 'view')").run(noteId, recipient.userId, now());
     const image = await uploadAttachment(owner, "photo.png", "png-ish", "note");

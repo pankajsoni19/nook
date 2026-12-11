@@ -119,7 +119,7 @@ describe("CSV export", () => {
       { name: "Link", type: "url" }
     ] });
     const [name, amount, kind, note] = collection.fields;
-    const privateNote = insertNote(owner.userId, "Owner's private note");
+    const privateNote = await insertNote(owner.userId, "Owner's private note");
     await addRow(owner, collection.id, { [name!.id]: "=HYPERLINK(\"http://evil.test\")", [amount!.id]: -5, [kind!.id]: kind!.options![0]!.id, [note!.id]: privateNote });
     await addRow(owner, collection.id, { [name!.id]: "@SUM(1)" });
     await addRow(owner, collection.id, { [name!.id]: "Plain, with comma" });
