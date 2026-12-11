@@ -268,3 +268,33 @@ describe("cards load as a part, still on first paint (MSG-I 8, D1617)", () => {
     expect(picked).toEqual([]);
   });
 });
+
+describe("the message box at narrow widths (MSG-I 9, D1615)", () => {
+  test("a container rule on the box's own width puts the tools on a row under the text; wide boxes keep their rules", () => {
+    const text = css();
+    expect(text).toMatch(/\n\.msg-composer \{ container: msg-composer \/ inline-size; \}/);
+    const at = text.indexOf("@container msg-composer (max-width: 479px) {");
+    expect(at).toBeGreaterThan(0);
+    const block = text.slice(at, text.indexOf("\n}", at));
+    expect(block).toMatch(/\.msg-composer-box \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+    expect(block).toMatch(/\.msg-composer-tools \{ justify-content: flex-start;/);
+    expect(block).toMatch(/\.msg-composer-tools > \.msg-send \{ margin-left: auto; \}/);
+    // After the phone block, so it wins there too (the phone keeps its 44 px targets).
+    expect(at).toBeGreaterThan(text.lastIndexOf(".msg-composer-tool { width: 44px; height: 44px; }"));
+    // The wide layout is untouched.
+    expect(text).toMatch(/\n\.msg-composer-box \{ display: grid; grid-template-columns: minmax\(0, 1fr\) auto; align-items: end;/);
+    // The Threads quick reply is not a .msg-composer.
+    expect(text).not.toMatch(/@container msg-composer[^{]*\{[^@]*msg-quick-reply/);
+  });
+
+  test("Tab order in the box: text, attach, Aa, emoji, Send (the DOM order the narrow row keeps)", async () => {
+    await open(data());
+    const box = q(`${ACTIVE} .msg-composer-box`)!;
+    const order = [...box.querySelectorAll<HTMLElement>("textarea, button")].filter((element) => !element.closest(".msg-chips-wrap, .msg-format-wrap"))
+      .map((element) => element.tagName === "TEXTAREA" ? "text" : element.getAttribute("aria-label"));
+    expect(order).toEqual(["text", "Attach files", "Formatting", "Insert emoji", "Send message"]);
+    const tools = box.querySelector(".msg-composer-tools")!;
+    expect(tools.previousElementSibling?.matches("textarea, .msg-mention-popover") || tools.parentElement === box).toBe(true);
+    expect(tools.lastElementChild?.classList.contains("msg-send")).toBe(true);
+  });
+});

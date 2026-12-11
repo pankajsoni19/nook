@@ -1159,3 +1159,16 @@ span.msg-image { cursor: default; }
 .msg-part-panel > span { flex-basis: 100%; }
 /* MSG-E fixes (C): the DM hint sits right under "No one matches", in the same quiet words. */
 .msg-mention-popover .msg-mention-hint { padding-top: 0; }
+/*
+ * MSG-I (D1615, D1617): a narrow message box (under 480 px of its own width: a phone, the thread pane) puts
+ * its tools on their own row under the text: attach, Aa and emoji on the left, Send on the right; the text
+ * takes the full width. By the box's width, not the screen's; wider boxes are unchanged. The DOM order (text,
+ * attach, Aa, emoji, Send) is the Tab order in both layouts. The Threads quick reply is another box.
+ */
+.msg-composer { container: msg-composer / inline-size; }
+@container msg-composer (max-width: 479px) {
+  .msg-composer-box { grid-template-columns: minmax(0, 1fr); }
+  .msg-composer-input { padding-right: 14px; }
+  .msg-composer-tools { justify-content: flex-start; padding: 0 5px 5px; }
+  .msg-composer-tools > .msg-send { margin-left: auto; }
+}
