@@ -4,6 +4,10 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 ## Unreleased
 
+**Notes**
+
+- **Readers no longer see "Draft saved".** On a note shared with you to view or comment, the header showed "Draft saved" whenever the owner had unpublished changes, which told you a draft existed. It now shows the published version you are reading; only the owner and editors see that a draft is waiting.
+
 **Bookings**
 
 - **Older date overrides that end at 23:59 now run to midnight.** Before v0.58.0 the date override form saved "to midnight" as 23:59, so those evenings lost their last times and could never continue past midnight. A date override ending at exactly 23:59 now means the end of the day everywhere (the public page, your own views, rescheduling, the MCP tools) and is shown as 24:00; nothing needs saving again. This also applies to an override sent through the API with an end of 23:59.

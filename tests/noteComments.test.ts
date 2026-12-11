@@ -204,10 +204,13 @@ describe("T738 and T745: a viewer reads, a commenter only comments", () => {
     await save(owner, noteId, "# Launch plan\n\nWe ship the launch on Friday.\n\nDRAFT ONLY SECRET");
     const asCommenter = (await api(commenter, "GET", `/notes/${noteId}`)).body.note;
     expect(asCommenter.markdown).not.toContain("DRAFT ONLY SECRET");
-    expect(asCommenter.hasDraft).toBe(true); // the row's flag; the content served is the published version
+    // A commenter is not told a draft exists (TODO L131): the content served is the published version.
+    expect(asCommenter.hasDraft).toBe(false);
+    expect(asCommenter.draft_revision).toBeNull();
     expect(asCommenter.canEdit).toBe(false);
     expect((await api(commenter, "PUT", `/notes/${noteId}/draft`, { revision: asCommenter.draft_revision, markdown: "hijack" })).status).toBe(404);
-    expect((await api(commenter, "POST", `/notes/${noteId}/publish`, { revision: asCommenter.draft_revision })).status).toBe(404);
+    const ownersRevision = (await api(owner, "GET", `/notes/${noteId}`)).body.note.draft_revision;
+    expect((await api(commenter, "POST", `/notes/${noteId}/publish`, { revision: ownersRevision })).status).toBe(404);
     expect((await api(commenter, "GET", `/notes/${noteId}/access`)).body.code).toBe("OWNER_ONLY");
     expect((await api(commenter, "POST", `/notes/${noteId}/versions/1/restore`, {})).status).toBe(404);
     // Version history: exactly what a viewer sees.

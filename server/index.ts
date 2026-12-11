@@ -720,7 +720,9 @@ app.get("/api/notes", (c) => {
            n.title,
            CASE WHEN n.sharing_override = 0 THEN COALESCE(f.visibility, 'private') ELSE n.visibility END AS visibility,
            n.current_version,
-           n.draft_revision, n.created_at, n.updated_at, u.display_name AS owner_name,
+           -- Only the owner's list shows a draft; a reader must not learn one exists (TODO L131).
+           CASE WHEN n.owner_id = $userId THEN n.draft_revision ELSE NULL END AS draft_revision,
+           n.created_at, n.updated_at, u.display_name AS owner_name,
            CASE WHEN n.owner_id = $userId THEN 1 ELSE 0 END AS is_owner,
            CASE WHEN n.owner_id = $userId AND n.draft_revision IS NOT NULL THEN k.name ELSE NULL END AS draft_mcp_key_name
     FROM notes n JOIN users u ON u.id = n.owner_id LEFT JOIN folders f ON f.id = n.folder_id
@@ -766,13 +768,17 @@ app.get("/api/notes/:id", async (c) => {
     expectedChecksum = metadata.checksum;
   }
   if (!expectedChecksum || checksum(markdown) !== expectedChecksum) throw new Error("Note content failed integrity verification");
-  const { draft_mcp_key_id: draftMcpKeyId, ...visible } = note;
+  const { draft_mcp_key_id: draftMcpKeyId, draft_revision: draftRevision, draft_checksum: draftChecksum, ...visible } = note;
   const draftMcpKeyName = isOwner && note.draft_revision !== null && draftMcpKeyId
     ? (db.query("SELECT name FROM mcp_api_keys WHERE id = ?").get(draftMcpKeyId) as { name: string } | null)?.name ?? null
     : null;
   return c.json({
     note: {
       ...visible,
+      // Whether a draft exists is told only to people who may edit the note: a viewer or commenter
+      // reading the published text must not learn that an unpublished draft is waiting.
+      draft_revision: canEdit ? draftRevision : null,
+      draft_checksum: canEdit ? draftChecksum : null,
       draftMcpKeyName,
       // The client shows "Shared by <owner>" to recipients; the row alone has only the owner id.
       owner_name: (db.query("SELECT display_name FROM users WHERE id = ?").get(note.owner_id) as { display_name: string } | null)?.display_name ?? "",
@@ -780,7 +786,7 @@ app.get("/api/notes/:id", async (c) => {
       level,
       canEdit,
       canComment,
-      hasDraft: note.draft_revision !== null,
+      hasDraft: canEdit && note.draft_revision !== null,
       hasDelta: canEdit && note.draft_revision !== null && expectedChecksum !== null
         ? hasDraftDelta(note, expectedChecksum)
         : false,

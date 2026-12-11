@@ -113,6 +113,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] For lane MESSAGES: the conversation and thread panes were not walked by lane BACKLOG with D1744/D1746 (no seeded channels on the QA server); Messages' Create a channel and New message dialogs were (reload and Back, bl3fix).
 - [ ] Button lint at 1280: the Bin's row actions (Restore, Delete forever) have 11 px side padding, under the lint's 12 px; they show only when the Bin holds items (none in the lint's usual empty Bin). Nothing overflows (screenshot at 1280 with 4 binned files); either 12 px in `src/bin/bin.css` or an allowlist entry.
 - [ ] Button lint at 390, with a timer running on the QA server: the timer chip's "Stop timer" button on Home and Today is under the 44 px target (not seen with no timer running).
+- [ ] Notes: saving a draft writes its title to the note row, so a viewer or commenter of a shared note sees the draft's title (and a newer "updated" time) in the list and the header before it is published; the draft flag itself is now hidden from them. Fix: keep the published title for readers (a published-title column, or the title of the published version).
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 
@@ -128,7 +129,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] The fail-closed draft check can hide a published quote that spans numbered-list items, tables, or HTML entities.
 - [ ] At 390 px the @mention chip and Reply targets are under 44 px, and the phone ⋯ menu's entries are 42 px (shared menu).
 - [ ] The Access level menu cuts the longer hints at 1280 and 1585 px ("Write the draft and publish; …" for Can edit; older than the lane, shared menu). The Can comment hint fits.
-- [ ] A reader who is not an editor (viewer or commenter) sees "Draft saved" in the save indicator while the owner has a draft, which reveals that a draft exists. The indicator is unchanged from before the lane (seen for a viewer in the final QA).
 - [ ] The phone layout with the on-screen keyboard up, and long-press selection, were not checked on a real device.
 - [ ] Not built: comment search, a per-note Follow switch, live updates.
 - [ ] The @mention popover covers the composer's Send row while it is open.

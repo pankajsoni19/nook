@@ -138,6 +138,17 @@ export function searchErrorTexts(searches: ReadonlyArray<{ status: string; error
 /** D1752: the notes list's empty state ("No notes here"); never under a failed search, whose error shows alone. */
 export const notesEmptyShown = (visible: number, query: string, searchStatus: string) => visible === 0 && !(query && searchStatus === "error");
 
+/**
+ * The editor toolbar's save indicator. "Draft saved" is for people who may edit the note: a viewer
+ * or commenter reads the published text and must not learn that an unpublished draft exists.
+ */
+export function saveIndicatorLabel(note: Pick<NoteDetail, "hasDraft" | "isOwner" | "canEdit" | "current_version">, saveState: "saved" | "saving" | "error" | "conflict") {
+  if (saveState === "saving") return "Saving…";
+  if (saveState === "conflict") return "Save conflict";
+  if (saveState === "error") return "Not saved";
+  return note.hasDraft && (note.isOwner || note.canEdit === true) ? "Draft saved" : `Version ${note.current_version}`;
+}
+
 export const noteDeleteMessage = (title: string) => `Move “${title || "Untitled"}” to the Bin? You can restore it for 30 days.`;
 
 /** The panels beside a note: Version history, the Access sheet, and Comments (D1445). */
@@ -444,7 +455,7 @@ export function NotesApp(props: NotesAppProps) {
         {!note ? <div className="editor-empty"><div className="empty-glyph"><Sparkles /></div><h2>Select a note</h2><p>Choose one from the list or create something new.</p></div> : <>
           <header className="editor-toolbar">
             <div className="mobile-editor-nav"><button className="icon-button" onClick={() => mobileBack("notes")} aria-label="Back to notes"><ChevronLeft /></button></div>
-            <div className={`save-indicator ${saveState}`}><span />{saveState === "saving" ? "Saving…" : saveState === "conflict" ? "Save conflict" : saveState === "error" ? "Not saved" : note.hasDraft ? "Draft saved" : `Version ${note.current_version}`}</div>
+            <div className={`save-indicator ${saveState}`}><span />{saveIndicatorLabel(note, saveState)}</div>
             {draftBadge && <span className="mcp-draft-badge" title="Written through an MCP API key. It stays a draft until you publish it."><Bot aria-hidden="true" />{draftBadge}</span>}
             <div className="toolbar-actions">
               <CommentsButton comments={comments} onToggle={() => setPanel(panel === "comments" ? null : "comments")} />
