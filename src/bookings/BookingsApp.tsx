@@ -12,7 +12,7 @@ import { TONE_ICONS } from "../ui/tone";
 import type { WorkspaceAppProps } from "../workspaceModules/types";
 import type { Route } from "../router";
 import { LOCATION_LABELS, STATUS_LABELS, STATUS_TONES, type LocationKind } from "../../shared/bookings";
-import { bookingsApi, dayLabel, durationLabel, timeLabel, viewerZone, type Booking, type BookingType, type Insights, type Profile } from "./api";
+import { bookingsApi, dayLabel, durationLabel, spanLabel, viewerZone, type Booking, type BookingType, type Insights, type Profile } from "./api";
 import { TypeEditor } from "./TypeEditor";
 import { AvailabilityView } from "./AvailabilityView";
 import { BookingDetail } from "./BookingDetail";
@@ -161,7 +161,7 @@ function BookingRow({ booking, tz, onOpen, actions, showDate = false }: { bookin
   const Icon = LOCATION_ICONS[booking.locationKind];
   return <li className="bk-row" style={{ "--bk-color": booking.color } as React.CSSProperties}>
     <button type="button" className="bk-row-open" onClick={() => onOpen(booking)}>
-      <span className="bk-row-time">{showDate && <span>{dayLabel(booking.start, tz)}</span>}{timeLabel(booking.start, tz)}–{timeLabel(booking.end, tz)}</span>
+      <span className="bk-row-time">{showDate && <span>{dayLabel(booking.start, tz)}</span>}{spanLabel(booking.start, booking.end, tz)}</span>
       <span className="bk-row-main"><strong>{booking.bookerName}</strong><span>{booking.typeTitle}{booking.typeDeleted ? " (deleted type)" : ""}</span></span>
       <span className="bk-row-meta"><Icon aria-hidden="true" /><span>{booking.cohosts.length ? `${booking.hostName} +${booking.cohosts.length}` : booking.hostName}</span></span>
       <StatusChip status={booking.status} />

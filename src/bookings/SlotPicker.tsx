@@ -13,7 +13,8 @@ import "./slots.css";
 const pad = (value: number) => String(value).padStart(2, "0");
 const monthStart = (year: number, month: number) => `${year}-${pad(month + 1)}-01`;
 const addMonths = (year: number, month: number, by: number) => { const date = new Date(Date.UTC(year, month + by, 1)); return { year: date.getUTCFullYear(), month: date.getUTCMonth() }; };
-const todayIn = (tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const dateIn = (iso: string, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+const todayIn = (tz: string) => dateIn(new Date().toISOString(), tz);
 
 export function SlotPicker({ load, tz, onTz, onPick, picked, weekStart = 1, label = "Pick a time" }: {
   load: (from: string, to: string, tz: string) => Promise<SlotDays>;
@@ -26,10 +27,12 @@ export function SlotPicker({ load, tz, onTz, onPick, picked, weekStart = 1, labe
   label?: string;
 }) {
   const today = todayIn(tz);
-  const [cursor, setCursor] = useState(() => ({ year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }));
+  // Coming back to the picker (Back from the details step) opens on the picked time's day, not the month's first.
+  const pickedDay = picked ? dateIn(picked, tz) : null;
+  const [cursor, setCursor] = useState(() => { const from = pickedDay ?? today; return { year: Number(from.slice(0, 4)), month: Number(from.slice(5, 7)) - 1 }; });
   const [days, setDays] = useState<Record<string, string[]> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(pickedDay);
   const grid = useRef<HTMLDivElement>(null);
   const loadRef = useRef(load);
   loadRef.current = load;

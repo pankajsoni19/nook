@@ -6,7 +6,7 @@ import { appName } from "../../appName";
 import { SlotPicker } from "../SlotPicker";
 import { durationLabel, viewerZone, type SlotDays } from "../api";
 import { HONEYPOT_FIELD } from "../../../shared/publicPages";
-import { bookingPrefillFrom, type LocationKind, type PublicTypeSummary } from "../../../shared/bookings";
+import { bookingPrefillFrom, endsOnLaterDate, type LocationKind, type PublicTypeSummary } from "../../../shared/bookings";
 import type { Answers, QuestionSet } from "../../../shared/questions";
 import "./bookingPublic.css";
 
@@ -97,6 +97,13 @@ function ProfilePage({ handle }: { handle: string }) {
   </Shell>;
 }
 
+const longWhen = (iso: string, tz: string) => new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+/** The chosen start; a call that ends on a later date in the viewer's zone shows that end too (D1757). */
+function chosenLabel(start: string, duration: number, tz: string) {
+  const end = new Date(Date.parse(start) + duration * 60_000).toISOString();
+  return endsOnLaterDate(start, end, tz) ? `${longWhen(start, tz)} – ${longWhen(end, tz)}` : longWhen(start, tz);
+}
+
 function TypeSummary({ page, duration, start, tz }: { page: TypePage; duration: number; start?: string | null; tz: string }) {
   const Icon = LOCATION_ICONS[page.type.locationKind];
   return <aside className="bk-pub-summary">
@@ -105,21 +112,42 @@ function TypeSummary({ page, duration, start, tz }: { page: TypePage; duration: 
     <ul className="bk-pub-facts">
       <li><Clock aria-hidden="true" />{durationLabel(duration)}</li>
       <li><Icon aria-hidden="true" />{page.type.location || page.type.locationLabel}</li>
-      {start && <li className="bk-pub-chosen"><CalendarPlus aria-hidden="true" />{new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }).format(new Date(start))}</li>}
+      {start && <li className="bk-pub-chosen"><CalendarPlus aria-hidden="true" />{chosenLabel(start, duration, tz)}</li>}
     </ul>
     {page.type.description && <p className="ui-public-text bk-pub-description">{page.type.description}</p>}
     {page.type.confirm === "manual" && <p className="bk-pub-note">The host confirms each request.</p>}
   </aside>;
 }
 
+/** The booking step this history entry holds (D1759), if any. */
+const historyStep = (): { start: string } | null => {
+  const state = typeof window === "undefined" ? null : window.history.state as { bkStep?: string; start?: string } | null;
+  return state?.bkStep === "details" && typeof state.start === "string" ? { start: state.start } : null;
+};
+
 function TypePageView({ base }: { base: string }) {
   const { data, error } = useLoad(() => call<TypePage>(base), base);
   const [tz, setTz] = useState(viewerZone);
   const [duration, setDuration] = useState<number | null>(null);
-  const [start, setStart] = useState<string | null>(null);
-  const [step, setStep] = useState<"pick" | "details" | "verify" | "done">("pick");
+  // A reload on the details entry opens the form again for that time (the server re-checks it on booking).
+  const [start, setStart] = useState<string | null>(() => historyStep()?.start ?? null);
+  const [step, setStep] = useState<"pick" | "details" | "verify" | "done">(() => historyStep()?.start ? "details" : "pick");
   const [done, setDone] = useState<Confirmation | null>(null);
   const [verify, setVerify] = useState<{ id: string } | null>(null);
+  // Each step is one history entry (D1759): picking a time pushes the details step, so Back returns to the
+  // times and Forward to the form; the confirmation replaces the form's entry, so Back never re-opens a
+  // sent form (and nothing is sent again: the form only posts on its button).
+  useEffect(() => {
+    const onPop = (event: PopStateEvent) => {
+      const state = event.state as { bkStep?: string; start?: string } | null;
+      if (state?.bkStep === "details" && state.start) { setStart(state.start); setStep("details"); }
+      else if (state?.bkStep === "done") setStep(done ? "done" : "pick");
+      else setStep("pick");
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [done]);
+  const finish = (result: Confirmation) => { setDone(result); setStep("done"); window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "done" }, ""); };
   if (error) return <PublicNotFound appName={appName()} />;
   if (!data) return <Loading />;
   const minutes = duration ?? data.type.durations[0]!;
@@ -134,11 +162,11 @@ function TypePageView({ base }: { base: string }) {
           {data.type.durations.length > 1 && <div className="bk-pub-durations" role="radiogroup" aria-label="Length">
             {data.type.durations.map((value) => <button key={value} type="button" role="radio" aria-checked={value === minutes} className={value === minutes ? "selected" : ""} onClick={() => { setDuration(value); setStart(null); }}>{durationLabel(value)}</button>)}
           </div>}
-          <SlotPicker key={`${minutes}`} load={load} tz={tz} onTz={setTz} picked={start} onPick={(iso) => { setStart(iso); setStep("details"); }} />
+          <SlotPicker key={`${minutes}`} load={load} tz={tz} onTz={setTz} picked={start} onPick={(iso) => { setStart(iso); setStep("details"); window.history.pushState({ ...(window.history.state ?? {}), bkStep: "details", start: iso }, ""); }} />
         </>}
-        {step === "details" && start && <Details page={data} base={base} start={start} duration={minutes} tz={tz} onBack={() => setStep("pick")}
-          onDone={(result) => { setDone(result); setStep("done"); }} onVerify={(id) => { setVerify({ id }); setStep("verify"); }} />}
-        {step === "verify" && verify && <Verify base={base} id={verify.id} onDone={(result) => { setDone(result); setStep("done"); }} />}
+        {step === "details" && start && <Details page={data} base={base} start={start} duration={minutes} tz={tz} onBack={() => window.history.back()}
+          onDone={finish} onVerify={(id) => { setVerify({ id }); setStep("verify"); }} />}
+        {step === "verify" && verify && <Verify base={base} id={verify.id} onDone={finish} />}
       </section>
     </div>
   </Shell>;

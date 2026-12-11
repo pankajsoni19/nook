@@ -1,5 +1,5 @@
 import { api } from "../api";
-import type { Assignment, BookingSource, BookingStatus, CardTemplate, LocationKind, ReminderSettings, TimeRange, WeeklyRules } from "../../shared/bookings";
+import { endsOnLaterDate, type Assignment, type BookingSource, type BookingStatus, type CardTemplate, type LocationKind, type ReminderSettings, type TimeRange, type WeeklyRules } from "../../shared/bookings";
 import type { QuestionSet } from "../../shared/questions";
 
 /** The Bookings app's endpoints (server/bookings/routes.ts). */
@@ -86,4 +86,13 @@ export const zones = (): string[] => { try { return Intl.supportedValuesOf("time
 export const dayLabel = (iso: string, tz: string, options: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" }) => new Intl.DateTimeFormat(undefined, { timeZone: tz, ...options }).format(new Date(iso));
 /** "09:30" in a zone (the viewer's clock style). */
 export const timeLabel = (iso: string, tz: string) => new Intl.DateTimeFormat(undefined, { timeZone: tz, timeStyle: "short" }).format(new Date(iso));
+/** The end of a time span: "10:00", or "Tue 15 Dec, 00:30" when it falls on a later date in the zone (a slot across midnight). */
+export const endLabel = (startIso: string, endIso: string, tz: string) => endsOnLaterDate(startIso, endIso, tz) ? `${dayLabel(endIso, tz)}, ${timeLabel(endIso, tz)}` : timeLabel(endIso, tz);
+/** "09:30–10:00", or "23:30 – Tue 15 Dec, 00:30" across midnight. */
+export const spanLabel = (startIso: string, endIso: string, tz: string) => endsOnLaterDate(startIso, endIso, tz) ? `${timeLabel(startIso, tz)} – ${endLabel(startIso, endIso, tz)}` : `${timeLabel(startIso, tz)}–${timeLabel(endIso, tz)}`;
+/** A chosen start whose call ends on a later date: "23:30 – Tue 15 Dec, 00:30"; null when it ends the same day. */
+export const crossingEnd = (startIso: string, durationMin: number, tz: string) => {
+  const endIso = new Date(Date.parse(startIso) + durationMin * 60_000).toISOString();
+  return endsOnLaterDate(startIso, endIso, tz) ? spanLabel(startIso, endIso, tz) : null;
+};
 export const durationLabel = (minutes: number) => minutes % 60 === 0 ? `${minutes / 60} h` : minutes > 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;

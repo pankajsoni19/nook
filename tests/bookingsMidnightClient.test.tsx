@@ -1,0 +1,90 @@
+process.env.TZ = "Asia/Kolkata";
+import { describe, expect, test } from "bun:test";
+import { act } from "react";
+import { installDom, mockApi, render } from "./support/dom";
+import BookingPublicPage from "../src/bookings/public/BookingPublicPage";
+import { crossingEnd, spanLabel, viewerZone } from "../src/bookings/api";
+import { primeUnits } from "../src/ui/units";
+
+/**
+ * Crossing midnight on screen (D1757, D1759): the end shows its own date when it falls on a later
+ * day in the zone shown; the public booking flow is one history entry per step, so Back and Forward
+ * move a layer at a time and never post the form again. The viewer's zone is pinned (Asia/Kolkata).
+ */
+installDom("http://nook.test/p/book/priya/late-call");
+primeUnits();
+
+describe("labels", () => {
+  test("a span across midnight names the end's day; one inside a day does not", () => {
+    // The runtime's locale picks the clock style (23:30 or 11:30 PM); the shape is what counts.
+    expect(spanLabel("2026-12-14T18:00:00.000Z", "2026-12-14T19:00:00.000Z", "Asia/Kolkata")).toMatch(/^(23:30|11:30\sPM) – .*15.*, (00:30|12:30\sAM)$/);
+    expect(spanLabel("2026-12-14T18:00:00.000Z", "2026-12-14T19:00:00.000Z", "America/New_York")).toMatch(/^(13:00|1:00\sPM)–(14:00|2:00\sPM)$/);
+    expect(crossingEnd("2026-12-14T18:00:00.000Z", 60, "Asia/Kolkata")).toMatch(/15/);
+    expect(crossingEnd("2026-12-14T17:00:00.000Z", 60, "Asia/Kolkata")).toBeNull();
+  });
+});
+
+describe("public booking page across midnight", () => {
+  test("23:30 shows its next-day end on the form; Back and Forward step one layer; the form posts once", async () => {
+    expect(viewerZone()).toBe("Asia/Kolkata");
+    const month = new Date().toISOString().slice(0, 7);
+    const slot = `${month}-28T18:00:00.000Z`;
+    const api = mockApi({
+      "GET /public/book/priya/late-call": () => ({ meta: { appName: "Nook", workspaceName: "Nook", logoUrl: null, renderNonce: "v1.n.s" }, host: { name: "Priya Shah", welcome: "", handle: "priya", tz: "Asia/Kolkata" },
+        type: { slug: "late-call", title: "Late call", description: "", durations: [60], locationKind: "video_link", color: "#f6c453", locationLabel: "Video call", location: "", needsLocation: false, confirm: "auto", assignment: "single" },
+        questions: null, verifyEmail: false, mail: true })
+    });
+    const original = globalThis.fetch;
+    let posts = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/slots?")) return Response.json({ tz: "Asia/Kolkata", durations: [60], duration: 60, days: { [`${month}-28`]: [slot] } });
+      if (url.endsWith("/bookings") && init?.method === "POST") {
+        posts += 1;
+        return Response.json({ status: "confirmed", mailQueued: true, manageUrl: "/p/book/manage/TOKEN", booking: { typeTitle: "Late call", hostName: "Priya Shah", start: slot, end: "", tz: "Asia/Kolkata", when: "Mon, 28 Dec 2026, 23:30 – Tue, 29 Dec 2026, 00:30 (Asia/Kolkata)", location: "", locationKind: "video_link" } }, { status: 201 });
+      }
+      return original(input, init);
+    }) as typeof fetch;
+    // Back or Forward, waiting for its popstate inside act() so React applies the step change.
+    const go = (direction: "back" | "forward") => act(async () => {
+      const done = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+      window.history[direction]();
+      await done;
+    });
+    try {
+      const startLength = window.history.length;
+      const view = await render(<BookingPublicPage path="/p/book/priya/late-call" search="" />);
+      await view.waitFor(() => view.container.querySelector(".bk-slots-time"));
+      expect(view.container.querySelector(".bk-slots-time")!.textContent).toMatch(/^(23:30|11:30\sPM)$/);
+      await view.click(view.container.querySelector(".bk-slots-time")!);
+      expect(window.history.length).toBe(startLength + 1);
+      // The chosen time on the form names the end on the next day.
+      const chosen = view.container.querySelector(".bk-pub-chosen")!.textContent!;
+      expect(chosen).toContain("28");
+      expect(chosen).toContain("29");
+      expect(chosen).toContain("–");
+      // Back: the times again, on the picked day; Forward: the form.
+      await go("back");
+      await view.waitFor(() => view.container.querySelector(".bk-slots-time"));
+      expect(view.container.querySelector("input[type=email]")).toBeNull();
+      await go("forward");
+      await view.waitFor(() => view.container.querySelector("input[type=email]"));
+      const set = (selector: string, value: string) => { const input = view.container.querySelector<HTMLInputElement>(selector)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); };
+      set("input[autocomplete=name]", "Ana Silva");
+      set("input[type=email]", "ana@example.org");
+      await view.click(view.button("Confirm booking")!);
+      await view.waitFor(() => view.container.textContent?.includes("You're booked"));
+      expect(view.container.textContent).toContain("23:30 – Tue, 29 Dec 2026, 00:30");
+      // The confirmation took the form's entry: Back goes to the times, Forward to the confirmation; nothing is posted again.
+      expect(window.history.length).toBe(startLength + 1);
+      await go("back");
+      await view.waitFor(() => view.container.querySelector(".bk-slots-time"));
+      await go("forward");
+      await view.waitFor(() => view.container.textContent?.includes("You're booked"));
+      expect(posts).toBe(1);
+      expect(api.calls.filter((call) => call.method === "POST")).toHaveLength(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});

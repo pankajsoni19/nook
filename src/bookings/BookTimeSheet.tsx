@@ -9,7 +9,7 @@ import { FormError } from "../ui/FormError";
 import type { Answers } from "../../shared/questions";
 import { SlotPicker } from "./SlotPicker";
 import { useUnitPreferences } from "../ui/units";
-import { bookingsApi, dayLabel, durationLabel, timeLabel, viewerZone, type BookableType, type Booking, type BookingForm } from "./api";
+import { bookingsApi, crossingEnd, dayLabel, durationLabel, spanLabel, timeLabel, viewerZone, type BookableType, type Booking, type BookingForm } from "./api";
 import "../files/files.css";
 import "../ui/workspace.css";
 import "./teamBookTime.css";
@@ -55,7 +55,7 @@ export default function BookTimeSheet({ type, hostName, onClose }: { type: Booka
             <li><Clock aria-hidden="true" />{durationLabel(duration)}</li>
             {form && <li><MapPin aria-hidden="true" />{form.type.location || form.type.locationLabel}</li>}
             {withNames && <li>With {withNames}</li>}
-            {step.kind === "details" && <li className="bk-book-chosen"><CalendarPlus aria-hidden="true" />{dayLabel(step.start, tz, { weekday: "long", day: "numeric", month: "long" })}, {timeLabel(step.start, tz)}</li>}
+            {step.kind === "details" && <li className="bk-book-chosen"><CalendarPlus aria-hidden="true" />{dayLabel(step.start, tz, { weekday: "long", day: "numeric", month: "long" })}, {crossingEnd(step.start, duration, tz) ?? timeLabel(step.start, tz)}</li>}
           </ul>
           {form?.type.description && step.kind === "pick" && <p className="bk-book-description">{form.type.description}</p>}
           {type.confirm === "manual" && <p className="bk-book-note">{hostName} confirms each request.</p>}
@@ -138,7 +138,7 @@ function Done({ booking, mailQueued, tz, onClose }: { booking: Booking; mailQueu
     <span className="bk-book-done-icon" aria-hidden="true"><CalendarCheck2 /></span>
     <h3>{pending ? "Request sent" : "You're booked"}</h3>
     <p><strong>{booking.typeTitle}</strong> with {booking.hostName}{booking.cohosts.length ? `, ${booking.cohosts.map((host) => host.name).join(", ")}` : ""}</p>
-    <p>{dayLabel(booking.start, tz, { weekday: "long", day: "numeric", month: "long" })}, {timeLabel(booking.start, tz)}–{timeLabel(booking.end, tz)}</p>
+    <p>{dayLabel(booking.start, tz, { weekday: "long", day: "numeric", month: "long" })}, {spanLabel(booking.start, booking.end, tz)}</p>
     {booking.location && <p className="bk-book-muted">{booking.location}</p>}
     <p className="bk-book-muted">{pending ? `${booking.hostName} confirms it; you'll hear when they do.` : mailQueued ? "A confirmation is on its way to your inbox." : "It is in Bookings under Upcoming."}</p>
     <footer className="file-dialog-actions">
