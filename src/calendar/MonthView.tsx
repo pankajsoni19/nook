@@ -4,7 +4,7 @@ import { addDays, monthGridDays } from "../calendarRoute";
 import { useUnitPreferences } from "../ui/units";
 import { MonthGrid } from "../ui/calendarGrid/MonthGrid";
 import { listOccurrences, viewerTimeZone, type Occurrence, type OccurrenceList } from "./calendarApi";
-import { dayHeading, eventDayLabel, groupByDay, tasksByDay } from "./calendarFormat";
+import { chipTimeLabel, dayHeading, eventDayLabel, groupByDay, tasksByDay } from "./calendarFormat";
 import { OccurrenceRow, TaskRow } from "./AgendaView";
 
 type MonthViewProps = {
@@ -89,7 +89,7 @@ export function MonthView(props: MonthViewProps) {
       const due = dueByDay.get(cell)?.length ?? 0;
       return <>
         {items.slice(0, CHIPS_PER_DAY).map((item) => <button key={`${item.eventId}:${item.date}`} className={`calendar-chip color-${item.color}`} onClick={() => onOpen(item)} title={item.title}>
-          {!item.allDay && <span>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone: zone }).format(new Date(item.start))}</span>}
+          {chipTimeLabel(item, zone, cell) !== null && <span>{chipTimeLabel(item, zone, cell)}</span>}
           {item.title}
         </button>)}
         {items.length > CHIPS_PER_DAY && <button className="calendar-more" onClick={() => onSelectDay(cell)}>+{items.length - CHIPS_PER_DAY} more</button>}

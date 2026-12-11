@@ -66,7 +66,24 @@ export function occurrenceTimeLabel(occurrence: Occurrence, timeZone: string, da
   const start = zonedParts(occurrence.start, timeZone);
   const end = zonedParts(occurrence.end, timeZone);
   if (start.date !== day) return end.date === day ? `Until ${end.time}` : "All day";
-  return end.date === day ? `${start.time}–${end.time}` : `${start.time}→`;
+  if (end.date === day) return `${start.time}–${end.time}`;
+  // Ending the next day (a late call across midnight): both times, still under the start day.
+  return end.date === addDays(start.date, 1) ? `${start.time} → ${end.time}` : `${start.time}→`;
+}
+
+/**
+ * The time on a month grid chip for `day`: the start on its first day; on a later day the event
+ * continues into, "Until <end>" (the day list's wording) where it ends, and no time on a day it
+ * covers whole. Times in the viewer's clock style.
+ */
+export function chipTimeLabel(occurrence: Occurrence, timeZone: string, day: string, locale?: string) {
+  if (occurrence.allDay) return null;
+  const numeric = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone });
+  // A 24-hour clock writes "00:30", as the day list does (numeric hours gave "0:30").
+  const h23 = numeric.resolvedOptions().hourCycle === "h23" || numeric.resolvedOptions().hourCycle === "h24";
+  const time = h23 ? new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }) : numeric;
+  if (zonedParts(occurrence.start, timeZone).date === day) return time.format(new Date(occurrence.start));
+  return zonedParts(new Date(occurrence.end).getTime() - 1, timeZone).date === day ? `Until ${time.format(new Date(occurrence.end))}` : null;
 }
 
 export function dayHeading(day: string, today: string) {
