@@ -123,16 +123,18 @@ function TypeSummary({ page, duration, start, tz }: { page: TypePage; duration: 
 }
 
 /** The booking step this history entry holds (D1759), if any. */
-type StepState = { bkStep?: string; start?: string; done?: Confirmation } | null;
+type StepState = { bkStep?: string; start?: string; done?: Confirmation; picked?: string; tz?: string } | null;
 const historyStep = (): StepState => typeof window === "undefined" ? null : window.history.state as StepState;
 
 function TypePageView({ base }: { base: string }) {
   const { data, error } = useLoad(() => call<TypePage>(base), base);
-  const [tz, setTz] = useState(viewerZone);
+  // Every entry carries the chosen zone, and the picker's own entry the picked time, so Back after a reload (or
+  // after leaving and coming Forward) reopens the picker on the picked day in the chosen zone.
+  const [tz, setTz] = useState(() => historyStep()?.tz ?? viewerZone());
   const [duration, setDuration] = useState<number | null>(null);
   // A reload on the details entry opens the form again for that time (the server re-checks it on booking).
   // The confirmation is kept in its entry, so Forward to it after the page was reloaded shows it again.
-  const [start, setStart] = useState<string | null>(() => historyStep()?.bkStep === "details" ? historyStep()?.start ?? null : null);
+  const [start, setStart] = useState<string | null>(() => historyStep()?.bkStep === "details" ? historyStep()?.start ?? null : historyStep()?.bkStep === "pick" ? historyStep()?.picked ?? null : null);
   const [done, setDone] = useState<Confirmation | null>(() => historyStep()?.bkStep === "done" ? historyStep()?.done ?? null : null);
   const [step, setStep] = useState<"pick" | "details" | "verify" | "done">(() => historyStep()?.bkStep === "done" && historyStep()?.done ? "done" : historyStep()?.bkStep === "details" && historyStep()?.start ? "details" : "pick");
   const [verify, setVerify] = useState<{ id: string } | null>(null);
@@ -142,9 +144,13 @@ function TypePageView({ base }: { base: string }) {
   useEffect(() => {
     const onPop = (event: PopStateEvent) => {
       const state = event.state as StepState;
+      if (state?.tz) setTz(state.tz);
       if (state?.bkStep === "details" && state.start) { setStart(state.start); setStep("details"); }
       else if (state?.bkStep === "done" && state.done) { setDone(state.done); setStep("done"); }
-      else setStep("pick");
+      else {
+        if (state?.bkStep === "pick" && state.picked) setStart(state.picked);
+        setStep("pick");
+      }
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -164,7 +170,12 @@ function TypePageView({ base }: { base: string }) {
           {data.type.durations.length > 1 && <div className="bk-pub-durations" role="radiogroup" aria-label="Length">
             {data.type.durations.map((value) => <button key={value} type="button" role="radio" aria-checked={value === minutes} className={value === minutes ? "selected" : ""} onClick={() => { setDuration(value); setStart(null); }}>{durationLabel(value)}</button>)}
           </div>}
-          <SlotPicker key={`${minutes}`} load={load} tz={tz} onTz={setTz} picked={start} onPick={(iso) => { setStart(iso); setStep("details"); window.history.pushState({ ...(window.history.state ?? {}), bkStep: "details", start: iso }, ""); }} />
+          <SlotPicker key={`${minutes}`} load={load} tz={tz} onTz={setTz} picked={start} onPick={(iso) => {
+            setStart(iso);
+            setStep("details");
+            window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "pick", picked: iso, tz }, "");
+            window.history.pushState({ ...(window.history.state ?? {}), bkStep: "details", start: iso, tz }, "");
+          }} />
         </>}
         {step === "details" && start && <Details page={data} base={base} start={start} duration={minutes} tz={tz} onBack={() => window.history.back()}
           onDone={finish} onVerify={(id) => { setVerify({ id }); setStep("verify"); }} />}

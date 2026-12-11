@@ -758,6 +758,7 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** *the step in the URL (`?time=`)* (shareable, but a shared link would open a form for a time that may be gone); *leave history alone* (Back leaves the flow half-way).
 - **Fit:** the repo's Back/Forward parity rule at 390 px. Test: `tests/bookingsMidnightClient.test.tsx` "23:30 shows its next-day end on the form; Back and Forward step one layer; the form posts once".
 - **Status:** final.
+- **Amendment 2026-12-11:** Back after a reload on the confirmation (or after leaving and coming Forward) opened the picker on the first day with times, because the picked time lived only in memory. Picking a time now also writes it to the picker's own entry (`{ bkStep: "pick", picked, tz }`) before pushing the form's entry, and every step's entry carries the chosen zone; the page reads them on load and on popstate, so Back reopens the picker on the picked day in the chosen zone. Test: "Back after a reload on the confirmation…".
 
 ## D1760: the confirmation's "Add to calendar" button shows its label again
 

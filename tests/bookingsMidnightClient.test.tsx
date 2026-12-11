@@ -121,6 +121,64 @@ describe("public booking page across midnight", () => {
   });
 });
 
+describe("Back after a reload on the confirmation", () => {
+  test("reopens the picker on the picked day and zone (kept in the picker's own entry); Forward shows the confirmation; one POST", async () => {
+    const month = new Date().toISOString().slice(0, 7);
+    const early = `${month}-27T04:30:00.000Z`;
+    const slot = `${month}-28T18:00:00.000Z`;
+    mockApi({
+      "GET /public/book/priya/late-call": () => ({ meta: { appName: "Nook", workspaceName: "Nook", logoUrl: null, renderNonce: "v1.n.s" }, host: { name: "Priya Shah", welcome: "", handle: "priya", tz: "Asia/Kolkata" },
+        type: { slug: "late-call", title: "Late call", description: "", durations: [60], locationKind: "video_link", color: "#f6c453", locationLabel: "Video call", location: "", needsLocation: false, confirm: "auto", assignment: "single" },
+        questions: null, verifyEmail: false, mail: false })
+    });
+    const original = globalThis.fetch;
+    let posts = 0;
+    const zonesAsked: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/slots?")) { zonesAsked.push(new URL(url, "http://nook.test").searchParams.get("tz") ?? ""); return Response.json({ tz: "Asia/Dubai", durations: [60], duration: 60, days: { [`${month}-27`]: [early], [`${month}-28`]: [slot] } }); }
+      if (url.endsWith("/bookings") && init?.method === "POST") {
+        posts += 1;
+        return Response.json({ status: "confirmed", mailQueued: false, manageUrl: "/p/book/manage/TOKEN", booking: { typeTitle: "Late call", hostName: "Priya Shah", start: slot, end: `${month}-28T19:00:00.000Z`, tz: "Asia/Dubai", when: "server text", location: "", locationKind: "video_link" } }, { status: 201 });
+      }
+      return original(input, init);
+    }) as typeof fetch;
+    const go = (direction: "back" | "forward") => act(async () => {
+      const done = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+      window.history[direction]();
+      await done;
+    });
+    try {
+      // A fresh visit: the picker's entry has no step yet; the visitor chose Dubai on an earlier visit of this entry.
+      window.history.pushState({ tz: "Asia/Dubai" }, "");
+      const first = await render(<BookingPublicPage path="/p/book/priya/late-call" search="" />);
+      await first.waitFor(() => first.container.querySelector(".bk-slots-day.selected"));
+      expect(first.container.querySelector(".bk-slots-day.selected")!.getAttribute("data-date")).toBe(`${month}-27`);
+      await first.click(first.container.querySelector(`[data-date="${month}-28"]`)!);
+      await first.click(first.container.querySelector(".bk-slots-time")!);
+      const set = (selector: string, value: string) => { const input = first.container.querySelector<HTMLInputElement>(selector)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); };
+      set("input[autocomplete=name]", "Ana Silva");
+      set("input[type=email]", "ana@example.org");
+      await first.click(first.button("Confirm booking")!);
+      await first.waitFor(() => first.container.textContent?.includes("You're booked"));
+      // Reload: a new page on the same entry shows the confirmation from it.
+      await first.unmount();
+      const view = await render(<BookingPublicPage path="/p/book/priya/late-call" search="" />);
+      await view.waitFor(() => view.container.textContent?.includes("You're booked"));
+      await go("back");
+      await view.waitFor(() => view.container.querySelector(".bk-slots-day.selected"));
+      expect(view.container.querySelector(".bk-slots-day.selected")!.getAttribute("data-date")).toBe(`${month}-28`);
+      expect(view.container.querySelector<HTMLInputElement>(".bk-slots-zone-input")!.value).toBe("Asia/Dubai");
+      expect(zonesAsked.every((zone) => zone === "Asia/Dubai")).toBe(true);
+      await go("forward");
+      await view.waitFor(() => view.container.textContent?.includes("You're booked"));
+      expect(posts).toBe(1);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
 describe("the public confirmation's time", () => {
   test("is formatted like the form, in the visitor's locale and chosen zone, with the year and the zone; AM/PM never wraps", () => {
     const start = "2026-12-29T18:00:00.000Z";
