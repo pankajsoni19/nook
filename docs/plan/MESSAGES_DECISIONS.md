@@ -1169,3 +1169,40 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** label chips from the extension only until the upload is done (rejected: a specific declared type would be overridden by the name, against T814); keep chips on the declared type and accept the flip (rejected: the review's finding); make `video/mp2t` honour any code extension (rejected: only the TypeScript family shares `.ts`).
 - **Fit:** T814 unchanged: a specific stored type is never overridden by a friendlier extension (`application/x-msdownload` named `report.pdf` stays File; a real `application/pdf` named `invoice.pdf.exe` stays PDF; an unmapped text type named `.pdf` is a document, not a PDF); D1611.
 - **Status:** reversible (a label only; the mapping is one file).
+
+## D1613: MSG-I picks daily-visible leftovers; chunk room first
+
+- **Date:** 2026-12-12. **Decided by:** feature director (the root director left the choice to the lane; no operator decision needed).
+- **Context:** 102 open leftover lines; about a day of usage left in the week; the last release notes named two gaps (documents and text files share one icon; about 1 KB of chunk headroom).
+- **Alternatives:** (a) server hardening leftovers (per-channel wake lists, event feed start): real, invisible to most people; (b) phone polish only; (c) the two named gaps plus the two things seen most often in screenshots across waves: the squeezed message box at narrow widths and file-only messages reading as empty on Threads and Mentions (chosen); (d) scroll restore across views: wanted, but touches four views and history handling, too large beside the rest.
+- **Reasoning:** value to a daily user per hour of work, and a wave that can finish. The split comes first so the rest has room.
+- **Fit:** D1594, D1606 (room first), D1605 (the keystroke rule).
+- **Status:** reversible.
+
+## D1614: Plain text is its own kind
+
+- **Date:** 2026-12-12. **Decided by:** feature director.
+- **Context:** D1611 put `.docx` and `.txt` under "Document" with one icon; the release notes recorded it as a gap.
+- **Alternatives:** (a) keep one kind and vary only the icon by extension: two looks under one name, confusing for screen readers; (b) a tenth kind, Text, for plain and lightly marked-up text (txt, md, rtf, log), Document for word-processor files (chosen); (c) fold text into Code: wrong for notes and logs.
+- **Reasoning:** people tell "a Word file" from "a text file" at a glance; the name read aloud should say which. Files' own icons are not changed.
+- **Fit:** amends D1611; T814 unchanged (a label only).
+- **Status:** reversible.
+
+## D1615: A narrow message box puts its tools under the text
+
+- **Date:** 2026-12-12. **Decided by:** feature director.
+- **Context:** at 390 and in the 1280 thread pane, attach, Aa, emoji and Send sit beside the text and leave it a few words per line (seen in every wave's screenshots since MSG-C; recorded in MSG-F's UX review).
+- **Alternatives:** (a) hide tools behind a "+" at narrow widths: more room, one more tap for everything; (b) shrink the buttons: below 44 px on phones; (c) tools on their own row under the text when the box is narrow, by the box's own width rather than the screen's (chosen; Slack's layout); (d) leave it.
+- **Reasoning:** the text is what the box is for. A container-width rule covers both the phone and the narrow thread pane with one behaviour and leaves wide boxes exactly as they are. The row's height is part of the reserved composer height, so nothing shifts on open.
+- **Fit:** Slack parity table §3; feel budget (layout shift 0).
+- **Status:** reversible.
+
+## D1616: The leftovers are ranked; small visible fixes go first, then the split, then the message box
+
+- **Date:** 2026-12-12. **Decided by:** feature director, on the operator's request ("rank what is left and build the low-hanging, high-benefit items first"), after a read-only sweep by a worker and a challenge of its ranking.
+- **Context:** 118 open lines in the MESSAGES, EMOJI and NCOMMENTS sections of TODO.md. Each was given an effort (under an hour, a wave, more), a beneficiary (the operator as daily user; quality and safety; the team of future agents and maintainers) and a verdict; suspected stale lines were checked against code and release notes. Result: 25 build now, 52 later, 10 need the operator (9 questions), 31 drop (9 already fixed, 1 duplicate, the rest accepted by design or negligible).
+- **Alternatives considered for the order:** (a) the worker's order, the chunk split first and wave-sized items (narrow message box, files on Threads cards, the phone header dot) above the small ones: it follows the dependency, but nothing visible lands for hours and a usage cut would leave only invisible work; (b) by review label, safety findings first: the safety items here are small courtesies and stray notifications, not leaks, so they do not outrank what people see daily; (c) small visible fixes first, in order of how often a person meets them, then the split, then the largest daily win (chosen); (d) D1613's first plan (split, icons, message box, files on cards): drawn before the triage, it missed six one-hour fixes.
+- **Why the top items won:** the Threads card header and the text/document icon are seen every day and cost almost nothing; the pasted `@channel` and the mention-inside-a-link fix stop real unwanted notifications for a few lines each; the junk-thread address and the archived intro are small visible wrongs. All of them fit in the 1 KB of chunk headroom, so they do not need the split. The split then comes before anything with real UI weight. The narrow message box is the single largest daily benefit but is a wave-sized change, so it follows the split rather than leading.
+- **Decision detail:** the phone header's dot for Messages is ranked high but needs the shell's AppFrame, and two note-comment items (a viewer seeing "Draft saved"; the mention list covering Send) rank in the top ten but live in another lane's files: all three are handed to the root director to assign. The nine operator questions and the drop list went to the root director, who writes the combined shortlist on main.
+- **Fit:** amends D1613 (scope and order); D1606 (room first for anything heavy).
+- **Status:** reversible; the ranking is a snapshot of 2026-12-12.

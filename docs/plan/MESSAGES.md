@@ -415,3 +415,25 @@ Operator decision (2026-12-11, D1610): in Messages, an image attachment keeps sh
 - **No layout change:** the icon takes the box the generic icon has today; rows keep their size, so nothing shifts.
 - **Trust (T814):** the kind is a label only. It is derived from what the server stored at upload and the name; it never changes how a file is served or opened (downloads keep their existing content-type and disposition rules), so a file named `invoice.pdf.exe` or a mislabelled type cannot gain anything beyond a misleading icon; the full name stays visible, and the extension wins over a generic MIME type but a specific stored type is not overridden by a friendlier-looking extension.
 - **Chunk:** the main chunk is at 58.94 KB of 60 KB; the icons and mapping must not push it over. Icons already in the bundle are reused; the mapping (`shared/fileKinds.ts`) and the icon landed in their own small shared chunk that the Messages chunk and the composer parts import statically (D1611). A composer chip and its sent row show the same kind (D1612).
+
+## 14. MSG-I design: low-hanging leftovers first (2026-12-12)
+
+The operator lifted the usage stop on 2026-12-12 and asked for the leftovers to be ranked, with low-hanging, high-benefit items built first (D1616). All 118 open lines of the MESSAGES, EMOJI and NCOMMENTS sections were triaged (25 build now, 52 later, 10 for the operator, 31 to drop); MSG-I takes the top of the Messages part, small items first. Decisions D1613–D1616, threat rows from T815, no migration expected (181 is next).
+
+**Small items first (each under about an hour, fits the current chunk headroom):**
+1. The Threads card header at 390 no longer truncates the agent's name or breaks "run by" over two lines.
+2. Text files and documents look different (D1614): plain text (txt, md, rtf, log) is its own kind, **Text**; word-processor files stay **Document** with a different icon. Ten kinds. T814 unchanged.
+3. Pasting the stored syntax `@[channel](channel:<id>)` asks the `@channel` confirm like a picked one (T811).
+4. A mention written inside a link's text is not a mention: not recorded, no notification, no chip (one rule on the server and the client).
+5. A junk thread segment in the address shows "This thread is not available" instead of falling back silently.
+6. An archived channel's intro shows no "#" box.
+7. A file row's Download link is named "Download" and tied to the file name once for screen readers.
+
+**Then:**
+8. **Chunk room.** Card (blocks) rendering and the agent parts leave the main chunk, under the D1605 rule (fetched at idle and on intent, no reveal delay, reserved space so nothing shifts). Target at most 57 KB after the whole wave (58.97 KB of 60 KB now).
+9. **The message box at narrow widths (D1615).** When the box is narrower than a set width its tools move to a row under the text (attach, Aa, emoji on the left; Send on the right); wide boxes are unchanged; the box's height is reserved so the timeline does not jump.
+10. **If time allows:** files on Threads cards and Mentions (the compact file line search hits have; T815); when the edit box's code cannot load, focus goes to its Retry and Escape closes it; the failed-`@`-list notice at 390 sits directly above the box.
+
+Not in this wave: scroll restore for the views, the phone format row's overflow menu, the phone header's dot for Messages (a shell file), a visual mention token, merging the mention models, the note-comment items (another lane's files).
+
+Threat row T815: a file line on a Threads card or mention row showing the name of a file the viewer cannot read (the line is built from the same per-viewer message view as the row; "File not shared" and removed files show as in the timeline; no new query).
