@@ -99,7 +99,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] D1743: Whiteboards and Collections were checked in code only (their popstate listeners have stable dependencies), not walked in a browser; no seeded whiteboard on the BACKLOG QA server.
 - [ ] MentionTextarea hosts without `friendlyMentions` (goal comments and check-ins, CRM notes; checked in Chrome at 1280 and 390 in bl3c): after Ctrl+Z Chrome selects the restored "@Pri", so the next key replaces it; D1748 collapses it for card boxes only.
 - [ ] Not walked in a browser after BL-2's pick-through-the-browser change: the standup answer box (`QuestionInput` with a mention target) and the ItemTimeline boxes of forms, Town hall and Bookings (same component and code path as the goal comments that were walked).
-- [ ] Button lint at 1280 (bl3c): 8 "padding" findings on the Bin's row actions ("Restore attach-ux.txt", "Delete attach-test.txt forever") once the QA Bin holds files; 0 in bl3's run with an empty Bin. Not investigated; no Bin code changed in bl3c.
 - [ ] D1749: past offset 1,000 the Files page can only say "Add words"; a text-only file ranked below about 1,050 name matches is reachable only with more words.
 - [ ] D1746 (also above): Forward reopens ⌘K empty; after a reload Forward onto a layer's old entry steps back off it instead of reopening the layer (the layer's key is not kept across a reload).
 - [ ] D1744/D1746: a second Forward can be a no-op after drawer → Search → Back, Back (the palette's entry stays ahead and steps back off itself).
@@ -110,8 +109,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] A card opened from the board leaves keyboard focus on the card face behind the dialog, and Tab can reach the sidebar behind a card opened by URL (the card page has no focus trap).
 - [ ] A drawer or palette move waits about 80 ms when another layer is open (`afterDialogsReleased` steps until every layer has released its entry).
 - [ ] For lane MESSAGES: the conversation and thread panes were not walked by lane BACKLOG with D1744/D1746 (no seeded channels on the QA server); Messages' Create a channel and New message dialogs were (reload and Back, bl3fix).
-- [ ] Button lint at 1280: the Bin's row actions (Restore, Delete forever) have 11 px side padding, under the lint's 12 px; they show only when the Bin holds items (none in the lint's usual empty Bin). Nothing overflows (screenshot at 1280 with 4 binned files); either 12 px in `src/bin/bin.css` or an allowlist entry.
-- [ ] Button lint at 390, with a timer running on the QA server: the timer chip's "Stop timer" button on Home and Today is under the 44 px target (not seen with no timer running).
 - [ ] Notes: saving a draft writes its title to the note row, so a viewer or commenter of a shared note sees the draft's title (and a newer "updated" time) in the list and the header before it is published; the draft flag itself is now hidden from them. Fix: keep the published title for readers (a published-title column, or the title of the published version).
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)

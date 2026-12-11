@@ -159,6 +159,12 @@ button.ui-timer:hover:not(:disabled) { border-color: #6f5928; background: #2b261
 .ui-timer-button { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; padding: 0; background: transparent; color: inherit; cursor: pointer; }
 .ui-timer-button:hover { background: rgb(255 255 255 / 10%); }
 .ui-timer-button svg { width: 13px; height: 13px; }
+/* Touch screens: the Pause and Stop buttons take a 44 px target without changing the chip: 7 px of
+   transparent padding (the hover circle stays the 30 px content box) cancelled by a -7 px margin, so the
+   chip's size and the icons' places are as before. */
+@media (pointer: coarse), (max-width: 760px) {
+  .ui-timer-button { width: 44px; height: 44px; margin: -7px; padding: 7px; background-clip: content-box; }
+}
 @keyframes ui-timer-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .ui-timer-dot { animation: none; } }
 @media (max-width: 760px) {

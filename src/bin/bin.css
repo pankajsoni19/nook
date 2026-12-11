@@ -25,7 +25,7 @@
 .bin-row-countdown { color: #c9a85c; }
 .bin-row-status { color: #f3a3ae; }
 .bin-row-actions { display: flex; gap: 6px; }
-.bin-action { min-height: 36px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #303035; border-radius: 9px; padding: 0 11px; background: transparent; color: #d6d6d9; font-size: .78rem; font-weight: 600; cursor: pointer; }
+.bin-action { min-height: 36px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #303035; border-radius: 9px; padding: 0 12px; background: transparent; color: #d6d6d9; font-size: .78rem; font-weight: 600; cursor: pointer; }
 .bin-action:hover:not(:disabled) { background: #202024; border-color: #45454b; }
 .bin-action.danger { color: #f3a3ae; border-color: #3d2529; }
 .bin-action.danger:hover:not(:disabled) { background: #2b181c; border-color: #6a3039; }

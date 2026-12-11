@@ -68,6 +68,7 @@
 /* The drawer (phones): the chip and its buttons are 44 px targets, with its label as in the expanded sidebar. */
 .app-drawer .app-sidebar-timer .ui-timer { min-height: 44px; }
 .app-drawer .app-sidebar-timer :is(.ui-timer-button, .time-topbar-more) { width: 44px; height: 44px; }
+.app-drawer .app-sidebar-timer .ui-timer-button { margin: 0; padding: 0; background-clip: border-box; }
 .app-drawer .app-sidebar-timer .ui-timer-label { display: block; }
 .app-sidebar-account { position: relative; }
 .app-sidebar-account-button { width: 100%; min-width: 0; height: 38px; display: flex; align-items: center; gap: 10px; border: 0; border-radius: 9px; padding: 0 8px; background: transparent; color: #d4d4d8; font: inherit; font-size: .85rem; text-align: left; cursor: pointer; }

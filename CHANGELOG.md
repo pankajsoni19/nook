@@ -13,6 +13,8 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 - **The ☰ dot on phones shows unread messages too.** The dot on the menu button lit only for the Inbox and Notifications; unread Messages showed only once you opened the menu, and were checked only while it was open. The unread count is now checked with the menu closed too (as often as before, and not while the tab is in the background), and the dot lights whenever an app in the menu shows a badge.
 
+- **Easier to tap: the timer's Stop button and the Bin's buttons.** On a phone the running timer's Stop and Pause buttons now take a full-size tap area while the timer looks the same, and the Bin's Restore and Delete forever buttons have the same side spacing as the app's other buttons.
+
 **Forms**
 
 - **Form search through an API key limited to some forms finds all of them.** The assistant's form search with a key that may see only chosen forms could return fewer of them than match, or none, when many other forms matched too. It now searches only the forms the key may see, so the limit counts those.
