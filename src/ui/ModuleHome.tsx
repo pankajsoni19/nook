@@ -117,7 +117,7 @@ export function ModuleHome({ icon: Icon, title, heading, displayName, onHome, on
         {activeSection && heading === undefined && <span className="ui-module-crumb">· {activeSection.label}</span>}</>}
       actions={(primary || (menu && menu.length > 0)) && <div className="ui-module-actions">
         {primary && (primary.compactOnPhone && PrimaryIcon
-          ? <button type="button" className="action-button ui-module-primary-compact" onClick={primary.onClick} disabled={primary.disabled} aria-keyshortcuts={primary.shortcut === false ? undefined : "n"} title={primary.label}><PrimaryIcon aria-hidden="true" /><span className="ui-module-primary-label">{primary.label}</span></button>
+          ? <button type="button" className="action-button ui-module-primary-compact" onClick={primary.onClick} disabled={primary.disabled} aria-keyshortcuts={primary.shortcut === false ? undefined : "n"} aria-label={primary.label} title={primary.label}><PrimaryIcon aria-hidden="true" /><span className="ui-module-primary-label">{primary.label}</span></button>
           : <button type="button" className="action-button" onClick={primary.onClick} disabled={primary.disabled} aria-keyshortcuts={primary.shortcut === false ? undefined : "n"}>{PrimaryIcon && <PrimaryIcon aria-hidden="true" />}{primary.label}</button>)}
         {menu && menu.length > 0 && <MoreMenu label={`More ${title} actions`} items={menu} />}
       </div>} />
