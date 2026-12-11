@@ -4,8 +4,8 @@ import { focusIntoDialog, trapTabKey } from "../files/Dialog";
 import { useReturnFocus } from "../calendar/hooks";
 import { isEditableTarget } from "../ui/moduleKeys";
 import { notify } from "../ui/notify";
-import type { QuickActionDef } from "../workspaceModules/types";
-import { AppSidebar, isMacPlatform, toggleShortcutLabel } from "./AppSidebar";
+import type { QuickActionDef, SidebarBadge, SidebarBadgeHook } from "../workspaceModules/types";
+import { AppSidebar, isMacPlatform, moduleBadgeHook, toggleShortcutLabel } from "./AppSidebar";
 import type { NavItem, NavRecent, NavTree } from "./navModel";
 import { paletteEntries, type PaletteEntry } from "./paletteModel";
 import { paletteResultRenderers, resultGroups, shownApps } from "./paletteSearch";
@@ -26,6 +26,26 @@ import { buildWatch } from "../update/buildWatch";
 import { guardedReload, reloadPage } from "../update/reload";
 import { UpdateNotice, useUpdateState } from "../update/UpdateNotice";
 import "./sidebar.css";
+
+/** Two badges say the same (a hook may build a new object every render). */
+const sameBadge = (a: SidebarBadge | null | undefined, b: SidebarBadge | null | undefined) =>
+  a === b || (!!a && !!b && a.kind === b.kind && a.label === b.label && (a.kind === "dot" || (b.kind === "count" && a.count === b.count)));
+
+/** A badge asks for attention: a dot, or a count above zero (D1769). */
+export const badgeWantsAttention = (badge: SidebarBadge | null | undefined) => !!badge && (badge.kind === "dot" || badge.count > 0);
+
+/** Runs one module's badge hook (D1536) for the frame and reports what it says; draws nothing. */
+function ModuleBadgeSource({ id, hook, current, onBadge }: { id: string; hook: SidebarBadgeHook; current: boolean; onBadge: (id: string, badge: SidebarBadge | null) => void }) {
+  const badge = hook({ current });
+  const shown = useRef<SidebarBadge | null>(null);
+  useEffect(() => {
+    if (sameBadge(shown.current, badge)) return;
+    shown.current = badge;
+    onBadge(id, badge);
+  });
+  useEffect(() => () => onBadge(id, null), [id, onBadge]);
+  return null;
+}
 
 export type AppFrameProps = {
   tree: NavTree;
@@ -113,7 +133,22 @@ export function AppFrame({ tree, displayName, avatarUrl, onNavigate, onAccount, 
   const notificationsShown = tree.primary.some((item) => item.kind === "notifications");
   const inboxCount = useInboxCount(inboxShown);
   const unreadCount = useUnreadNotifications(notificationsShown);
-  const attention = (inboxShown && inboxCount > 0) || (notificationsShown && unreadCount > 0);
+  // D1769: every shown app row's module badge runs here, in the frame, not in its row: the phone
+  // drawer's sidebar is not mounted while closed, so a badge run by its row was never fetched then and
+  // could not light the ☰ dot. One hook per module (the rows only draw the value they are given).
+  const badgeRows = useMemo(() => [...tree.pinned, ...tree.apps].flatMap((item) => {
+    const hook = moduleBadgeHook(item);
+    return hook ? [{ id: item.section, hook, current: item.current }] : [];
+  }), [tree]);
+  const [moduleBadges, setModuleBadges] = useState<Readonly<Record<string, SidebarBadge>>>({});
+  const onBadge = useCallback((id: string, badge: SidebarBadge | null) => setModuleBadges((current) => {
+    if (sameBadge(current[id], badge)) return current;
+    const next = { ...current };
+    if (badge) next[id] = badge; else delete next[id];
+    return next;
+  }), []);
+  const attention = (inboxShown && inboxCount > 0) || (notificationsShown && unreadCount > 0)
+    || badgeRows.some((row) => badgeWantsAttention(moduleBadges[row.id]));
 
   const guardRef = useRef(guard);
   guardRef.current = guard;
@@ -316,6 +351,7 @@ export function AppFrame({ tree, displayName, avatarUrl, onNavigate, onAccount, 
     avatarUrl={avatarUrl}
     inboxCount={inboxShown ? inboxCount : 0}
     unreadCount={notificationsShown ? unreadCount : 0}
+    moduleBadges={moduleBadges}
     onNavigate={(item) => guarded(() => onNavigate(item))}
     onSearch={openPalette}
     onAccount={() => guarded(onAccount)}
@@ -330,6 +366,7 @@ export function AppFrame({ tree, displayName, avatarUrl, onNavigate, onAccount, 
   />;
 
   return <ShellContext.Provider value={shell}>
+    {badgeRows.map((row) => <ModuleBadgeSource key={row.id} id={row.id} hook={row.hook} current={row.current} onBadge={onBadge} />)}
     <div className="app-frame" data-sidebar={mode}>
       {mode !== "drawer" && sidebarElement(false)}
       <div className="app-frame-page">{children}</div>

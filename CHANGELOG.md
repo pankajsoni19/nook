@@ -8,6 +8,10 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 - **Readers no longer see "Draft saved".** On a note shared with you to view or comment, the header showed "Draft saved" whenever the owner had unpublished changes, which told you a draft existed. It now shows the published version you are reading; only the owner and editors see that a draft is waiting.
 
+**Sidebar**
+
+- **The ☰ dot on phones shows unread messages too.** The dot on the menu button lit only for the Inbox and Notifications; unread Messages showed only once you opened the menu, and were checked only while it was open. The unread count is now checked with the menu closed too (as often as before, and not while the tab is in the background), and the dot lights whenever an app in the menu shows a badge.
+
 **Forms**
 
 - **Form search through an API key limited to some forms finds all of them.** The assistant's form search with a key that may see only chosen forms could return fewer of them than match, or none, when many other forms matched too. It now searches only the forms the key may see, so the limit counts those.
