@@ -24,10 +24,18 @@ const ORACLE = `((CASE WHEN c.kind IN ('dm','group_dm') AND cm.muted = 0 AND cm.
 const uuid = (n: number) => `0190c3d2-7b1e-7000-8000-${String(n).padStart(12, "0")}`;
 const USERS = 6;
 
-function fixture(channels: number, perChannel: number, mentionChance: number, seedValue: number) {
+// Running every migration costs about a second per database; migrate once and give each fixture a copy.
+const migrated = (() => {
   const db = new Database(":memory:", { strict: true });
-  db.exec("PRAGMA foreign_keys = ON");
   for (const migration of registeredMigrations) db.transaction(() => migration.up(db))();
+  const image = db.serialize();
+  db.close();
+  return image;
+})();
+
+function fixture(channels: number, perChannel: number, mentionChance: number, seedValue: number) {
+  const db = Database.deserialize(migrated, { strict: true });
+  db.exec("PRAGMA foreign_keys = ON");
   let seed = seedValue;
   const random = () => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed / 2 ** 31; };
   const at = "2026-12-09T00:00:00.000Z";
