@@ -2,6 +2,20 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+**Messages**
+
+- **Text files have their own kind.** `.txt`, `.md`, `.rtf`, `.log` and similar files are now **Text**, with their own icon and filter; **Document** is for Word, OpenDocument and Pages files.
+- **The message box on phones.** When the box is narrow (a phone, the thread pane), attach, formatting and emoji sit on a row under the text with Send on the right, so the text gets the full width. Wide boxes are unchanged.
+- **Pasted `@channel` asks first.** Pasting a message that already holds the channel mention asks the same "Notify all N people?" question as picking `@channel` from the list.
+- **A mention inside a link is not a mention.** An `@name` written inside a link's text stays part of the link: nobody is notified and no chip is drawn.
+- A thread address that is not a real thread id says **This thread is not available** at once.
+- An archived channel's intro no longer shows the `#` box or invites you to post.
+- Screen readers say a file's name once on its row; its button is read as **Download**.
+- Agent names on Threads cards at phone width are shown in full, with "run by" on its own line.
+- Messages loads a little less code up front: card rendering and menu lists load as their own parts, before they are needed and without moving anything on screen.
+
 ## v0.58.0 — 2026-12-11
 
 A booking can now run past midnight, the end of a late call shows its own date, and files in Messages show an icon for their type.
