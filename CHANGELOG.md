@@ -10,6 +10,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 **Bookings**
 
+- **Reloading the booking form keeps the length you chose.** On a booking type with several lengths (for example 30 minutes or 1 hour), choosing 1 hour, picking a time and then reloading the page (or going Back and Forward after a reload) brought the form back with the first length, so it would have booked 30 minutes. The page now remembers the length with the time and the time zone. A damaged or unexpected saved page state now opens the time picker instead of failing.
 - **Older date overrides that end at 23:59 now run to midnight.** Before v0.58.0 the date override form saved "to midnight" as 23:59, so those evenings lost their last times and could never continue past midnight. A date override ending at exactly 23:59 now means the end of the day everywhere (the public page, your own views, rescheduling, the MCP tools) and is shown as 24:00; nothing needs saving again. This also applies to an override sent through the API with an end of 23:59.
 
 **Reports**
