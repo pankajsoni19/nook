@@ -21,8 +21,8 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 Both directors ranked every open line by effort and benefit. Small items that fix a leak, a wrong result or a daily annoyance come first. Lanes build from the top; a line is ticked in its own section when it ships.
 
 Found by BL-6's review on 2026-12-12, older behaviour, top of the list (lane BACKLOG, being fixed before the next release):
-- [ ] **Viewers and commenters see a draft's title** — every draft save writes the draft's first line into `notes.title` (server/noteDrafts.ts), and the note list and note read return it; `updated_at` moves too. Non-editors must get the published version's title and time.
-- [ ] **Never-published notes are listed to readers** — `readableNotePredicate` (server/access.ts) has no published check, so a draft-only note in a shared folder shows in every reader's list and opens as 409. Filter it for non-editors and answer 404.
+- [x] **Viewers and commenters see a draft's title** — every draft save writes the draft's first line into `notes.title` (server/noteDrafts.ts), and the note list and note read return it; `updated_at` moves too. Non-editors must get the published version's title and time. Fixed (D1764, T862): readers get the published title and time on every surface, and lists shown to them sort by that time.
+- [x] **Never-published notes are listed to readers** — `readableNotePredicate` (server/access.ts) has no published check, so a draft-only note in a shared folder shows in every reader's list and opens as 409. Filter it for non-editors and answer 404. Fixed (D1764): left out of every reader list, search and count; 404 with the unknown-id body.
 
 Lane MESSAGES, wave MSG-I, in order:
 1. Threads card header cut off at 390.
@@ -61,6 +61,7 @@ Questions for the operator are in "Waiting on the operator" below.
 
 ## Leftovers (lane BACKLOG; decisions in docs/plan/BACKLOG_DECISIONS.md)
 
+- [ ] D1764 follow-up (possible): stop writing the draft's title into `notes.title` (`writeDraftLocked`, server/noteDrafts.ts:60-63) so the row holds only published facts; then readers need no per-caller title/time expression. Bigger: the owner's and editors' lists, sorting, the draft search row and every reader of `notes.title` change. Until then any new surface must name notes through `readableNote` or `callerNoteTitleSql`/`callerNoteUpdatedAtSql` (server/access.ts).
 - [ ] D1766: the editor lists were walked in a browser in a note only; card descriptions and comments use the same extensions (unit tests cover the mechanism, not those screens). The card → Move to… layer was not re-walked in BL-6 (no seeded board on the BACKLOG QA server); drawer and ⌘K were.
 - [ ] D1766: after Back closed a list, its entry stays as a Forward entry that steps back off itself (as for every layer with no reopen); typing `:` or @ drops the browser's other Forward entries (the D1746 trade-off). Real phones (on-screen keyboard, Android back gesture while the keyboard is up) not tried: only Chrome's touch emulation at 390.
 
@@ -143,7 +144,6 @@ Questions for the operator are in "Waiting on the operator" below.
 - [ ] A card opened from the board leaves keyboard focus on the card face behind the dialog, and Tab can reach the sidebar behind a card opened by URL (the card page has no focus trap).
 - [ ] A drawer or palette move waits about 80 ms when another layer is open (`afterDialogsReleased` steps until every layer has released its entry).
 - [ ] For lane MESSAGES: the conversation and thread panes were not walked by lane BACKLOG with D1744/D1746 (no seeded channels on the QA server); Messages' Create a channel and New message dialogs were (reload and Back, bl3fix).
-- [ ] Notes: saving a draft writes its title to the note row, so a viewer or commenter of a shared note sees the draft's title (and a newer "updated" time) in the list and the header before it is published; the draft flag itself is now hidden from them. Fix: keep the published title for readers (a published-title column, or the title of the published version).
 
 ## Leftovers (lane EMOJI; plan in docs/plan/EMOJI.md)
 

@@ -7,6 +7,8 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 **Notes**
 
 - **Readers no longer see "Draft saved".** On a note shared with you to view or comment, the header showed "Draft saved" whenever the owner had unpublished changes, which told you a draft existed. It now shows the published version you are reading; only the owner and editors see that a draft is waiting.
+- **Readers see a note's published title and time, never the draft's.** When the owner or an editor was working on a draft, people who can only view or comment saw the draft's new title and its last-saved time in the notes list, on the note, in search, in collection links and in other places that name the note, while the text was still the published version. Everywhere now shows them the published title and the time it was published, and lists shared with them keep their order while someone edits a draft.
+- **A note that was never published is hidden from readers.** A note still in its first draft no longer appears in a shared folder's list, search, or counts for people who cannot edit it, and opening its link says "Note not found", the same as for a note you cannot see. It appears for them once it is published. The owner and editors see it as before.
 - **The @ list in note comments no longer covers the Comment button.** Typing @ in a note's comment or reply box opened the list of people over the box's Comment, Reply and attach buttons. The list now opens above the line you are typing on (or, with no room there, below the buttons), on phones and computers.
 
 **Sidebar**
