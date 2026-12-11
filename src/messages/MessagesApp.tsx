@@ -34,7 +34,7 @@ import { agentsHint } from "../ui/mentions/mentionTokensModel";
 import { mentionsRowCount, threadActivityMark, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel, type PendingMessage } from "./timelineModel";
-import { asksChannelMention, channelKeysAllowed, forwardNoteAsks, mayHoldStoredChannelMention, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
+import { asksChannelMention, channelKeysAllowed, channelMentionQuestion, forwardNoteAsks, holdsAnyChannelMention, holdsStoredChannelMention, mayHoldStoredChannelMention, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
 import { useMessageStream, type StreamState } from "./useMessageStream";
 import { beginSwitch, endSwitch } from "./perf";
 import { cardBlockedReason } from "./cardActionsModel";
@@ -376,7 +376,12 @@ export default function MessagesApp(props: WorkspaceAppProps) {
         if (!texts.some((text) => text.includes("@channel") || mayHoldStoredChannelMention(text))) return true;
         return (async () => {
           const view = store.state.caches[thread.channel.id]?.view ?? await store.loadChannel(thread.channel.id).catch(() => null);
-          if (!view) return true;
+          // MSG-J review (D1621): a view that cannot load is never a yes: an @channel for this conversation asks, with no count.
+          if (!view) {
+            if (!texts.some((text) => holdsAnyChannelMention(text, thread.channel.id))) return true;
+            const where = isDmKind(thread.channel.kind) ? conversationTitle(thread.channel, me.id) : `#${thread.channel.name}`;
+            return askChannelMention({ confirm: confirm.ask }, where)(null, opener);
+          }
           const rule = channelMentionRule(view);
           if (!texts.some((text) => asksChannelMention(text, rule, view.id))) return true;
           return askChannelMention({ confirm: confirm.ask }, channelWhere(view, me.id))(rule.reach, opener);
@@ -457,9 +462,10 @@ export default function MessagesApp(props: WorkspaceAppProps) {
         askChannel={async (targets, comment, opener) => {
           // MSG-J (D1620): each target whose own stored @channel the note holds, and that is large, asks in turn.
           for (const target of targets) {
-            if (!comment.toLowerCase().includes(`(channel:${target.id.toLowerCase()}`)) continue;
+            if (!holdsStoredChannelMention(comment, target.id)) continue;
             const view = store.state.caches[target.id]?.view ?? await store.loadChannel(target.id).catch(() => null);
-            if (!view) continue;
+            // MSG-J review (D1621): a view that cannot load is never a yes: ask with no count.
+            if (!view) { if (!await askChannelMention({ confirm: confirm.ask }, target.label)(null, opener)) return false; continue; }
             const rule = channelMentionRule(view);
             if (forwardNoteAsks(comment, rule, view.id) && !await askChannelMention({ confirm: confirm.ask }, channelWhere(view, me.id))(rule.reach, opener)) return false;
           }
@@ -561,8 +567,8 @@ const channelWhere = (view: ChannelView, me: string) => isDmKind(view.kind) ? co
  * MSG-F (D1597): the question before an `@channel` reaches a large conversation (the app's confirm: a
  * history layer, so Back at 390 is Cancel; Enter confirms; focus goes back to the box).
  */
-const askChannelMention = (shared: Pick<Shared, "confirm">, where: string) => (reach: number, opener: HTMLElement | null) =>
-  shared.confirm({ title: `Notify all ${reach} people in ${where}?`, message: `@channel sends everyone in ${where} a notification about this message.`, confirmLabel: "Send", opener });
+const askChannelMention = (shared: Pick<Shared, "confirm">, where: string) => (reach: number | null, opener: HTMLElement | null) =>
+  shared.confirm({ ...channelMentionQuestion(where, reach), confirmLabel: "Send", opener });
 
 function findMessage(store: MessagesStore, id: string): MessageView | null {
   for (const cache of Object.values(store.state.caches)) { const hit = cache.messages.find((item) => item.id === id); if (hit) return hit; }

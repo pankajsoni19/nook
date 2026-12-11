@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { asksChannelMention, forwardNoteAsks, holdsStoredChannelMention, mayHoldStoredChannelMention } from "../src/messages/composerModel";
+import { asksChannelMention, channelMentionQuestion, forwardNoteAsks, holdsAnyChannelMention, holdsStoredChannelMention, mayHoldStoredChannelMention } from "../src/messages/composerModel";
 import { briefFiles } from "../src/messages/viewsPageModel";
 
 /** Messages MSG-J (D1620): pure rules. */
@@ -33,6 +33,17 @@ describe("forwardNoteAsks (item A)", () => {
       expect(asksChannelMention(note, large, ID)).toBe(true);
     }
     expect(holdsStoredChannelMention(`@[channel](CHANNEL:${OTHER})`, ID)).toBe(false);
+  });
+
+  test("review (D1621): the question with a count, and without one when the view could not load", () => {
+    expect(channelMentionQuestion("#design", 35)).toEqual({ title: "Notify all 35 people in #design?", message: "@channel sends everyone in #design a notification about this message." });
+    expect(channelMentionQuestion("#design", null)).toEqual({ title: "Notify everyone in #design?", message: "@channel sends everyone in #design a notification about this message." });
+    // With no rule known, a typed or stored @channel for this conversation counts; another id, code, or none does not.
+    expect(holdsAnyChannelMention("@channel look", ID)).toBe(true);
+    expect(holdsAnyChannelMention(`@[channel](Channel:${ID})`, ID)).toBe(true);
+    expect(holdsAnyChannelMention(`@[channel](channel:${OTHER})`, ID)).toBe(false);
+    expect(holdsAnyChannelMention("`@channel`", ID)).toBe(false);
+    expect(holdsAnyChannelMention("hello", ID)).toBe(false);
   });
 });
 

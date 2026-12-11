@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { installDom } from "./support/dom";
-import { emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
+import { answer, emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
 import { CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import type { ChannelYou, MessageFile, MessageView } from "../shared/messages";
 import { resetLazyParts } from "../src/messages/lazyPart";
@@ -101,6 +101,71 @@ describe("a forward's note asks before @channel reaches a large conversation (MS
       expect(forwards(server)[0]!.body.comment).toBe(note);
       view.unmount();
     }
+  });
+
+  test("review (D1621): a target whose view cannot load asks with no count; Cancel sends nothing and keeps the note", async () => {
+    const DESIGN = "0d0d0d0d-0000-4000-8000-000000000003";
+    const fake = big();
+    fake.channels.push(summary({ id: DESIGN, shortId: "designabcd", name: "design", notify: "mentions", notifyIsDefault: true, muted: false, starred: false, archivedAt: null, activitySeq: 0 }));
+    const { view, server } = await open(fake);
+    server.override("GET", new RegExp(`^/messages/channels/${DESIGN}$`), () => answer(500, { error: "Down" }));
+    await pick(view, rowWith("Latest from Priya")!, "Forward message");
+    await view.waitFor(() => q(".msg-forward-dialog"));
+    const search = q(".msg-forward-search input") as HTMLInputElement;
+    await typeInto(search, "design");
+    await key(search, { key: "Enter" });
+    await view.waitFor(() => q(".msg-target-chip"));
+    const note = `@[channel](Channel:${DESIGN}) look`;
+    await typeInto(q(".msg-forward-comment") as HTMLTextAreaElement, note);
+    await view.click(q(".msg-forward-dialog button[type=submit]")!);
+    const asked = await view.waitFor(() => dialog());
+    expect(asked.querySelector("h2")?.textContent).toBe("Notify everyone in #design?");
+    expect(server.callsTo("GET", new RegExp(`/messages/channels/${DESIGN}$`)).length).toBeGreaterThan(0);
+    await view.click([...asked.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!);
+    await view.waitFor(() => dialog() ? null : true);
+    expect(q(".msg-forward-dialog")).not.toBeNull();
+    expect((q(".msg-forward-comment") as HTMLTextAreaElement).value).toBe(note);
+    expect(forwards(server).length).toBe(0);
+  });
+});
+
+describe("the Threads quick reply when the conversation's view cannot load (review D1621)", () => {
+  const ROOT = messageId(1);
+  const brief = { id: CHANNEL_ID, shortId: SHORT_ID, kind: "public", name: "engineering", title: "engineering", people: [], href: `/messages/${SEGMENT}` } as never;
+  const posts = (server: ReturnType<typeof fakeServer>) => server.callsTo("POST", /\/messages\/channels\/[^/]+\/messages$/);
+  const dialog = () => q(".app-confirm-layer [role='dialog']");
+  const box = () => q(".msg-thread-card .msg-quick-reply-input") as HTMLTextAreaElement | null;
+  const start = async () => {
+    const root = message(1, { markdown: "Root question", following: true, threadUnread: 1, replyCount: 1 });
+    const replies = [message(2, { threadRootId: ROOT, markdown: "First answer" })];
+    const fake = data([root], { b: { mentionable: [{ ...PRIYA, member: true }], threads: [{ root, latestReplies: replies, unread: 1, channel: brief }] } });
+    fake.threads[ROOT] = replies;
+    emulate({});
+    const server = fakeServer(fake);
+    server.override("GET", new RegExp(`^/messages/channels/(${CHANNEL_ID}|${SHORT_ID})$`), () => answer(500, { error: "Down" }));
+    const view = await mountMessages({ role: "admin", path: ["threads"] });
+    return { view, server, input: await view.waitFor(() => box()) };
+  };
+
+  test("an @channel for the conversation asks with no count; Cancel sends nothing and keeps the text", async () => {
+    const { view, server, input } = await start();
+    const stored = `@[channel](Channel:${CHANNEL_ID}) heads up`;
+    await typeInto(input, stored);
+    await key(input, { key: "Enter" });
+    const asked = await view.waitFor(() => dialog());
+    expect(asked.querySelector("h2")?.textContent).toBe("Notify everyone in #engineering?");
+    await view.click([...asked.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!);
+    await view.waitFor(() => dialog() ? null : true);
+    expect(posts(server).length).toBe(0);
+    expect(box()!.value).toBe(stored);
+  });
+
+  test("a reply without @channel still sends with no question", async () => {
+    const { view, server, input } = await start();
+    await typeInto(input, "plain words");
+    await key(input, { key: "Enter" });
+    await view.waitFor(() => posts(server).length === 1 ? true : null);
+    expect(dialog()).toBeNull();
   });
 });
 

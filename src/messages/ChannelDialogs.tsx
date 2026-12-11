@@ -68,7 +68,9 @@ export function ForwardDialog({ message, channels, me, onClose, onForward, askCh
     // Asked once, before the first try (a files confirm after it is the same send).
     if (!confirmFiles && askChannel && mayHoldStoredChannelMention(note)) {
       asking.current = true;
-      const go = await Promise.resolve(askChannel(chosen, note, opener)).catch(() => true).finally(() => { asking.current = false; });
+      // MSG-J review (D1621): a check that fails is never a yes: the dialog stays, with its error line.
+      let go = false;
+      try { go = await askChannel(chosen, note, opener); } catch (reason) { setError(failureText(reason, "Could not forward the message")); return; } finally { asking.current = false; }
       if (!go) return;
     }
     setBusy(true);

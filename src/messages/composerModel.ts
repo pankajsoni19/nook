@@ -195,6 +195,25 @@ export function holdsStoredChannelMention(text: string, channelId: string): bool
  */
 export const mayHoldStoredChannelMention = (text: string) => /\(channel:/i.test(text);
 
+/** Any rule that asks: `channelMentionAsks` with it reads only whether the text holds a typed `@channel`. */
+const ANY_REACH: ChannelMentionRule = { allowed: true, blocked: null, reach: MESSAGE_LIMITS.channelMentionOpenMax };
+
+/**
+ * MSG-J review (D1621): whether a text mentions `@channel` for this conversation in any form (typed or
+ * stored), with no rule known: used when the conversation's view cannot load, where a failure is never a yes.
+ */
+export const holdsAnyChannelMention = (text: string, channelId: string) =>
+  channelMentionAsks(text, ANY_REACH) || holdsStoredChannelMention(text, channelId);
+
+/**
+ * MSG-F (D1597): the question before an `@channel` reaches a large conversation. MSG-J review (D1621):
+ * with no count (`reach` null) when the conversation's view could not load.
+ */
+export const channelMentionQuestion = (where: string, reach: number | null) => ({
+  title: reach === null ? `Notify everyone in ${where}?` : `Notify all ${reach} people in ${where}?`,
+  message: `@channel sends everyone in ${where} a notification about this message.`
+});
+
 /**
  * MSG-I (T811, D1597): whether sending (or saving an edit) asks first: a typed or picked `@channel`, as
  * before, or the stored syntax for this conversation. An edit asks only when it adds one (`before`).
