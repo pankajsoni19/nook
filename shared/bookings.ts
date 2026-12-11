@@ -122,6 +122,34 @@ export function dayIntervals(schedule: ScheduleInput, date: string): Interval[] 
   })).filter((interval) => interval.end > interval.start);
 }
 
+/** One local date's ranges: its override if any (null = closed), else its weekday's. */
+const rangesOn = (schedule: ScheduleInput, date: string): TimeRange[] =>
+  Object.hasOwn(schedule.overrides, date) ? schedule.overrides[date] ?? [] : schedule.weekly[WEEKDAY_KEYS[weekdayIndex(dateToDay(date))]!] ?? [];
+
+/**
+ * Where a range ending at 24:00 on `date` really ends once joined across midnight (D1753, D1754):
+ * the next date's first range when it starts at 00:00 (after both dates' overrides), and on through
+ * further all-day dates as far as a slot of `durationMin` can reach. Null when nothing joins, so
+ * the range keeps its 24:00 end and today's rules. Midnight is the schedule's own (D1755); 24:00 of
+ * one date is the same instant as 00:00 of the next however DST moves it (D1756).
+ */
+export function joinedEnd(schedule: ScheduleInput, date: string, durationMin: number): number | null {
+  let end: number | null = null;
+  let day = date;
+  // A slot starts before 24:00, so it can reach at most ceil(duration / 1 day) dates further.
+  for (let hop = 0; hop < Math.ceil(durationMin / 1440); hop += 1) {
+    day = addDays(day, 1);
+    const first = rangesOn(schedule, day)[0];
+    if (!first || first.from !== "00:00") break;
+    end = first.to === "24:00" ? zonedToUtc(`${addDays(day, 1)}T00:00`, schedule.tz) : zonedToUtc(`${day}T${first.to}`, schedule.tz);
+    if (first.to !== "24:00") break;
+  }
+  return end;
+}
+
+/** A booking's end shown with its own date when it falls on a later local date than its start (D1757). */
+export const endsOnLaterDate = (startIso: string, endIso: string, tz: string) => localDate(Date.parse(endIso), tz) > localDate(Date.parse(startIso), tz);
+
 /**
  * Bookable starts (UTC ms, ascending) within [fromMs, toMs) for one host (D1000):
  * schedule ranges in the schedule's zone (candidates step by the interval in wall-clock time from
@@ -156,10 +184,13 @@ export function computeSlots(schedule: ScheduleInput, rules: SlotRules, input: {
     if (rules.dateTo && date > rules.dateTo) continue;
     if (rules.dailyLimit && (perDay.get(date) ?? 0) >= rules.dailyLimit) continue;
     if (rules.weeklyLimit && (perWeek.get(weekOf(date)) ?? 0) >= rules.weeklyLimit) continue;
-    const ranges = Object.hasOwn(schedule.overrides, date) ? schedule.overrides[date] ?? [] : schedule.weekly[WEEKDAY_KEYS[weekdayIndex(dateToDay(date))]!] ?? [];
+    const ranges = rangesOn(schedule, date);
     for (const range of ranges) {
-      const rangeEnd = range.to === "24:00" ? zonedToUtc(`${addDays(date, 1)}T00:00`, schedule.tz) : zonedToUtc(`${date}T${range.to}`, schedule.tz);
-      const endMinute = range.to === "24:00" ? 1440 : minutesOf(range.to);
+      // A range ending at 24:00 joins the next day's range starting at 00:00 (D1753): its end is the joined end.
+      const joined = range.to === "24:00" ? joinedEnd(schedule, date, rules.durationMin) : null;
+      const rangeEnd = joined ?? (range.to === "24:00" ? zonedToUtc(`${addDays(date, 1)}T00:00`, schedule.tz) : zonedToUtc(`${date}T${range.to}`, schedule.tz));
+      // Unjoined ranges keep the wall-clock bound they always had; a joined one is bounded by its real end only.
+      const endMinute = joined !== null ? Number.POSITIVE_INFINITY : range.to === "24:00" ? 1440 : minutesOf(range.to);
       for (let minute = minutesOf(range.from); minute + rules.durationMin <= endMinute; minute += rules.intervalMin) {
         if (minute >= 1440) break;
         const start = zonedToUtc(`${date}T${timeOf(minute)}`, schedule.tz);
@@ -208,6 +239,11 @@ export function formatWhen(startIso: string, endIso: string, tz: string, locale 
   const end = new Date(endIso);
   const day = new Intl.DateTimeFormat(locale, { timeZone: tz, weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(start);
   const time = new Intl.DateTimeFormat(locale, { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  // An end on a later local date carries its own date (D1757): "Mon 14 Dec 2026, 23:30 – Tue 15 Dec 2026, 00:30".
+  if (endsOnLaterDate(startIso, endIso, tz)) {
+    const endDay = new Intl.DateTimeFormat(locale, { timeZone: tz, weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(end);
+    return `${day}, ${time.format(start)} – ${endDay}, ${time.format(end)} (${tz.replace(/_/g, " ")})`;
+  }
   return `${day}, ${time.format(start)}–${time.format(end)} (${tz.replace(/_/g, " ")})`;
 }
 
