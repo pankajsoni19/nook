@@ -121,6 +121,8 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 
 ## Leftovers (lane MESSAGES; plan in docs/plan/MESSAGES.md)
 
+- [ ] MSG-H (nit): the PDF icon is Files' `FileType` icon, so both apps match, but at 18 px it reads a little like a text file; a clearer PDF mark would need changing Files too (D1612).
+- [ ] Messages (LOW, a11y, older than MSG-H): a file row's Download link repeats the file name to screen readers.
 - [ ] MSG-D server (LOW): an incoming webhook's `username` is folded for case and diacritics only; look-alike letters from other scripts (Cyrillic "а" for Latin "a") can still imitate a member's name (the BOT badge always shows).
 - [x] MSG-D server (LOW): the per-webhook outgoing cap (60 a minute), the incoming 60 a minute, Send again / Test (10 a minute) and card clicks are counted in memory: a restart resets them. Closed: accepted, D1600.
 - [ ] MSG-D server (LOW): outgoing deliveries go one at a time per webhook, in order, so a failing delivery holds the webhook's later ones through its retries (up to about 7 h) unless it is paused first (20 failed attempts).
