@@ -36,8 +36,9 @@ describe("routes (D1515)", () => {
     expect(parseMessagesSegments([`Engineering-${SHORT_ID.toUpperCase()}`])).toEqual([`engineering-${SHORT_ID}`]);
     expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "t", UUID])).toEqual([`engineering-${SHORT_ID}`, "t", UUID]);
     expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "m", UUID])).toEqual([`engineering-${SHORT_ID}`, "m", UUID]);
-    // A bad message id, an unknown kind, extra segments: the channel alone.
-    expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "t", "not-a-uuid"])).toEqual([`engineering-${SHORT_ID}`]);
+    // MSG-I (D1617): a malformed thread id keeps its address (the pane says "not available"); an unknown kind, extra segments: the channel alone.
+    expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "t", "not-a-uuid"])).toEqual([`engineering-${SHORT_ID}`, "t", "not-a-uuid"]);
+    expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "m", "not-a-uuid"])).toEqual([`engineering-${SHORT_ID}`]);
     expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "x", UUID])).toEqual([`engineering-${SHORT_ID}`]);
     expect(parseMessagesSegments([`engineering-${SHORT_ID}`, "t", UUID, "more"])).toEqual([`engineering-${SHORT_ID}`]);
     expect(parseMessagesSegments(["<script>"])).toEqual([]);

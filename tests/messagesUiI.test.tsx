@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { installDom } from "./support/dom";
-import { emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
+import { browser, emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
 import { CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import type { ChannelYou, MessageFile, MessageView } from "../shared/messages";
 
@@ -145,5 +145,34 @@ describe("a mention inside a link's text is not a mention (MSG-I 4, D1617)", () 
     const beside = rowWith("has")!;
     expect(beside.querySelectorAll(".msg-mention")).toHaveLength(1);
     expect(beside.querySelector("a[href='https://example.test/doc']")).not.toBeNull();
+  });
+});
+
+describe("a junk thread segment says so (MSG-I 5, D1617)", () => {
+  test("opened directly: \"This thread is not available\", no request for it, the address stays", async () => {
+    const { view, server } = await open(data(), { path: [SEGMENT, "t", "not-an-id"] });
+    const pane = await view.waitFor(() => q(".msg-thread-pane"));
+    await view.waitFor(() => pane.textContent?.includes("This thread is not available") ? true : null);
+    expect(pane.querySelector(".msg-composer-input")).toBeNull();
+    expect(window.location.pathname).toBe(`/messages/${SEGMENT}/t/not-an-id`);
+    expect(server.callsTo("GET", /\/messages\/[^/]+\/thread/).length).toBe(0);
+  });
+
+  test("reached from the channel, Back returns to it and Forward shows the same state", async () => {
+    const { view, server } = await open(data());
+    await view.waitFor(() => rowWith("Latest from Priya"));
+    const { act } = await import("react");
+    await act(async () => {
+      window.history.pushState({}, "", `/messages/${SEGMENT}/t/12345`);
+      window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+    });
+    await view.waitFor(() => q(".msg-thread-pane")?.textContent?.includes("This thread is not available") ? true : null);
+    await browser(view, "back");
+    await view.waitFor(() => q(".msg-thread-pane") ? null : true);
+    expect(window.location.pathname).toBe(`/messages/${SEGMENT}`);
+    await browser(view, "forward");
+    await view.waitFor(() => q(".msg-thread-pane")?.textContent?.includes("This thread is not available") ? true : null);
+    expect(window.location.pathname).toBe(`/messages/${SEGMENT}/t/12345`);
+    expect(server.callsTo("GET", /\/messages\/[^/]+\/thread/).length).toBe(0);
   });
 });

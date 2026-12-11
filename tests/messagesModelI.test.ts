@@ -1,6 +1,33 @@
 import { describe, expect, test } from "bun:test";
 import { asksChannelMention, channelNoteFor, holdsStoredChannelMention } from "../src/messages/composerModel";
 import type { ChannelMentionRule } from "../src/ui/mentions/mentionTokensModel";
+import { formatMessagesPath, malformedThreadId, messagesRoute, parseMessagesSegments, phonePane, routeSegments } from "../src/messages/routeModel";
+
+describe("a junk thread segment (MSG-I 5, D1617)", () => {
+  const SEG = "general-3qovxl65ot";
+  const UUID = "01a25a77-e2e6-76de-b14a-0ee1e776b0b6";
+  test("a malformed thread id keeps its address and is a thread route the pane marks malformed", () => {
+    for (const junk of ["not-an-id", "123", "01a25a77", "Zz_top"]) {
+      const path = parseMessagesSegments([SEG, "t", junk]);
+      expect(path).toEqual([SEG, "t", junk]);
+      const route = messagesRoute(path);
+      expect(route).toMatchObject({ view: "channel", segment: SEG, threadId: junk, messageId: null });
+      expect(phonePane(route)).toBe("thread");
+      expect(formatMessagesPath(routeSegments(route))).toBe(`/messages/${SEG}/t/${junk}`);
+      expect(malformedThreadId(junk)).toBe(true);
+    }
+    expect(malformedThreadId(UUID)).toBe(false);
+    expect(malformedThreadId(null)).toBe(false);
+  });
+
+  test("other shapes keep the module's convention: the channel alone (the address is rewritten to it)", () => {
+    expect(parseMessagesSegments([SEG, "junk"])).toEqual([SEG]);
+    expect(parseMessagesSegments([SEG, "t"])).toEqual([SEG]);
+    expect(parseMessagesSegments([SEG, "t", "x", "y"])).toEqual([SEG]);
+    expect(parseMessagesSegments([SEG, "m", "junk"])).toEqual([SEG]);
+    expect(parseMessagesSegments([SEG, "t", UUID.toUpperCase()])).toEqual([SEG, "t", UUID]);
+  });
+});
 
 /** Messages MSG-I: model rules (D1617). */
 

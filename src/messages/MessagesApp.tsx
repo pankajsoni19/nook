@@ -25,9 +25,9 @@ import { LAYER } from "./layers";
 import { useLayerOpener, whenHistorySettled } from "../historyDialogs";
 import { ChannelIntro, Timeline } from "./Timeline";
 import { addMembers, failureText, errorStatus } from "./api";
-import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseMessagesRoute, phonePane, threadPathIn, threadPlace, type MessagesRoute } from "./routeModel";
+import { absoluteHref, channelSegment, formatMessagesPath, malformedThreadId, messagesRoute, parseMessagesRoute, phonePane, threadPathIn, threadPlace, type MessagesRoute } from "./routeModel";
 import { messagesStoreFor, useMessagesState, type MessagesStore } from "./store";
-import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChannel } from "./storeModel";
+import { adjacentChannel, channelIdForShortId, emptyThread, lastOwnEditable, nextUnreadChannel, type ThreadCache } from "./storeModel";
 import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmBot, dmIntroText, isSelfDm } from "./dmModel";
 import { authorActivity, channelMentionRule, plainMentions } from "../ui/mentions/mentionTokensModel";
 import { agentsHint } from "../ui/mentions/mentionTokensModel";
@@ -1068,9 +1068,15 @@ function closeThread(shared: Shared, channel: ChannelView, rootId: string) {
 
 // ---------------------------------------------------------------- the thread
 
+/** MSG-I (D1617): what a malformed thread id shows: not available, nothing to load. */
+const MALFORMED_THREAD: ThreadCache = { ...emptyThread(""), loaded: true, gone: true };
+
 function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; channel: ChannelView; rootId: string; active: boolean }) {
   const { store } = shared;
-  const thread = useMessagesState(store, (state) => state.threads[rootId] ?? null);
+  const loadedThread = useMessagesState(store, (state) => state.threads[rootId] ?? null);
+  // MSG-I (D1617): a malformed id in the address is "not available" at once, with no request.
+  const malformed = malformedThreadId(rootId);
+  const thread = malformed ? MALFORMED_THREAD : loadedThread;
   // MSG-F (D1596): a thread of another conversation, opened under this one: its own conversation's
   // address replaces this one (no new history entry), and nothing of it shows here meanwhile. When that
   // conversation cannot be opened, the thread is "not available", as a made-up id is (T810).
@@ -1091,7 +1097,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   const paneRef = useRef<HTMLElement>(null);
   const refocus = useCallback(() => { paneRef.current?.querySelector<HTMLTextAreaElement>(".msg-composer-input")?.focus({ preventScroll: true }); }, []);
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => { void store.loadThread(rootId, channel.id).catch(() => undefined); }, [rootId, channel.id, store, attempt]);
+  useEffect(() => { if (!malformed) void store.loadThread(rootId, channel.id).catch(() => undefined); }, [rootId, channel.id, store, attempt, malformed]);
   useEditRequests(true, (id) => { if (active && (thread?.replies.some((item) => item.id === id) || thread?.root?.id === id)) setEditingId(id); });
   const actions = useRowActionsValue(shared, channel, { inThread: true, editing: { id: editingId, set: setEditingId }, setPicking: setPickingId, onRefocus: refocus });
   const close = () => closeThread(shared, channel, rootId);

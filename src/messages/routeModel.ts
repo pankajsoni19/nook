@@ -29,12 +29,18 @@ const SEGMENT = /^[a-z0-9_-]{1,140}$/;
 
 export const isMessageId = (value: string | undefined): value is string => typeof value === "string" && MESSAGE_ID.test(value);
 
+/** MSG-I (D1617): a thread route's id that cannot name a message (the pane shows "not available" and asks nothing). */
+export const malformedThreadId = (id: string | null | undefined) => typeof id === "string" && !isMessageId(id);
+
 /** The module's canonical segments for a URL's segments after `/messages` (anything malformed is the list). */
 export function parseMessagesSegments(segments: readonly string[]): string[] {
   const [first, kind, id] = segments.map((segment) => segment.toLowerCase());
   if (isViewSegment(first)) return segments.length === 1 ? [first] : [];
   if (!first || !SEGMENT.test(first) || !shortIdOfSegment(first)) return [];
   if ((kind === "t" || kind === "m") && isMessageId(id) && segments.length === 3) return [first, kind, id];
+  // MSG-I (D1617): a malformed thread id keeps its address and says "This thread is not available" (as an
+  // unknown id does), without asking the server; any other unknown trailing segment opens the channel.
+  if (kind === "t" && segments.length === 3 && segments[2]) return [first, "t", segments[2]];
   // MSG-C (D1555): the Pins panel is a route of its own (the thread pane's place; a full pane on phones, Back closes it).
   if (kind === "pins" && segments.length === 2) return [first, "pins"];
   // MSG-D (review B4): a webhook's bell row opens the channel's details at Integrations, that webhook highlighted.
@@ -51,7 +57,7 @@ export function messagesRoute(path: readonly string[], search = ""): MessagesRou
   const shortId = shortIdOfSegment(segment);
   if (!segment || !shortId) return { view: "home" };
   if (kind === "integrations") return { view: "channel", segment, shortId, threadId: null, messageId: null, panel: "integrations", webhookId: isMessageId(id) ? id : null };
-  return { view: "channel", segment, shortId, threadId: kind === "t" && isMessageId(id) ? id : null, messageId: kind === "m" && isMessageId(id) ? id : null, ...(kind === "pins" ? { panel: "pins" as const } : {}) };
+  return { view: "channel", segment, shortId, threadId: kind === "t" && id ? id : null, messageId: kind === "m" && isMessageId(id) ? id : null, ...(kind === "pins" ? { panel: "pins" as const } : {}) };
 }
 
 /** A route's segments (what WorkspaceRoute.path holds). */
