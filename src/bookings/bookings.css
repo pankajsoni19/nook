@@ -42,6 +42,8 @@ fieldset.bk-panel > legend + * { clear: both; }
 .bk-row-open:hover, .bk-row-open:focus-visible { background: #18181b; outline: 0; }
 .bk-row-time { display: grid; color: #ededee; font-size: .84rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .bk-row-time span { color: #929299; font-size: .74rem; font-weight: 500; }
+/* "ends Sun 13 Dec" may wrap after "ends" in the narrow time column, never inside the date. */
+.bk-row-ends-date { white-space: nowrap; }
 .bk-row-main { display: grid; min-width: 0; }
 .bk-row-main strong { overflow: hidden; color: #ededee; font-size: .88rem; text-overflow: ellipsis; white-space: nowrap; }
 .bk-row-main span { overflow: hidden; color: #929299; font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }

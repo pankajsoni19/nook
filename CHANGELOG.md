@@ -10,6 +10,11 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - **The end shows its own date.** Wherever a booking's end is shown (emails, the confirmation page, the booking form, your list and the booking's page), an end on the next day shows that day's date, for example "Mon, 14 Dec 2026, 23:30 – Tue, 15 Dec 2026, 00:30".
 - **Back and Forward on the booking page.** After choosing a time, Back returns to the times (on the day you picked) instead of leaving the page; after booking, Back returns to the times and Forward shows the confirmation again without booking twice.
 - **"Add to calendar" is readable again** on the public confirmation page (its label was the same colour as the button).
+- **Date overrides can run to midnight.** Setting a date override's end to 23:59 now saves it as midnight, as weekly hours already did, so an override evening can join the next day. Overrides you saved before keep the end they have; save one again to let it run to midnight.
+- **Calendar: events across midnight.** On the month grid, a timed event that continues into the next day shows "Until 00:30" there instead of its start time, and the agenda shows both times ("23:30 → 00:30").
+- **Times on the confirmation match the form.** The public confirmation and manage pages show the booking's time in your own language and clock (for example 11:30 PM) and in the time zone you chose, with the year and the zone. Back after reloading the confirmation reopens the times on the day you picked.
+- **The guest's own time** on your booking's page now names the guest's date when it differs from yours, and the guest's end when the call crosses the guest's midnight.
+- On a day when clocks go back at midnight, a time that would end before midnight at the same clock time it started ("23:30–23:30") is no longer offered.
 
 ## v0.57.2 — 2026-12-10
 

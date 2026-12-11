@@ -44,6 +44,9 @@ describe("the host's list", () => {
     await view.waitFor(() => view.container.querySelectorAll(".bk-row").length === 2);
     const [late, day] = [...view.container.querySelectorAll(".bk-row-time")];
     expect(late!.querySelector(".bk-row-ends")!.textContent).toMatch(/^ends .*5/);
+    // The date never wraps inside itself in the narrow 390 px column ("Dec" alone on a line): one no-wrap span.
+    expect(late!.querySelector(".bk-row-ends .bk-row-ends-date")!.textContent).toMatch(/5/);
+    expect(await Bun.file(new URL("../src/bookings/bookings.css", import.meta.url)).text()).toContain(".bk-row-ends-date { white-space: nowrap; }");
     expect(day!.querySelector(".bk-row-ends")).toBeNull();
   });
 });

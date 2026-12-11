@@ -22,7 +22,17 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 ## Leftovers (lane BACKLOG; decisions in docs/plan/BACKLOG_DECISIONS.md)
 
 - [ ] Bookings across midnight (D1753): the public page's day list says "N times" per day but does not mark which late times end the next day; a small "ends Tue" hint on 23:30-style time buttons was not added (the form shows it once picked).
-- [ ] Bookings across midnight: after Back to the page before the booking page and Forward again, the picker opens on the month's first free day, not the day picked earlier (that day lived in the next history entry; D1759).
+- [x] Bookings across midnight: after Back to the page before the booking page and Forward again, the picker opens on the month's first free day, not the day picked earlier (that day lived in the next history entry; D1759): the picker's own entry now keeps the picked time and zone.
+- [ ] Bookings: the public page's slots can be up to about 30 s stale after the host changes an override (the public slot cache; older behaviour, not new with midnight crossing).
+- [ ] Bookings: the public confirmation has no "Book another time" link.
+- [ ] Bookings: "Move to …" buttons (host detail, public reschedule) name only the start, not a next-day end.
+- [ ] Bookings: mixed time formats across screens ("at 7:00" vs "07:00"; the public reschedule button uses numeric hours). Month chips now write two-digit 24-hour times.
+- [ ] Bookings: the host's /bookings header overflows at 390 px (about 417 px wide; the title is cut and the "…" menu is half off-screen).
+- [ ] Bookings: the slot picker's time list: every time is its own Tab stop with no arrow keys, and a time button's label has no date or next-day end.
+- [ ] Bookings: host notifications (in-app) carry no time.
+- [ ] Bookings: the type editor offers lengths up to 2 hours only (the schedule and reschedule allow more).
+- [ ] Bookings across midnight: round-robin and collective types with crossing slots are reasoned about (they call the same slot function per host) but not tested end to end.
+- [ ] Bookings: a confirmation kept in history after the email failed to send keeps its manage link (D1762, by design); if mail is later retried, the entry still holds the token for that tab's session.
 - [ ] Bookings: the public confirmation shows the zone name the browser reports (Chrome may say "Asia/Calcutta" for Asia/Kolkata); the booker's zone is stored as sent.
 - [ ] Bookings: the button lint's default screens include no Bookings page. Run on a seeded instance with a screens file (/bookings, two public booking pages, /calendar) it reports 396 findings: 9 are new, "wrap" on the host's list rows at 390 px for bookings across midnight (the row becomes three lines with the "ends Tue 15 Dec" line; the row is a card, not a text button); the rest are the slot picker's day and time buttons (padding, narrow, target size at 390) and the module tabs, unchanged by this wave. Decide whether to add Bookings screens to the default list and allowlist or fix the picker's buttons.
 - [ ] For lane MESSAGES: Messages search (`server/messages/search.ts`) still selects FTS5's `snippet()` in the ranked query, so it runs for every readable match before LIMIT and costs time quadratic in a message's hits (every other search builds previews after ranking since D1721). `server/searchSnippets.ts` (`pageSnippets` with an `FtsTextSource`) is written to be reused.
