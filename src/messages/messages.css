@@ -1113,6 +1113,13 @@ span.msg-image { cursor: default; }
   .msg-meta:has(> .msg-hook-by) { flex-wrap: wrap; }
   .msg-meta > .msg-hook-by { order: 10; flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
   .msg-meta:has(> .msg-hook-by) > .msg-bot-badge { flex: none; }
+  /*
+   * MSG-I: the views' rows (a Threads card, Mentions, Pins): an agent's "run by …" takes the same muted
+   * second line, so the agent's name reads whole ("Team H…" beside a two-line "run by") and the time stays.
+   */
+  .msg-brief .msg-meta:has(> .msg-via) { flex-wrap: wrap; }
+  .msg-brief .msg-meta > .msg-via { order: 10; flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+  .msg-brief .msg-meta:has(> .msg-via) > :is(.msg-ai-badge, .msg-time) { flex: none; }
 }
 .msg-dropped { margin: 4px 0 0; color: #85858c; font-size: .76rem; }
 /* A private channel whose messages an outgoing webhook sends out (D1575): a slim, permanent line. */
