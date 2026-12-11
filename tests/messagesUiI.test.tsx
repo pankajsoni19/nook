@@ -243,8 +243,28 @@ describe("cards load as a part, still on first paint (MSG-I 8, D1617)", () => {
     expect(rowsWithoutCard).toBe(0);
   });
 
-  test("the card code imports nothing of the Messages chunk (the bundler keeps that chunk whole)", () => {
-    const source = readFileSync(new URL("../src/messages/Blocks.tsx", import.meta.url), "utf8");
-    expect(source).not.toMatch(/^import (?!type )[^;]*from "\.\/[^"]+"/m);
+  test("the card code and the menu list import nothing of the Messages chunk (the bundler keeps that chunk whole)", () => {
+    for (const file of ["Blocks.tsx", "MenuList.tsx"]) {
+      const source = readFileSync(new URL(`../src/messages/${file}`, import.meta.url), "utf8");
+      expect({ file, imports: source.match(/^import (?!type )[^;]*from "\.\/[^"]+"/m)?.[0] ?? null }).toEqual({ file, imports: null });
+    }
+  });
+
+  test("a menu's list loads on first use: the button opens it, keys move, Escape closes it and focus returns", async () => {
+    const { render } = await import("./support/dom");
+    const { Menu } = await import("../src/messages/Menu");
+    const { Paperclip } = await import("lucide-react");
+    const picked: string[] = [];
+    const view = await render(<Menu label="Attach files" icon={Paperclip} items={[{ id: "a", label: "Upload", onSelect: () => picked.push("a") }, { id: "b", label: "From Files", onSelect: () => picked.push("b") }]} />);
+    const button = view.container.querySelector<HTMLButtonElement>("button[aria-label='Attach files']")!;
+    await view.click(button);
+    const list = await view.waitFor(() => view.container.querySelector("[role='menu']"));
+    await view.waitFor(() => document.activeElement?.textContent === "Upload" ? true : null);
+    await key(list, { key: "ArrowDown" });
+    expect(document.activeElement?.textContent).toBe("From Files");
+    await key(list, { key: "Escape" });
+    expect(view.container.querySelector("[role='menu']")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    expect(picked).toEqual([]);
   });
 });
