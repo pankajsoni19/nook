@@ -2,23 +2,45 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.58.0 — 2026-12-11
+
+A booking can now run past midnight, the end of a late call shows its own date, and files in Messages show an icon for their type.
 
 **Bookings**
 
-- **Late calls can run past midnight.** When your hours run to midnight and the next day's hours start at midnight (for example, available all day), people can now book a time that starts late in the evening and ends after midnight, such as a one-hour call at 23:30. If the next day is a day off, or its hours start later than midnight, nothing changes.
-- **The end shows its own date.** Wherever a booking's end is shown (emails, the confirmation page, the booking form, your list and the booking's page), an end on the next day shows that day's date, for example "Mon, 14 Dec 2026, 23:30 – Tue, 15 Dec 2026, 00:30".
-- **Back and Forward on the booking page.** After choosing a time, Back returns to the times (on the day you picked) instead of leaving the page; after booking, Back returns to the times and Forward shows the confirmation again without booking twice.
-- **"Add to calendar" is readable again** on the public confirmation page (its label was the same colour as the button).
+- **Late calls can run past midnight.** When a day's hours end at 24:00 and the next day's hours start at 00:00 (in the host's time zone, after date overrides on both days), the two join: on an all-day schedule a 60-minute call at 23:30 is now offered and can be booked. If the next day is a day off, or its hours start later than midnight, no time crosses midnight. Schedules that do not reach midnight offer exactly the times they did before (checked against the old slot function over more than 50,000 slots).
+- **One rule everywhere.** A time past midnight is listed under the day it starts; minimum notice, **Book up to** and daily limits count that start day, and the next day's bookings and busy times must be free. The public page, the host's views, rescheduling and the MCP tools offer the same times.
+- **The end shows its own date.** Wherever a booking's end is shown (emails, the confirmation page, the booking form, your list and the booking's page), an end on a later date shows that date, for example "Mon, 14 Dec 2026, 23:30 – Tue, 15 Dec 2026, 00:30".
 - **Date overrides can run to midnight.** Setting a date override's end to 23:59 now saves it as midnight, as weekly hours already did, so an override evening can join the next day. Overrides you saved before keep the end they have; save one again to let it run to midnight.
-- **Calendar: events across midnight.** On the month grid, a timed event that continues into the next day shows "Until 00:30" there instead of its start time, and the agenda shows both times ("23:30 → 00:30").
-- **Times on the confirmation match the form.** The public confirmation and manage pages show the booking's time in your own language and clock (for example 11:30 PM) and in the time zone you chose, with the year and the zone. Back after reloading the confirmation reopens the times on the day you picked.
+- **Back and Forward on the booking page.** After choosing a time, Back returns to the times (on the day you picked) instead of leaving the page; after booking, Back returns to the times and Forward shows the confirmation again without booking twice. Back after reloading the confirmation reopens the times on the day you picked.
+- **"Add to calendar" is readable again** on the public confirmation page (its label was the same colour as the button).
+- **Times on the confirmation match the form.** The public confirmation and manage pages show the booking's time in your own language and clock (for example 11:30 PM) and in the time zone you chose, with the year and the zone.
 - **The guest's own time** on your booking's page now names the guest's date when it differs from yours, and the guest's end when the call crosses the guest's midnight.
 - On a day when clocks go back at midnight, a time that would end before midnight at the same clock time it started ("23:30–23:30") is no longer offered.
 
+**Calendar**
+
+- **Events across midnight.** On the month grid, a timed event that continues into the next day shows "Until 00:30" there instead of its start time, and the agenda shows both times ("23:30 → 00:30").
+- **Two-digit hours.** Month chips in 24-hour time read "00:30", not "0:30".
+
 **Messages**
 
-- **Messages: an icon for each file's type.** Files other than images now show an icon for their type (PDF, document, spreadsheet, presentation, archive, audio, video, code, or a plain file) in messages, threads, pins, search results and the chips in the message box; a screen reader says the type before the name. Images still show the image itself.
+- **An icon for each file's type.** Files other than images now show an icon for their type (PDF, document, spreadsheet, presentation, archive, audio, video, code, or a plain file) in messages, threads, pins, search results and the chips in the message box; a screen reader says the type before the name. Images still show the image itself, and no thumbnails are made. The icon is only a label: it never changes how a file is served or opened.
+
+**Known issues**
+
+- Date overrides stored before this release with an end of 23:59 are not converted: save the override again for that evening to run past midnight.
+- A booking that ends exactly at 00:00, or that crosses only the reader's midnight (not the host's), now also shows its end date, including in search subtitles, dashboard rows and task-card descriptions.
+- Not exercised: real mail delivery of the confirmation, outside calendar (ICS) feeds, and round-robin or collective types with times past midnight (they use the same slot rule per host).
+- The fix-round changes to Bookings after its review were tested but not separately reviewed.
+- The late time buttons on the booking page carry no "ends next day" hint (the form shows the end date once a time is picked).
+- In Messages, documents and plain text share an icon, and the PDF icon is the one Files uses.
+- The search residual from v0.57.2 still applies: under a deliberate attack by several accounts working together, some ordinary searches are refused as busy (about 1% with 2 attacking accounts, about 3.4% with 6, in the soak).
+- The Litestream restore process (restore drill and `restore --from litestream`) still receives the server's whole environment.
+
+**Upgrading**
+
+- No migration and no new settings; upgrading needs no steps beyond the usual. If you are on 0.56.0 or earlier, read *Upgrading to 0.57.0* first. Pull, rebuild with `APP_VERSION=0.58.0`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0580).
 
 ## v0.57.2 — 2026-12-10
 
