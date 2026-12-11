@@ -47,7 +47,7 @@ async function world(label: string) {
   expect((await api(owner, "POST", `/tasks/cards/${cardA}/relations`, { type: "depends_on", cardId: cardB })).status).toBe(201);
   expect((await api(owner, "POST", `/tasks/cards/${cardA}/relations`, { type: "relates_to", cardId: siblingA })).status).toBe(201);
 
-  const noteId = insertNote(owner.userId, SECRETS.note);
+  const noteId = await insertNote(owner.userId, SECRETS.note);
   const collectionX = await newCollection(owner, { name: `${label} collection X`, fields: [{ name: "Name", type: "text" }, { name: "Linked note", type: "note" }] });
   const collectionY = await newCollection(owner, { name: SECRETS.collectionY, fields: [{ name: "Name", type: "text" }] });
   const rowX = await addRow(owner, collectionX.id, { [collectionX.fields[0]!.id]: "Row X", [collectionX.fields[1]!.id]: noteId });

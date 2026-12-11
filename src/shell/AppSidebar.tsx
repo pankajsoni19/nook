@@ -19,6 +19,11 @@ export type AppSidebarProps = {
   /** Pending Inbox proposals and unread notifications, for the badges. */
   inboxCount: number;
   unreadCount: number;
+  /**
+   * D1769: the module badges the frame runs (by module id), so a badge is fetched while the phone
+   * drawer is closed and the rows only draw it. Absent (a sidebar on its own), each row runs its hook.
+   */
+  moduleBadges?: Readonly<Record<string, SidebarBadge>>;
   /** A plain click on an item (middle-click and modifier clicks keep the browser's behaviour). */
   onNavigate: (item: NavItem) => void;
   /** The Search row: opens the ⌘K palette (phase 4, D1293). */
@@ -55,7 +60,7 @@ type DropAt = { id: string; after: boolean } | { id: "pinned-empty"; after: fals
 const badgeText = (count: number) => count > 99 ? "99+" : String(count);
 
 /** D1536: the badge hook a workspace module gives its app row, if any. */
-const moduleBadgeHook = (item: NavItem): SidebarBadgeHook | null =>
+export const moduleBadgeHook = (item: NavItem): SidebarBadgeHook | null =>
   item.kind === "app" && isWorkspaceModuleId(item.section) ? workspaceModule(item.section)?.sidebarBadge ?? null : null;
 
 /** Runs a module's badge hook for its row (a component of its own, so the hook has a stable place) and draws the row with it. */
@@ -128,7 +133,7 @@ function childGroups(children: readonly NavItem[]) {
  * it, Escape closes it and returns to the app. The list keeps the current app and its sections in
  * view whenever the page changes.
  */
-export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unreadCount, onNavigate, onSearch, onAccount, onSignOut, onToggle, onClose, railForced = false, onSlot, onMoveApp, onCustomize, onShortcuts }: AppSidebarProps) {
+export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unreadCount, moduleBadges, onNavigate, onSearch, onAccount, onSignOut, onToggle, onClose, railForced = false, onSlot, onMoveApp, onCustomize, onShortcuts }: AppSidebarProps) {
   const rail = mode === "rail";
   // D1294: dragging an app row reorders the apps; dropping it in Pinned pins it. Pointer only (the
   // drawer has none): the Customize sheet is the keyboard and touch path.
@@ -424,6 +429,7 @@ export function AppSidebar({ tree, mode, displayName, avatarUrl, inboxCount, unr
   /** An item with sections: expanded in place when on screen, a flyout in the rail; with its module's badge (D1536). */
   const branch = (item: NavItem, onClick: () => void) => {
     const hook = moduleBadgeHook(item);
+    if (hook && moduleBadges) return branchRow(item, onClick, moduleBadges[item.section] ?? null);
     return hook ? <ModuleBadgeHost key={item.id} hook={hook} current={item.current}>{(moduleBadge) => branchRow(item, onClick, moduleBadge)}</ModuleBadgeHost> : branchRow(item, onClick, null);
   };
   const branchRow = (item: NavItem, onClick: () => void, moduleBadge: SidebarBadge | null) => {

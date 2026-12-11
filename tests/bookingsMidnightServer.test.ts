@@ -157,10 +157,56 @@ describe("a date override that runs to midnight (D1761)", () => {
     expect(listed).toContain(iso(`${date}T23:00`));
     expect(listed).toContain(iso(`${date}T23:30`));
     expect(listed[0]).toBe(iso(`${date}T18:00`));
-    // Stored data is never reinterpreted: an override saved literally as 23:59 ends there (D1761).
-    expect((await api(`/bookings/schedules/${scheduleId}/overrides`, host, "PUT", { date, ranges: [{ from: "18:00", to: "23:59" }], note: "" })).status).toBe(200);
-    const literal = (await slots(TZ, date, addDays(date, 1))).days[date] as string[];
-    expect(literal.at(-1)).toBe(iso(`${date}T22:30`));
     expect((await api(`/bookings/schedules/${scheduleId}/overrides/${date}`, host, "DELETE", {})).status).toBe(200);
+  });
+});
+
+describe("a stored override ending 23:59 means end of day (D1763)", () => {
+  const date = addDays(day, 10);
+  const after = addDays(date, 1);
+  const storeLiteral = (to: string) => {
+    // As saved before v0.58.0 (the form sent its end-of-day "23:59" as is); the API still accepts it.
+    db.query("INSERT INTO availability_overrides (id, schedule_id, date, ranges_json, note) VALUES (?, ?, ?, ?, '') ON CONFLICT (schedule_id, date) DO UPDATE SET ranges_json = excluded.ranges_json")
+      .run(crypto.randomUUID(), scheduleId, date, JSON.stringify([{ from: "18:00", to }]));
+  };
+  const removeOverride = async () => expect((await api(`/bookings/schedules/${scheduleId}/overrides/${date}`, host, "DELETE", {})).status).toBe(200);
+
+  test("public slots, the booking POST re-check, reschedule and MCP all read it as 24:00; the stored row is not rewritten", async () => {
+    storeLiteral("23:59");
+    const listed = (await slots(TZ, date, after)).days[date] as string[];
+    expect(listed[0]).toBe(iso(`${date}T18:00`));
+    expect(listed).toContain(iso(`${date}T23:00`));
+    expect(listed).toContain(iso(`${date}T23:30`));
+    // The schedule as the editor reads it shows the end of day.
+    const schedule = (await api("/bookings/schedules", host)).body.schedules.find((item: any) => item.id === scheduleId);
+    expect(schedule.overrides.find((item: any) => item.date === date).ranges).toEqual([{ from: "18:00", to: "24:00" }]);
+    expect((db.query("SELECT ranges_json FROM availability_overrides WHERE schedule_id = ? AND date = ?").get(scheduleId, date) as { ranges_json: string }).ranges_json).toContain("23:59");
+    // MCP get_availability offers it too.
+    const key = makeKey(host, ["bookings:read", "bookings:write"]);
+    expect((await ok(key, "get_availability", { typeId, from: date, to: after, tz: TZ })).days[date]).toContain(iso(`${date}T23:30`));
+    // The public POST re-checks the slot against the same reading and books it.
+    resetPublicLimits();
+    const crossing = iso(`${date}T23:30`);
+    const posted = await pub(`/book/${handle}/late-call/bookings`, "POST", { start: crossing, duration: 60, tz: TZ, name: "Old Override", email: "old-override@night.example", nonce: issueRenderNonce("booking", typeId, Date.now() - 10_000), website: "" });
+    if (posted.status !== 201) throw new Error(JSON.stringify(posted.body));
+    expect(posted.body.booking.end).toBe(iso(`${after}T00:30`));
+    const row = bookingRow((db.query("SELECT id FROM bookings WHERE booker_email_norm = 'old-override@night.example'").get() as { id: string }).id)!;
+    // Reschedule within the evening to 23:00 (ends at the old literal 23:59's midnight) and cancel.
+    const moved = rescheduleBooking(row, { start: iso(`${date}T23:00`), by: "host", actorId: host.userId }).booking;
+    expect(moved.end_utc).toBe(iso(`${after}T00:00`));
+    expect(cancelBooking(moved, "host", host.userId, null).status).toBe("cancelled");
+    // A re-save from the editor's view stores 24:00.
+    expect((await api(`/bookings/schedules/${scheduleId}/overrides`, host, "PUT", { date, ranges: schedule.overrides.find((item: any) => item.date === date).ranges, note: "" })).status).toBe(200);
+    expect((db.query("SELECT ranges_json FROM availability_overrides WHERE schedule_id = ? AND date = ?").get(scheduleId, date) as { ranges_json: string }).ranges_json).toContain("24:00");
+    await removeOverride();
+  });
+
+  test("an override ending 23:58 is unchanged: its last 60-minute slot is 22:30", async () => {
+    storeLiteral("23:58");
+    const listed = (await slots(TZ, date, after)).days[date] as string[];
+    expect(listed.at(-1)).toBe(iso(`${date}T22:30`));
+    const schedule = (await api("/bookings/schedules", host)).body.schedules.find((item: any) => item.id === scheduleId);
+    expect(schedule.overrides.find((item: any) => item.date === date).ranges).toEqual([{ from: "18:00", to: "23:58" }]);
+    await removeOverride();
   });
 });

@@ -23,6 +23,46 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - **When part of Messages can't load.** If the edit box's code fails, the edit stays in place with the notice inside it, Retry has the focus, Escape closes the edit, and a working Retry brings the box back with what you typed. The `@` list's notice sits directly above the message box instead of floating over the conversation.
 - If the code for cards is slow to arrive, the conversation shows after about 1.5 seconds and the card fills in; a menu opened from the keyboard before its list arrived shows "Loading…" and Escape closes it.
 - On a phone, the attach menu opens on the screen again (it opened off its left edge in the narrow message box).
+**Notes**
+
+- **Readers no longer see "Draft saved".** On a note shared with you to view or comment, the header showed "Draft saved" whenever the owner had unpublished changes, which told you a draft existed. It now shows the published version you are reading; only the owner and editors see that a draft is waiting.
+- **Readers see a note's published title and time, never the draft's.** When the owner or an editor was working on a draft, people who can only view or comment saw the draft's new title and its last-saved time in the notes list, on the note, in search, in collection links and in other places that name the note, while the text was still the published version. Everywhere now shows them the published title and the time it was published, and lists shared with them keep their order while someone edits a draft.
+- **A note that was never published is hidden from readers.** A note still in its first draft no longer appears in a shared folder's list, search, or counts for people who cannot edit it, and opening its link says "Note not found", the same as for a note you cannot see. It appears for them once it is published. The owner and editors see it as before.
+- **The @ list in note comments no longer covers the Comment button.** Typing @ in a note's comment or reply box opened the list of people over the box's Comment, Reply and attach buttons. The list now opens above the line you are typing on (or, with no room there, below the buttons), on phones and computers.
+
+**Sidebar**
+
+- **The ☰ dot on phones shows unread messages too.** The dot on the menu button lit only for the Inbox and Notifications; unread Messages showed only once you opened the menu, and were checked only while it was open. The unread count is now checked with the menu closed too (as often as before, and not while the tab is in the background), and the dot lights whenever an app in the menu shows a badge.
+
+- **Easier to tap: the timer's Stop button and the Bin's buttons.** On a phone the running timer's Stop and Pause buttons now take a full-size tap area while the timer looks the same, and the Bin's Restore and Delete forever buttons have the same side spacing as the app's other buttons.
+
+**Forms**
+
+- **Form search through an API key limited to some forms finds all of them.** The assistant's form search with a key that may see only chosen forms could return fewer of them than match, or none, when many other forms matched too. It now searches only the forms the key may see, so the limit counts those.
+
+**Bookings**
+
+- **The Bookings header fits on a phone.** At phone width the header was wider than the screen: the title was cut short and the ⋯ menu was half off the edge. "New booking type" is now a + button on phones (its name and tooltip stay "New booking type"), so the title and the menu fit.
+- **"Book another time" on the confirmation.** After booking, the confirmation page has a **Book another time** button that opens the times again. Reloading the page there shows the times, not the earlier confirmation.
+- **Late times that end the next day are marked.** In the list of times (the public booking page, rescheduling, and booking a time in the app), a time whose call ends after midnight shows a small "+1", and a screen reader hears when it ends ("23:30, ends Tuesday 00:30"). The **Move to …** button names the end too when it is on the next day.
+- **Longer booking lengths.** A booking type can now offer 2½, 3, 4, 6 or 8 hours as well as the usual lengths up to 2 hours. A length set some other way (through the API or the assistant) now shows in the editor as its own choice.
+- **Booking notifications say when.** The notifications for a new, pending, rescheduled or cancelled booking now end with the start in your time zone, for example "New booking: Intro call with Ana Silva · Tue 3 Mar, 09:30", and the end too when it is on the next day.
+- **Reloading the booking form keeps the length you chose.** On a booking type with several lengths (for example 30 minutes or 1 hour), choosing 1 hour, picking a time and then reloading the page (or going Back and Forward after a reload) brought the form back with the first length, so it would have booked 30 minutes. The page now remembers the length with the time and the time zone. A damaged or unexpected saved page state now opens the time picker instead of failing.
+- **Older date overrides that end at 23:59 now run to midnight.** Before v0.58.0 the date override form saved "to midnight" as 23:59, so those evenings lost their last times and could never continue past midnight. A date override ending at exactly 23:59 now means the end of the day everywhere (the public page, your own views, rescheduling, the MCP tools) and is shown as 24:00; nothing needs saving again. This also applies to an override sent through the API with an end of 23:59.
+
+**Reports**
+
+- **Table search keeps to the search time limit.** Searching a data source's tables (the Schema browser, and the assistant while it writes or edits a report or answers in chat) now runs in the search helper processes like every other search. A search that runs too long is stopped with "This search took too long and was stopped. Try more specific words.", and the assistant is told the same instead of a generic failure. Results are unchanged; tables that rank exactly equal now always come back in the same order.
+
+**Search**
+
+- **Searching your chats keeps the newest ones.** When more than 500 of your chats matched a search, which 500 were kept was left to chance (in practice the oldest). The newest are now kept, pinned ones first, and chats in the Bin no longer take up room.
+- **Stricter checks on search queries.** The background search helpers now refuse any query that could change data before it reaches the database, which already only allowed reading.
+
+**Back and Forward**
+
+- **The keyboard shortcuts sheet and Customize sidebar close on Back.** With either open, the browser's Back (or a phone's back gesture) closes the sheet and keeps you on the page; Forward opens it again. Closing it with × or Escape leaves nothing extra in the history.
+- **Back closes the emoji, mention and / lists while you write.** In a note, a card description or a comment, Back with the `:` emoji list, the @ list or the / menu open now closes just the list and keeps you on the page with what you typed; the next Back leaves the page as before. After picking from a list, one Back leaves the page.
 
 ## v0.58.0 — 2026-12-11
 

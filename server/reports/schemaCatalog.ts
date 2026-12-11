@@ -4,6 +4,8 @@ import { REPORT_LIMITS, type CatalogColumn, type CatalogTable, type SchemaSearch
 import { databaseAllowed, tableAllowed } from "./allowlist";
 import { chQuery, ChError, queryIdFor, type ChResult, type ChTarget } from "./clickhouse";
 import { allowlistOf, datasourceRow, datasourceTarget, type DatasourceRow } from "./datasources";
+import { runSearch } from "../searchPool";
+import type { SearchTask, SearchTaskResult } from "../searchTask";
 import { sqlIdentifier, sqlString } from "./sqlGuard";
 
 /**
@@ -233,19 +235,43 @@ export function searchTerms(query: string): string[] {
   return [...new Set((query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length >= 2 || /\d/.test(word)))].slice(0, 8);
 }
 
+/** A schema search planned on the server: the executor's task and what shaping its rows needs. */
+export type SchemaSearchPlan = { task: SearchTask; terms: string[]; exact: string; take: number; patterns: ReturnType<typeof allowlistOf> };
+
 /**
- * `search_schema`: FTS over the catalog, best first (table names weigh most, then table comments,
- * then columns), an exact `table` or `db.table` match first of all. No ClickHouse round trip.
+ * `search_schema`'s ranked query (T860, D1765): bm25 over one data source's catalogue (table names
+ * weigh most, then table comments, then columns), ties by the FTS rowid so the order is total and the
+ * same on every connection. Null when the query has no words. The allowlist is read here, on the server.
  */
-export function searchSchema(row: DatasourceRow, query: string, limit: number = REPORT_LIMITS.searchResults): SchemaSearchHit[] {
+export function planSchemaSearch(row: DatasourceRow, query: string, limit: number = REPORT_LIMITS.searchResults): SchemaSearchPlan | null {
   const terms = searchTerms(query);
   const take = Math.min(Math.max(1, Math.floor(limit)), REPORT_LIMITS.searchResults);
-  if (!terms.length) return [];
-  const patterns = allowlistOf(row);
+  if (!terms.length) return null;
   const match = terms.map((term) => `"${term.replace(/"/g, "")}"*`).join(" OR ");
-  const rows = db.query(`SELECT t.*, bm25(report_schema_fts, 10.0, 3.0, 1.0) AS score FROM report_schema_fts JOIN report_schema_tables t ON t.id = report_schema_fts.rowid
-    WHERE report_schema_fts MATCH ? AND t.datasource_id = ? ORDER BY score LIMIT ?`).all(match, row.id, take * 4) as Array<TableRow & { score: number }>;
-  const exact = query.trim().toLowerCase();
+  return {
+    task: {
+      sql: `SELECT t.*, bm25(report_schema_fts, 10.0, 3.0, 1.0) AS score FROM report_schema_fts JOIN report_schema_tables t ON t.id = report_schema_fts.rowid
+    WHERE report_schema_fts MATCH $match AND t.datasource_id = $ds ORDER BY score, report_schema_fts.rowid LIMIT $limit`,
+      params: { match, ds: row.id, limit: take * 4 }
+    },
+    terms, exact: query.trim().toLowerCase(), take, patterns: allowlistOf(row)
+  };
+}
+
+/**
+ * `search_schema`: FTS over the catalog, best first, an exact `table` or `db.table` match first of
+ * all. No ClickHouse round trip. The FTS query runs on a search executor (server/searchPool.ts) for
+ * `owner`, the person the search runs for; it may answer SEARCH_TOO_SLOW or SEARCH_BUSY.
+ */
+export async function searchSchema(row: DatasourceRow, query: string, limit: number, owner: string): Promise<SchemaSearchHit[]> {
+  const plan = planSchemaSearch(row, query, limit);
+  return plan === null ? [] : shapeSchemaSearch(plan, await runSearch(plan.task, owner));
+}
+
+/** The hits of a planned schema search from its rows: the allowlist, exact names first, then rank. */
+export function shapeSchemaSearch(plan: SchemaSearchPlan, found: SearchTaskResult): SchemaSearchHit[] {
+  const { terms, exact, take, patterns } = plan;
+  const rows = found.rows as Array<TableRow & { score: number }>;
   const allowed = rows.filter((item) => tableAllowed(patterns, item.db, item.name));
   allowed.sort((left, right) => {
     const leftExact = left.name.toLowerCase() === exact || `${left.db}.${left.name}`.toLowerCase() === exact ? 0 : 1;

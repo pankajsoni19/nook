@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronLeft, ChevronRight, Globe } from "lucide-react";
 import { timeLabel, zones, type SlotDays } from "./api";
+import { endsOnLaterDate } from "../../shared/bookings";
 import "./slots.css";
 
 /**
@@ -16,7 +17,20 @@ const addMonths = (year: number, month: number, by: number) => { const date = ne
 const dateIn = (iso: string, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
 const todayIn = (tz: string) => dateIn(new Date().toISOString(), tz);
 
-export function SlotPicker({ load, tz, onTz, onPick, picked, weekStart = 1, label = "Pick a time" }: {
+/**
+ * A time button's text and name: a slot whose end falls on the next local day carries a small "+1" mark
+ * and says so in its name ("23:30, ends Tuesday 00:30"); null `next` for one that ends the same day.
+ */
+export function slotTime(iso: string, durationMin: number | undefined, tz: string): { time: string; next: { label: string; title: string } | null } {
+  const time = timeLabel(iso, tz);
+  if (!durationMin) return { time, next: null };
+  const endIso = new Date(Date.parse(iso) + durationMin * 60_000).toISOString();
+  if (!endsOnLaterDate(iso, endIso, tz)) return { time, next: null };
+  const ends = `${new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "long" }).format(new Date(endIso))} ${timeLabel(endIso, tz)}`;
+  return { time, next: { label: `${time}, ends ${ends}`, title: `Ends ${ends}` } };
+}
+
+export function SlotPicker({ load, tz, onTz, onPick, picked, weekStart = 1, label = "Pick a time", duration }: {
   load: (from: string, to: string, tz: string) => Promise<SlotDays>;
   tz: string;
   onTz: (tz: string) => void;
@@ -25,6 +39,8 @@ export function SlotPicker({ load, tz, onTz, onPick, picked, weekStart = 1, labe
   /** D1383: the in-app pickers pass the viewer's "Week starts on"; public pages keep Monday. */
   weekStart?: 0 | 1 | 6;
   label?: string;
+  /** The call's length in minutes: a time whose end is on the next day is marked "+1" (and named so). */
+  duration?: number;
 }) {
   const today = todayIn(tz);
   // Coming back to the picker (Back from the details step) opens on the picked time's day, not the month's first.
@@ -106,7 +122,11 @@ export function SlotPicker({ load, tz, onTz, onPick, picked, weekStart = 1, labe
         : <>
           <h3>{new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${selected}T00:00:00Z`))}</h3>
           <ul aria-label="Free times">
-            {times.map((iso) => <li key={iso}><button type="button" className={`bk-slots-time${picked === iso ? " picked" : ""}`} aria-pressed={picked === iso} onClick={() => onPick(iso)}>{timeLabel(iso, tz)}</button></li>)}
+            {times.map((iso) => {
+              const { time, next } = slotTime(iso, duration, tz);
+              return <li key={iso}><button type="button" className={`bk-slots-time${picked === iso ? " picked" : ""}${next ? " next-day" : ""}`} aria-pressed={picked === iso} onClick={() => onPick(iso)}
+                aria-label={next?.label} title={next?.title}>{time}{next && <span className="bk-slots-next" aria-hidden="true">+1</span>}</button></li>;
+            })}
           </ul>
         </>}
     </div>

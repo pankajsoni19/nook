@@ -92,7 +92,7 @@ function Thread({ thread, comments, target }: { thread: NoteCommentThread; comme
     {thread.resolved && <p className="note-comment-resolved"><CheckCircle2 aria-hidden="true" />Resolved{thread.resolvedByName ? ` by ${thread.resolvedByName}` : ""}{thread.resolvedAt ? <> · <time dateTime={thread.resolvedAt}>{relativeTime(thread.resolvedAt)}</time></> : null}</p>}
     <ol className="ui-timeline-list note-comment-thread-comments" aria-label="Comments in this thread">
       <CommentItem comment={thread.root} replies={thread.replies} canComment={comments.canComment} handlers={comments.handlers} target={target}
-        canEditText={(comment) => canEditText(comment, comments.viewerId)} replyOnDeleted
+        canEditText={(comment) => canEditText(comment, comments.viewerId)} replyOnDeleted keepActionsClear
         onReply={(body, files) => comments.reply(thread, body, files)} />
     </ol>
   </li>;
@@ -161,7 +161,7 @@ export function CommentsPanel({ comments }: { comments: NoteCommentsController }
             <blockquote>{pendingAnchor.quote}</blockquote>
             <button type="button" className="icon-button" onClick={() => comments.setPendingAnchor(null)} aria-label="Comment on the whole note instead" title="Remove the quote"><X /></button>
           </div>}
-          <CommentBox key={comments.composerKey} target={target} label={pendingAnchor ? "Comment on the selected text" : "Comment on this note"} submitLabel="Comment" files autoFocus={pendingAnchor !== null}
+          <CommentBox key={comments.composerKey} target={target} label={pendingAnchor ? "Comment on the selected text" : "Comment on this note"} submitLabel="Comment" files autoFocus={pendingAnchor !== null} keepActionsClear
             onSubmit={(body, files) => comments.start(body, files)} />
         </>
         : <p className="note-comments-readonly">You can read the comments on this note.</p>}

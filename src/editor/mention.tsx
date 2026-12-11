@@ -12,7 +12,7 @@ import { useMentionAvatar } from "../ui/mentions/mentionAvatars";
 import { mentionMarkdown, type MentionCandidate } from "../../shared/itemActivity";
 import { emojiRuntimeIfLoaded } from "../ui/emojiData";
 import { mentionOptionId } from "../ui/mentions/Mentions";
-import { autocompleteAttribute, closeWhenLeft, listAriaSync, suggestionListId } from "./suggestionAria";
+import { autocompleteAttribute, closeWhenLeft, listAriaSync, listHistoryLayer, suggestionListId } from "./suggestionAria";
 
 /**
  * @mentions in the rich editor (docs/plan/MENTIONS.md §2, §3, D1320–D1322): the `mention` node, an
@@ -219,6 +219,8 @@ export const MentionSuggestion = Extension.create<{ target: MentionTarget | null
         render: () => {
           let renderer: ReactRenderer<unknown, ListProps> | null = null;
           let unmount: (() => void) | null = null;
+          // D1766: while the list shows, browser Back closes it and stays on the note.
+          let releaseLayer: (() => void) | null = null;
           let current: SuggestionProps<MentionCandidate> | null = null;
           let active = -1;
           // The list's id, for the editor's aria-controls and aria-activedescendant, set once the list rendered.
@@ -267,6 +269,7 @@ export const MentionSuggestion = Extension.create<{ target: MentionTarget | null
                 }
               });
               aria.mounted();
+              releaseLayer = listHistoryLayer(next.editor, pluginKey);
             },
             onUpdate: sync,
             onKeyDown({ event }: SuggestionKeyDownProps) {
@@ -285,6 +288,8 @@ export const MentionSuggestion = Extension.create<{ target: MentionTarget | null
               return false;
             },
             onExit() {
+              releaseLayer?.();
+              releaseLayer = null;
               aria.close();
               unmount?.();
               renderer?.destroy();

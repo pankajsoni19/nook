@@ -2,6 +2,7 @@ import { Extension, type Editor, type Range } from "@tiptap/core";
 import Suggestion, { type SuggestionKeyDownProps, type SuggestionProps } from "@tiptap/suggestion";
 import { PluginKey } from "@tiptap/pm/state";
 import { registeredSlashItems } from "./moduleEmbedRegistry";
+import { listHistoryLayer } from "./suggestionAria";
 
 type Command = {
   label: string;
@@ -35,10 +36,11 @@ const commands: Command[] = [
 export const SlashCommands = Extension.create({
   name: "slashCommands",
   addProseMirrorPlugins() {
+    const pluginKey = new PluginKey("slashCommands");
     return [
       Suggestion<Command>({
         editor: this.editor,
-        pluginKey: new PluginKey("slashCommands"),
+        pluginKey,
         char: "/",
         startOfLine: true,
         allowSpaces: true,
@@ -52,6 +54,8 @@ export const SlashCommands = Extension.create({
           let container: HTMLDivElement | null = null;
           let selected = 0;
           let current: SuggestionProps<Command> | null = null;
+          // D1766: while the menu shows, browser Back closes it and stays on the note.
+          let releaseLayer: (() => void) | null = null;
 
           const place = () => {
             if (!container || !current?.clientRect) return;
@@ -92,6 +96,7 @@ export const SlashCommands = Extension.create({
               container.setAttribute("role", "listbox");
               document.body.append(container);
               paint();
+              releaseLayer = listHistoryLayer(props.editor, pluginKey);
             },
             onUpdate(props: SuggestionProps<Command>) {
               current = props;
@@ -117,6 +122,8 @@ export const SlashCommands = Extension.create({
               return event.key === "Escape";
             },
             onExit() {
+              releaseLayer?.();
+              releaseLayer = null;
               container?.remove();
               container = null;
               current = null;

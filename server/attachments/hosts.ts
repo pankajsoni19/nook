@@ -1,5 +1,5 @@
 import { db } from "../db";
-import { readableNotePredicate } from "../access";
+import { readableNote, readableNotePredicate } from "../access";
 import { atLeast } from "../access/levels";
 import { calendarLevel, editableCalendarPredicate, readableCalendarPredicate, type CalendarRow } from "../calendar/access";
 import { readableBoardPredicate } from "../tasks/access";
@@ -73,7 +73,7 @@ export type HostSpec = {
   /** The live host's owner (the person whose item it is), or null when missing or binned. */
   ownerOf: (hostId: string) => string | null;
   /** A short title for the owner's "where is this used" list (D409); null when the caller may not see it. */
-  title: (hostId: string) => string | null;
+  title: (hostId: string, viewerId: string) => string | null;
   /** May `userId` add a link on this host now? Null means yes. Declared hosts only. */
   canLink?: (userId: string, hostId: string, partId: string | null) => LinkRefusal | null;
   /** May `userId` remove this link now? Declared hosts only. */
@@ -147,7 +147,8 @@ const noteHost: HostSpec = {
   // A live, published note the caller can read (owner, its own shares, or its folder's): drafts grant nothing.
   readableSql: (hostId) => `EXISTS (SELECT 1 FROM notes n WHERE n.id = ${hostId} AND n.deleted_at IS NULL AND n.current_version >= 1 AND ${readableNotePredicate})`,
   ownerOf: (hostId) => (db.query("SELECT owner_id FROM notes WHERE id = ? AND deleted_at IS NULL").get(hostId) as { owner_id: string } | null)?.owner_id ?? null,
-  title: (hostId) => (db.query("SELECT title FROM notes WHERE id = ?").get(hostId) as { title: string } | null)?.title ?? null,
+  // D1764: named as the viewer may see it: the published title unless they may edit the note.
+  title: (hostId, viewerId) => readableNote(hostId, viewerId)?.title ?? null,
 };
 
 /**

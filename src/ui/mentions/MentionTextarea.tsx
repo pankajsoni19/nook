@@ -4,7 +4,7 @@ import type { MentionCandidate } from "../../../shared/itemActivity";
 import { closesOnSpace, findMentionTrigger, firstSelectable, insertMention, mentionKeyAction, moveSelection, type MentionTrigger } from "./mentionModel";
 import { mentionablePeople, type MentionTarget } from "./mentionsApi";
 import { MentionList, mentionOptionId } from "./Mentions";
-import { caretRect, popoverPlace } from "../caretPopover";
+import { caretRect, popoverPlace, type KeepClear } from "../caretPopover";
 import { useEmojiTextarea } from "../emojiTextarea";
 import { liveTokens, tokensAfterPick, type MentionToken } from "./mentionTokensModel";
 import { editThroughBrowser, recordHistory, settleEdit, settleHistory, showStored as showStoredText, startHistory, storeShown, unitAtCaret, type BoxHistory } from "./mentionUnits";
@@ -42,6 +42,8 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChan
   noun?: string;
   /** Show picked people as "@Name" in the box while `value` keeps the stored syntax (D1733). */
   friendlyMentions?: boolean;
+  /** Opt-in: a band the list must not cover (the box's Send row), measured when the list is placed. */
+  keepClear?: () => KeepClear | null;
 };
 
 /** What a friendly box shows for a stored text, its tokens, and the stored text it stands for. */
@@ -51,7 +53,7 @@ const showStored = (stored: string): Shown => ({ ...showStoredText(stored), stor
 // The caret helpers live in ../caretPopover (shared with the emoji list); re-exported for older imports.
 export { caretRect, popoverPlace } from "../caretPopover";
 
-export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function MentionTextarea({ value: storedValue, onValueChange: onStoredChange, target, noun = "item", friendlyMentions = false, onKeyDown, onSelect, onBlur, onCompositionEnd, ...rest }, forwarded) {
+export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function MentionTextarea({ value: storedValue, onValueChange: onStoredChange, target, noun = "item", friendlyMentions = false, keepClear, onKeyDown, onSelect, onBlur, onCompositionEnd, ...rest }, forwarded) {
   // D1733: a friendly box keeps what it shows apart from the stored value; a new stored value from
   // the host (cleared after posting, a draft restored, another comment opened) is shown afresh.
   const [shownState, setShown] = useState<Shown>(() => showStored(storedValue));
@@ -186,8 +188,8 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     const element = ref.current;
     if (!element || !trigger) return;
     const caret = caretRect(element, trigger.start);
-    setPlace(popoverPlace(caret, { width: window.innerWidth, height: window.innerHeight }, listRef.current?.offsetHeight ?? 200));
-  }, [trigger]);
+    setPlace(popoverPlace(caret, { width: window.innerWidth, height: window.innerHeight }, listRef.current?.offsetHeight ?? 200, keepClear?.() ?? null));
+  }, [trigger, keepClear]);
   useLayoutEffect(() => { if (open) measure(); }, [open, measure, people.length]);
   useEffect(() => {
     if (!open) return undefined;

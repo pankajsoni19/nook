@@ -63,7 +63,7 @@ export default function BookTimeSheet({ type, hostName, onClose }: { type: Booka
             {durations.length > 1 && <div className="bk-book-durations" role="radiogroup" aria-label="Length">
               {durations.map((value) => <button key={value} type="button" role="radio" aria-checked={value === duration} className={value === duration ? "selected" : ""} onClick={() => setDuration(value)}>{durationLabel(value)}</button>)}
             </div>}
-            <SlotPicker key={duration} load={(from, to, zone) => bookingsApi.typeSlots(type.id, { from, to, tz: zone, duration })} tz={tz} onTz={setTz} weekStart={weekStart} onPick={(start) => setStep({ kind: "details", start })} />
+            <SlotPicker key={duration} load={(from, to, zone) => bookingsApi.typeSlots(type.id, { from, to, tz: zone, duration })} tz={tz} onTz={setTz} weekStart={weekStart} duration={duration} onPick={(start) => setStep({ kind: "details", start })} />
           </>}
           {step.kind === "details" && form && <Details form={form} start={step.start} duration={duration} tz={tz} busy={busy} setBusy={setBusy}
             onBack={() => setStep({ kind: "pick" })} onDone={(booking, mailQueued) => setStep({ kind: "done", booking, mailQueued })} />}

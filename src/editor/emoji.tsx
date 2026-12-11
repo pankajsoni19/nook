@@ -5,7 +5,7 @@ import Suggestion, { type SuggestionKeyDownProps, type SuggestionMatch, type Sug
 import { emojiRuntimeIfLoaded, loadEmojiRuntime, type EmojiRuntime } from "../ui/emojiData";
 import { findEmojiTrigger } from "../ui/emojiTrigger";
 import type { EmojiSuggestRow } from "../ui/EmojiSuggestList";
-import { autocompleteAttribute, closeWhenLeft } from "./suggestionAria";
+import { autocompleteAttribute, closeWhenLeft, listHistoryLayer } from "./suggestionAria";
 
 /**
  * Emoji in the rich editor (docs/plan/EMOJI.md D1400, D1406, D1407, D1412): the `:shortcode` list, the
@@ -113,14 +113,19 @@ export const EmojiSuggestion = Extension.create<{ onOpen: ((editor: Editor) => v
         // match, which needs that chunk, so the main chunk keeps just this hand-off.
         render: () => {
           let inner: ReturnType<EmojiRuntime["emojiSuggestRenderer"]> | null = null;
+          // D1766: while the list shows, browser Back closes it and stays on the note.
+          let releaseLayer: (() => void) | null = null;
           return {
             onStart(next: SuggestionProps<EmojiSuggestRow>) {
               inner = emojiRuntimeIfLoaded()?.emojiSuggestRenderer() ?? null;
               inner?.onStart(next);
+              if (inner) releaseLayer = listHistoryLayer(next.editor, pluginKey);
             },
             onUpdate: (next: SuggestionProps<EmojiSuggestRow>) => inner?.onUpdate(next),
             onKeyDown: (props: SuggestionKeyDownProps) => inner?.onKeyDown(props) ?? false,
             onExit() {
+              releaseLayer?.();
+              releaseLayer = null;
               inner?.onExit();
               inner = null;
             }

@@ -1,6 +1,7 @@
 import { ChError } from "./clickhouse";
 import { GuardError } from "./sqlGuard";
 import { AllowlistError } from "./allowlist";
+import { SearchPoolError } from "../searchPool";
 
 /**
  * Errors of the reports module. Routes answer `{ error, code, ...details }` with the status; a guard
@@ -24,6 +25,8 @@ export function asReportError(error: unknown): ReportError {
   const hint = typeof (error as { hint?: unknown })?.hint === "string" ? { hint: (error as { hint: string }).hint } : {};
   if (error instanceof GuardError) return new ReportError(400, "GUARD", error.message, { guard: error.code, ...hint });
   if (error instanceof AllowlistError) return new ReportError(400, "INVALID_ALLOWLIST", error.message);
+  // T860: a schema search stopped at its deadline or refused (search_schema on the executors) says so in its own words.
+  if (error instanceof SearchPoolError) return new ReportError(error.status, error.code, error.message, { ...(error.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: error.retryAfterSeconds }), ...(error.reason ? { reason: error.reason } : {}) });
   if (error instanceof ChError) {
     const status = error.code === "TIMEOUT" ? 504 : 502;
     return new ReportError(status, error.code, error.message, { ...(error.chCode !== null ? { chCode: error.chCode } : {}), ...(error.chName ? { chName: error.chName } : {}), ...hint });

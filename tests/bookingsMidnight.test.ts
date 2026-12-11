@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computeSlots, endsOnLaterDate, formatWhen, joinedEnd, slotsByDate, timeOf, type HeldBooking, type Interval, type ScheduleInput, type SlotRules, type WeeklyRules } from "../shared/bookings";
+import { computeSlots, endsOnLaterDate, formatWhen, joinedEnd, overrideRanges, slotsByDate, timeOf, type HeldBooking, type Interval, type ScheduleInput, type SlotRules, type WeeklyRules } from "../shared/bookings";
 import { addDays, utcToZoned, zonedToUtc } from "../shared/calendarRecurrence";
 import { computeSlotsV0 } from "./support/bookingSlotsV0";
 
@@ -51,13 +51,30 @@ describe("the joining rule", () => {
     expect(has(slotsOf(schedule, rules({ durationMin: 90 }), day("2026-12-14", tz)), "2026-12-14T23:45", tz)).toBe(false);
   });
 
-  test("an override 18:00–24:00 followed by a day from 00:00 offers 23:00 and 23:30; one ending 23:59 stops at 22:30", () => {
+  test("an override 18:00–24:00 followed by a day from 00:00 offers 23:00 and 23:30", () => {
     const schedule: ScheduleInput = { tz, weekly: ALL_DAY, overrides: { "2026-12-16": [{ from: "18:00", to: "24:00" }] } };
     const slots = slotsOf(schedule, rules(), day("2026-12-16", tz)).filter((slot) => utcToZoned(slot, tz).startsWith("2026-12-16"));
     expect(slots.map((slot) => utcToZoned(slot, tz).slice(11)).slice(-3)).toEqual(["22:30", "23:00", "23:30"]);
     expect(utcToZoned(slots[0]!, tz)).toBe("2026-12-16T18:00");
-    const literal = slotsOf({ ...schedule, overrides: { "2026-12-16": [{ from: "18:00", to: "23:59" }] } }, rules(), day("2026-12-16", tz)).filter((slot) => utcToZoned(slot, tz).startsWith("2026-12-16"));
-    expect(utcToZoned(literal.at(-1)!, tz)).toBe("2026-12-16T22:30");
+  });
+
+  test("a stored override ending 23:59 means end of day (D1763): the same 23:00 and 23:30; 23:58 is unchanged", () => {
+    const evening = (to: string): ScheduleInput => ({ tz, weekly: ALL_DAY, overrides: { "2026-12-16": [{ from: "18:00", to }] } });
+    const startsOn = (schedule: ScheduleInput) => slotsOf(schedule, rules(), day("2026-12-16", tz)).filter((slot) => utcToZoned(slot, tz).startsWith("2026-12-16"));
+    const literal = startsOn(evening("23:59"));
+    expect(literal).toEqual(startsOn(evening("24:00")));
+    expect(literal.map((slot) => utcToZoned(slot, tz).slice(11)).slice(-3)).toEqual(["22:30", "23:00", "23:30"]);
+    expect(joinedEnd(evening("23:59"), "2026-12-16", 60)).toBe(joinedEnd(evening("24:00"), "2026-12-16", 60));
+    expect(joinedEnd(evening("23:59"), "2026-12-16", 60)).toBe(at("2026-12-18T00:00", tz));
+    expect(utcToZoned(startsOn(evening("23:58")).at(-1)!, tz)).toBe("2026-12-16T22:30");
+    // The reader: only an exact 23:59 end, on overrides; null (a day off) and other ends untouched.
+    expect(overrideRanges([{ from: "09:00", to: "12:00" }, { from: "18:00", to: "23:59" }])).toEqual([{ from: "09:00", to: "12:00" }, { from: "18:00", to: "24:00" }]);
+    expect(overrideRanges(null)).toBeNull();
+    const untouched = [{ from: "18:00", to: "23:58" }];
+    expect(overrideRanges(untouched)).toBe(untouched);
+    // Weekly hours are never read this way (their editor always saved 24:00).
+    const weekly = slotsOf({ tz, weekly: { wed: [{ from: "18:00", to: "23:59" }] }, overrides: {} }, rules(), day("2026-12-16", tz));
+    expect(utcToZoned(weekly.at(-1)!, tz)).toBe("2026-12-16T22:30");
   });
 
   test("chains: three all-day days carry a 12-hour call over midnight; a 24-hour reschedule length too", () => {
@@ -260,7 +277,7 @@ describe("unchanged behaviour for every schedule that does not join", () => {
     "00:00 start, day before ends 22:00": (tz) => ({ tz, weekly: { mon: [{ from: "08:00", to: "22:00" }], tue: [{ from: "00:00", to: "06:00" }, { from: "09:00", to: "12:00" }], sun: [{ from: "00:00", to: "03:00" }] }, overrides: {} }),
     "all-day with no neighbour": (tz) => ({ tz, weekly: { wed: [{ from: "00:00", to: "24:00" }], sat: [{ from: "00:00", to: "24:00" }], mon: [{ from: "06:00", to: "24:00" }] }, overrides: {} }),
     "overrides": (tz) => ({ tz, weekly: Object.fromEntries(["mon", "tue", "wed", "thu", "fri"].map((key) => [key, [{ from: "09:00", to: "17:00" }]])),
-      overrides: { "2026-03-10": null, "2026-03-11": [{ from: "10:00", to: "11:00" }], "2026-03-14": [{ from: "21:00", to: "24:00" }], "2026-10-24": [{ from: "00:00", to: "24:00" }], "2026-10-27": null, "2026-11-01": [{ from: "00:00", to: "02:00" }] } })
+      overrides: { "2026-03-10": null, "2026-03-11": [{ from: "10:00", to: "11:00" }], "2026-03-14": [{ from: "21:00", to: "24:00" }], "2026-10-24": [{ from: "00:00", to: "24:00" }], "2026-10-27": null, "2026-11-01": [{ from: "00:00", to: "02:00" }], "2026-03-18": [{ from: "19:00", to: "23:58" }], "2026-10-14": [{ from: "08:00", to: "12:00" }, { from: "20:30", to: "23:58" }] } })
   };
   const zones = ["UTC", "Asia/Kolkata", "Europe/London", "America/New_York", "Pacific/Auckland", "America/Havana", "Asia/Beirut", "America/Santiago"];
   const variants: Array<{ name: string; rules: SlotRules; extra: (tz: string) => { busy: Interval[]; held: HeldBooking[] } }> = [

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, type MutableRefObject } from "react";
 import { readHistoryDepth } from "../appShellNavigation";
-import { dialogPopDirection, holdDialogSentinel, offerDialogReopen, registerHistoryDialogGuard, undoDialogPop, useDialogSentinel, whenHistorySettled } from "../historyDialogs";
+import { acquireDialogSentinel, defaultSentinelEnv, dialogPopDirection, holdDialogSentinel, offerDialogReopen, registerHistoryDialogGuard, undoDialogPop, useDialogSentinel, whenHistorySettled } from "../historyDialogs";
 
 type Guard = (poppedState: unknown) => boolean;
 
@@ -100,6 +100,38 @@ export function useHistoryDialogGuard(open: boolean, close: () => void, options:
   return () => {
     if (blockedRef.current || !openRef.current) return;
     if (!stepBack()) closeRef.current();
+  };
+}
+
+/**
+ * D1766: a history layer for a transient popup outside React's tree (the editor's `:`, @ and `/`
+ * lists): Back closes it with `close` and stays on the page, as Escape does; Forward never reopens
+ * it (a list needs its typed trigger), so its entry steps back off itself. Call the returned release
+ * when the popup closes any other way (a pick, Escape, typing on, blur): it pops the entry, a tick
+ * later, unless another layer takes it over first. The same sentinel and guard as useHistoryDialogGuard.
+ */
+export function holdTransientLayer(close: () => void): () => void {
+  if (typeof window === "undefined" || !window.history) return () => undefined;
+  let open = true;
+  let depth = readHistoryDepth(window.history.state);
+  const release = acquireDialogSentinel(defaultSentinelEnv());
+  // The sentinel's depth once it is pushed (now, or after a move in flight lands), as the hook reads it.
+  const stopWaiting = whenHistorySettled(() => { depth = readHistoryDepth(window.history.state); });
+  const unregister = registerHistoryDialogGuard(createDialogGuard({
+    isOpen: () => open,
+    markClosed: () => { open = false; },
+    close,
+    openDepth: () => depth,
+    reopen: () => null
+  }));
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    open = false;
+    stopWaiting();
+    unregister();
+    release();
   };
 }
 

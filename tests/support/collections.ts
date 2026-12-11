@@ -1,6 +1,8 @@
 import { expect } from "bun:test";
 import { db, request, type Session } from "./harness";
 
+const { checksum, storage } = await import("../../server/storage");
+
 /** Shared helpers for the Collections API tests. */
 export type Field = { id: string; name: string; type: string; options?: Array<{ id: string; label: string }> };
 export type Collection = { id: string; name: string; role: string; schema_version: number; fields: Field[]; row_count: number; is_owner: number; visibility: string; share_role: string };
@@ -37,12 +39,17 @@ export async function shareCollection(owner: Session, collectionId: string, visi
 
 export const fieldByName = (collection: Collection, name: string) => collection.fields.find((field) => field.name === name)!;
 
-/** Inserts a published note straight into the database (collections only need the row for ACL checks). */
-export function insertNote(ownerId: string, title: string, options: { visibility?: "private" | "all_users"; deleted?: boolean } = {}) {
+/** Inserts a note published at version 1 (row, version metadata and stored Markdown) without going through the API. */
+export async function insertNote(ownerId: string, title: string, options: { visibility?: "private" | "all_users"; deleted?: boolean } = {}) {
   const id = crypto.randomUUID();
   const timestamp = new Date().toISOString();
   db.query(`INSERT INTO notes (id, owner_id, folder_id, title, visibility, sharing_override, current_version, created_at, updated_at, deleted_at, purge_after)
     VALUES (?, ?, NULL, ?, ?, 1, 1, ?, ?, ?, ?)`).run(id, ownerId, title, options.visibility ?? "private", timestamp, timestamp, options.deleted ? timestamp : null, options.deleted ? timestamp : null);
+  // Its published version 1, as a publish leaves it: readers are named by it (D1764).
+  const markdown = `# ${title}\n`;
+  await storage.stageVersion(id, 1, markdown, true);
+  db.query("INSERT INTO note_versions (id, note_id, version_number, title, checksum, author_id, created_at) VALUES (?, ?, 1, ?, ?, ?, ?)")
+    .run(crypto.randomUUID(), id, title, checksum(markdown), ownerId, timestamp);
   return id;
 }
 

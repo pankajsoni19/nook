@@ -2,6 +2,17 @@ import { Plugin, type PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import type { Editor } from "@tiptap/core";
 import { exitSuggestion } from "@tiptap/suggestion";
+import { holdTransientLayer } from "../ui/useHistoryDialogGuard";
+
+/**
+ * D1766: an open list (`:`, @ or `/`) as a history layer: browser Back closes it as Escape does and
+ * stays on the note; Forward never reopens it (it needs its typed trigger). Call the returned release
+ * from the renderer's onExit: a list closed any other way (a pick, Escape, typing on, blur) pops its
+ * entry, so Back after a pick leaves the note in one step.
+ */
+export function listHistoryLayer(editor: Editor, key: PluginKey) {
+  return holdTransientLayer(() => { if (!editor.isDestroyed) exitSuggestion(editor.view, key); });
+}
 
 /**
  * The rich editor's `:` and @ lists point at themselves from the editable element, as the textarea

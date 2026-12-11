@@ -226,7 +226,7 @@ export function registerReportRoutes(app: Hono<AppEnv>) {
     const row = reportDatasource(id(c, "reportId"), c.get("user").id);
     const limit = Number(c.req.query("limit") ?? REPORT_LIMITS.searchResults);
     // Review L2: the Schema browser counts against the person's query limit like the console.
-    return limited(c.get("user").id, async () => searchSchemaTool(row, { query: c.req.query("q") ?? "", limit: Number.isFinite(limit) ? limit : REPORT_LIMITS.searchResults }));
+    return limited(c.get("user").id, async () => await searchSchemaTool(row, c.get("user").id, { query: c.req.query("q") ?? "", limit: Number.isFinite(limit) ? limit : REPORT_LIMITS.searchResults }));
   }));
   app.get("/api/reports/:reportId/schema/tables", handle((c) => {
     const row = reportDatasource(id(c, "reportId"), c.get("user").id);

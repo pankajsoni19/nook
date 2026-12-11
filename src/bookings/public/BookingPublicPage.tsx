@@ -4,7 +4,7 @@ import { PublicDone, PublicNotFound, PublicPageShell } from "../../public/Public
 import { QuestionRenderer } from "../../ui/questions/QuestionRenderer";
 import { appName } from "../../appName";
 import { SlotPicker } from "../SlotPicker";
-import { dayLabel, durationLabel, keepTimeTogether, publicWhenOr, timeLabel, viewerZone, type SlotDays } from "../api";
+import { dayLabel, durationLabel, keepTimeTogether, moveToLabel, publicWhenOr, timeLabel, viewerZone, type SlotDays } from "../api";
 import { HONEYPOT_FIELD } from "../../../shared/publicPages";
 import { bookingPrefillFrom, endsOnLaterDate, type LocationKind, type PublicTypeSummary } from "../../../shared/bookings";
 import type { Answers, QuestionSet } from "../../../shared/questions";
@@ -122,16 +122,51 @@ function TypeSummary({ page, duration, start, tz }: { page: TypePage; duration: 
   </aside>;
 }
 
-/** The booking step this history entry holds (D1759), if any. */
-type StepState = { bkStep?: string; start?: string; done?: Confirmation; picked?: string; tz?: string } | null;
-const historyStep = (): StepState => typeof window === "undefined" ? null : window.history.state as StepState;
+/** The booking step this history entry holds (D1759), if any, with the chosen length. */
+type StepState = { bkStep?: string; start?: string; done?: Confirmation; picked?: string; tz?: string; duration?: number } | null;
+
+const isZone = (value: unknown): value is string => {
+  if (typeof value !== "string" || !value) return false;
+  try { new Intl.DateTimeFormat(undefined, { timeZone: value }); return true; } catch { return false; }
+};
+const isInstant = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
+const isText = (value: unknown): value is string => typeof value === "string";
+const isConfirmation = (value: unknown): value is Confirmation => {
+  if (!value || typeof value !== "object") return false;
+  const done = value as Record<string, unknown>;
+  const booking = done.booking as Record<string, unknown> | null | undefined;
+  return isText(done.status) && typeof done.mailQueued === "boolean" && isText(done.manageUrl) && !!booking && typeof booking === "object"
+    && isText(booking.typeTitle) && isText(booking.hostName) && isInstant(booking.start) && isInstant(booking.end) && isZone(booking.tz)
+    && isText(booking.when) && isText(booking.location) && isText(booking.locationKind) && Object.hasOwn(LOCATION_ICONS, booking.locationKind);
+};
+
+/**
+ * What a history entry says about the booking flow, checked field by field: an entry is the
+ * browser's to keep (and anything on the page can write one), so a field of the wrong type or shape
+ * (a zone Intl does not know, a start that is not a time, a confirmation missing its booking) is
+ * dropped and the page falls back to the plain picker instead of throwing.
+ */
+export function readStepState(raw: unknown): StepState {
+  if (!raw || typeof raw !== "object") return null;
+  const state = raw as Record<string, unknown>;
+  const out: NonNullable<StepState> = {};
+  if (typeof state.bkStep === "string") out.bkStep = state.bkStep;
+  if (isInstant(state.start)) out.start = state.start;
+  if (isInstant(state.picked)) out.picked = state.picked;
+  if (isZone(state.tz)) out.tz = state.tz;
+  if (typeof state.duration === "number" && Number.isInteger(state.duration) && state.duration > 0) out.duration = state.duration;
+  if (isConfirmation(state.done)) out.done = state.done;
+  return out;
+}
+const historyStep = (): StepState => typeof window === "undefined" ? null : readStepState(window.history.state);
 
 function TypePageView({ base }: { base: string }) {
   const { data, error } = useLoad(() => call<TypePage>(base), base);
   // Every entry carries the chosen zone, and the picker's own entry the picked time, so Back after a reload (or
   // after leaving and coming Forward) reopens the picker on the picked day in the chosen zone.
   const [tz, setTz] = useState(() => historyStep()?.tz ?? viewerZone());
-  const [duration, setDuration] = useState<number | null>(null);
+  // The chosen length rides in every entry too, so a reload on the form books the length picked, not the first one.
+  const [duration, setDuration] = useState<number | null>(() => historyStep()?.duration ?? null);
   // A reload on the details entry opens the form again for that time (the server re-checks it on booking).
   // The confirmation is kept in its entry, so Forward to it after the page was reloaded shows it again.
   const [start, setStart] = useState<string | null>(() => historyStep()?.bkStep === "details" ? historyStep()?.start ?? null : historyStep()?.bkStep === "pick" ? historyStep()?.picked ?? null : null);
@@ -143,8 +178,9 @@ function TypePageView({ base }: { base: string }) {
   // sent form (and nothing is sent again: the form only posts on its button).
   useEffect(() => {
     const onPop = (event: PopStateEvent) => {
-      const state = event.state as StepState;
+      const state = readStepState(event.state);
       if (state?.tz) setTz(state.tz);
+      setDuration(state?.duration ?? null);
       if (state?.bkStep === "details" && state.start) { setStart(state.start); setStep("details"); }
       else if (state?.bkStep === "done" && state.done) { setDone(state.done); setStep("done"); }
       else {
@@ -160,23 +196,35 @@ function TypePageView({ base }: { base: string }) {
   const finish = (result: Confirmation) => { setDone(result); setStep("done"); window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "done", done: result.mailQueued ? { ...result, manageUrl: "" } : result }, ""); };
   if (error) return <PublicNotFound appName={appName()} />;
   if (!data) return <Loading />;
-  const minutes = duration ?? data.type.durations[0]!;
+  // A length the type no longer offers (or an entry from elsewhere) falls back to the first one.
+  const minutes = duration !== null && data.type.durations.includes(duration) ? duration : data.type.durations[0]!;
   const load = (from: string, to: string, zone: string) => call<SlotDays>(`${base}/slots?${new URLSearchParams({ from, to, tz: zone, duration: String(minutes) })}`);
 
-  if (step === "done" && done) return <Shell meta={data.meta} accent={data.type.color}><Confirmed done={done} mail={data.mail} /></Shell>;
+  // "Book another time": the picker on a fresh entry, so a reload or Back-then-Forward there shows the picker, not the old confirmation.
+  const another = () => {
+    setDone(null);
+    setStart(null);
+    setStep("pick");
+    window.history.pushState({ bkStep: "pick", tz, duration: minutes }, "");
+  };
+  if (step === "done" && done) return <Shell meta={data.meta} accent={data.type.color}><Confirmed done={done} mail={data.mail} onAnother={another} /></Shell>;
   return <Shell meta={data.meta} accent={data.type.color}>
     <div className={`bk-pub-layout ${step}`}>
       <TypeSummary page={data} duration={minutes} start={step === "pick" ? null : start} tz={tz} />
       <section className="bk-pub-main" aria-label={step === "pick" ? "Choose a time" : "Your details"}>
         {step === "pick" && <>
           {data.type.durations.length > 1 && <div className="bk-pub-durations" role="radiogroup" aria-label="Length">
-            {data.type.durations.map((value) => <button key={value} type="button" role="radio" aria-checked={value === minutes} className={value === minutes ? "selected" : ""} onClick={() => { setDuration(value); setStart(null); }}>{durationLabel(value)}</button>)}
+            {data.type.durations.map((value) => <button key={value} type="button" role="radio" aria-checked={value === minutes} className={value === minutes ? "selected" : ""} onClick={() => {
+              setDuration(value);
+              setStart(null);
+              window.history.replaceState({ ...(window.history.state ?? {}), picked: undefined, duration: value }, "");
+            }}>{durationLabel(value)}</button>)}
           </div>}
-          <SlotPicker key={`${minutes}`} load={load} tz={tz} onTz={setTz} picked={start} onPick={(iso) => {
+          <SlotPicker key={`${minutes}`} load={load} tz={tz} onTz={setTz} picked={start} duration={minutes} onPick={(iso) => {
             setStart(iso);
             setStep("details");
-            window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "pick", picked: iso, tz }, "");
-            window.history.pushState({ ...(window.history.state ?? {}), bkStep: "details", start: iso, tz }, "");
+            window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "pick", picked: iso, tz, duration: minutes }, "");
+            window.history.pushState({ ...(window.history.state ?? {}), bkStep: "details", start: iso, tz, duration: minutes }, "");
           }} />
         </>}
         {step === "details" && start && <Details page={data} base={base} start={start} duration={minutes} tz={tz} onBack={() => window.history.back()}
@@ -265,7 +313,7 @@ function Verify({ base, id, onDone }: { base: string; id: string; onDone: (resul
   </form>;
 }
 
-function Confirmed({ done, mail }: { done: Confirmation; mail: boolean }) {
+function Confirmed({ done, mail, onAnother }: { done: Confirmation; mail: boolean; onAnother: () => void }) {
   const token = done.manageUrl.split("/").pop() ?? "";
   // Restored from history after mail was sent: the links are in that email, not kept in the tab's history (D1762).
   const linked = Boolean(done.manageUrl);
@@ -283,6 +331,7 @@ function Confirmed({ done, mail }: { done: Confirmation; mail: boolean }) {
         {!pending && <a className="bk-pub-button" href={`/api/public/bookings/manage/${encodeURIComponent(token)}/ics`} rel="noreferrer" download="booking.ics"><CalendarPlus aria-hidden="true" />Add to calendar</a>}
         <a className="bk-pub-link" href={done.manageUrl} rel="noreferrer">Reschedule or cancel</a>
       </div> : <p>Use the links in that email to add it to your calendar, reschedule or cancel.</p>}
+      <div className="bk-pub-actions bk-pub-another"><button type="button" className="bk-pub-button secondary" onClick={onAnother}>Book another time</button></div>
     </div>
   </PublicDone>;
 }
@@ -332,10 +381,10 @@ function ManagePage({ token }: { token: string }) {
         {current.canCancel && <button type="button" className="bk-pub-button danger" onClick={() => setMode("cancel")}>Cancel booking</button>}
       </div>}
       {mode === "reschedule" && <section className="bk-pub-reschedule" aria-label="Choose a new time">
-        <SlotPicker load={(from, to, zone) => call<SlotDays>(`/bookings/manage/${encodeURIComponent(token)}/slots?${new URLSearchParams({ from, to, tz: zone })}`)} tz={tz} onTz={setTz} picked={picked} onPick={setPicked} label="Choose a new time" />
+        <SlotPicker load={(from, to, zone) => call<SlotDays>(`/bookings/manage/${encodeURIComponent(token)}/slots?${new URLSearchParams({ from, to, tz: zone })}`)} tz={tz} onTz={setTz} picked={picked} onPick={setPicked} label="Choose a new time" duration={booking.durationMin} />
         <Field label="Message to the host (optional)"><textarea maxLength={500} rows={2} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
         <div className="bk-pub-actions">
-          <button type="button" className="bk-pub-button" disabled={!picked} onClick={() => void act("reschedule")}>{picked ? `Move to ${new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(picked))}` : "Pick a new time"}</button>
+          <button type="button" className="bk-pub-button" disabled={!picked} onClick={() => void act("reschedule")}>{picked ? moveToLabel(picked, booking.durationMin, tz, (iso) => new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso))) : "Pick a new time"}</button>
           <button type="button" className="bk-pub-link" onClick={() => setMode("view")}>Keep the current time</button>
         </div>
       </section>}

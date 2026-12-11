@@ -571,7 +571,7 @@ async function executeEdit(run: Execution) {
         return { text: readDocSection(promptDocOf(run.docs, args.doc).markdown, args), ok: true };
       }
       case "search_schema":
-        return { text: JSON.stringify(searchSchemaTool(datasource, { query: str(args.query, "query"), limit: num(args.limit) })), ok: true };
+        return { text: JSON.stringify(await searchSchemaTool(datasource, userId, { query: str(args.query, "query"), limit: num(args.limit) })), ok: true };
       case "list_tables":
         return { text: JSON.stringify(listTablesTool(datasource, { db: typeof args.db === "string" ? args.db.slice(0, 128) : undefined, like: typeof args.like === "string" ? args.like.slice(0, 100) : undefined, page: num(args.page) })), ok: true };
       case "describe_tables": {

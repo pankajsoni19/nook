@@ -60,6 +60,9 @@
   .ui-module-title { font-size: 1.02rem; }
   .ui-module-actions .action-button { min-height: 44px; padding: 0 14px; }
   .ui-module-actions .icon-button { width: 44px; height: 44px; }
+  /* An opt-in primary action that is its icon alone on a phone (Bookings' "New booking type"). */
+  .ui-module-actions .action-button.ui-module-primary-compact { width: 44px; min-width: 44px; justify-content: center; padding: 0; }
+  .ui-module-primary-compact .ui-module-primary-label { display: none; }
   .ui-module-tab { min-height: 44px; padding: 0 10px; }
   .ui-module-header .ui-module-title { flex: 0 1 auto; }
   .ui-module-crumb { min-width: 0; flex: 0 1 auto; display: block; overflow: hidden; color: #a1a1a8; font-size: .95rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
@@ -159,12 +162,19 @@ button.ui-timer:hover:not(:disabled) { border-color: #6f5928; background: #2b261
 .ui-timer-button { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; padding: 0; background: transparent; color: inherit; cursor: pointer; }
 .ui-timer-button:hover { background: rgb(255 255 255 / 10%); }
 .ui-timer-button svg { width: 13px; height: 13px; }
+/* Touch screens: the Pause and Stop buttons take a 44 px target without changing the chip: transparent
+   padding (the hover circle stays the content box, the size the button had) cancelled by an equal
+   negative margin, so the chip's size and the icons' places are as before (phones: below). */
+@media (pointer: coarse) and (min-width: 761px) {
+  .ui-timer-button { width: 44px; height: 44px; margin: -7px; padding: 7px; background-clip: content-box; }
+}
 @keyframes ui-timer-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .ui-timer-dot { animation: none; } }
 @media (max-width: 760px) {
   .ui-timer { min-height: 44px; }
   .ui-timer.compact { width: 44px; }
-  .ui-timer-button { width: 40px; height: 40px; }
+  /* A 40 px button in the chip's layout, as before; a 44 px target (2 px of padding cancelled by margin). */
+  .ui-timer-button { width: 44px; height: 44px; margin: -2px; padding: 2px; background-clip: content-box; }
   .ui-timer-label { max-width: 96px; }
   .ui-money-code { min-height: 44px; }
 }

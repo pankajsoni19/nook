@@ -187,9 +187,9 @@ describe("collections API", () => {
     const other = await createUser("Note keeper");
     const collection = await newCollection(owner, { name: "Reading", fields: [{ name: "Name", type: "text" }, { name: "Note", type: "note" }] });
     const [name, note] = collection.fields;
-    const mine = insertNote(owner.userId, "My note");
-    const theirs = insertNote(other.userId, "Private note of theirs");
-    const binnedNote = insertNote(owner.userId, "Binned note", { deleted: true });
+    const mine = await insertNote(owner.userId, "My note");
+    const theirs = await insertNote(other.userId, "Private note of theirs");
+    const binnedNote = await insertNote(owner.userId, "Binned note", { deleted: true });
     expect((await call(owner, "POST", `/${collection.id}/rows`, { values: { [name!.id]: "x", [note!.id]: theirs } })).body.fieldErrors?.[note!.id]).toBeTruthy();
     expect((await call(owner, "POST", `/${collection.id}/rows`, { values: { [name!.id]: "x", [note!.id]: binnedNote } })).status).toBe(400);
     const row = await addRow(owner, collection.id, { [name!.id]: "x", [note!.id]: mine });
@@ -215,7 +215,7 @@ describe("collections API", () => {
     expect((await call(owner, "GET", `/rows/${row.id}`)).body.row).toMatchObject({ values: { [qty!.id]: 3 }, revision: 2, can_undo: true });
 
     // A note linked before the edit that the caller can no longer read is not linked again by undo.
-    const linked = insertNote(owner.userId, "Soon binned");
+    const linked = await insertNote(owner.userId, "Soon binned");
     const other = await addRow(owner, collection.id, { [name!.id]: "Beans", [qty!.id]: 1, [note!.id]: linked });
     expect((await call(owner, "PATCH", `/rows/${other.id}`, { values: { [note!.id]: null }, revision: 1 })).status).toBe(200);
     db.query("UPDATE notes SET deleted_at = ?, purge_after = ? WHERE id = ?").run(new Date().toISOString(), new Date().toISOString(), linked);

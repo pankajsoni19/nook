@@ -1,4 +1,4 @@
-import { readableNotePredicate } from "../access";
+import { callerNoteTitleSql, readableNotePredicate } from "../access";
 import { contactSummaries, readableContact } from "../people/contacts";
 import { isPickablePerson, userSummaries } from "../people/summaries";
 import type { PersonSummary } from "../../shared/people";
@@ -463,7 +463,8 @@ function resolveNotes(noteIds: string[], viewerId: string) {
     const batch = unique.slice(start, start + 200);
     const params: Record<string, string> = { userId: viewerId };
     batch.forEach((id, index) => { params[`n${index}`] = id; });
-    const rows = db.query(`SELECT n.id, n.title FROM notes n WHERE n.id IN (${batch.map((_, index) => `$n${index}`).join(", ")})
+    // D1764: a reader of the note gets its published title, never the draft's.
+    const rows = db.query(`SELECT n.id, ${callerNoteTitleSql} AS title FROM notes n WHERE n.id IN (${batch.map((_, index) => `$n${index}`).join(", ")})
       AND n.deleted_at IS NULL AND ${readableNotePredicate}`).all(params) as Array<{ id: string; title: string }>;
     for (const row of rows) titles.set(row.id, row.title);
   }

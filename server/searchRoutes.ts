@@ -1,5 +1,5 @@
 import type { Context, Hono } from "hono";
-import { readableNotePredicate, visibleNoteFolderIdExpression } from "./access";
+import { callerNoteUpdatedAtSql, readableNotePredicate, visibleNoteFolderIdExpression } from "./access";
 import type { AppEnv } from "./auth";
 import { db } from "./db";
 import { buildFtsQuery, HIT_END, HIT_START, MAX_QUERY_LENGTH, toSegments, type Segment } from "./search";
@@ -210,7 +210,7 @@ const searchSql = (folderFilter: string) => `
          u.display_name AS owner_name,
          CASE WHEN n.owner_id = $userId THEN 1 ELSE 0 END AS is_owner,
          CASE WHEN n.sharing_override = 0 THEN COALESCE(f.visibility, 'private') ELSE n.visibility END AS visibility,
-         n.updated_at
+         ${callerNoteUpdatedAtSql} AS updated_at
   FROM note_fts
   JOIN note_search_rows r ON r.id = note_fts.rowid
   JOIN notes n ON n.id = r.note_id
@@ -225,7 +225,7 @@ const searchSql = (folderFilter: string) => `
           AND ${readableNotePredicate})
     )
     ${folderFilter}
-  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC, note_fts.rowid
+  ORDER BY bm25(note_fts, 8.0, 1.0), ${callerNoteUpdatedAtSql} DESC, note_fts.rowid
   LIMIT $limit
 `;
 
@@ -300,7 +300,7 @@ const publishedSearchSql = (keyCondition: string) => `
          ${folderIdExpression} AS folder_id,
          u.display_name AS owner_name,
          CASE WHEN n.owner_id = $userId THEN 1 ELSE 0 END AS is_owner,
-         n.updated_at
+         ${callerNoteUpdatedAtSql} AS updated_at
   FROM note_fts
   JOIN note_search_rows r ON r.id = note_fts.rowid AND r.kind = 'published'
   JOIN notes n ON n.id = r.note_id
@@ -312,7 +312,7 @@ const publishedSearchSql = (keyCondition: string) => `
     AND ${readableNotePredicate}
     AND ($folderId IS NULL OR ${folderIdExpression} = $folderId)
     AND ${keyCondition}
-  ORDER BY bm25(note_fts, 8.0, 1.0), n.updated_at DESC, note_fts.rowid
+  ORDER BY bm25(note_fts, 8.0, 1.0), ${callerNoteUpdatedAtSql} DESC, note_fts.rowid
   LIMIT $limit
 `;
 const publishedSql = publishedSearchSql("1");

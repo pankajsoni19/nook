@@ -1,7 +1,7 @@
 import { audit, changedRows, db, now } from "../db";
 import { isValidDate, isValidTimeZone } from "../../shared/calendarRecurrence";
 import { slugify } from "../../shared/friendlyUrls";
-import { DEFAULT_WEEKLY, HANDLE_PATTERN, normalizeWeekly, rangesProblem, RESERVED_HANDLES, type TimeRange, type WeeklyRules } from "../../shared/bookings";
+import { DEFAULT_WEEKLY, HANDLE_PATTERN, normalizeWeekly, overrideRanges, rangesProblem, RESERVED_HANDLES, type TimeRange, type WeeklyRules } from "../../shared/bookings";
 import { BookingError, invalid, notFound, overridesOf, parseJson, weeklyOf, type ProfileRow, type ScheduleRow } from "./model";
 
 /**
@@ -117,7 +117,7 @@ export function scheduleView(row: ScheduleRow): ScheduleView {
   const overrides = db.query("SELECT date, ranges_json, note FROM availability_overrides WHERE schedule_id = ? ORDER BY date").all(row.id) as Array<{ date: string; ranges_json: string | null; note: string }>;
   return {
     id: row.id, name: row.name, tz: row.tz, weekly: weeklyOf(row), isDefault: row.is_default === 1, updatedAt: row.updated_at,
-    overrides: overrides.map((item) => ({ date: item.date, ranges: item.ranges_json === null ? null : parseJson<TimeRange[]>(item.ranges_json, []), note: item.note }))
+    overrides: overrides.map((item) => ({ date: item.date, ranges: item.ranges_json === null ? null : overrideRanges(parseJson<TimeRange[]>(item.ranges_json, [])), note: item.note }))
   };
 }
 

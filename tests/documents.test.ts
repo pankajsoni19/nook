@@ -500,6 +500,12 @@ describe("document metadata and access", () => {
     for (const scenario of scenarios) {
       const noteResponse = await request("/notes", { method: "POST", body: JSON.stringify({ folderId: scenario.folderId }) }, owner);
       const noteId = (await json<{ note: { id: string } }>(noteResponse)).note.id;
+      // D1764: a never-published note does not exist for a reader, so publish it to compare like with like.
+      const created = await json<{ note: { draft_revision?: number | null } }>(await request(`/notes/${noteId}`, {}, owner));
+      const draft = await request(`/notes/${noteId}/draft`, { method: "PUT", body: JSON.stringify({ revision: created.note.draft_revision ?? null, markdown: "# Matrix\n\nPublished." }) }, owner);
+      expect(draft.status).toBe(200);
+      const { revision } = await json<{ revision: number }>(draft);
+      expect((await request(`/notes/${noteId}/publish`, { method: "POST", body: JSON.stringify({ revision }) }, owner)).status).toBe(200);
       const document = await uploadOk(owner, "matrix", "matrix.txt", { folderId: scenario.folderId });
       if (scenario.sharing) {
         expect((await request(`/notes/${noteId}/sharing`, { method: "PUT", body: JSON.stringify(scenario.sharing) }, owner)).status).toBe(200);

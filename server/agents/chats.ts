@@ -84,12 +84,20 @@ function summaryRows(where: string, params: Record<string, string>, viewerId: st
  * The full-text step of a chat search (T860): the owner's chats whose title or messages hold every
  * word as a prefix (each word once: a repeated one matches the same chats). Owner-scoped inside the
  * FTS stage (review L4): other people's matches never fill the 500 before the owner's. Null when no
- * word is left.
+ * word is left. Live chats only, in the list's own order (pinned, newest, then id: a total order), so
+ * past 500 matches it keeps the chats the list shows first. Before, `SELECT DISTINCT chat_id … LIMIT
+ * 500` had no ORDER BY: in practice the FTS scan's rowid order, the oldest indexed rows first, so it
+ * kept the oldest chats (binned ones included) and dropped the newest.
  */
 export function planChatSearch(userId: string, q: string): SearchTask | null {
   const words = [...new Set(q.trim().split(/\s+/).filter(Boolean).slice(0, 8).map((term) => `"${term.replace(/"/g, "")}"*`).filter((term) => term !== '""*'))];
   if (!words.length) return null;
-  return { sql: "SELECT DISTINCT chat_id FROM chat_fts WHERE chat_fts MATCH $terms AND owner_id = $userId LIMIT 500", params: { terms: words.join(" "), userId } };
+  return {
+    sql: `SELECT c.id AS chat_id FROM chats c WHERE c.owner_id = $userId AND c.deleted_at IS NULL
+      AND c.id IN (SELECT chat_id FROM chat_fts WHERE chat_fts MATCH $terms AND owner_id = $userId)
+      ORDER BY c.pinned DESC, c.updated_at DESC, c.id LIMIT 500`,
+    params: { terms: words.join(" "), userId }
+  };
 }
 
 /**

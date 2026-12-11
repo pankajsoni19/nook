@@ -312,3 +312,59 @@ test("closing the palette puts focus back where it was, else on the ☰ (phone) 
     expect(document.activeElement).toBe(view.container.querySelector(".app-sidebar .app-sidebar-search"));
   }
 });
+
+test("the \"?\" sheet is a layer (D1767): Back closes it only, Forward opens it again, Escape leaves no dead entry", async () => {
+  quietApi();
+  startOnBoard();
+  const routes: string[] = [];
+  const view = await render(<AppFrame tree={tree()} displayName="Ada" onNavigate={noop} onAccount={noop} onSignOut={noop}><Page routes={routes} /></AppFrame>);
+  const sheet = () => document.querySelector(".shortcut-sheet");
+  await key(window, { key: "?" });
+  expect(sheet()).not.toBeNull();
+  expect(isDialogSentinelState(window.history.state)).toBe(true);
+  await browser(view, "back");
+  expect(sheet()).toBeNull();
+  expect(window.location.pathname).toBe("/tasks/LAP");
+  expect(routes).toEqual([]);
+  await browser(view, "forward");
+  expect(sheet()).not.toBeNull();
+  await browser(view, "back");
+  expect(sheet()).toBeNull();
+  expect(routes).toEqual([]);
+  // Escape: closed, its entry popped; the next Back is the page's.
+  await key(window, { key: "?" });
+  expect(sheet()).not.toBeNull();
+  await key(sheet()!, { key: "Escape" });
+  await settle();
+  expect(sheet()).toBeNull();
+  expect(isDialogSentinelState(window.history.state)).toBe(false);
+  await browser(view, "back");
+  expect(window.location.pathname).toBe("/tasks");
+  expect(routes).toEqual(["/tasks"]);
+});
+
+test("Customize sidebar is a layer (D1767): Back closes it, Forward reopens Customize (not the \"?\" sheet), × leaves no dead entry", async () => {
+  quietApi();
+  startOnBoard();
+  const routes: string[] = [];
+  const customize = { apps: [{ id: "tasks", label: "Tasks", icon: (() => null) as never, shown: true }], onShown: noop };
+  const view = await render(<AppFrame tree={tree()} displayName="Ada" onNavigate={noop} onAccount={noop} onSignOut={noop} customize={customize}><Page routes={routes} /></AppFrame>);
+  const sheet = () => document.querySelector(".customize-sheet");
+  await view.click(view.container.querySelector<HTMLButtonElement>('button[aria-label="Customize sidebar"]')!);
+  expect(sheet()).not.toBeNull();
+  expect(isDialogSentinelState(window.history.state)).toBe(true);
+  await browser(view, "back");
+  expect(sheet()).toBeNull();
+  expect(routes).toEqual([]);
+  await browser(view, "forward");
+  expect(sheet()).not.toBeNull();
+  expect(document.querySelector(".shortcut-sheet")).toBeNull();
+  // The sheet's own close button: closed, its entry popped.
+  await view.click(sheet()!.querySelector<HTMLButtonElement>('button[aria-label^="Close"]')!);
+  await settle();
+  expect(sheet()).toBeNull();
+  expect(isDialogSentinelState(window.history.state)).toBe(false);
+  await browser(view, "back");
+  expect(window.location.pathname).toBe("/tasks");
+  expect(routes).toEqual(["/tasks"]);
+});

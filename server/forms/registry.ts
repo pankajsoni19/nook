@@ -10,7 +10,7 @@ import { page, sectionScope, TODAY_FETCH, type TodayProvider } from "../today/re
 import type { SearchScopeDef } from "../searchRegistry";
 import type { DatasetDef } from "../datasets/registry";
 import type { ProgressSource } from "../goalsProgress";
-import { anchorBySql, type Anchor } from "../keyResources";
+import { anchorBySql, NO_FILTER, type Anchor, type SqlFilter } from "../keyResources";
 import { currentSet, summarize } from "../questions/service";
 import { formIdOf, formRow, formRowById, levelOf, listItem, respondableSql, syncSchedules, type FormRow } from "./service";
 import { formPath } from "../../shared/forms";
@@ -204,21 +204,25 @@ export const formsSearchScope: SearchScopeDef = {
   }
 };
 
-/** The `search_forms` tool's query (same predicate as the scope; no previews). */
-export function planForms(userId: string, q: string, limit = 20): SearchTask | null {
+/**
+ * The `search_forms` tool's query (same predicate as the scope; no previews). `keyScope` narrows it
+ * to the forms an API key may reach, in SQL before LIMIT, so a key limited to a few forms still gets
+ * every match among them.
+ */
+export function planForms(userId: string, q: string, limit = 20, keyScope: SqlFilter = NO_FILTER): SearchTask | null {
   const match = ftsQuery(q);
   if (!match) return null;
   return {
     sql: `SELECT f.* FROM ${rankedMatches("forms_fts", "$match")} CROSS JOIN forms_fts x ON x.rowid = m.fts_rowid JOIN forms f ON f.id = x.form_id
-      WHERE (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) ORDER BY m.fts_rank, m.fts_rowid LIMIT $limit`,
-    params: { match, userId, limit }
+      WHERE (${readableContainerSql("form", "f")} OR ${respondableSql("f")}) AND ${keyScope.sql} ORDER BY m.fts_rank, m.fts_rowid LIMIT $limit`,
+    params: { match, userId, limit, ...keyScope.params }
   };
 }
 
 export const shapeForms = (found: SearchTaskResult, userId: string) => (found.rows as FormRow[]).map((row) => listItem(row, userId));
 
-export async function searchForms(userId: string, q: string, limit = 20) {
-  const task = planForms(userId, q, limit);
+export async function searchForms(userId: string, q: string, limit = 20, keyScope: SqlFilter = NO_FILTER) {
+  const task = planForms(userId, q, limit, keyScope);
   return task === null ? [] : shapeForms(await runSearch(task, userId), userId);
 }
 

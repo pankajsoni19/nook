@@ -1,6 +1,6 @@
 import { audit, changedRows, db, now } from "../db";
 import { adminRevokeKey, listApiKeys, listInventory } from "../apiKeys";
-import { folderLevel } from "../access";
+import { folderLevel, hiddenUnpublishedNoteSql } from "../access";
 import { ITEM_TABLES, itemLevel, presentItem, readabilityChecker } from "../access/effective";
 import { readableReportSql } from "../reports/access";
 import { readableListSql } from "../reports/listAccess";
@@ -70,9 +70,9 @@ export const KIND_MODULE: Record<AccessKind, "notes" | "files" | "tasks" | "coll
   note: "notes", folder: "notes", document: "files", board: "tasks", task_view: "tasks", collection: "collections", calendar: "calendar"
 };
 
-/** Items shared with everyone signed in that `$userId` does not own (never guests: AUDIENCE_ALL_USERS). */
+/** Items shared with everyone signed in that `$userId` does not own (never guests: AUDIENCE_ALL_USERS). An audience never edits, so a never-published note is not counted (D1764). */
 const AUDIENCE_COUNTS: Record<AccessKind, string> = {
-  note: `SELECT COUNT(*) AS count FROM notes n LEFT JOIN folders f ON f.id = n.folder_id WHERE n.deleted_at IS NULL AND n.owner_id <> $userId
+  note: `SELECT COUNT(*) AS count FROM notes n LEFT JOIN folders f ON f.id = n.folder_id WHERE n.deleted_at IS NULL AND n.owner_id <> $userId AND n.current_version > 0
     AND ((n.sharing_override = 1 AND n.visibility = 'all_users' AND ${AUDIENCE_ALL_USERS}) OR (n.sharing_override = 0 AND f.visibility = 'all_users' AND ${AUDIENCE_ALL_USERS}))`,
   folder: `SELECT COUNT(*) AS count FROM folders f WHERE f.owner_id <> $userId AND f.visibility = 'all_users' AND ${AUDIENCE_ALL_USERS}`,
   document: `SELECT COUNT(*) AS count FROM documents d LEFT JOIN folders f ON f.id = d.folder_id WHERE d.deleted_at IS NULL AND d.purpose = 'file' AND d.owner_id <> $userId
@@ -83,26 +83,35 @@ const AUDIENCE_COUNTS: Record<AccessKind, string> = {
   calendar: `SELECT COUNT(*) AS count FROM calendars k WHERE k.deleted_at IS NULL AND k.owner_id <> $userId AND k.visibility = 'all_users' AND ${AUDIENCE_ALL_USERS}`
 };
 
-const directCount = (kind: AccessKind, userId: string) =>
-  (db.query(`SELECT COUNT(*) AS count FROM ${SHARE_TABLES[kind].table} WHERE user_id = ?`).get(userId) as { count: number }).count;
+/**
+ * D1764: on `kind` note, leave out a grant whose note was never published and `$userId` may not edit
+ * it (it does not exist for them). `column` names the granted note's id. Empty for other kinds.
+ */
+const listedGrant = (kind: AccessKind, column: string) => kind === "note" ? ` AND NOT ${hiddenUnpublishedNoteSql(column)}` : "";
+
+/** Direct share rows; `listed` leaves out the grants the person cannot see (D1764), raw rows otherwise (what Reset removes). */
+const directCount = (kind: AccessKind, userId: string, listed = false) => {
+  const { table, column } = SHARE_TABLES[kind];
+  return (db.query(`SELECT COUNT(*) AS count FROM ${table} s WHERE s.user_id = $userId${listed ? listedGrant(kind, `s.${column}`) : ""}`).get({ userId }) as { count: number }).count;
+};
 const groupCount = (kind: AccessKind, userId: string) =>
   (db.query(`SELECT COUNT(*) AS count FROM group_members gm JOIN group_grants gg ON gg.group_id = gm.group_id
-    WHERE gm.user_id = ? AND gg.resource_kind = ? AND gg.env_id IS NULL`).get(userId, kind) as { count: number }).count;
+    WHERE gm.user_id = $userId AND gg.resource_kind = $kind AND gg.env_id IS NULL${listedGrant(kind, "gg.resource_id")}`).get({ userId, kind }) as { count: number }).count;
 
 /** Distinct items `userId` reaches on `kind` through a direct share or a group (one item shared both ways counts once). */
 const itemCount = (kind: AccessKind, userId: string) => {
   const { table, column } = SHARE_TABLES[kind];
   return (db.query(`SELECT COUNT(*) AS count FROM (
-      SELECT ${column} AS resource_id FROM ${table} WHERE user_id = $userId
+      SELECT s.${column} AS resource_id FROM ${table} s WHERE s.user_id = $userId${listedGrant(kind, `s.${column}`)}
       UNION
       SELECT gg.resource_id FROM group_members gm JOIN group_grants gg ON gg.group_id = gm.group_id
-        WHERE gm.user_id = $userId AND gg.resource_kind = $kind AND gg.env_id IS NULL)`).get({ userId, kind }) as { count: number }).count;
+        WHERE gm.user_id = $userId AND gg.resource_kind = $kind AND gg.env_id IS NULL${listedGrant(kind, "gg.resource_id")})`).get({ userId, kind }) as { count: number }).count;
 };
 
 /** Distinct items `userId` reaches on `kind` through at least one group. */
 const groupItemCount = (kind: AccessKind, userId: string) =>
   (db.query(`SELECT COUNT(DISTINCT gg.resource_id) AS count FROM group_members gm JOIN group_grants gg ON gg.group_id = gm.group_id
-    WHERE gm.user_id = ? AND gg.resource_kind = ? AND gg.env_id IS NULL`).get(userId, kind) as { count: number }).count;
+    WHERE gm.user_id = $userId AND gg.resource_kind = $kind AND gg.env_id IS NULL${listedGrant(kind, "gg.resource_id")}`).get({ userId, kind }) as { count: number }).count;
 
 /**
  * Per kind: `items` distinct items (the headline); `direct` items shared directly (one row per item
@@ -112,7 +121,7 @@ const groupItemCount = (kind: AccessKind, userId: string) =>
  */
 function kindCounts(kind: AccessKind, userId: string, role: Role) {
   const items = itemCount(kind, userId);
-  const direct = directCount(kind, userId);
+  const direct = directCount(kind, userId, true);
   const groupItems = groupItemCount(kind, userId);
   return {
     kind, module: KIND_MODULE[kind], items, direct, groupItems, both: direct + groupItems - items, group: groupCount(kind, userId),
@@ -181,11 +190,14 @@ function reportListRows(viewerId: string, userId: string) {
   return rows.sort((left, right) => left.owner.displayName.localeCompare(right.owner.displayName) || left.title.localeCompare(right.title)).slice(0, ACCESS_PAGE);
 }
 
-/** What Reset access removes, counted (the confirm shows these before, the result after). */
-export function resetCounts(userId: string) {
+/**
+ * What Reset access removes, counted (the confirm shows these before, the result after). `listed`
+ * (the person's own My access) leaves out shares on notes that do not exist for them (D1764).
+ */
+export function resetCounts(userId: string, listed = false) {
   // Wave 43 (AC-D): direct agent and chat shares count with the others.
   let direct = vaultMemberCount(userId) + sharedDirectCount(userId) + reportMemberCount(userId) + reportListMemberCount(userId);
-  for (const kind of ACCESS_KINDS) direct += directCount(kind, userId);
+  for (const kind of ACCESS_KINDS) direct += directCount(kind, userId, listed);
   const count = (sql: string) => (db.query(sql).get(userId) as { count: number }).count;
   return {
     directShares: direct,
@@ -257,7 +269,7 @@ function routineRows(userId: string) {
  */
 export function accessSummary(viewerId: string, userId: string) {
   const target = person(userId);
-  const counts = resetCounts(userId);
+  const counts = resetCounts(userId, viewerId === userId);
   return {
     member: { id: target.id, displayName: target.display_name, role: target.role, status: target.disabled_at === null ? "active" as const : "blocked" as const, isYou: target.id === viewerId },
     groups: groupsOf(userId),
@@ -301,7 +313,8 @@ const compareKeys = (left: PageCursor, right: PageCursor) => left.owner < right.
  * only, and only the page is presented (T218). `withHandles` (the admin page) seals a handle on
  * each source; the self view has none. `active` says whether the person reaches the item now (it
  * may be private, binned, or the person blocked); grants are listed either way, because Reset and
- * Remove clean them up.
+ * Remove clean them up. A note never published that the person may not edit is left out (D1764):
+ * it does not exist for them, on their own page or an admin's.
  */
 export function accessItems(viewerId: string, userId: string, kind: AccessKind, cursorToken: string | undefined, withHandles: boolean) {
   person(userId);
@@ -316,7 +329,7 @@ export function accessItems(viewerId: string, userId: string, kind: AccessKind, 
       SELECT 'group', gg.resource_id, gg.level, gg.group_id, g.name
         FROM group_members gm JOIN group_grants gg ON gg.group_id = gm.group_id JOIN user_groups g ON g.id = gg.group_id
         WHERE gm.user_id = $userId AND gg.resource_kind = $kind AND gg.env_id IS NULL
-    ) x JOIN ${itemTable} t ON t.id = x.resource_id JOIN users u ON u.id = t.owner_id`)
+    ) x JOIN ${itemTable} t ON t.id = x.resource_id JOIN users u ON u.id = t.owner_id WHERE 1${listedGrant(kind, "x.resource_id")}`)
     .all({ userId, kind }) as GrantRow[];
   const byItem = new Map<string, { id: string; sort: PageCursor; grants: GrantRow[] }>();
   for (const row of rows) {

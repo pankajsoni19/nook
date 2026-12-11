@@ -2,7 +2,7 @@ import { db } from "../db";
 import { itemLevel, readableContainerSql } from "../access/workspaceItems";
 import { LEVEL_RANK, type ItemLevel } from "../access/levels";
 import { isShortId, shortIdOfSegment, slugSegment } from "../../shared/friendlyUrls";
-import { DEFAULT_REMINDERS, type Assignment, type BookingSource, type BookingStatus, type CardTemplate, type LocationKind, type ReminderSettings, type TimeRange, type WeeklyRules } from "../../shared/bookings";
+import { DEFAULT_REMINDERS, overrideRanges, type Assignment, type BookingSource, type BookingStatus, type CardTemplate, type LocationKind, type ReminderSettings, type TimeRange, type WeeklyRules } from "../../shared/bookings";
 
 /** Rows, errors, and access helpers of the Bookings module (§D.6). */
 
@@ -45,7 +45,7 @@ export const cardTemplateOf = (type: TypeRow) => parseJson<CardTemplate | null>(
 export const weeklyOf = (schedule: ScheduleRow) => parseJson<WeeklyRules>(schedule.rules_json, {});
 export const overridesOf = (scheduleId: string): Record<string, TimeRange[] | null> => Object.fromEntries(
   (db.query("SELECT date, ranges_json FROM availability_overrides WHERE schedule_id = ?").all(scheduleId) as Array<{ date: string; ranges_json: string | null }>)
-    .map((row) => [row.date, row.ranges_json === null ? null : parseJson<TimeRange[]>(row.ranges_json, [])])
+    .map((row) => [row.date, row.ranges_json === null ? null : overrideRanges(parseJson<TimeRange[]>(row.ranges_json, []))])
 );
 
 /** A type by id or short id (live or binned). */

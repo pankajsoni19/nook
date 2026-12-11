@@ -113,18 +113,28 @@ const localDate = (ms: number, tz: string) => utcToZoned(ms, tz).slice(0, 10);
 /** Monday of the local date's week. */
 export const weekOf = (date: string) => addDays(date, -weekdayIndex(dateToDay(date)));
 
+/**
+ * A stored date override's ranges as every reader sees them (D1763): an end of exactly 23:59 means the
+ * end of the day (24:00). Before v0.58.0 the override form saved the end-of-day "23:59" literally (the
+ * only way it could say "to midnight"), so a stored 23:59 is read as 24:00 for slots, for display and
+ * for editing, and a re-save stores 24:00. Weekly hours are not read this way (their editor always saved 24:00).
+ */
+export function overrideRanges<T extends TimeRange[] | null>(ranges: T): T {
+  if (ranges === null || !ranges.some((range) => range?.to === "23:59")) return ranges;
+  return ranges.map((range) => range?.to === "23:59" ? { ...range, to: "24:00" } : range) as T;
+}
+
+/** One local date's ranges: its override if any (null = closed; read through `overrideRanges`), else its weekday's. */
+const rangesOn = (schedule: ScheduleInput, date: string): TimeRange[] =>
+  Object.hasOwn(schedule.overrides, date) ? overrideRanges(schedule.overrides[date] ?? null) ?? [] : schedule.weekly[WEEKDAY_KEYS[weekdayIndex(dateToDay(date))]!] ?? [];
+
 /** The open intervals of one local date: its override if any (null = closed), else its weekday's ranges. */
 export function dayIntervals(schedule: ScheduleInput, date: string): Interval[] {
-  const ranges = Object.hasOwn(schedule.overrides, date) ? schedule.overrides[date] ?? [] : schedule.weekly[WEEKDAY_KEYS[weekdayIndex(dateToDay(date))]!] ?? [];
-  return ranges.map((range) => ({
+  return rangesOn(schedule, date).map((range) => ({
     start: zonedToUtc(`${date}T${range.from}`, schedule.tz),
     end: range.to === "24:00" ? zonedToUtc(`${addDays(date, 1)}T00:00`, schedule.tz) : zonedToUtc(`${date}T${range.to}`, schedule.tz)
   })).filter((interval) => interval.end > interval.start);
 }
-
-/** One local date's ranges: its override if any (null = closed), else its weekday's. */
-const rangesOn = (schedule: ScheduleInput, date: string): TimeRange[] =>
-  Object.hasOwn(schedule.overrides, date) ? schedule.overrides[date] ?? [] : schedule.weekly[WEEKDAY_KEYS[weekdayIndex(dateToDay(date))]!] ?? [];
 
 /**
  * Where a range ending at 24:00 on `date` really ends once joined across midnight (D1753, D1754):
@@ -256,6 +266,27 @@ export function formatWhen(startIso: string, endIso: string, tz: string, locale 
     return `${day}, ${time.format(start)} – ${endDay}, ${time.format(end)} (${tz.replace(/_/g, " ")})`;
   }
   return `${day}, ${time.format(start)}–${time.format(end)} (${tz.replace(/_/g, " ")})`;
+}
+
+/**
+ * The start for a one-line notification title, in `tz`: "Tue 3 Mar, 09:30", and the end with its own
+ * date when it falls on a later local day ("Mon 14 Dec, 23:30 – Tue 15 Dec, 00:30"). formatWhen's style,
+ * without the year and the zone (the host reads their own zone).
+ */
+export function notificationWhen(startIso: string, endIso: string, tz: string, locale = "en-GB") {
+  const at = (iso: string) => {
+    const date = new Date(iso);
+    const day = new Intl.DateTimeFormat(locale, { timeZone: tz, weekday: "short", day: "numeric", month: "short" }).format(date);
+    return `${day}, ${new Intl.DateTimeFormat(locale, { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date)}`;
+  };
+  return endsOnLaterDate(startIso, endIso, tz) ? `${at(startIso)} – ${at(endIso)}` : at(startIso);
+}
+
+/** A notification title with its time: the head is shortened (never the time) to fit `max`. */
+export function titleWithWhen(head: string, when: string, max = 200) {
+  const tail = ` · ${when}`;
+  const room = max - tail.length;
+  return `${head.length > room ? `${head.slice(0, Math.max(0, room - 1))}…` : head}${tail}`;
 }
 
 export type PublicTypeSummary = {

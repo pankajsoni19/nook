@@ -1,5 +1,5 @@
 import { db } from "../db";
-import { listReadableFolders, readableNotePredicate } from "../access";
+import { callerNoteTitleSql, listReadableFolders, readableNotePredicate } from "../access";
 import { readableSinglePredicate } from "../documentAccess";
 import { readableBoardPredicate } from "../tasks/access";
 import { readableViewPredicate } from "../tasks/views";
@@ -12,11 +12,12 @@ import type { AccessKind } from "./levels";
  * `presentItem` for a page of items and one viewer (C10b, the group items page): per kind, one query
  * for titles and owners and one for readability through the module's own readable predicate
  * (folders through the viewer's folder list, once), instead of two or more queries per item.
- * Results equal `presentItem(kind, id, viewerId)` item for item; keyed by `kind:id`.
+ * Results equal `presentItem(kind, id, viewerId)` item for item; keyed by `kind:id`. A note's title
+ * comes from the readability query, as the viewer may see it (D1764: never a draft's to a reader).
  */
 
 const READABLE_SQL: Record<Exclude<AccessKind, "folder">, string> = {
-  note: `SELECT n.id FROM notes n WHERE n.id IN (SELECT value FROM json_each($ids)) AND n.deleted_at IS NULL AND ${readableNotePredicate}`,
+  note: `SELECT n.id, ${callerNoteTitleSql} AS title FROM notes n WHERE n.id IN (SELECT value FROM json_each($ids)) AND n.deleted_at IS NULL AND ${readableNotePredicate}`,
   document: `SELECT d.id FROM documents d WHERE d.id IN (SELECT value FROM json_each($ids)) AND d.purpose = 'file' AND ${readableSinglePredicate}`,
   board: `SELECT b.id FROM boards b WHERE b.id IN (SELECT value FROM json_each($ids)) AND ${readableBoardPredicate}`,
   task_view: `SELECT v.id FROM task_views v JOIN users u ON u.id = v.owner_id WHERE v.id IN (SELECT value FROM json_each($ids)) AND ${readableViewPredicate}`,
@@ -37,12 +38,16 @@ export function presentItems(items: ReadonlyArray<{ kind: AccessKind; id: string
     const found = new Map(rows.map((row) => [row.id, row]));
     const present = ids.filter((id) => found.has(id));
     const readable = new Set<string>();
+    const callerTitles = new Map<string, string>();
     if (present.length) {
       if (kind === "folder") {
         const folders = new Set(listReadableFolders(viewerId).map((folder) => folder.id));
         for (const id of present) if (folders.has(id)) readable.add(id);
       } else {
-        for (const row of db.query(READABLE_SQL[kind]).all({ ids: JSON.stringify(present), userId: viewerId }) as Array<{ id: string }>) readable.add(row.id);
+        for (const row of db.query(READABLE_SQL[kind]).all({ ids: JSON.stringify(present), userId: viewerId }) as Array<{ id: string; title?: string }>) {
+          readable.add(row.id);
+          if (kind === "note") callerTitles.set(row.id, row.title ?? "");
+        }
       }
     }
     for (const id of ids) {
@@ -51,7 +56,7 @@ export function presentItems(items: ReadonlyArray<{ kind: AccessKind; id: string
       const canRead = readable.has(id);
       result.set(`${kind}:${id}`, {
         kind,
-        title: canRead ? row.title : `${label} owned by ${row.owner_name}`,
+        title: canRead ? (kind === "note" ? callerTitles.get(id) ?? "" : row.title) : `${label} owned by ${row.owner_name}`,
         titleHidden: !canRead,
         owner: { id: row.owner_id, displayName: row.owner_name },
         ...(canRead ? { id } : {})
