@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { forwardNoteAsks } from "../src/messages/composerModel";
+import { briefFiles } from "../src/messages/viewsPageModel";
 
 /** Messages MSG-J (D1620): pure rules. */
 
@@ -20,5 +21,23 @@ describe("forwardNoteAsks (item A)", () => {
     // Inside code or a link's text it is not counted either.
     expect(forwardNoteAsks("`@[channel](channel:" + ID + ")`", large, ID)).toBe(false);
     expect(forwardNoteAsks(`[@[channel](channel:${ID})](https://example.test)`, large, ID)).toBe(false);
+  });
+});
+
+describe("briefFiles (item B, T815)", () => {
+  const live = (name: string, mime: string) => ({ id: name, removed: false, name, mime, size: 1, previewKind: "none" as const, width: null, height: null, url: "u", downloadUrl: "d" });
+  const removed = { id: "r", removed: true, name: null, mime: null, size: null, previewKind: null, width: null, height: null, url: null, downloadUrl: null };
+  const forward = (names: string[]) => ({ files: names.map((name) => ({ name, notShared: true as const })) }) as never;
+
+  test("none, one, several; removed and not-shared files have no name in the line", () => {
+    expect(briefFiles({ files: [], forward: null, deleted: false })).toBeNull();
+    expect(briefFiles({ files: [live("a.pdf", "application/pdf")], forward: null, deleted: true })).toBeNull();
+    expect(briefFiles({ files: [live("a.pdf", "application/pdf")], forward: null, deleted: false })).toEqual({ kind: "pdf", text: "a.pdf", count: 1, title: "a.pdf" });
+    expect(briefFiles({ files: [live("a.txt", "text/plain"), live("b.png", "image/png"), live("c.zip", "application/zip")], forward: null, deleted: false }))
+      .toEqual({ kind: "text", text: "a.txt +2 more", count: 3, title: "a.txt, b.png, c.zip" });
+    expect(briefFiles({ files: [removed, live("b.png", "image/png")], forward: null, deleted: false })).toEqual({ kind: "other", text: "File removed +1 more", count: 2, title: "File removed, b.png" });
+    const hidden = briefFiles({ files: [], forward: forward(["secret.pdf"]), deleted: false })!;
+    expect(hidden).toEqual({ kind: "other", text: "File not shared", count: 1, title: "File not shared" });
+    expect(JSON.stringify(hidden)).not.toContain("secret");
   });
 });

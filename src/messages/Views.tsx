@@ -16,7 +16,7 @@ import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeMode
 import { fullTimeLabel, hasKnownBlock, repliesLabel } from "./timelineModel";
 import { BlockCard, useCardHost, type CardConfirm } from "./cardHost";
 import { viewCardBlocked } from "./cardActionsModel";
-import { appendPage, cardReplies, cardUnread, conversationOptions, fresherCopy, highlightParts, pagingStep, quickReplyKey, quickReplyOpen, searchProblem, whenLabel } from "./viewsPageModel";
+import { appendPage, briefFiles, cardReplies, cardUnread, conversationOptions, fresherCopy, highlightParts, pagingStep, quickReplyKey, quickReplyOpen, searchProblem, whenLabel } from "./viewsPageModel";
 import type { PendingMessage } from "./timelineModel";
 import type { useComposerSuggest } from "./useComposerMentions";
 import type { DraftScope } from "./composerModel";
@@ -105,6 +105,7 @@ function BriefMessage({ message: loaded, shared, small = false, channel = null }
   // left, never joined: not in your list) they are off with the reason, as in the timeline (review MSG-D B6).
   const blocked = viewCardBlocked(channel, shared.channels);
   const host = useCardHost(message, blocked, shared.confirm);
+  const files = briefFiles(message);
   return <div className={`msg-brief${small ? " msg-brief-small" : ""}${message.mentions?.me && message.author?.id !== shared.me ? " msg-mentions-me" : ""}`}>
     <AuthorAvatar author={message.author} small={small} />
     <div className="msg-brief-main">
@@ -113,7 +114,10 @@ function BriefMessage({ message: loaded, shared, small = false, channel = null }
         : message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={shared.context} host={host} choiceId={message.id} updatedAt={message.updatedAt ?? null} />
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
           : message.agent && message.agent.state !== "done" ? <p className="msg-muted msg-brief-agent">{message.agent.state === "running" ? "Thinking…" : message.agent.state === "cancelled" ? "Cancelled." : `Couldn't answer: ${agentErrorText(message.agent.error, message.author?.runBy?.name, message.agent.owner)}`}</p>
+          : files && !message.markdown.trim() ? null
           : <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={shared.me} context={shared.context} /></div>}
+      {/* MSG-J (T815): the files line comes with the row's own data (no later paint, no shift). */}
+      {files && <FilesLine kind={files.kind} text={files.text} title={files.title} className="msg-brief-files" />}
       {message.editedAt && !message.deleted && <span className="msg-edited">(edited)</span>}
     </div>
   </div>;
@@ -358,7 +362,12 @@ export function MentionsView({ shared, active }: { shared: ViewShared; active: b
 function HitFilesLine({ files }: { files: NonNullable<SearchHit["files"]> }) {
   const first = files.items[0];
   // MSG-H (D1611): the first file's kind, named; a hit carries the preview kind, which stands for the stored type's family.
-  return <span className="msg-hit-files" title={files.items.map((item) => item.name).join(", ")}><FileKindIcon kind={fileKindOf(mimeOfPreviewKind(first?.previewKind), first?.name)} /><span>{hitFilesLine(files)}</span></span>;
+  return <FilesLine kind={fileKindOf(mimeOfPreviewKind(first?.previewKind), first?.name)} text={hitFilesLine(files)} title={files.items.map((item) => item.name).join(", ")} />;
+}
+
+/** The compact files line (search hits; MSG-J: Threads cards and Mentions rows): the kind icon, named, then the text. */
+function FilesLine({ kind, text, title, className = "" }: { kind: string; text: string; title: string; className?: string }) {
+  return <span className={`msg-hit-files${className ? ` ${className}` : ""}`} title={title}><FileKindIcon kind={kind} /><span>{text}</span></span>;
 }
 
 const SEARCH_DEBOUNCE_MS = 300;

@@ -626,6 +626,8 @@
 .msg-brief-small { grid-template-columns: 28px minmax(0, 1fr); }
 .msg-brief-main { min-width: 0; }
 .msg-brief .msg-body { margin-top: 1px; }
+/* MSG-J (T815): a brief row's files, one line under its text (or alone). */
+.msg-brief .msg-brief-files { margin-top: 3px; line-height: 1.4; }
 
 .msg-hit-list { max-width: 860px; margin: 0; padding: 4px 12px; list-style: none; }
 .msg-hit-list > li + li { border-top: 1px solid #19191c; }

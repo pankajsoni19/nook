@@ -1,6 +1,7 @@
 import type { ChannelSummary, MessageView } from "../../shared/messages";
 import { isDmKind } from "../../shared/messages";
 import { timeLabel } from "./timelineModel";
+import { fileKindOf, type FileKind } from "../../shared/fileKinds";
 
 /**
  * The Threads, Mentions and Search pages (docs/plan/MESSAGES.md §7.5, §7.6, D1540, D1541). Pure: paging
@@ -145,3 +146,25 @@ export function quickReplyKey(event: { key: string; shiftKey: boolean; altKey: b
  */
 export const cardUnread = (unread: number, replies: readonly { clientId?: string | null }[], sent: ReadonlySet<string>) =>
   replies.some((reply) => reply.clientId && sent.has(reply.clientId)) ? 0 : unread;
+
+// ---------------------------------------------------------------- MSG-J: files on Threads cards and Mentions rows (T815)
+
+/** The compact files line of a brief row: the first file's kind and label, how many in all, and every label (its title). */
+export type BriefFiles = { kind: FileKind; text: string; count: number; title: string };
+
+/**
+ * MSG-J (T815, D1620): a Threads card's or a mention row's files, from the same per-viewer view the
+ * timeline draws: the message's own files (a removed one is "File removed", with no name, as the view
+ * carries none), then a forward's files that did not travel ("File not shared"; the line names no such
+ * file). Null when there are none or the message was deleted.
+ */
+export function briefFiles(message: Pick<MessageView, "files" | "forward" | "deleted">): BriefFiles | null {
+  if (message.deleted) return null;
+  const entries = [
+    ...(message.files ?? []).map((file) => file.removed || !file.name ? { label: "File removed", kind: "other" as FileKind } : { label: file.name, kind: fileKindOf(file.mime, file.name) }),
+    ...(message.forward?.files ?? []).map(() => ({ label: "File not shared", kind: "other" as FileKind }))
+  ];
+  const first = entries[0];
+  if (!first) return null;
+  return { kind: first.kind, text: entries.length > 1 ? `${first.label} +${entries.length - 1} more` : first.label, count: entries.length, title: entries.map((entry) => entry.label).join(", ") };
+}
