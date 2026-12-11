@@ -149,8 +149,15 @@ export const cardUnread = (unread: number, replies: readonly { clientId?: string
 
 // ---------------------------------------------------------------- MSG-J: files on Threads cards and Mentions rows (T815)
 
-/** The compact files line of a brief row: the first file's kind and label, how many in all, and every label (its title). */
-export type BriefFiles = { kind: FileKind; text: string; count: number; title: string };
+/**
+ * The compact files line of a brief row: the first file's kind and label (`name`), the "+N more" apart
+ * (`more`, null for one file; MSG-J review D1621: drawn in its own span, so a long or bidi name never
+ * hides or reorders it), how many in all, and every label (its title).
+ */
+export type BriefFiles = { kind: FileKind; name: string; more: string | null; count: number; title: string };
+
+/** "+N more" for a line that names one file of `count` (null for one). */
+export const moreFilesText = (count: number) => count > 1 ? `+${count - 1} more` : null;
 
 /**
  * MSG-J (T815, D1620): a Threads card's or a mention row's files, from the same per-viewer view the
@@ -166,5 +173,5 @@ export function briefFiles(message: Pick<MessageView, "files" | "forward" | "del
   ];
   const first = entries[0];
   if (!first) return null;
-  return { kind: first.kind, text: entries.length > 1 ? `${first.label} +${entries.length - 1} more` : first.label, count: entries.length, title: entries.map((entry) => entry.label).join(", ") };
+  return { kind: first.kind, name: first.label, more: moreFilesText(entries.length), count: entries.length, title: entries.map((entry) => entry.label).join(", ") };
 }

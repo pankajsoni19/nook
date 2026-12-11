@@ -228,6 +228,32 @@ describe("files on Threads cards and in Mentions (MSG-J B, T815)", () => {
     const row = await view.waitFor(() => q(".msg-brief"));
     expect(line(row)).toBeNull();
   });
+
+  test("review (D1621): a long first name keeps \"+3 more\" in its own span; a one-file line has no count span", async () => {
+    const long = `${"quarterly-report-final-".repeat(8)}‮fdp.exe`;
+    const hits = [
+      { message: message(8, { markdown: "", files: [file(10, long, "application/pdf"), file(11, "b.png", "image/png"), file(12, "c.zip", "application/zip"), file(13, "d.txt", "text/plain")], mentions: { users: {}, channel: false, me: true } }), channel: brief },
+      { message: message(9, { markdown: "", files: [file(14, "one.pdf", "application/pdf")], mentions: { users: {}, channel: false, me: true } }), channel: brief }
+    ];
+    const { view } = await open(data([], { b: { mentions: hits } }), { path: ["mentions"] });
+    await view.waitFor(() => qa(".msg-brief").length === 2 ? true : null);
+    const [many, one] = qa(".msg-brief").map((row) => line(row)!);
+    expect(many.querySelector(".msg-files-text > .msg-files-name")?.textContent).toBe(long);
+    expect(many.querySelector(".msg-files-text > .msg-files-more")?.textContent).toBe(" +3 more");
+    expect(many.querySelector(".msg-files-name .msg-files-more")).toBeNull();
+    expect(one.querySelector(".msg-files-name")?.textContent).toBe("one.pdf");
+    expect(one.querySelector(".msg-files-more")).toBeNull();
+    // The CSS: the name truncates and is isolated; the count never shrinks or truncates.
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/messages/messages.css", import.meta.url), "utf8");
+    const rule = (selector: string) => css.match(new RegExp(`${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))?.[1] ?? "";
+    expect(rule(".msg-hit-files .msg-files-name")).toContain("text-overflow: ellipsis");
+    expect(rule(".msg-hit-files .msg-files-name")).toContain("unicode-bidi: isolate");
+    expect(rule(".msg-hit-files .msg-files-name")).toContain("min-width: 0");
+    expect(rule(".msg-hit-files .msg-files-more")).toContain("flex: none");
+    expect(rule(".msg-hit-files .msg-files-more")).not.toContain("ellipsis");
+    expect(css).not.toMatch(/\.msg-hit-files span \{/);
+  });
 });
 
 // ---------------------------------------------------------------- C: failed lazy parts

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AtSign, ChevronLeft, CircleAlert, CircleHelp, Hash, Lock, MessagesSquare, RotateCcw, Search, SearchX, SendHorizontal, X } from "lucide-react";
-import { agentErrorText, hitFilesLine, hitPlace, isDmKind, type ChannelBrief, type ChannelSummary, type FollowedThread, type MentionHit, type MessageAuthor, type MessageView, type SearchHit } from "../../shared/messages";
+import { agentErrorText, hitPlace, isDmKind, type ChannelBrief, type ChannelSummary, type FollowedThread, type MentionHit, type MessageAuthor, type MessageView, type SearchHit } from "../../shared/messages";
 import type { RenderContext } from "../chat/markdown/render";
 import { EmptyState } from "../ui/EmptyState";
 import { Select } from "../ui/Select";
@@ -16,7 +16,7 @@ import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeMode
 import { fullTimeLabel, hasKnownBlock, repliesLabel } from "./timelineModel";
 import { BlockCard, useCardHost, type CardConfirm } from "./cardHost";
 import { viewCardBlocked } from "./cardActionsModel";
-import { appendPage, briefFiles, cardReplies, cardUnread, conversationOptions, fresherCopy, highlightParts, pagingStep, quickReplyKey, quickReplyOpen, searchProblem, whenLabel } from "./viewsPageModel";
+import { appendPage, briefFiles, moreFilesText, cardReplies, cardUnread, conversationOptions, fresherCopy, highlightParts, pagingStep, quickReplyKey, quickReplyOpen, searchProblem, whenLabel } from "./viewsPageModel";
 import type { PendingMessage } from "./timelineModel";
 import type { useComposerSuggest } from "./useComposerMentions";
 import type { DraftScope } from "./composerModel";
@@ -117,7 +117,7 @@ function BriefMessage({ message: loaded, shared, small = false, channel = null }
           : files && !message.markdown.trim() ? null
           : <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={shared.me} context={shared.context} /></div>}
       {/* MSG-J (T815): the files line comes with the row's own data (no later paint, no shift). */}
-      {files && <FilesLine kind={files.kind} text={files.text} title={files.title} className="msg-brief-files" />}
+      {files && <FilesLine kind={files.kind} name={files.name} more={files.more} title={files.title} className="msg-brief-files" />}
       {message.editedAt && !message.deleted && <span className="msg-edited">(edited)</span>}
     </div>
   </div>;
@@ -362,12 +362,18 @@ export function MentionsView({ shared, active }: { shared: ViewShared; active: b
 function HitFilesLine({ files }: { files: NonNullable<SearchHit["files"]> }) {
   const first = files.items[0];
   // MSG-H (D1611): the first file's kind, named; a hit carries the preview kind, which stands for the stored type's family.
-  return <FilesLine kind={fileKindOf(mimeOfPreviewKind(first?.previewKind), first?.name)} text={hitFilesLine(files)} title={files.items.map((item) => item.name).join(", ")} />;
+  return <FilesLine kind={fileKindOf(mimeOfPreviewKind(first?.previewKind), first?.name)} name={first?.name ?? ""} more={moreFilesText(files.count)} title={files.items.map((item) => item.name).join(", ")} />;
 }
 
-/** The compact files line (search hits; MSG-J: Threads cards and Mentions rows): the kind icon, named, then the text. */
-function FilesLine({ kind, text, title, className = "" }: { kind: string; text: string; title: string; className?: string }) {
-  return <span className={`msg-hit-files${className ? ` ${className}` : ""}`} title={title}><FileKindIcon kind={kind} /><span>{text}</span></span>;
+/**
+ * The compact files line (search hits; MSG-J: Threads cards and Mentions rows): the kind icon, named, then
+ * the first name and "+N more". MSG-J review (D1621): the name truncates in its own isolated span; the
+ * count never does, and no character in the name can reorder it.
+ */
+function FilesLine({ kind, name, more, title, className = "" }: { kind: string; name: string; more: string | null; title: string; className?: string }) {
+  return <span className={`msg-hit-files${className ? ` ${className}` : ""}`} title={title}><FileKindIcon kind={kind} />
+    <span className="msg-files-text"><span className="msg-files-name">{name}</span>{more && <span className="msg-files-more">{` ${more}`}</span>}</span>
+  </span>;
 }
 
 const SEARCH_DEBOUNCE_MS = 300;

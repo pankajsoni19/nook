@@ -649,7 +649,10 @@
 .msg-hit-snippet { color: #d4d4d8; font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .msg-hit-files { display: flex; align-items: center; gap: 6px; min-width: 0; color: #c4c4cc; font-size: .86rem; }
 .msg-hit-files svg { flex: none; width: 15px; height: 15px; color: #a1a1aa; }
-.msg-hit-files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* MSG-J review (D1621): the name truncates in its own isolated span; "+N more" never does. */
+.msg-hit-files .msg-files-text { min-width: 0; display: flex; white-space: pre; }
+.msg-hit-files .msg-files-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
+.msg-hit-files .msg-files-more { flex: none; white-space: pre; }
 .msg-hit-snippet mark { border-radius: 3px; padding: 0 1px; background: rgb(232 190 92 / 28%); color: #fff1cc; }
 .msg-view-more { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 20px; }
 .msg-view-more .msg-inline-error { margin: 0; font-size: .82rem; }

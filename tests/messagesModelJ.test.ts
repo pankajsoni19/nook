@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { asksChannelMention, channelMentionQuestion, forwardNoteAsks, holdsAnyChannelMention, holdsStoredChannelMention, mayHoldStoredChannelMention } from "../src/messages/composerModel";
-import { briefFiles } from "../src/messages/viewsPageModel";
+import { briefFiles, moreFilesText } from "../src/messages/viewsPageModel";
 
 /** Messages MSG-J (D1620): pure rules. */
 
@@ -55,12 +55,24 @@ describe("briefFiles (item B, T815)", () => {
   test("none, one, several; removed and not-shared files have no name in the line", () => {
     expect(briefFiles({ files: [], forward: null, deleted: false })).toBeNull();
     expect(briefFiles({ files: [live("a.pdf", "application/pdf")], forward: null, deleted: true })).toBeNull();
-    expect(briefFiles({ files: [live("a.pdf", "application/pdf")], forward: null, deleted: false })).toEqual({ kind: "pdf", text: "a.pdf", count: 1, title: "a.pdf" });
+    expect(briefFiles({ files: [live("a.pdf", "application/pdf")], forward: null, deleted: false })).toEqual({ kind: "pdf", name: "a.pdf", more: null, count: 1, title: "a.pdf" });
     expect(briefFiles({ files: [live("a.txt", "text/plain"), live("b.png", "image/png"), live("c.zip", "application/zip")], forward: null, deleted: false }))
-      .toEqual({ kind: "text", text: "a.txt +2 more", count: 3, title: "a.txt, b.png, c.zip" });
-    expect(briefFiles({ files: [removed, live("b.png", "image/png")], forward: null, deleted: false })).toEqual({ kind: "other", text: "File removed +1 more", count: 2, title: "File removed, b.png" });
+      .toEqual({ kind: "text", name: "a.txt", more: "+2 more", count: 3, title: "a.txt, b.png, c.zip" });
+    expect(briefFiles({ files: [removed, live("b.png", "image/png")], forward: null, deleted: false })).toEqual({ kind: "other", name: "File removed", more: "+1 more", count: 2, title: "File removed, b.png" });
     const hidden = briefFiles({ files: [], forward: forward(["secret.pdf"]), deleted: false })!;
-    expect(hidden).toEqual({ kind: "other", text: "File not shared", count: 1, title: "File not shared" });
+    expect(hidden).toEqual({ kind: "other", name: "File not shared", more: null, count: 1, title: "File not shared" });
     expect(JSON.stringify(hidden)).not.toContain("secret");
+  });
+
+  test("review (D1621): the name and the count stay apart, whatever the name holds", () => {
+    const long = `${"quarterly-report-final-".repeat(8)}.pdf`;
+    const files = [live(long, "application/pdf"), live("b.png", "image/png"), live("c.zip", "application/zip"), live("d.txt", "text/plain")];
+    expect(briefFiles({ files, forward: null, deleted: false })).toMatchObject({ name: long, more: "+3 more", count: 4 });
+    const bidi = briefFiles({ files: [live("abc‮fdp.exe", "application/pdf"), live("b.png", "image/png")], forward: null, deleted: false })!;
+    expect(bidi.name).toBe("abc‮fdp.exe");
+    expect(bidi.more).toBe("+1 more");
+    expect(moreFilesText(1)).toBeNull();
+    expect(moreFilesText(0)).toBeNull();
+    expect(moreFilesText(5)).toBe("+4 more");
   });
 });
