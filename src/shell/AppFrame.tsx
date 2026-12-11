@@ -193,6 +193,11 @@ export function AppFrame({ tree, displayName, avatarUrl, onNavigate, onAccount, 
   useHistoryDialogGuard(drawerShown, closeDrawer, { reopen: openDrawer });
   useHistoryDialogGuard(paletteOpen, closePalette, { reopen: openPalette });
   const closeSheet = () => { setSheet(null); restoreFocus(); };
+  // The "?" sheet and Customize sidebar are layers too (D1767): Back closes the sheet only, Forward
+  // opens the same sheet again, × and Escape pop its entry.
+  const lastSheetRef = useRef<"shortcuts" | "customize">("shortcuts");
+  if (sheet) lastSheetRef.current = sheet;
+  useHistoryDialogGuard(sheet !== null, closeSheet, { reopen: () => openSheet(lastSheetRef.current) });
 
   const toggleRef = useRef(sidebar.toggle);
   toggleRef.current = sidebar.toggle;
