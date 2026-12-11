@@ -19,7 +19,7 @@ import { LAYER } from "./layers";
 
 // ---------------------------------------------------------------- forward
 
-export function ForwardDialog({ message, channels, me, onClose, onForward }: {
+export function ForwardDialog({ message, channels, me, onClose, onForward, askChannel }: {
   message: MessageView;
   channels: readonly ChannelSummary[];
   me: string;
@@ -29,6 +29,11 @@ export function ForwardDialog({ message, channels, me, onClose, onForward }: {
    * your Files items that would open to new people, sent again with `confirmFiles` once you agree).
    */
   onForward: (targets: ForwardTarget[], comment: string, confirmFiles: boolean) => Promise<void>;
+  /**
+   * MSG-J (D1620): asks before a note whose stored `@channel` reaches a large target conversation (the
+   * message box's question); false keeps the dialog and the note as they are.
+   */
+  askChannel?: (targets: readonly ForwardTarget[], comment: string, opener: HTMLElement | null) => boolean | Promise<boolean>;
 }) {
   useHistoryDialogGuard(true, onClose, { layerKey: `${LAYER.forward}:${message.id}` });
   const [query, setQuery] = useState("");
@@ -40,6 +45,7 @@ export function ForwardDialog({ message, channels, me, onClose, onForward }: {
   const [confirming, setConfirming] = useState<ShareFile[] | null>(null);
   const [active, setActive] = useState(0);
   const comment = useRef<HTMLTextAreaElement>(null);
+  const asking = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const byId = useMemo(() => new Map(channels.map((channel) => [channel.id, channel])), [channels]);
@@ -55,13 +61,20 @@ export function ForwardDialog({ message, channels, me, onClose, onForward }: {
     setConfirming(null);
     searchRef.current?.focus();
   };
-  const submit = async (confirmFiles = false) => {
-    if (!chosen.length || busy) return;
+  const submit = async (confirmFiles = false, opener: HTMLElement | null = null) => {
+    if (!chosen.length || busy || asking.current) return;
+    const note = comment.current?.value ?? "";
+    // Asked once, before the first try (a files confirm after it is the same send).
+    if (!confirmFiles && askChannel && note.includes("(channel:")) {
+      asking.current = true;
+      const go = await Promise.resolve(askChannel(chosen, note, opener)).catch(() => true).finally(() => { asking.current = false; });
+      if (!go) return;
+    }
     setBusy(true);
     setError(null);
     setRefused({});
     try {
-      await onForward(chosen, comment.current?.value ?? "", confirmFiles);
+      await onForward(chosen, note, confirmFiles);
     } catch (reason) {
       const code = errorCode(reason);
       const payload = (reason as { payload?: { targets?: Array<{ target: string; code: string }> } }).payload;
@@ -79,7 +92,7 @@ export function ForwardDialog({ message, channels, me, onClose, onForward }: {
   };
   const preview = (message.text || plainMentions(message.markdown, message.mentions)).replace(/\s+/gu, " ").trim() || (message.files?.length ? `${message.files.length} ${message.files.length === 1 ? "file" : "files"}` : "Message");
   return <ModalDialog title="Forward message" eyebrow="Messages" onClose={onClose} busy={busy} className="msg-dialog msg-forward-dialog">
-    <form className="file-dialog-form msg-form" noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+    <form className="file-dialog-form msg-form" noValidate onSubmit={(event) => { event.preventDefault(); void submit(false, (event.nativeEvent as SubmitEvent).submitter ?? null); }}>
       <label htmlFor={`${listId}-search`}>To</label>
       <div className="msg-forward-to">
         {chosen.length > 0 && <ul className="msg-target-chips" aria-label="Forward to">

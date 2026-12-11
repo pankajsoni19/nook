@@ -34,7 +34,7 @@ import { agentsHint } from "../ui/mentions/mentionTokensModel";
 import { mentionsRowCount, threadActivityMark, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel, type PendingMessage } from "./timelineModel";
-import { asksChannelMention, channelKeysAllowed, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
+import { asksChannelMention, channelKeysAllowed, forwardNoteAsks, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
 import { useMessageStream, type StreamState } from "./useMessageStream";
 import { beginSwitch, endSwitch } from "./perf";
 import { cardBlockedReason } from "./cardActionsModel";
@@ -453,6 +453,17 @@ export default function MessagesApp(props: WorkspaceAppProps) {
           // A quiet note under the message, with "View" on the first new one (no toast over the composer).
           const first = result.messages[0];
           window.setTimeout(() => window.dispatchEvent(new CustomEvent(ROW_NOTE_EVENT, { detail: { id: forwarding.message.id, inThread: forwarding.inThread, text: forwardedText(targets.map((target) => target.label)), href: first?.href } })), 0);
+        }}
+        askChannel={async (targets, comment, opener) => {
+          // MSG-J (D1620): each target whose own stored @channel the note holds, and that is large, asks in turn.
+          for (const target of targets) {
+            if (!comment.toLowerCase().includes(`(channel:${target.id.toLowerCase()}`)) continue;
+            const view = store.state.caches[target.id]?.view ?? await store.loadChannel(target.id).catch(() => null);
+            if (!view) continue;
+            const rule = channelMentionRule(view);
+            if (forwardNoteAsks(comment, rule, view.id) && !await askChannelMention({ confirm: confirm.ask }, channelWhere(view, me.id))(rule.reach, opener)) return false;
+          }
+          return true;
         }} />
     </Suspense></HistoryDialogReopen.Provider>}
     {rowSheet && <HistoryDialogReopen.Provider value={() => setRowSheet(rowSheet)}>

@@ -199,6 +199,14 @@ export function asksChannelMention(text: string, rule: ChannelMentionRule, chann
   return before === null || !(channelMentionAsks(before, rule) || holdsStoredChannelMention(before, channelId));
 }
 
+/**
+ * MSG-J (D1620): whether a forward's note asks before it is posted in `targetId`. The note is a plain
+ * text box (no picker turns a typed `@channel` into a mention), so the server counts only the stored
+ * syntax with that target's own id; a plain "@channel" is text there and never asks.
+ */
+export const forwardNoteAsks = (comment: string, rule: ChannelMentionRule, targetId: string) =>
+  channelMentionAsks("@channel", rule) && holdsStoredChannelMention(comment, targetId);
+
 /** MSG-I: the line under the box says the same for the stored syntax as for a typed `@channel`. */
 export const channelNoteFor = (text: string, rule: ChannelMentionRule, channelId: string) =>
   channelMentionNote(text, rule) ?? (holdsStoredChannelMention(text, channelId) ? channelMentionNote("@channel", rule) : null);
