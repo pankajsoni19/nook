@@ -176,3 +176,30 @@ describe("a junk thread segment says so (MSG-I 5, D1617)", () => {
     expect(server.callsTo("GET", /\/messages\/[^/]+\/thread/).length).toBe(0);
   });
 });
+
+describe("an archived channel's intro (MSG-I 6)", () => {
+  test("no # box and no invitation to post; an open channel keeps its box", async () => {
+    const { render } = await import("./support/dom");
+    const { ChannelIntro } = await import("../src/messages/Timeline");
+    const archivedAt = new Date().toISOString();
+    const view = await render(<div>
+      <div id="open"><ChannelIntro channel={channelView({ archivedAt: null, topic: "" }, YOU)} empty /></div>
+      <div id="archived"><ChannelIntro channel={channelView({ archivedAt, topic: "" }, { ...YOU, canPost: false })} empty={false} /></div>
+      <div id="archived-empty"><ChannelIntro channel={channelView({ archivedAt, topic: "" }, YOU)} empty /></div>
+      <div id="archived-topic"><ChannelIntro channel={channelView({ archivedAt, topic: "Builds" }, YOU)} empty /></div>
+    </div>);
+    const part = (id: string) => view.container.querySelector(`#${id} .msg-intro`)!;
+    expect(part("open").querySelector(".msg-intro-icon")).not.toBeNull();
+    expect(part("open").textContent).toContain("Welcome to #engineering");
+    for (const id of ["archived", "archived-empty", "archived-topic"]) {
+      expect(part(id).querySelector(".msg-intro-icon")).toBeNull();
+      expect(part(id).classList.contains("msg-intro-archived")).toBe(true);
+      expect(part(id).textContent).not.toContain("Send the first message");
+      expect(part(id).textContent).not.toContain("Welcome");
+    }
+    expect(part("archived").querySelector("h3")?.textContent).toBe("This is the very beginning of #engineering");
+    expect(part("archived").querySelector("p")?.textContent).toBe("An archived channel: it can be read and searched, but not changed.");
+    expect(part("archived-empty").querySelector("h3")?.textContent).toBe("Nothing was posted in #engineering");
+    expect(part("archived-topic").querySelector("p")?.textContent).toBe("Builds");
+  });
+});

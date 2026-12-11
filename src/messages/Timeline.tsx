@@ -452,15 +452,23 @@ function Skeleton() {
   </div>;
 }
 
-/** The channel's start: who it is for (the empty channel shows only this). */
+/**
+ * The channel's start: who it is for (the empty channel shows only this). MSG-I (D1617): an archived
+ * channel's intro has no "#" box (the header shows the archive mark; the bar under the timeline says
+ * what archived means) and no welcome or invitation to post.
+ */
 export function ChannelIntro({ channel, empty }: { channel: ChannelView; empty: boolean }) {
   const Icon = channel.kind === "private" ? Lock : Hash;
-  return <div className="msg-intro">
-    <span className="msg-intro-icon" aria-hidden="true"><Icon /></span>
-    <h3 className="msg-intro-title">{empty ? `Welcome to #${channel.name}` : `This is the very beginning of #${channel.name}`}</h3>
+  const archived = Boolean(channel.archivedAt);
+  const invite = empty && channel.you.canPost && !archived;
+  return <div className={`msg-intro${archived ? " msg-intro-archived" : ""}`}>
+    {!archived && <span className="msg-intro-icon" aria-hidden="true"><Icon /></span>}
+    <h3 className="msg-intro-title">{archived && empty ? `Nothing was posted in #${channel.name}` : empty && !archived ? `Welcome to #${channel.name}` : `This is the very beginning of #${channel.name}`}</h3>
     <p className="msg-intro-text">
-      {channel.topic ? (empty && channel.you.canPost && !/[.!?…]$/.test(channel.topic.trim()) ? `${channel.topic.trim()}.` : channel.topic) : channel.kind === "private" ? "A private channel: only the people in it can read it." : "A public channel: everyone on the team can find and join it."}
-      {empty && channel.you.canPost ? " Send the first message below." : ""}
+      {channel.topic ? (invite && !/[.!?…]$/.test(channel.topic.trim()) ? `${channel.topic.trim()}.` : channel.topic)
+        : archived ? "An archived channel: it can be read and searched, but not changed."
+          : channel.kind === "private" ? "A private channel: only the people in it can read it." : "A public channel: everyone on the team can find and join it."}
+      {invite ? " Send the first message below." : ""}
     </p>
   </div>;
 }
