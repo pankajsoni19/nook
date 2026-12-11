@@ -1,0 +1,153 @@
+import { describe, expect, test } from "bun:test";
+import { bareMime, extensionOf, FILE_KIND_LABELS, FILE_KINDS, fileKindOf, mimeOfPreviewKind, type FileKind } from "../shared/fileKinds";
+
+/** MSG-H (D1610, D1611): a file's kind from its stored type first, the name's last extension as fallback and tie-breaker. */
+
+type Row = [mime: string | null, name: string | null, kind: FileKind, why: string];
+
+const SPECIFIC: Row[] = [
+  ["application/pdf", "q3.pdf", "pdf", "pdf"],
+  ["application/pdf", "q3", "pdf", "pdf without an extension"],
+  ["application/msword", "a.doc", "document", "word"],
+  ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "a.docx", "document", "docx type"],
+  ["application/vnd.oasis.opendocument.text", "a.odt", "document", "odt"],
+  ["text/markdown", "README.md", "document", "markdown"],
+  ["application/rtf", "a.rtf", "document", "rtf"],
+  ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "a.xlsx", "spreadsheet", "xlsx type"],
+  ["application/vnd.ms-excel", "a.xls", "spreadsheet", "xls"],
+  ["application/vnd.oasis.opendocument.spreadsheet", "a.ods", "spreadsheet", "ods"],
+  ["text/csv", "a.csv", "spreadsheet", "csv type"],
+  ["text/tab-separated-values", "a.tsv", "spreadsheet", "tsv type"],
+  ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "a.pptx", "presentation", "pptx type"],
+  ["application/vnd.ms-powerpoint", "a.ppt", "presentation", "ppt"],
+  ["application/vnd.oasis.opendocument.presentation", "a.odp", "presentation", "odp"],
+  ["application/vnd.apple.keynote", "a.key", "presentation", "keynote"],
+  ["application/x-tar", "a.tar", "archive", "tar"],
+  ["application/gzip", "a.tar.gz", "archive", "gzip"],
+  ["application/x-7z-compressed", "a.7z", "archive", "7z"],
+  ["application/vnd.rar", "a.rar", "archive", "rar"],
+  ["audio/mpeg", "song.mp3", "audio", "mp3"],
+  ["audio/ogg", "a.ogg", "audio", "ogg"],
+  ["video/mp4", "clip.mp4", "video", "mp4"],
+  ["video/webm", "clip.webm", "video", "webm"],
+  ["application/json", "data.json", "code", "json type"],
+  ["text/javascript", "a.js", "code", "js"],
+  ["text/html", "a.html", "code", "html"],
+  ["text/css", "a.css", "code", "css"],
+  ["application/x-sh", "run.sh", "code", "sh"],
+  ["application/yaml", "a.yaml", "code", "yaml"],
+  ["application/ld+json", "a.jsonld", "code", "+json suffix"],
+  ["image/png", "a.png", "image", "png"],
+  ["image/svg+xml", "a.svg", "image", "svg stays an image"],
+  ["text/richtext", "a", "document", "other text/* is a document"]
+];
+
+const FALLBACK: Row[] = [
+  ["application/octet-stream", "a.docx", "document", "generic type: the extension decides"],
+  ["application/octet-stream", "a.xlsx", "spreadsheet", "xlsx by name"],
+  ["application/octet-stream", "a.pptx", "presentation", "pptx by name"],
+  ["application/octet-stream", "a.zip", "archive", "zip by name"],
+  ["application/octet-stream", "a.tgz", "archive", "tgz by name"],
+  ["application/octet-stream", "a.ts", "code", "ts by name"],
+  ["application/octet-stream", "a.pdf", "pdf", "generic type named .pdf"],
+  ["application/octet-stream", "song.flac", "audio", "flac by name"],
+  ["application/octet-stream", "a.mov", "video", "mov by name"],
+  ["application/octet-stream", "photo.heic", "image", "heic by name"],
+  ["", "a.csv", "spreadsheet", "empty type"],
+  [null, "a.sql", "code", "no type"],
+  [undefined as unknown as null, "a.md", "document", "undefined type"],
+  ["binary/octet-stream", "a.7z", "archive", "binary/…"],
+  ["application/octet-stream", "Makefile", "other", "no extension"],
+  ["application/octet-stream", ".bashrc", "other", "a dot file has no extension"],
+  ["application/octet-stream", "trailing.", "other", "a trailing dot is no extension"],
+  ["application/octet-stream", "a.unknownext", "other", "unknown extension"],
+  ["application/octet-stream", null, "other", "no name"],
+  ["application/octet-stream", "invoice.pdf.exe", "other", "double extension: the last one wins"],
+  ["application/octet-stream", "backup.tar.gz", "archive", "tar.gz: the last one"],
+  ["application/octet-stream", "dir/sub/a.xlsx", "spreadsheet", "a path in the name"]
+];
+
+const TIE_BREAK: Row[] = [
+  ["text/plain", "notes.txt", "document", "text/plain is a document"],
+  ["text/plain", "notes", "document", "text/plain without a name hint"],
+  ["text/plain", "a.ts", "code", "text/plain named .ts"],
+  ["text/plain", "a.json", "code", "text/plain named .json (how the server stores json)"],
+  ["text/plain", "a.csv", "spreadsheet", "text/plain named .csv (how the server stores csv)"],
+  ["text/plain", "a.tsv", "spreadsheet", "text/plain named .tsv"],
+  ["text/plain", "a.md", "document", "text/plain named .md"],
+  ["text/plain", "a.pdf", "document", "text/plain named .pdf is not a pdf"],
+  ["text/plain", "a.zip", "document", "text/plain named .zip is not an archive"],
+  ["text/plain", "a.mp3", "document", "text/plain named .mp3 is not audio"],
+  ["application/zip", "a.zip", "archive", "zip"],
+  ["application/zip", "a.docx", "document", "office files are zips: docx"],
+  ["application/zip", "a.xlsx", "spreadsheet", "office files are zips: xlsx"],
+  ["application/zip", "a.pptx", "presentation", "office files are zips: pptx"],
+  ["application/zip", "a.odt", "document", "odt is a zip"],
+  ["application/zip", "a.pdf", "archive", "a zip named .pdf stays an archive"],
+  ["application/zip", "a.exe", "archive", "a zip named .exe stays an archive"],
+  ["application/x-zip-compressed", "a.xlsx", "spreadsheet", "windows zip type"],
+  ["application/xml", "a.xml", "code", "xml"],
+  ["application/xml", "feed", "code", "xml without a name hint"],
+  ["text/xml", "a.xlsx", "spreadsheet", "office xml by name"],
+  ["application/xml", "a.mp4", "code", "xml named .mp4 is not video"],
+  ["text/x-python", "a.py", "code", "text/x-…"],
+  ["text/x-c", "a", "code", "text/x-… without a name"],
+  ["text/x-shellscript", "a.md", "document", "text/x-… named .md"],
+  ["text/x-markdown", "a.md", "document", "a known text/x-… type is specific"],
+  ["text/x-csv", "a.csv", "spreadsheet", "text/x-csv is a spreadsheet"],
+  ["text/x-foo", "a.zip", "code", "text/x-… named .zip is not an archive"]
+];
+
+/** T814: a specific stored type is never overridden by a friendlier-looking extension. */
+const T814: Row[] = [
+  ["application/x-msdownload", "report.pdf", "other", "an executable named .pdf"],
+  ["application/x-msdownload", "invoice.pdf.exe", "other", "double extension"],
+  ["application/x-executable", "budget.xlsx", "other", "an executable named .xlsx"],
+  ["application/pdf", "invoice.pdf.exe", "pdf", "a real pdf with a scary name is still a pdf (the full name stays visible)"],
+  ["image/png", "notes.txt", "image", "a stored image type wins over .txt"],
+  ["audio/mpeg", "a.pdf", "audio", "audio named .pdf"],
+  ["video/mp4", "a.zip", "video", "video named .zip"],
+  ["application/pdf", "a.docx", "pdf", "pdf named .docx"],
+  ["application/vnd.ms-excel", "a.exe", "spreadsheet", "the type, not the name"],
+  ["application/x-unknown-thing", "a.docx", "other", "an unknown specific type is other"]
+];
+
+const NORMALISING: Row[] = [
+  ["APPLICATION/PDF", "A.PDF", "pdf", "upper case type"],
+  ["text/plain; charset=utf-8", "a.csv", "spreadsheet", "parameters ignored (as the server stores text)"],
+  ["Text/Plain ; charset=UTF-8", "A.TS", "code", "case and spaces"],
+  ["application/octet-stream", "REPORT.XLSX", "spreadsheet", "upper case extension"],
+  ["  application/pdf  ", "x", "pdf", "spaces around the type"]
+];
+
+describe("fileKindOf (D1611)", () => {
+  for (const [group, rows] of [["specific types", SPECIFIC], ["generic type: the extension decides", FALLBACK], ["ambiguous types: the extension breaks the tie", TIE_BREAK], ["T814: a label only, a specific type is not overridden", T814], ["case and parameters", NORMALISING]] as const) {
+    test(group, () => {
+      for (const [mime, name, kind, why] of rows) expect({ why, kind: fileKindOf(mime, name) }).toEqual({ why, kind });
+    });
+  }
+
+  test("every kind has an accessible name; other reads as File", () => {
+    expect(FILE_KINDS.map((kind) => FILE_KIND_LABELS[kind])).toEqual(["PDF", "Document", "Spreadsheet", "Presentation", "Archive", "Audio", "Video", "Code", "Image", "File"]);
+  });
+
+  test("helpers: the bare type and the last extension", () => {
+    expect(bareMime("Text/Plain; charset=utf-8")).toBe("text/plain");
+    expect(bareMime(null)).toBe("");
+    expect(extensionOf("a.tar.gz")).toBe("gz");
+    expect(extensionOf("notes")).toBe("");
+    expect(extensionOf(".env")).toBe("");
+    expect(extensionOf("C:\\x\\Report.PDF")).toBe("pdf");
+  });
+
+  test("a search hit's preview kind stands for the stored type's family", () => {
+    expect(fileKindOf(mimeOfPreviewKind("pdf"), "a.exe")).toBe("pdf");
+    expect(fileKindOf(mimeOfPreviewKind("text"), "a.csv")).toBe("spreadsheet");
+    expect(fileKindOf(mimeOfPreviewKind("text"), "a.pdf")).toBe("document");
+    expect(fileKindOf(mimeOfPreviewKind("audio"), "a.zip")).toBe("audio");
+    expect(fileKindOf(mimeOfPreviewKind("video"), "a")).toBe("video");
+    expect(fileKindOf(mimeOfPreviewKind("image"), "a")).toBe("image");
+    expect(fileKindOf(mimeOfPreviewKind("none"), "a.docx")).toBe("document");
+    expect(fileKindOf(mimeOfPreviewKind(null), "a.pdf.exe")).toBe("other");
+  });
+});

@@ -7,7 +7,8 @@ import { Select } from "../ui/Select";
 import { dmCandidates, errorCode, errorStatus, failureText, loadMentions, loadThreads, retryAfterSeconds, searchMessages, searchSuggest } from "./api";
 import { applySuggestion, localSuggestions, nameFilters, OPERATORS, operatorProblems, operatorsOnly, personOperator, plainWords, rankSuggestions, readOperator, setOperator, suggestKeyAction, tokenAt, type Suggestion } from "./searchOperatorsModel";
 import { DmAvatar } from "./ChannelList";
-import { kindIcon } from "../files/format";
+import { fileKindOf, mimeOfPreviewKind } from "../../shared/fileKinds";
+import { FileKindIcon } from "../ui/FileKindIcon";
 import { conversationTitle } from "./dmModel";
 import { MessageMarkdown } from "./MessageText";
 import { displayMentions, NO_MENTIONS, plainMentions } from "../ui/mentions/mentionTokensModel";
@@ -345,8 +346,9 @@ export function MentionsView({ shared, active }: { shared: ViewShared; active: b
 
 /** A hit's files in one line (review C B4): the first file's kind and name, "+2 more". */
 function HitFilesLine({ files }: { files: NonNullable<SearchHit["files"]> }) {
-  const Icon = kindIcon(files.items[0]?.previewKind ?? "none");
-  return <span className="msg-hit-files" title={files.items.map((item) => item.name).join(", ")}><Icon aria-hidden="true" /><span>{hitFilesLine(files)}</span></span>;
+  const first = files.items[0];
+  // MSG-H (D1611): the first file's kind, named; a hit carries the preview kind, which stands for the stored type's family.
+  return <span className="msg-hit-files" title={files.items.map((item) => item.name).join(", ")}><FileKindIcon kind={fileKindOf(mimeOfPreviewKind(first?.previewKind), first?.name)} /><span>{hitFilesLine(files)}</span></span>;
 }
 
 const SEARCH_DEBOUNCE_MS = 300;

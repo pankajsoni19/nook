@@ -1,6 +1,7 @@
-import { CircleAlert, RotateCcw, X } from "lucide-react";
+import { CircleAlert, FileImage, RotateCcw, X } from "lucide-react";
+import { fileKindOf } from "../../shared/fileKinds";
 import { formatBytes } from "../files/filesApi";
-import { kindIcon } from "../files/format";
+import { FileKindIcon } from "../ui/FileKindIcon";
 import type { AttachQueue, ChipHelpers } from "./ComposerFiles";
 
 /**
@@ -35,11 +36,13 @@ export function FileChips({ files, helpers }: { files: AttachQueue; helpers: Chi
   return <div className="msg-chips-wrap">
     {files.queue.length > 0 && <ul className="msg-chips" aria-label="Files to send">
       {files.queue.map((item) => {
-        const Icon = kindIcon(isImageMime(item.mime) ? "image" : "none");
+        const image = isImageMime(item.mime);
         const { stem, ext } = nameParts(item.name);
         const percent = Math.round(item.progress * 100);
         return <li key={item.key} className={`msg-chip msg-chip-${item.status}`}>
-          <span className="msg-chip-thumb" aria-hidden="true">{item.previewUrl ? <img src={item.previewUrl} alt="" draggable={false} /> : <Icon />}</span>
+          {/* MSG-H (D1611): an image keeps its thumbnail (or the image icon), hidden as today; any other file shows its kind's named icon. */}
+          {image || item.previewUrl ? <span className="msg-chip-thumb" aria-hidden="true">{item.previewUrl ? <img src={item.previewUrl} alt="" draggable={false} /> : <FileImage />}</span>
+            : <span className="msg-chip-thumb"><FileKindIcon kind={fileKindOf(item.mime, item.name)} /></span>}
           <span className="msg-chip-text">
             <span className="msg-chip-name" title={item.name}><span className="msg-file-stem">{stem}</span>{ext && <span className="msg-file-ext">{ext}</span>}</span>
             <span className="msg-chip-meta" role={item.status === "failed" ? "alert" : undefined}>
