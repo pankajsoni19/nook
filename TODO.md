@@ -31,7 +31,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] Bookings: the public confirmation has no "Book another time" link.
 - [ ] Bookings: "Move to …" buttons (host detail, public reschedule) name only the start, not a next-day end.
 - [ ] Bookings: mixed time formats across screens ("at 7:00" vs "07:00"; the public reschedule button uses numeric hours). Month chips now write two-digit 24-hour times.
-- [ ] Bookings: the host's /bookings header overflows at 390 px (about 417 px wide; the title is cut and the "…" menu is half off-screen).
 - [ ] Bookings: the slot picker's time list: every time is its own Tab stop with no arrow keys, and a time button's label has no date or next-day end.
 - [ ] Bookings: host notifications (in-app) carry no time.
 - [ ] Bookings: the type editor offers lengths up to 2 hours only (the schedule and reschedule allow more).

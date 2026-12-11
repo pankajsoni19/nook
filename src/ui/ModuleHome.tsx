@@ -12,7 +12,9 @@ import type { WorkspaceModuleId } from "../workspaceModules/types";
 import "./workspace.css";
 
 export type ModuleTab = { id: string; label: string; count?: number };
-export type ModulePrimaryAction = { label: string; icon?: LucideIcon; onClick: () => void; disabled?: boolean; /** Bound to `n` (§E.1.4); off for actions that are not "new". */ shortcut?: boolean };
+export type ModulePrimaryAction = { label: string; icon?: LucideIcon; onClick: () => void; disabled?: boolean; /** Bound to `n` (§E.1.4); off for actions that are not "new". */ shortcut?: boolean;
+  /** Opt-in: on a phone the button is its icon alone (a 44 px square; the label stays its name and tooltip), for a long label that would push the header off-screen. */
+  compactOnPhone?: boolean };
 /**
  * The module's own sections (D1280), read from its definition (`module.sections`), the one list the
  * global sidebar reads too. `active` is the section on screen (null on an item's own page).
@@ -114,7 +116,9 @@ export function ModuleHome({ icon: Icon, title, heading, displayName, onHome, on
         {/* Phones (§2.5): "Contacts · Deals", since the sections are in the drawer and the strip. */}
         {activeSection && heading === undefined && <span className="ui-module-crumb">· {activeSection.label}</span>}</>}
       actions={(primary || (menu && menu.length > 0)) && <div className="ui-module-actions">
-        {primary && <button type="button" className="action-button" onClick={primary.onClick} disabled={primary.disabled} aria-keyshortcuts={primary.shortcut === false ? undefined : "n"}>{PrimaryIcon && <PrimaryIcon aria-hidden="true" />}{primary.label}</button>}
+        {primary && (primary.compactOnPhone && PrimaryIcon
+          ? <button type="button" className="action-button ui-module-primary-compact" onClick={primary.onClick} disabled={primary.disabled} aria-keyshortcuts={primary.shortcut === false ? undefined : "n"} title={primary.label}><PrimaryIcon aria-hidden="true" /><span className="ui-module-primary-label">{primary.label}</span></button>
+          : <button type="button" className="action-button" onClick={primary.onClick} disabled={primary.disabled} aria-keyshortcuts={primary.shortcut === false ? undefined : "n"}>{PrimaryIcon && <PrimaryIcon aria-hidden="true" />}{primary.label}</button>)}
         {menu && menu.length > 0 && <MoreMenu label={`More ${title} actions`} items={menu} />}
       </div>} />
     <ReadOnlyBanner />
