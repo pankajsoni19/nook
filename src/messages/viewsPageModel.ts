@@ -1,6 +1,7 @@
 import type { ChannelSummary, MessageView } from "../../shared/messages";
 import { isDmKind } from "../../shared/messages";
 import { timeLabel } from "./timelineModel";
+import { fileKindOf, type FileKind } from "../../shared/fileKinds";
 
 /**
  * The Threads, Mentions and Search pages (docs/plan/MESSAGES.md §7.5, §7.6, D1540, D1541). Pure: paging
@@ -145,3 +146,32 @@ export function quickReplyKey(event: { key: string; shiftKey: boolean; altKey: b
  */
 export const cardUnread = (unread: number, replies: readonly { clientId?: string | null }[], sent: ReadonlySet<string>) =>
   replies.some((reply) => reply.clientId && sent.has(reply.clientId)) ? 0 : unread;
+
+// ---------------------------------------------------------------- MSG-J: files on Threads cards and Mentions rows (T815)
+
+/**
+ * The compact files line of a brief row: the first file's kind and label (`name`), the "+N more" apart
+ * (`more`, null for one file; MSG-J review D1621: drawn in its own span, so a long or bidi name never
+ * hides or reorders it), how many in all, and every label (its title).
+ */
+export type BriefFiles = { kind: FileKind; name: string; more: string | null; count: number; title: string };
+
+/** "+N more" for a line that names one file of `count` (null for one). */
+export const moreFilesText = (count: number) => count > 1 ? `+${count - 1} more` : null;
+
+/**
+ * MSG-J (T815, D1620): a Threads card's or a mention row's files, from the same per-viewer view the
+ * timeline draws: the message's own files (a removed one is "File removed", with no name, as the view
+ * carries none), then a forward's files that did not travel ("File not shared"; the line names no such
+ * file). Null when there are none or the message was deleted.
+ */
+export function briefFiles(message: Pick<MessageView, "files" | "forward" | "deleted">): BriefFiles | null {
+  if (message.deleted) return null;
+  const entries = [
+    ...(message.files ?? []).map((file) => file.removed || !file.name ? { label: "File removed", kind: "other" as FileKind } : { label: file.name, kind: fileKindOf(file.mime, file.name) }),
+    ...(message.forward?.files ?? []).map(() => ({ label: "File not shared", kind: "other" as FileKind }))
+  ];
+  const first = entries[0];
+  if (!first) return null;
+  return { kind: first.kind, name: first.label, more: moreFilesText(entries.length), count: entries.length, title: entries.map((entry) => entry.label).join(", ") };
+}

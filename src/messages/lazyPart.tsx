@@ -54,6 +54,8 @@ export type Part<P> = ComponentType<P> & {
   preload: () => Promise<void>;
   /** Review G: the code could not load (a failed preload or use) and is not in yet: hosts stop relying on it (the @ list's keys go back to the box). */
   useFailed: () => boolean;
+  /** MSG-I: the code is in, or could not load (nothing more to wait for). */
+  useSettled: () => boolean;
 };
 
 export function lazyPart<P extends object>(hint: string, load: () => Promise<ComponentType<P>>, options: boolean | PartShape<P> = false, hold?: (props: P) => ReactNode): Part<P> {
@@ -89,6 +91,8 @@ export function lazyPart<P extends object>(hint: string, load: () => Promise<Com
   const failedNow = () => !ready && (warmFailed || failures > 0);
   const subscribe = (watcher: () => void) => { statusWatchers.add(watcher); return () => { statusWatchers.delete(watcher); }; };
   const useFailed = () => useSyncExternalStore(subscribe, failedNow, failedNow);
+  const settledNow = () => ready !== null || failedNow();
+  const useSettled = () => useSyncExternalStore(subscribe, settledNow, settledNow);
 
   function Part(props: P) {
     const [attempt, setAttempt] = useState(0);
@@ -130,7 +134,7 @@ export function lazyPart<P extends object>(hint: string, load: () => Promise<Com
       <Suspense fallback={hold ? hold(props) : wait ? wait(props) : null}><Loaded {...props} /></Suspense>
     </PartBoundary>;
   }
-  return Object.assign(Part, { preload, useFailed });
+  return Object.assign(Part, { preload, useFailed, useSettled });
 }
 
 /**

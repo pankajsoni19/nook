@@ -3,7 +3,7 @@ import { CircleAlert, ExternalLink, LoaderCircle } from "lucide-react";
 import type { ActionElement, ButtonElement, MessageBlock } from "../../shared/messageBlocks";
 import { api, ApiError } from "../api";
 import type { RenderContext } from "../chat/markdown/render";
-import type { CardHost } from "./Blocks";
+import type { CardHost } from "./cardHost";
 import { cardVersion, linkTarget, shownElements } from "./cardActionsModel";
 import { CardClicks, choiceLine, clickErrorText, clickNote, isWaiting } from "./cardClicksModel";
 import { retryAfterSeconds } from "./api";

@@ -1,10 +1,7 @@
-import { memo, Suspense, useLayoutEffect, useMemo, useRef } from "react";
-import { ExternalLink } from "lucide-react";
+import { memo, Suspense, useLayoutEffect, useRef, type ComponentType } from "react";
 import type { ActionElement, MessageBlock } from "../../shared/messageBlocks";
 import { Markdown, type RenderContext } from "../chat/markdown/render";
-import type { ConfirmRequest } from "../ui/useConfirm";
-import { cardVersion, linkTarget, shownElements } from "./cardActionsModel";
-import { lazyPart, warmLater } from "./lazyPart";
+import type { CardHost } from "./cardHost";
 
 /**
  * `nook.blocks/v1` cards (docs/plan/MESSAGES.md §5.5, D1504, T764): each block type is a fixed React
@@ -20,36 +17,20 @@ import { lazyPart, warmLater } from "./lazyPart";
  * a preview) and shows its links only.
  */
 
-/** Where a card's buttons work: the message, its card's version, and why they are off (null: they work). */
-/** The confirm a button with `confirm` asks through (the app's dialog, never the browser's). */
-export type CardConfirm = (request: ConfirmRequest) => Promise<boolean>;
-export type CardHost = { messageId: string; version: string; blocked: string | null; confirm: CardConfirm };
+/*
+ * MSG-I (D1617): this file is a part of its own (cardHost.tsx loads it at idle, and before the first
+ * paint of a timeline showing a card); the host hook, the types and the buttons' parts stay in the main
+ * chunk (cardHost.tsx), which hands the parts in (`setCardParts`) before this code is used, so this
+ * chunk imports nothing of the Messages chunk and the bundler keeps that chunk whole.
+ */
 
-/** A card's live host in a conversation: its buttons click through that place's access (null: no buttons on this message). */
-export function useCardHost(message: { id: string; updatedAt?: string | null; blocks?: readonly MessageBlock[] | null }, blocked: string | null, confirm: CardConfirm | undefined): CardHost | null {
-  const hasActions = Boolean(message.blocks?.some((block) => block.type === "actions"));
-  const version = hasActions ? cardVersion(message) : "";
-  return useMemo(() => hasActions && confirm ? { messageId: message.id, version, blocked, confirm } : null, [hasActions, message.id, version, blocked, confirm]);
-}
-
-const loadCardActions = () => import("./CardActions");
-const CardActions = lazyPart("cardactions", () => loadCardActions().then((module) => module.CardActions), { wait: (props) => <ActionsPlaceholder elements={props.elements} live={props.host !== null} /> });
-const CardChoiceLine = lazyPart("cardactions", () => loadCardActions().then((module) => module.CardChoiceLine));
-/** The signed-in person: click states and "You chose" lines are theirs alone (another person in the tab starts empty, D1578). */
-export const setCardUser = (userId: string | null) => { void loadCardActions().then((module) => module.cardClicks.forUser(userId)).catch(() => undefined); };
-// Fetched with Messages (a few KB): the first card with buttons usually finds it there.
-warmLater(CardActions.preload, CardChoiceLine.preload);
-
-/** The buttons as CardActions draws them, inert, while its code loads (same classes: same size). */
-function ActionsPlaceholder({ elements, live }: { elements: readonly ActionElement[]; live: boolean }) {
-  const shown = shownElements(elements, live ? "live" : "copy");
-  if (!shown.length) return null;
-  return <div className="msg-card-actions-block" aria-hidden="true"><div className="msg-card-actions">
-    {shown.map((element, index) => element.type === "link"
-      ? linkTarget(element.url) ? <span key={index} className="msg-button msg-card-button msg-card-link"><span className="msg-card-button-text">{element.text}</span><ExternalLink /></span> : <span key={index} className="msg-card-link-text">{element.text}</span>
-      : <span key={index} className={`msg-button msg-card-button${element.style === "primary" ? " msg-button-primary" : element.style === "danger" ? " msg-card-danger" : ""}`}><span className="msg-card-button-text">{element.text}</span></span>)}
-  </div></div>;
-}
+/** The buttons' parts (CardActions.tsx, its own chunk): handed in by cardHost.tsx when it loads this file. */
+export type CardParts = {
+  CardActions: ComponentType<{ elements: readonly ActionElement[]; host: CardHost | null; context: RenderContext; first?: boolean }>;
+  CardChoiceLine: ComponentType<{ messageId: string; blocks: readonly MessageBlock[]; updatedAt: string | null }>;
+};
+let parts: CardParts | null = null;
+export const setCardParts = (given: CardParts) => { parts = given; };
 
 const cellText = (value: string | number | boolean | null) => value === null ? "" : typeof value === "boolean" ? (value ? "Yes" : "No") : String(value);
 
@@ -87,7 +68,7 @@ function Block({ block, context, host, first }: { block: MessageBlock; context: 
     case "status":
       return <p className="msg-card-status-row"><span className={`msg-card-status msg-tone-${block.tone}`}><span className="msg-card-status-dot" aria-hidden="true" />{block.label}</span></p>;
     case "actions":
-      return <CardActions elements={block.elements} host={host} context={context} first={first} />;
+      return parts ? <parts.CardActions elements={block.elements} host={host} context={context} first={first} /> : null;
     default:
       // An unknown block (a newer schema version): nothing, the message's text is the fallback.
       return null;
@@ -120,6 +101,6 @@ export const BlockCard = memo(function BlockCard({ blocks, context, host = null,
       queueMicrotask(() => { if (left.isConnected && !ref.current?.contains(document.activeElement)) focusInside.current = false; });
     }}>
     {blocks.map((block, index) => <Block key={index} block={block} context={context} host={host} first={index === firstActions} />)}
-    {choiceId && <Suspense fallback={null}><CardChoiceLine messageId={choiceId} blocks={blocks} updatedAt={updatedAt} /></Suspense>}
+    {choiceId && parts && <Suspense fallback={null}><parts.CardChoiceLine messageId={choiceId} blocks={blocks} updatedAt={updatedAt} /></Suspense>}
   </div>;
 });

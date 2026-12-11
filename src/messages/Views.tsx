@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AtSign, ChevronLeft, CircleAlert, CircleHelp, Hash, Lock, MessagesSquare, RotateCcw, Search, SearchX, SendHorizontal, X } from "lucide-react";
-import { agentErrorText, hitFilesLine, hitPlace, isDmKind, type ChannelBrief, type ChannelSummary, type FollowedThread, type MentionHit, type MessageAuthor, type MessageView, type SearchHit } from "../../shared/messages";
+import { agentErrorText, hitPlace, isDmKind, type ChannelBrief, type ChannelSummary, type FollowedThread, type MentionHit, type MessageAuthor, type MessageView, type SearchHit } from "../../shared/messages";
 import type { RenderContext } from "../chat/markdown/render";
 import { EmptyState } from "../ui/EmptyState";
 import { Select } from "../ui/Select";
@@ -14,9 +14,9 @@ import { MessageMarkdown } from "./MessageText";
 import { displayMentions, NO_MENTIONS, plainMentions } from "../ui/mentions/mentionTokensModel";
 import { channelSegment, formatSearchQuery, type SearchQuery } from "./routeModel";
 import { fullTimeLabel, hasKnownBlock, repliesLabel } from "./timelineModel";
-import { BlockCard, useCardHost, type CardConfirm } from "./Blocks";
+import { BlockCard, useCardHost, type CardConfirm } from "./cardHost";
 import { viewCardBlocked } from "./cardActionsModel";
-import { appendPage, cardReplies, cardUnread, conversationOptions, fresherCopy, highlightParts, pagingStep, quickReplyKey, quickReplyOpen, searchProblem, whenLabel } from "./viewsPageModel";
+import { appendPage, briefFiles, moreFilesText, cardReplies, cardUnread, conversationOptions, fresherCopy, highlightParts, pagingStep, quickReplyKey, quickReplyOpen, searchProblem, whenLabel } from "./viewsPageModel";
 import type { PendingMessage } from "./timelineModel";
 import type { useComposerSuggest } from "./useComposerMentions";
 import type { DraftScope } from "./composerModel";
@@ -61,6 +61,8 @@ export type QuickReplyHost = {
   prepare: (text: string, stored: (text: string) => string) => string | null;
   /** Sends a reply in the thread; its clientId. */
   send: (thread: FollowedThread, markdown: string) => string;
+  /** MSG-I review (D1618): whether to send (the composer's `@channel` question for the thread's conversation); `texts` as typed and as sent; `true` at once when there is nothing to ask. */
+  askChannel: (thread: FollowedThread, texts: string[], opener: HTMLElement | null) => true | Promise<boolean>;
   retry: (clientId: string) => void;
   discard: (clientId: string) => void;
   usePending: (rootId: string) => readonly PendingMessage[];
@@ -103,6 +105,7 @@ function BriefMessage({ message: loaded, shared, small = false, channel = null }
   // left, never joined: not in your list) they are off with the reason, as in the timeline (review MSG-D B6).
   const blocked = viewCardBlocked(channel, shared.channels);
   const host = useCardHost(message, blocked, shared.confirm);
+  const files = briefFiles(message);
   return <div className={`msg-brief${small ? " msg-brief-small" : ""}${message.mentions?.me && message.author?.id !== shared.me ? " msg-mentions-me" : ""}`}>
     <AuthorAvatar author={message.author} small={small} />
     <div className="msg-brief-main">
@@ -111,7 +114,10 @@ function BriefMessage({ message: loaded, shared, small = false, channel = null }
         : message.blocks?.length && hasKnownBlock(message.blocks) ? <BlockCard blocks={message.blocks} context={shared.context} host={host} choiceId={message.id} updatedAt={message.updatedAt ?? null} />
           : message.blocks?.length ? <div className="msg-body"><p className="msg-card-fallback">{message.text}</p></div>
           : message.agent && message.agent.state !== "done" ? <p className="msg-muted msg-brief-agent">{message.agent.state === "running" ? "Thinking…" : message.agent.state === "cancelled" ? "Cancelled." : `Couldn't answer: ${agentErrorText(message.agent.error, message.author?.runBy?.name, message.agent.owner)}`}</p>
+          : files && !message.markdown.trim() ? null
           : <div className="msg-body"><MessageMarkdown markdown={message.markdown} mentions={message.mentions ?? NO_MENTIONS} channelId={message.channelId} me={shared.me} context={shared.context} /></div>}
+      {/* MSG-J (T815): the files line comes with the row's own data (no later paint, no shift). */}
+      {files && <FilesLine kind={files.kind} name={files.name} more={files.more} title={files.title} className="msg-brief-files" />}
       {message.editedAt && !message.deleted && <span className="msg-edited">(edited)</span>}
     </div>
   </div>;
@@ -262,9 +268,17 @@ function QuickReply({ host, thread, shared, onSent }: { host: QuickReplyHost; th
     if (ref.current && opened.text) grow(ref.current);
     return () => save.current();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // MSG-I review (D1618): one question at a time; Cancel keeps the text in the box.
+  const asking = useRef(false);
   const send = () => {
     const text = host.prepare(value, emoji.stored);
-    if (text === null) return;
+    if (text === null || asking.current) return;
+    const answer = host.askChannel(thread, [value, text], ref.current);
+    if (answer === true) { sendNow(text); return; }
+    asking.current = true;
+    void answer.then((yes) => { asking.current = false; if (yes) sendNow(text); }, () => { asking.current = false; });
+  };
+  const sendNow = (text: string) => {
     onSent(host.send(thread, text));
     if (ref.current) { ref.current.value = ""; grow(ref.current); }
     setValue("");
@@ -348,7 +362,18 @@ export function MentionsView({ shared, active }: { shared: ViewShared; active: b
 function HitFilesLine({ files }: { files: NonNullable<SearchHit["files"]> }) {
   const first = files.items[0];
   // MSG-H (D1611): the first file's kind, named; a hit carries the preview kind, which stands for the stored type's family.
-  return <span className="msg-hit-files" title={files.items.map((item) => item.name).join(", ")}><FileKindIcon kind={fileKindOf(mimeOfPreviewKind(first?.previewKind), first?.name)} /><span>{hitFilesLine(files)}</span></span>;
+  return <FilesLine kind={fileKindOf(mimeOfPreviewKind(first?.previewKind), first?.name)} name={first?.name ?? ""} more={moreFilesText(files.count)} title={files.items.map((item) => item.name).join(", ")} />;
+}
+
+/**
+ * The compact files line (search hits; MSG-J: Threads cards and Mentions rows): the kind icon, named, then
+ * the first name and "+N more". MSG-J review (D1621): the name truncates in its own isolated span; the
+ * count never does, and no character in the name can reorder it.
+ */
+function FilesLine({ kind, name, more, title, className = "" }: { kind: string; name: string; more: string | null; title: string; className?: string }) {
+  return <span className={`msg-hit-files${className ? ` ${className}` : ""}`} title={title}><FileKindIcon kind={kind} />
+    <span className="msg-files-text"><span className="msg-files-name">{name}</span>{more && <span className="msg-files-more">{` ${more}`}</span>}</span>
+  </span>;
 }
 
 const SEARCH_DEBOUNCE_MS = 300;

@@ -1169,3 +1169,106 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** label chips from the extension only until the upload is done (rejected: a specific declared type would be overridden by the name, against T814); keep chips on the declared type and accept the flip (rejected: the review's finding); make `video/mp2t` honour any code extension (rejected: only the TypeScript family shares `.ts`).
 - **Fit:** T814 unchanged: a specific stored type is never overridden by a friendlier extension (`application/x-msdownload` named `report.pdf` stays File; a real `application/pdf` named `invoice.pdf.exe` stays PDF; an unmapped text type named `.pdf` is a document, not a PDF); D1611.
 - **Status:** reversible (a label only; the mapping is one file).
+
+## D1613: MSG-I picks daily-visible leftovers; chunk room first
+
+- **Date:** 2026-12-12. **Decided by:** feature director (the root director left the choice to the lane; no operator decision needed).
+- **Context:** 102 open leftover lines; about a day of usage left in the week; the last release notes named two gaps (documents and text files share one icon; about 1 KB of chunk headroom).
+- **Alternatives:** (a) server hardening leftovers (per-channel wake lists, event feed start): real, invisible to most people; (b) phone polish only; (c) the two named gaps plus the two things seen most often in screenshots across waves: the squeezed message box at narrow widths and file-only messages reading as empty on Threads and Mentions (chosen); (d) scroll restore across views: wanted, but touches four views and history handling, too large beside the rest.
+- **Reasoning:** value to a daily user per hour of work, and a wave that can finish. The split comes first so the rest has room.
+- **Fit:** D1594, D1606 (room first), D1605 (the keystroke rule).
+- **Status:** reversible.
+
+## D1614: Plain text is its own kind
+
+- **Date:** 2026-12-12. **Decided by:** feature director.
+- **Context:** D1611 put `.docx` and `.txt` under "Document" with one icon; the release notes recorded it as a gap.
+- **Alternatives:** (a) keep one kind and vary only the icon by extension: two looks under one name, confusing for screen readers; (b) a tenth kind, Text, for plain and lightly marked-up text (txt, md, rtf, log), Document for word-processor files (chosen); (c) fold text into Code: wrong for notes and logs.
+- **Reasoning:** people tell "a Word file" from "a text file" at a glance; the name read aloud should say which. Files' own icons are not changed.
+- **Fit:** amends D1611; T814 unchanged (a label only).
+- **Status:** reversible.
+
+## D1615: A narrow message box puts its tools under the text
+
+- **Date:** 2026-12-12. **Decided by:** feature director.
+- **Context:** at 390 and in the 1280 thread pane, attach, Aa, emoji and Send sit beside the text and leave it a few words per line (seen in every wave's screenshots since MSG-C; recorded in MSG-F's UX review).
+- **Alternatives:** (a) hide tools behind a "+" at narrow widths: more room, one more tap for everything; (b) shrink the buttons: below 44 px on phones; (c) tools on their own row under the text when the box is narrow, by the box's own width rather than the screen's (chosen; Slack's layout); (d) leave it.
+- **Reasoning:** the text is what the box is for. A container-width rule covers both the phone and the narrow thread pane with one behaviour and leaves wide boxes exactly as they are. The row's height is part of the reserved composer height, so nothing shifts on open.
+- **Fit:** Slack parity table §3; feel budget (layout shift 0).
+- **Status:** reversible.
+
+## D1616: The leftovers are ranked; small visible fixes go first, then the split, then the message box
+
+- **Date:** 2026-12-12. **Decided by:** feature director, on the operator's request ("rank what is left and build the low-hanging, high-benefit items first"), after a read-only sweep by a worker and a challenge of its ranking.
+- **Context:** 118 open lines in the MESSAGES, EMOJI and NCOMMENTS sections of TODO.md. Each was given an effort (under an hour, a wave, more), a beneficiary (the operator as daily user; quality and safety; the team of future agents and maintainers) and a verdict; suspected stale lines were checked against code and release notes. Result: 25 build now, 52 later, 10 need the operator (9 questions), 31 drop (9 already fixed, 1 duplicate, the rest accepted by design or negligible).
+- **Alternatives considered for the order:** (a) the worker's order, the chunk split first and wave-sized items (narrow message box, files on Threads cards, the phone header dot) above the small ones: it follows the dependency, but nothing visible lands for hours and a usage cut would leave only invisible work; (b) by review label, safety findings first: the safety items here are small courtesies and stray notifications, not leaks, so they do not outrank what people see daily; (c) small visible fixes first, in order of how often a person meets them, then the split, then the largest daily win (chosen); (d) D1613's first plan (split, icons, message box, files on cards): drawn before the triage, it missed six one-hour fixes.
+- **Why the top items won:** the Threads card header and the text/document icon are seen every day and cost almost nothing; the pasted `@channel` and the mention-inside-a-link fix stop real unwanted notifications for a few lines each; the junk-thread address and the archived intro are small visible wrongs. All of them fit in the 1 KB of chunk headroom, so they do not need the split. The split then comes before anything with real UI weight. The narrow message box is the single largest daily benefit but is a wave-sized change, so it follows the split rather than leading.
+- **Decision detail:** the phone header's dot for Messages is ranked high but needs the shell's AppFrame, and two note-comment items (a viewer seeing "Draft saved"; the mention list covering Send) rank in the top ten but live in another lane's files: all three are handed to the root director to assign. The nine operator questions and the drop list went to the root director, who writes the combined shortlist on main.
+- **Fit:** amends D1613 (scope and order); D1606 (room first for anything heavy).
+- **Status:** reversible; the ranking is a snapshot of 2026-12-12.
+
+## D1617: The smaller rules settled while building MSG-I
+
+- **Date:** 2026-12-12. **Decided by:** implementer + director sign-off.
+- **Context:** D1613–D1616 set the MSG-I scope and order; building it needed a number of small rules the brief did not fix.
+- **Decision detail per item:**
+  - *Threads card header (390):* at 600 px and below, an agent's "run by …" moves to its own line (full width, ellipsis) instead of sharing the name's line; the name, AI badge and time keep their size. Wider screens are unchanged.
+  - *Text kind (D1614):* Text is `.txt .text .md .markdown .mdown .rtf .log .tex` and the types `text/markdown`, `text/x-markdown`, `application/rtf`, `text/rtf`; `text/plain` means Text unless the name says spreadsheet (CSV/TSV) or code. Document keeps Word, OpenDocument text and Pages. The icon for Document becomes a page with a pen; Text keeps the lined page.
+  - *Pasted `@channel`:* the stored form `@[channel](channel:<id>)` counts as `@channel` only when the id is this conversation's (the server's rule); the confirm, the note under the box and the edit's "added" check use it. An edit that already held either form does not ask again.
+  - *Mentions in link text:* the text between `[` and the `](` of a Markdown link is blanked before mentions are found, on the server (`extractMentions`, `extractAgentMention`) and in the client (`findMentions`), with the same function. A mention's own `@[Name](…)` is not a link. Brackets are matched with a stack (linear time); a backslash escapes. Rows stored before are kept (no migration); a new edit recomputes them.
+  - *Junk thread segment:* any `t/<segment>` that is not a message id opens the thread pane in its "not available" state without a request; the address is kept as typed, so Back and Forward stay in step.
+  - *Archived intro:* no `#` box and no invitation to post; the title says "Nothing was posted in #name" when the channel has no messages, and the text is the topic or "An archived channel: it can be read and searched, but not changed."
+  - *Download link:* the link's name is "Download" and its description is the file name (`aria-describedby`), so reading the row says the name once; on Tab a screen reader says "Download, link, <name>". The links list then shows "Download" for each file: accepted (recorded in TODO).
+  - *Chunk room:* card rendering (`Blocks.tsx`) and an open menu's list (`MenuList.tsx`) load as parts. Each imports nothing of the Messages chunk (dependencies are passed in), else the bundler splits shared modules out and nothing is saved. First paint of a conversation whose first page has a card waits for the card code (fetched with the Messages views and at idle) so rows never appear without their card; a menu list is a popover, fetched on pointer or focus. Measured: MessagesApp 59.16 → 55.66 KB gzip (with item 9); Blocks 1.20 KB and MenuList 1.00 KB load lazily; the real first-load total fell only from 74,578 to 74,395 bytes, because `timelineModel` (1.73 KB) moved into a chunk that loads beside MessagesApp. Layout shift on load in `#general` and `#perf-5000` stayed 0 in the timeline at 1585, 1280 and 390; prepend drift 0 px.
+  - *Narrow message box (D1615):* a container query on `.msg-composer` (`max-width: 479px`) makes the box one column: the text takes the full width and the tools row sits under it, attach, Aa and emoji on the left, Send pushed right. CSS only, so first paint has the right height. The DOM order (text, attach, Aa, emoji, Send) is unchanged and is the Tab order. Main, thread and DM boxes share it; the Threads quick reply is not a `.msg-composer`. Wide boxes (1585 and 1280 main) measured identical before and after.
+- **Alternatives:** a media query for the narrow box (misses the 1280 thread pane); counting any stored `@channel` id (the server would not notify for another conversation's id); a hidden duplicate name for the Download link (two tab stops or two readings); splitting the menu popover's state too (the button must stay, so the saving was smaller); deferring the card without holding first paint (cards would pop in and move the timeline).
+- **Fit:** D1597 (`@channel` rules), D1609 (chunk budget 60 KB), D1611/D1614 (kinds), D1615, T811.
+- **Status:** reversible; no migration, no access rule changed, no MCP tool added.
+
+
+## D1618: review fixes for MSG-I
+
+- **Date:** 2026-12-12. **Decided by:** feature director after independent review.
+- **Context:** the MSG-I review found two MEDIUM issues and one over-ask. (1) `blankLinkText` treated any bracket preceded by `@` as a mention's own, so `@[click @[Priya](user:…)](https://…)` notified Priya, started an agent for the `agent:` form and drew a chip inside an outside link; `@[Pri[ya](user:…)` matched too. (2) The quick reply on a Threads card sent `@channel` to a large conversation with no question, unlike the composer, the thread box and the edit (D1597, T811). (3) The box asked "Notify all N people?" for `[@channel](https://…)`, which the server does not count.
+- **Decision detail:** (1) an `@`-prefixed bracket is a mention's own only when what follows its `]` starts with `(user:`, `(channel:` or `(agent:` (the targets the mention patterns accept); any other `@[…](…)` is a link and its text is blanked. The label class of `MENTION_PATTERN`, `CHANNEL_MENTION_PATTERN` and `AGENT_MENTION_PATTERN` excludes `[`, `]` and newline; every producer (`mentionMarkdown`, `agentMentionMarkdown`, `channelMentionMarkdown`) already strips brackets, and the tasks/notes tests that use `MENTION_PATTERN` pass unchanged. (2) The quick-reply host gets `askChannel`: when the text (as typed or as sent) holds `@channel` or the stored syntax, it reads the thread's conversation view (cached, else loaded) and asks with the same confirm and wording when `asksChannelMention` says so; Cancel keeps the text; a text with no `@channel` sends at once, as before. If the view cannot load, it sends and the server's rules stand. (3) `holdsChannelMention` scans `mentionScanText` (code and link text blanked) instead of `blankCode`; nothing else changes for any box that uses it.
+- **Alternatives:** keeping the label class wide and relying on (1) only (leaves `@[Pri[ya](user:…)`); asking in the quick reply from the channel summary (it has no member count or `canMentionChannel`); always asking on the card for any `@channel` (over-asks in small conversations).
+- **Fit:** D1617 (link text rule), D1597 (`@channel` question), T811 (courtesy, not a control: server rules unchanged).
+- **Status:** reversible; no migration, no access rule changed, no MCP tool added.
+
+## D1619: MSG-J closes MSG-I's leftovers, the fragile test first
+
+- **Date:** 2026-12-12. **Decided by:** root director (order), feature director (cut).
+- **Context:** MSG-I was accepted at b57f46f0 with one host-suite failure (a test at 4.91 s against a 5 s limit), review fixes that had no browser pass, and three unbuilt items from the ranked shortlist (D1616). Usage allows one more small wave.
+- **Alternatives:** (a) start the next ranked items (scroll restore, the phone format row): larger, and they would leave MSG-I's edges open; (b) only the test fix: wastes the remaining room; (c) the test first because it can fail the release gate, then the unverified fixes, then the unbuilt shortlist items in rank order (chosen).
+- **Reasoning:** a release gate that fails by chance costs everyone; fixes without a browser pass are unverified by this lane's own rule; files on Threads cards is the highest-ranked item not yet built.
+- **Fit:** D1616 (ranking), D1618 (review fixes).
+- **Status:** reversible.
+
+## D1620: the smaller rules settled while building MSG-J
+
+- **Date:** 2026-12-12. **Decided by:** implementer + director sign-off.
+- **Context:** D1619 set the MSG-J order (§15); building it needed small rules the brief did not fix.
+- **Decision detail per item:**
+  - *Forward note's `@channel` (A):* the server posts the note in each target with `postMessage`, so `storeMentions` runs for the target's id and its `mayMentionChannel` (proved by `tests/messagesForwardNote.test.ts`). The note is a plain text box with no picker, so only the stored form `@[channel](channel:<target id>)` notifies; the dialog asks only for that (`forwardNoteAsks`), never for a plain "@channel" (it would over-ask, D1618 (3)). Each large target whose own id the note holds asks in turn with the composer's wording; a Cancel keeps the dialog and the note and sends nothing; the question comes once, before the first try (a later files confirm is the same send). If a target's view cannot load, it does not ask (the server's rules stand).
+  - *Files on Threads cards and Mentions (B, T815):* the Threads and Mentions endpoints already return the timeline's own `messageViews` (one `filesOf` batch per page), so nothing changed on the server, in the API or in MCP tools. The line (`briefFiles`) is the message's files, then a forward's left-behind files; a removed file reads "File removed" and a left-behind one "File not shared", the latter without the snapshot's name (the line is a summary; the timeline's card still shows it). The icon is the first entry's kind (removed and not shared: the plain file icon). The text block is left out when the message has files and no text, so a file-only row is the line alone. The line comes with the row's data, so it never paints late.
+  - *Failed edit box (C1):* the edit part's failure notice is drawn inside its stand-in (lazyPart `frame`), so the box keeps its place and text; focus goes to the notice's button (Retry, or Reload after a second failure); Save is off; Escape anywhere in it, or Cancel, ends the edit like the loaded box's Cancel (D1607: nothing kept). What is typed into a stand-in is kept per message as typed, so the next stand-in (the notice's, a Retry's) and the loaded box start from it.
+  - *Failed `@` list (C2):* in a message box (`.msg-composer`) the notice is portalled into an empty slot just before the box (`.msg-composer-above`, `display: none` while empty), so it is in the flow, in the box's column, and the timeline (pinned) gives it room. Elsewhere (the edit box, a quick reply) it stays a popover, now measured at its own height.
+  - *Card hold (D1):* the first-paint hold ends after `CARD_HOLD_MS` = 1500 ms; the rows then paint and the card fills in when its code arrives (the only accepted shift, in this stalled case; BlockCard has no reserved stand-in).
+  - *Loading menu (D2):* `MenuList` gets a `hold`: the same `ul.ui-menu` with the id `aria-controls` names, `aria-busy`, one disabled "Loading…" item, and the focus; Escape closes it and gives focus back to the button; Tab closes it; the list takes focus on its first item when it arrives.
+  - *Narrow attach menu:* seen in the browser pass: in the narrow box (D1615) attach sits on the left, so its menu (right-aligned) opened off the screen; in the narrow container it now opens from attach's left edge.
+- **Alternatives:** asking for any `@channel` text in the note (over-asks); a server-side brief files view (not needed: the views already carry the full view); the failure notice replacing the edit box (moves the row and loses the text); a fixed notice above the box (covers the last message); a reserved card stand-in (cards have no known height before their code).
+- **Fit:** D1597, D1607, D1609, D1615, D1617, D1618; T811, T815.
+- **Status:** reversible; no migration, no access rule changed, no MCP tool added.
+
+## D1621: review fixes for MSG-J
+
+- **Date:** 2026-12-12. **Decided by:** feature director after independent review.
+- **Context:** the independent review of MSG-J found that a forward could reach a large conversation with `@channel` and no question when the target's view failed to load (and a thrown check counted as yes), that an upper-case `Channel:` prefix skipped the question although the server reads it as the mention, and that a long first file name hid the "+N more" on the compact files line.
+- **Decision detail:**
+  - *A failure to load is never a yes:* in the forward host, a target whose view cannot load and whose own stored `@channel` the note holds is asked about anyway; in the Threads quick reply host, a conversation whose view cannot load asks when the text holds an `@channel` for it (typed or stored, `holdsAnyChannelMention`). A check that throws keeps the forward dialog open with its error line ("Could not forward the message") instead of sending.
+  - *The count-less question:* with no view there is no reach, so the confirm reads "Notify everyone in #name?" (`channelMentionQuestion(where, null)`), the same message line and Send label as the counted "Notify all N people in #name?".
+  - *Case-insensitive match:* the client's pre-checks (`mayHoldStoredChannelMention`, used by `holdsStoredChannelMention`, the forward dialog and the quick reply) match `(channel:` in any case, and ids are compared lower-cased, as the server's `CHANNEL_MENTION_PATTERN` (`/gi`) and `extractMentions` do.
+  - *Name and count apart:* `briefFiles` returns `name` and `more` ("+N more", null for one file); `FilesLine` (Threads cards, Mentions rows, search hits) draws the name in its own truncating span with `unicode-bidi: isolate` and the count in a `flex: none` span that never truncates, so a long name or one holding U+202E can neither hide nor reorder the count; short names look as before.
+- **Alternatives:** skipping a target whose view fails (the original bug); refusing the forward when a view fails (blocks a send the person may want; the question lets them choose); asking for any `@channel` text whatever its case or id (over-asks); truncating the joined string from the middle (still one bidi run).
+- **Fit:** D1597, D1618, D1620; T811, T815.
+- **Status:** reversible; no migration, no access rule changed, no MCP tool added.

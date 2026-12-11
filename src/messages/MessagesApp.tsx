@@ -15,7 +15,7 @@ import { toggleAggregate } from "../tasks/reactionsModel";
 import type { RenderContext } from "../chat/markdown/render";
 import { ChannelList, DmAvatar, type ListView } from "./ChannelList";
 import { Composer } from "./Composer";
-import { emojiLoading, forgetEditDrafts, FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
+import { emojiLoading, forgetEditDrafts, forgetStandIns, FullReactionPicker, keepEditDraft, RowActionsContext, MessageRow, ROW_NOTE_EVENT, ROW_REACT_EVENT, type RowActions } from "./MessageRow";
 import { dragHasFiles, useFileDrop } from "../ui/attachments/useFileDrop";
 import { BellMenu } from "./ChannelSettings";
 import type { SettingsState } from "./settingsModel";
@@ -25,20 +25,20 @@ import { LAYER } from "./layers";
 import { useLayerOpener, whenHistorySettled } from "../historyDialogs";
 import { ChannelIntro, Timeline } from "./Timeline";
 import { addMembers, failureText, errorStatus } from "./api";
-import { absoluteHref, channelSegment, formatMessagesPath, messagesRoute, parseMessagesRoute, phonePane, threadPathIn, threadPlace, type MessagesRoute } from "./routeModel";
+import { absoluteHref, channelSegment, formatMessagesPath, malformedThreadId, messagesRoute, parseMessagesRoute, phonePane, threadPathIn, threadPlace, type MessagesRoute } from "./routeModel";
 import { messagesStoreFor, useMessagesState, type MessagesStore } from "./store";
-import { adjacentChannel, channelIdForShortId, lastOwnEditable, nextUnreadChannel } from "./storeModel";
+import { adjacentChannel, channelIdForShortId, emptyThread, lastOwnEditable, nextUnreadChannel, type ThreadCache } from "./storeModel";
 import { composerPlaceholder, conversationOrder, conversationTitle, DM_LAYER, dmBot, dmIntroText, isSelfDm } from "./dmModel";
 import { authorActivity, channelMentionRule, plainMentions } from "../ui/mentions/mentionTokensModel";
 import { agentsHint } from "../ui/mentions/mentionTokensModel";
 import { mentionsRowCount, threadActivityMark, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel, type PendingMessage } from "./timelineModel";
-import { channelKeysAllowed, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
+import { asksChannelMention, channelKeysAllowed, channelMentionQuestion, forwardNoteAsks, holdsAnyChannelMention, holdsStoredChannelMention, mayHoldStoredChannelMention, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
 import { useMessageStream, type StreamState } from "./useMessageStream";
 import { beginSwitch, endSwitch } from "./perf";
 import { cardBlockedReason } from "./cardActionsModel";
-import { setCardUser } from "./Blocks";
+import { BlockCard, setCardUser, useCardsHeld } from "./cardHost";
 import { outgoingBannerText, showsOutgoingBanner } from "./bannerModel";
 import { keepPane, prunePanes, type KeptPane } from "./layoutModel";
 import type { MessagesState } from "./storeModel";
@@ -62,7 +62,8 @@ const DetailsSheet = lazyPart("detailssheet", () => loadDetails().then((module) 
 const DmPeopleSheet = lazyPart("detailssheet", () => loadDetails().then((module) => module.DmPeopleSheet), true);
 const DmPicker = lazyPart("dmpicker", () => import("./DmPicker").then((module) => module.DmPicker), true);
 /** The Threads, Mentions and Search views (their own routes), loaded on first use and fetched once the list is ready. */
-const loadViews = () => import("./Views");
+// MSG-I (D1617): with the card code alongside (its preload never rejects), so a card on a view paints with it.
+const loadViews = () => Promise.all([import("./Views"), BlockCard.preload()]).then(([module]) => module);
 const ThreadsView = lazyPart("views", () => loadViews().then((module) => module.ThreadsView), { wait: () => <ViewFallback /> });
 const MentionsView = lazyPart("views", () => loadViews().then((module) => module.MentionsView), { wait: () => <ViewFallback /> });
 const SearchView = lazyPart("views", () => loadViews().then((module) => module.SearchView), { wait: () => <ViewFallback /> });
@@ -370,6 +371,22 @@ export default function MessagesApp(props: WorkspaceAppProps) {
       useSuggest: useComposerSuggest,
       prepare: (text, stored) => { const typed = sendableText(text); return typed === null ? null : sendableText(stored(typed)); },
       send: (thread, markdown) => store.replyFromCard(thread.channel.id, thread.root.id, markdown).clientId,
+      // MSG-I review (D1618): an `@channel` for the thread's own large conversation asks first, as in the composer.
+      askChannel: (thread, texts, opener) => {
+        if (!texts.some((text) => text.includes("@channel") || mayHoldStoredChannelMention(text))) return true;
+        return (async () => {
+          const view = store.state.caches[thread.channel.id]?.view ?? await store.loadChannel(thread.channel.id).catch(() => null);
+          // MSG-J review (D1621): a view that cannot load is never a yes: an @channel for this conversation asks, with no count.
+          if (!view) {
+            if (!texts.some((text) => holdsAnyChannelMention(text, thread.channel.id))) return true;
+            const where = isDmKind(thread.channel.kind) ? conversationTitle(thread.channel, me.id) : `#${thread.channel.name}`;
+            return askChannelMention({ confirm: confirm.ask }, where)(null, opener);
+          }
+          const rule = channelMentionRule(view);
+          if (!texts.some((text) => asksChannelMention(text, rule, view.id))) return true;
+          return askChannelMention({ confirm: confirm.ask }, channelWhere(view, me.id))(rule.reach, opener);
+        })();
+      },
       retry: (clientId) => store.retry(clientId),
       discard: (clientId) => store.discard(clientId),
       usePending: (rootId) => useMessagesState(store, (state) => state.threads[rootId]?.pending ?? NO_PENDING),
@@ -441,6 +458,18 @@ export default function MessagesApp(props: WorkspaceAppProps) {
           // A quiet note under the message, with "View" on the first new one (no toast over the composer).
           const first = result.messages[0];
           window.setTimeout(() => window.dispatchEvent(new CustomEvent(ROW_NOTE_EVENT, { detail: { id: forwarding.message.id, inThread: forwarding.inThread, text: forwardedText(targets.map((target) => target.label)), href: first?.href } })), 0);
+        }}
+        askChannel={async (targets, comment, opener) => {
+          // MSG-J (D1620): each target whose own stored @channel the note holds, and that is large, asks in turn.
+          for (const target of targets) {
+            if (!holdsStoredChannelMention(comment, target.id)) continue;
+            const view = store.state.caches[target.id]?.view ?? await store.loadChannel(target.id).catch(() => null);
+            // MSG-J review (D1621): a view that cannot load is never a yes: ask with no count.
+            if (!view) { if (!await askChannelMention({ confirm: confirm.ask }, target.label)(null, opener)) return false; continue; }
+            const rule = channelMentionRule(view);
+            if (forwardNoteAsks(comment, rule, view.id) && !await askChannelMention({ confirm: confirm.ask }, channelWhere(view, me.id))(rule.reach, opener)) return false;
+          }
+          return true;
         }} />
     </Suspense></HistoryDialogReopen.Provider>}
     {rowSheet && <HistoryDialogReopen.Provider value={() => setRowSheet(rowSheet)}>
@@ -538,8 +567,8 @@ const channelWhere = (view: ChannelView, me: string) => isDmKind(view.kind) ? co
  * MSG-F (D1597): the question before an `@channel` reaches a large conversation (the app's confirm: a
  * history layer, so Back at 390 is Cancel; Enter confirms; focus goes back to the box).
  */
-const askChannelMention = (shared: Pick<Shared, "confirm">, where: string) => (reach: number, opener: HTMLElement | null) =>
-  shared.confirm({ title: `Notify all ${reach} people in ${where}?`, message: `@channel sends everyone in ${where} a notification about this message.`, confirmLabel: "Send", opener });
+const askChannelMention = (shared: Pick<Shared, "confirm">, where: string) => (reach: number | null, opener: HTMLElement | null) =>
+  shared.confirm({ ...channelMentionQuestion(where, reach), confirmLabel: "Send", opener });
 
 function findMessage(store: MessagesStore, id: string): MessageView | null {
   for (const cache of Object.values(store.state.caches)) { const hit = cache.messages.find((item) => item.id === id); if (hit) return hit; }
@@ -652,6 +681,8 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
   activeRef.current = active;
   const channelId = useMessagesState(store, (state) => channelIdForShortId(state, route.shortId));
   const cache = useMessagesState(store, (state) => channelId ? state.caches[channelId] ?? null : null);
+  // MSG-I (D1617): a first page showing a card waits (a few ms) for the card code, so nothing moves when it lands.
+  const cardsHeld = useCardsHeld(Boolean(cache?.loaded), cache?.messages ?? NO_ROWS);
   const summary = useMessagesState(store, (state) => state.channels.find((item) => item.id === channelId) ?? null);
   // The channel's id for this visit, kept after its cache is dropped (removed, a 404), so the pane notices the drop.
   const idRef = useRef<string | null>(null);
@@ -913,7 +944,7 @@ function ChannelPane({ shared, route, active }: { shared: Shared; route: Channel
         <EmptyState icon={CircleAlert} title="This channel could not load" action={{ label: "Retry", onClick: () => setReload((value) => value + 1) }}>Check your connection, then try again.</EmptyState>
       </div> : actions && view && cache ? <RowActionsContext.Provider value={actions}>
         <Timeline key={view.id} active={active} reopen={reopen} scrollKey={view.id} me={shared.me} label={`Messages in ${named}`} messages={cache.messages} pending={cache.pending}
-          loaded={cache.loaded} hasMoreBefore={cache.hasMoreBefore} hasMoreAfter={cache.hasMoreAfter} newLineSeq={cache.newLineSeq ?? openNewLine}
+          loaded={cache.loaded && !cardsHeld} hasMoreBefore={cache.hasMoreBefore} hasMoreAfter={cache.hasMoreAfter} newLineSeq={cache.newLineSeq ?? openNewLine}
           head={dm ? <DmIntro channel={view} me={shared.me} /> : <ChannelIntro channel={view} empty={empty} />} editingId={editingId} pickingId={pickingId} flashId={flashId} permalinkId={route.messageId}
           onLoadOlder={() => { void store.loadOlder(view.id).catch(() => undefined); }} onLoadNewer={() => { void store.loadNewer(view.id).catch(() => undefined); }}
           onJumpLatest={() => { void store.loadLatest(view.id).catch(() => undefined); }} read={read} />
@@ -1046,7 +1077,7 @@ function StreamBar({ state }: { state: StreamState }) {
  */
 const cameFrom = new Map<string, string>();
 /** Tests: forget this module's tab-level state (where each address was opened from). */
-export function resetMessagesAppForTests() { cameFrom.clear(); forgetEditDrafts(); }
+export function resetMessagesAppForTests() { cameFrom.clear(); forgetEditDrafts(); forgetStandIns(); }
 /** Tests: how many addresses remember where they were opened from. */
 export const cameFromSizeForTests = () => cameFrom.size;
 
@@ -1068,13 +1099,22 @@ function closeThread(shared: Shared, channel: ChannelView, rootId: string) {
 
 // ---------------------------------------------------------------- the thread
 
+/** MSG-I (D1617): what a malformed thread id shows: not available, nothing to load. */
+const MALFORMED_THREAD: ThreadCache = { ...emptyThread(""), loaded: true, gone: true };
+const NO_ROWS: MessageView[] = [];
+
 function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; channel: ChannelView; rootId: string; active: boolean }) {
   const { store } = shared;
-  const thread = useMessagesState(store, (state) => state.threads[rootId] ?? null);
+  const loadedThread = useMessagesState(store, (state) => state.threads[rootId] ?? null);
+  // MSG-I (D1617): a malformed id in the address is "not available" at once, with no request.
+  const malformed = malformedThreadId(rootId);
+  const thread = malformed ? MALFORMED_THREAD : loadedThread;
   // MSG-F (D1596): a thread of another conversation, opened under this one: its own conversation's
   // address replaces this one (no new history entry), and nothing of it shows here meanwhile. When that
   // conversation cannot be opened, the thread is "not available", as a made-up id is (T810).
   const place = threadPlace(channel.id, thread);
+  const threadRows = useMemo(() => thread?.root ? [thread.root, ...thread.replies] : NO_ROWS, [thread?.root, thread?.replies]);
+  const cardsHeld = useCardsHeld(Boolean(thread?.loaded && thread.root), threadRows);
   const away = place.kind === "elsewhere";
   const elsewhere = away ? place.channelId : null;
   useEffect(() => {
@@ -1091,7 +1131,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
   const paneRef = useRef<HTMLElement>(null);
   const refocus = useCallback(() => { paneRef.current?.querySelector<HTMLTextAreaElement>(".msg-composer-input")?.focus({ preventScroll: true }); }, []);
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => { void store.loadThread(rootId, channel.id).catch(() => undefined); }, [rootId, channel.id, store, attempt]);
+  useEffect(() => { if (!malformed) void store.loadThread(rootId, channel.id).catch(() => undefined); }, [rootId, channel.id, store, attempt, malformed]);
   useEditRequests(true, (id) => { if (active && (thread?.replies.some((item) => item.id === id) || thread?.root?.id === id)) setEditingId(id); });
   const actions = useRowActionsValue(shared, channel, { inThread: true, editing: { id: editingId, set: setEditingId }, setPicking: setPickingId, onRefocus: refocus });
   const close = () => closeThread(shared, channel, rootId);
@@ -1155,7 +1195,7 @@ function ThreadPane({ shared, channel, rootId, active }: { shared: Shared; chann
     {actions && <RowActionsContext.Provider value={actions}>
       {thread?.gone ? <div className="msg-state"><EmptyState compact icon={Hash} title="This thread is not available">Its first message was deleted, or you can no longer read it.</EmptyState></div>
         : <Timeline key={rootId} scrollKey={`thread:${rootId}`} me={shared.me} label="Replies" messages={away ? [] : thread?.replies ?? []} pending={away ? [] : thread?.pending ?? []}
-          loaded={Boolean(thread?.loaded && thread.root) && !away} hasMoreBefore={false} hasMoreAfter={false} newLineSeq={null} days={false} headFirst
+          loaded={Boolean(thread?.loaded && thread.root) && !away && !cardsHeld} hasMoreBefore={false} hasMoreAfter={false} newLineSeq={null} days={false} headFirst
           failed={thread?.failed ? <div className="msg-state msg-thread-state">
             <EmptyState compact icon={CircleAlert} title="This thread could not load" action={{ label: "Retry", onClick: () => setAttempt((value) => value + 1) }}>Check your connection, then try again.</EmptyState>
           </div> : undefined}

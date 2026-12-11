@@ -626,6 +626,8 @@
 .msg-brief-small { grid-template-columns: 28px minmax(0, 1fr); }
 .msg-brief-main { min-width: 0; }
 .msg-brief .msg-body { margin-top: 1px; }
+/* MSG-J (T815): a brief row's files, one line under its text (or alone). */
+.msg-brief .msg-brief-files { margin-top: 3px; line-height: 1.4; }
 
 .msg-hit-list { max-width: 860px; margin: 0; padding: 4px 12px; list-style: none; }
 .msg-hit-list > li + li { border-top: 1px solid #19191c; }
@@ -647,7 +649,10 @@
 .msg-hit-snippet { color: #d4d4d8; font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .msg-hit-files { display: flex; align-items: center; gap: 6px; min-width: 0; color: #c4c4cc; font-size: .86rem; }
 .msg-hit-files svg { flex: none; width: 15px; height: 15px; color: #a1a1aa; }
-.msg-hit-files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* MSG-J review (D1621): the name truncates in its own isolated span; "+N more" never does. */
+.msg-hit-files .msg-files-text { min-width: 0; display: flex; white-space: pre; }
+.msg-hit-files .msg-files-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
+.msg-hit-files .msg-files-more { flex: none; white-space: pre; }
 .msg-hit-snippet mark { border-radius: 3px; padding: 0 1px; background: rgb(232 190 92 / 28%); color: #fff1cc; }
 .msg-view-more { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 20px; }
 .msg-view-more .msg-inline-error { margin: 0; font-size: .82rem; }
@@ -851,6 +856,9 @@ span.msg-image { cursor: default; }
 .msg-menu-root { position: relative; }
 .msg-menu.msg-menu-above { top: auto; bottom: calc(100% + 6px); }
 .msg-menu-item { min-width: 0; padding: 0 12px; }
+/* MSG-J (D1620): the open menu while its list loads. */
+.msg-menu-loading:focus { outline: none; }
+.msg-menu-loading .ui-menu-item { color: #a1a1aa; cursor: default; }
 .msg-menu-label { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-menu-check { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--yellow); }
 .msg-menu-check svg { width: 15px; height: 15px; color: var(--yellow); }
@@ -1113,6 +1121,13 @@ span.msg-image { cursor: default; }
   .msg-meta:has(> .msg-hook-by) { flex-wrap: wrap; }
   .msg-meta > .msg-hook-by { order: 10; flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
   .msg-meta:has(> .msg-hook-by) > .msg-bot-badge { flex: none; }
+  /*
+   * MSG-I: the views' rows (a Threads card, Mentions, Pins): an agent's "run by …" takes the same muted
+   * second line, so the agent's name reads whole ("Team H…" beside a two-line "run by") and the time stays.
+   */
+  .msg-brief .msg-meta:has(> .msg-via) { flex-wrap: wrap; }
+  .msg-brief .msg-meta > .msg-via { order: 10; flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+  .msg-brief .msg-meta:has(> .msg-via) > :is(.msg-ai-badge, .msg-time) { flex: none; }
 }
 .msg-dropped { margin: 4px 0 0; color: #85858c; font-size: .76rem; }
 /* A private channel whose messages an outgoing webhook sends out (D1575): a slim, permanent line. */
@@ -1146,9 +1161,27 @@ span.msg-image { cursor: default; }
 .msg-part-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 8px 0; border: 1px solid #4a2a30; border-radius: 10px; padding: 8px 10px 8px 12px; background: #1a1214; color: #f1d4d8; font-size: .82rem; }
 .msg-part-failed > span { flex: 1 1 auto; }
 .msg-mention-failed .msg-part-failed { margin: 0; border: 0; }
+/* MSG-J (D1620): in a message box, the notice is in the flow directly above the box, in its column. */
+.msg-composer-above:empty { display: none; }
+.msg-mention-failed-inline .msg-part-failed { margin: 0 0 6px; border: 1px solid #4a2a30; }
 /* MSG-E fixes (A4): a dialog's or sheet's notice is a small panel centred where the sheet would be, never over the composer. */
 .msg-part-floating { position: fixed; z-index: 80; inset: 0; display: grid; place-items: center; padding: 16px; pointer-events: none; }
 .msg-part-panel { width: min(360px, 100%); margin: 0; padding: 14px 14px 14px 16px; pointer-events: auto; box-shadow: 0 12px 32px rgb(0 0 0 / 45%); }
 .msg-part-panel > span { flex-basis: 100%; }
 /* MSG-E fixes (C): the DM hint sits right under "No one matches", in the same quiet words. */
 .msg-mention-popover .msg-mention-hint { padding-top: 0; }
+/*
+ * MSG-I (D1615, D1617): a narrow message box (under 480 px of its own width: a phone, the thread pane) puts
+ * its tools on their own row under the text: attach, Aa and emoji on the left, Send on the right; the text
+ * takes the full width. By the box's width, not the screen's; wider boxes are unchanged. The DOM order (text,
+ * attach, Aa, emoji, Send) is the Tab order in both layouts. The Threads quick reply is another box.
+ */
+.msg-composer { container: msg-composer / inline-size; }
+@container msg-composer (max-width: 479px) {
+  .msg-composer-box { grid-template-columns: minmax(0, 1fr); }
+  .msg-composer-input { padding-right: 14px; }
+  .msg-composer-tools { justify-content: flex-start; padding: 0 5px 5px; }
+  .msg-composer-tools > .msg-send { margin-left: auto; }
+  /* MSG-J: attach sits on the left here, so its menu opens from its left edge (it went off the screen). */
+  .msg-attach-menu > .ui-menu { right: auto; left: 0; }
+}

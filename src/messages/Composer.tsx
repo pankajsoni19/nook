@@ -4,13 +4,13 @@ import { MESSAGE_LIMITS, type MessageFile } from "../../shared/messages";
 import { LazyEmojiPickerPanel } from "../ui/emojiPickerLazy";
 import { useSheet } from "../ui/Listbox";
 import { usePasteFiles } from "../ui/attachments/usePasteFiles";
-import { composerHint, composerKeyAction, isTouchDevice, readDraft, sendableText, writeDraft, type ComposerAction, type DraftScope } from "./composerModel";
+import { asksChannelMention, channelNoteFor, composerHint, composerKeyAction, isTouchDevice, readDraft, sendableText, writeDraft, type ComposerAction, type DraftScope } from "./composerModel";
 import { grow } from "./MessageRow";
 import { beginSend } from "./perf";
 import { useComposerPicker } from "./useComposerEmoji";
 import { useTypeToSearch } from "./pickerSearch";
 import { useComposerSuggest } from "./useComposerMentions";
-import { channelMentionAsks, channelMentionNote, displayMentions, type ChannelMentionRule } from "../ui/mentions/mentionTokensModel";
+import { displayMentions, type ChannelMentionRule } from "../ui/mentions/mentionTokensModel";
 import { pendingFileView, sendGate } from "./attachModel";
 import { AttachButton, chipHelpers, useAttachQueue } from "./ComposerFiles";
 import { formatShortcut, isMac, readFormatBar, writeFormatBar } from "./formatKeys";
@@ -156,7 +156,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const sendNowRef = useRef<() => void>(() => undefined);
   const send = () => {
     if (!gate.canSend || asking.current) return;
-    if (askChannel && channelRule && typed !== null && channelMentionAsks(value, channelRule)) {
+    if (askChannel && channelRule && typed !== null && asksChannelMention(value, channelRule, scope.channelId)) {
       asking.current = true;
       void askChannel(channelRule.reach, textRef.current).then((yes) => { asking.current = false; if (yes) sendNowRef.current(); });
       return;
@@ -185,7 +185,7 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const emoji = useComposerSuggest({ ref: textRef, value, onText: change, channelId: scope.channelId, userId: scope.userId, canMentionChannel, initialTokens: opened.tokens, activity, channelRule,
     agents: canMentionAgents, emptyHint: agentsHint, onAgentPicked: () => setAgentNote(true) });
   // `@channel` in the box: why it will not notify anyone, or how many it will tell (a note, never a dialog).
-  const atNote = channelRule ? channelMentionNote(value, channelRule) : null;
+  const atNote = channelRule ? channelNoteFor(value, channelRule, scope.channelId) : null;
   const storedRef = useRef(emoji.stored);
   storedRef.current = emoji.stored;
   const picker = useComposerPicker({ textRef, boxRef, buttonRef: emojiRef, rootRef: pickerRoot, value, write: emoji.write });
@@ -238,6 +238,8 @@ export function Composer({ scope, label, placeholder, onSend, onEditLast, onEsca
   const failedFile = files.queue.some((item) => item.status === "failed");
   const hint = (failedFile ? null : gate.reason) ?? composerHint({ touch, length: value.length });
   return <div className="msg-composer">
+    {/* MSG-J (D1620): where a notice about the box goes (the `@` list's code failed): directly above it, in the flow. */}
+    <div className="msg-composer-above" />
     {/* MSG-E fixes (C): only while an agent picked here stands in the box (a removed token, an emptied box, a send: gone). */}
     {agentNote && canMentionAgents && emoji.holdsAgent && <Suspense fallback={null}><AgentFirstUse userId={scope.userId} onDone={() => setAgentNote(false)} /></Suspense>}
     <div ref={boxRef} className={`msg-composer-box${formatOpen ? " msg-format-open" : ""}`}>

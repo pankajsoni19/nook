@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { bareMime, extensionOf, FILE_KIND_LABELS, FILE_KINDS, fileKindOf, mimeOfPreviewKind, type FileKind } from "../shared/fileKinds";
 
-/** MSG-H (D1610, D1611): a file's kind from its stored type first, the name's last extension as fallback and tie-breaker. */
+/** MSG-H (D1610, D1611): a file's kind from its stored type first, the name's last extension as fallback and tie-breaker. MSG-I (D1614): plain text is "text". */
 
 type Row = [mime: string | null, name: string | null, kind: FileKind, why: string];
 
@@ -11,8 +11,10 @@ const SPECIFIC: Row[] = [
   ["application/msword", "a.doc", "document", "word"],
   ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "a.docx", "document", "docx type"],
   ["application/vnd.oasis.opendocument.text", "a.odt", "document", "odt"],
-  ["text/markdown", "README.md", "document", "markdown"],
-  ["application/rtf", "a.rtf", "document", "rtf"],
+  ["text/markdown", "README.md", "text", "markdown is text (D1614)"],
+  ["application/rtf", "a.rtf", "text", "rtf is text (D1614)"],
+  ["text/rtf", "a.rtf", "text", "text/rtf"],
+  ["application/vnd.apple.pages", "a.pages", "document", "pages stays a document"],
   ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "a.xlsx", "spreadsheet", "xlsx type"],
   ["application/vnd.ms-excel", "a.xls", "spreadsheet", "xls"],
   ["application/vnd.oasis.opendocument.spreadsheet", "a.ods", "spreadsheet", "ods"],
@@ -39,7 +41,7 @@ const SPECIFIC: Row[] = [
   ["application/ld+json", "a.jsonld", "code", "+json suffix"],
   ["image/png", "a.png", "image", "png"],
   ["image/svg+xml", "a.svg", "image", "svg stays an image"],
-  ["text/richtext", "a", "document", "other text/* is a document"]
+  ["text/richtext", "a", "text", "other text/* is text"]
 ];
 
 const FALLBACK: Row[] = [
@@ -55,7 +57,11 @@ const FALLBACK: Row[] = [
   ["application/octet-stream", "photo.heic", "image", "heic by name"],
   ["", "a.csv", "spreadsheet", "empty type"],
   [null, "a.sql", "code", "no type"],
-  [undefined as unknown as null, "a.md", "document", "undefined type"],
+  [undefined as unknown as null, "a.md", "text", "undefined type"],
+  ["application/octet-stream", "server.log", "text", "log by name (D1614)"],
+  ["application/octet-stream", "a.rtf", "text", "rtf by name (how the server stores rtf)"],
+  ["application/octet-stream", "a.odt", "document", "odt by name stays a document"],
+  ["application/octet-stream", "a.doc", "document", "doc by name stays a document"],
   ["binary/octet-stream", "a.7z", "archive", "binary/…"],
   ["application/octet-stream", "Makefile", "other", "no extension"],
   ["application/octet-stream", ".bashrc", "other", "a dot file has no extension"],
@@ -68,16 +74,18 @@ const FALLBACK: Row[] = [
 ];
 
 const TIE_BREAK: Row[] = [
-  ["text/plain", "notes.txt", "document", "text/plain is a document"],
-  ["text/plain", "notes", "document", "text/plain without a name hint"],
+  ["text/plain", "notes.txt", "text", "text/plain is text (D1614)"],
+  ["text/plain", "notes", "text", "text/plain without a name hint"],
+  ["text/plain", "server.log", "text", "text/plain named .log"],
+  ["text/plain", "a.docx", "text", "text/plain named .docx is not a word-processor file"],
   ["text/plain", "a.ts", "code", "text/plain named .ts"],
   ["text/plain", "a.json", "code", "text/plain named .json (how the server stores json)"],
   ["text/plain", "a.csv", "spreadsheet", "text/plain named .csv (how the server stores csv)"],
   ["text/plain", "a.tsv", "spreadsheet", "text/plain named .tsv"],
-  ["text/plain", "a.md", "document", "text/plain named .md"],
-  ["text/plain", "a.pdf", "document", "text/plain named .pdf is not a pdf"],
-  ["text/plain", "a.zip", "document", "text/plain named .zip is not an archive"],
-  ["text/plain", "a.mp3", "document", "text/plain named .mp3 is not audio"],
+  ["text/plain", "a.md", "text", "text/plain named .md"],
+  ["text/plain", "a.pdf", "text", "text/plain named .pdf is not a pdf"],
+  ["text/plain", "a.zip", "text", "text/plain named .zip is not an archive"],
+  ["text/plain", "a.mp3", "text", "text/plain named .mp3 is not audio"],
   ["application/zip", "a.zip", "archive", "zip"],
   ["application/zip", "a.docx", "document", "office files are zips: docx"],
   ["application/zip", "a.xlsx", "spreadsheet", "office files are zips: xlsx"],
@@ -92,8 +100,10 @@ const TIE_BREAK: Row[] = [
   ["application/xml", "a.mp4", "code", "xml named .mp4 is not video"],
   ["text/x-python", "a.py", "code", "text/x-…"],
   ["text/x-c", "a", "code", "text/x-… without a name"],
-  ["text/x-shellscript", "a.md", "document", "text/x-… named .md"],
-  ["text/x-markdown", "a.md", "document", "a known text/x-… type is specific"],
+  ["text/x-shellscript", "a.md", "text", "text/x-… named .md"],
+  ["text/x-log", "a.log", "text", "text/x-log named .log"],
+  ["text/x-shellscript", "a.docx", "code", "text/x-… named .docx is not a document"],
+  ["text/x-markdown", "a.md", "text", "a known text/x-… type is specific"],
   ["text/x-csv", "a.csv", "spreadsheet", "text/x-csv is a spreadsheet"],
   ["text/x-foo", "a.zip", "code", "text/x-… named .zip is not an archive"]
 ];
@@ -131,7 +141,14 @@ const CHIP_AND_SENT: Array<[declared: string, stored: string, name: string, kind
   ["application/x-typescript", OCTET, "app.ts", "code"],
   ["text/csv", TEXT, "numbers.csv", "spreadsheet"],
   ["application/json", TEXT, "data.json", "code"],
-  ["text/markdown", TEXT, "README.md", "document"],
+  ["text/markdown", TEXT, "README.md", "text"],
+  // MSG-I (D1614): text files (the server stores .txt, .md and .log it can read as text/plain; .rtf as octet).
+  ["text/plain", TEXT, "notes.txt", "text"],
+  ["", TEXT, "server.log", "text"],
+  ["text/x-log", TEXT, "server.log", "text"],
+  ["application/rtf", OCTET, "letter.rtf", "text"],
+  ["application/msword", OCTET, "a.doc", "document"],
+  ["application/vnd.oasis.opendocument.text", OCTET, "a.odt", "document"],
   ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", OCTET, "a.docx", "document"],
   ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", OCTET, "a.xlsx", "spreadsheet"],
   ["application/vnd.openxmlformats-officedocument.presentationml.presentation", OCTET, "a.pptx", "presentation"],
@@ -152,8 +169,8 @@ const CHIP_AND_SENT: Array<[declared: string, stored: string, name: string, kind
 const AMBIGUOUS_MORE: Row[] = [
   ["text/vnd.trolltech.linguist", "a.ts", "code", "an unmapped text type named .ts"],
   ["text/vnd.trolltech.linguist", "a.csv", "spreadsheet", "an unmapped text type named .csv"],
-  ["text/vnd.trolltech.linguist", "a.pdf", "document", "an unmapped text type named .pdf is not a pdf"],
-  ["text/vnd.trolltech.linguist", "a.exe", "document", "an unmapped text type, unknown extension"],
+  ["text/vnd.trolltech.linguist", "a.pdf", "text", "an unmapped text type named .pdf is not a pdf"],
+  ["text/vnd.trolltech.linguist", "a.exe", "text", "an unmapped text type, unknown extension"],
   ["video/mp2t", "a.tsx", "code", "mp2t named .tsx"],
   ["video/mp2t", "a.mts", "code", "mp2t named .mts"],
   ["video/mp2t", "a.cts", "code", "mp2t named .cts"],
@@ -184,7 +201,7 @@ describe("fileKindOf (D1611)", () => {
   }
 
   test("every kind has an accessible name; other reads as File", () => {
-    expect(FILE_KINDS.map((kind) => FILE_KIND_LABELS[kind])).toEqual(["PDF", "Document", "Spreadsheet", "Presentation", "Archive", "Audio", "Video", "Code", "Image", "File"]);
+    expect(FILE_KINDS.map((kind) => FILE_KIND_LABELS[kind])).toEqual(["PDF", "Document", "Text", "Spreadsheet", "Presentation", "Archive", "Audio", "Video", "Code", "Image", "File"]);
   });
 
   test("helpers: the bare type and the last extension", () => {
@@ -199,7 +216,8 @@ describe("fileKindOf (D1611)", () => {
   test("a search hit's preview kind stands for the stored type's family", () => {
     expect(fileKindOf(mimeOfPreviewKind("pdf"), "a.exe")).toBe("pdf");
     expect(fileKindOf(mimeOfPreviewKind("text"), "a.csv")).toBe("spreadsheet");
-    expect(fileKindOf(mimeOfPreviewKind("text"), "a.pdf")).toBe("document");
+    expect(fileKindOf(mimeOfPreviewKind("text"), "a.pdf")).toBe("text");
+    expect(fileKindOf(mimeOfPreviewKind("text"), "notes.txt")).toBe("text");
     expect(fileKindOf(mimeOfPreviewKind("audio"), "a.zip")).toBe("audio");
     expect(fileKindOf(mimeOfPreviewKind("video"), "a")).toBe("video");
     expect(fileKindOf(mimeOfPreviewKind("image"), "a")).toBe("image");

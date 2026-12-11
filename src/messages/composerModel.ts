@@ -1,6 +1,6 @@
-import { agentMentionMarkdown, blankCode, channelMentionMarkdown, MESSAGE_LIMITS } from "../../shared/messages";
+import { agentMentionMarkdown, blankCode, channelMentionMarkdown, extractMentions, MESSAGE_LIMITS } from "../../shared/messages";
 import { mentionMarkdown } from "../../shared/itemActivity";
-import { liveTokens, storedMentions, type MentionToken } from "../ui/mentions/mentionTokensModel";
+import { channelMentionAsks, channelMentionNote, liveTokens, storedMentions, type ChannelMentionRule, type MentionToken } from "../ui/mentions/mentionTokensModel";
 
 /**
  * The composer's keys and drafts (docs/plan/MESSAGES.md §5.6 "Composer"). Pure.
@@ -179,3 +179,59 @@ export function storedStanding(text: string, tokens: readonly MentionToken[], op
   }
   return storedMentions(out + text.slice(last), rest, options);
 }
+
+/**
+ * MSG-I (T811): the stored syntax `@[channel](channel:<id>)` pasted or typed into a box, where the server
+ * would record it as this conversation's `@channel` (the same reading as `extractMentions`: outside code,
+ * this conversation's id). A link to another conversation's id is plain text on the server too.
+ */
+export function holdsStoredChannelMention(text: string, channelId: string): boolean {
+  return mayHoldStoredChannelMention(text) && extractMentions(text).channelIds.includes(channelId.toLowerCase());
+}
+
+/**
+ * MSG-J review (D1621): the cheap pre-check before the full reading; case-insensitive, as the server's
+ * `CHANNEL_MENTION_PATTERN` is (`@[channel](Channel:<ID>)` is the same mention there).
+ */
+export const mayHoldStoredChannelMention = (text: string) => /\(channel:/i.test(text);
+
+/** Any rule that asks: `channelMentionAsks` with it reads only whether the text holds a typed `@channel`. */
+const ANY_REACH: ChannelMentionRule = { allowed: true, blocked: null, reach: MESSAGE_LIMITS.channelMentionOpenMax };
+
+/**
+ * MSG-J review (D1621): whether a text mentions `@channel` for this conversation in any form (typed or
+ * stored), with no rule known: used when the conversation's view cannot load, where a failure is never a yes.
+ */
+export const holdsAnyChannelMention = (text: string, channelId: string) =>
+  channelMentionAsks(text, ANY_REACH) || holdsStoredChannelMention(text, channelId);
+
+/**
+ * MSG-F (D1597): the question before an `@channel` reaches a large conversation. MSG-J review (D1621):
+ * with no count (`reach` null) when the conversation's view could not load.
+ */
+export const channelMentionQuestion = (where: string, reach: number | null) => ({
+  title: reach === null ? `Notify everyone in ${where}?` : `Notify all ${reach} people in ${where}?`,
+  message: `@channel sends everyone in ${where} a notification about this message.`
+});
+
+/**
+ * MSG-I (T811, D1597): whether sending (or saving an edit) asks first: a typed or picked `@channel`, as
+ * before, or the stored syntax for this conversation. An edit asks only when it adds one (`before`).
+ */
+export function asksChannelMention(text: string, rule: ChannelMentionRule, channelId: string, before: string | null = null): boolean {
+  if (channelMentionAsks(text, rule, before)) return true;
+  if (!channelMentionAsks("@channel", rule) || !holdsStoredChannelMention(text, channelId)) return false;
+  return before === null || !(channelMentionAsks(before, rule) || holdsStoredChannelMention(before, channelId));
+}
+
+/**
+ * MSG-J (D1620): whether a forward's note asks before it is posted in `targetId`. The note is a plain
+ * text box (no picker turns a typed `@channel` into a mention), so the server counts only the stored
+ * syntax with that target's own id; a plain "@channel" is text there and never asks.
+ */
+export const forwardNoteAsks = (comment: string, rule: ChannelMentionRule, targetId: string) =>
+  channelMentionAsks("@channel", rule) && holdsStoredChannelMention(comment, targetId);
+
+/** MSG-I: the line under the box says the same for the stored syntax as for a typed `@channel`. */
+export const channelNoteFor = (text: string, rule: ChannelMentionRule, channelId: string) =>
+  channelMentionNote(text, rule) ?? (holdsStoredChannelMention(text, channelId) ? channelMentionNote("@channel", rule) : null);

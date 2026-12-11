@@ -2,6 +2,28 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+**Messages**
+
+- **Text files have their own kind.** `.txt`, `.md`, `.rtf`, `.log` and similar files are now **Text**, with their own icon and filter; **Document** is for Word, OpenDocument and Pages files.
+- **The message box on phones.** When the box is narrow (a phone, the thread pane), attach, formatting and emoji sit on a row under the text with Send on the right, so the text gets the full width. Wide boxes are unchanged.
+- **Pasted `@channel` asks first.** Pasting a message that already holds the channel mention asks the same "Notify all N people?" question as picking `@channel` from the list.
+- **Quick replies ask before `@channel` too.** A reply typed on a Threads card that mentions `@channel` in a large conversation asks "Notify all N people?" first, as the message box does; Cancel keeps your text.
+- **Links can't hide mentions.** An `@` in front of a link no longer turns the link's text into a mention, and `@channel` inside a link's text no longer asks to notify everyone (it never notified anyone).
+- **A mention inside a link is not a mention.** An `@name` written inside a link's text stays part of the link: nobody is notified and no chip is drawn.
+- A thread address that is not a real thread id says **This thread is not available** at once.
+- An archived channel's intro no longer shows the `#` box or invites you to post.
+- Screen readers say a file's name once on its row; its button is read as **Download**.
+- Agent names on Threads cards at phone width are shown in full, with "run by" on its own line.
+- Messages loads a little less code up front: card rendering and menu lists load as their own parts, before they are needed and without moving anything on screen.
+- **Forwarding asks before `@channel` too.** A message added to a forward that holds the stored `@channel` of a large conversation asks "Notify all N people?" before it is sent; Cancel keeps the dialog and your message. If that conversation can't be checked, it still asks ("Notify everyone in #name?") instead of sending, and so does a quick reply on a Threads card.
+- On Threads cards, in Mentions and in search results, a long first file name no longer hides the "+N more" count.
+- **Files on Threads cards and in Mentions.** A message with files shows them in one line (kind icon, first name, "+2 more"); a message that is only a file no longer shows as an empty row.
+- **When part of Messages can't load.** If the edit box's code fails, the edit stays in place with the notice inside it, Retry has the focus, Escape closes the edit, and a working Retry brings the box back with what you typed. The `@` list's notice sits directly above the message box instead of floating over the conversation.
+- If the code for cards is slow to arrive, the conversation shows after about 1.5 seconds and the card fills in; a menu opened from the keyboard before its list arrived shows "Loading…" and Escape closes it.
+- On a phone, the attach menu opens on the screen again (it opened off its left edge in the narrow message box).
+
 ## v0.58.0 — 2026-12-11
 
 A booking can now run past midnight, the end of a late call shows its own date, and files in Messages show an icon for their type.

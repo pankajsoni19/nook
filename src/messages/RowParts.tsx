@@ -5,12 +5,12 @@ import { useSheet } from "../ui/Listbox";
 import { EMOJI_LOAD_FAILED, emojiCatalogIfLoaded, loadEmojiCatalog } from "../ui/emojiData";
 import { EmojiPickerPanel } from "../ui/EmojiPicker";
 import { failureText } from "./api";
-import { editKeyAction, isTouchDevice, sendableText } from "./composerModel";
+import { asksChannelMention, editKeyAction, isTouchDevice, sendableText } from "./composerModel";
 import { FormatBar, formatTextarea } from "./FormatBar";
 import { useTypeToSearch } from "./pickerSearch";
 import { formatShortcut, isMac } from "./formatKeys";
 import { useComposerSuggest } from "./useComposerMentions";
-import { authorActivity, channelMentionAsks, displayMentions, notInChannelText, rebaseTokens } from "../ui/mentions/mentionTokensModel";
+import { authorActivity, displayMentions, notInChannelText, rebaseTokens } from "../ui/mentions/mentionTokensModel";
 import { MessageFiles } from "./MessageFiles";
 import { emojiLoading, grow, holdKeys, keepEditDraft, reactionKeyWhenReady, RowActionsContext, takeEditDraft, takeHeldKeys, takeStandIn } from "./MessageRow";
 import { draftOnClose } from "./editDraftModel";
@@ -66,7 +66,7 @@ export function EditBox({ message }: { message: MessageView }) {
     if ((value === unchanged.current || text === message.markdown) && !removing.size) { cancel(); return; }
     // MSG-F (D1597): an edit that adds `@channel` here asks first; Cancel goes back to the box as it was.
     const rule = actions.channelRule;
-    if (actions.askChannel && rule && channelMentionAsks(value, rule, initial.current)) {
+    if (actions.askChannel && rule && asksChannelMention(value, rule, message.channelId, initial.current)) {
       if (asking.current) return;
       asking.current = true;
       const removed = [...removing];
