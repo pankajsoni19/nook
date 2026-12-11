@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { CalendarOff, Copy, Plus, Trash2, X } from "lucide-react";
-import { minutesOf, rangesProblem, timeOf, WEEKDAY_KEYS, type TimeRange, type WeekdayKey, type WeeklyRules } from "../../../shared/bookings";
+import { minutesOf, overrideRanges, rangesProblem, timeOf, WEEKDAY_KEYS, type TimeRange, type WeekdayKey, type WeeklyRules } from "../../../shared/bookings";
 import "./availability.css";
 
 /**
@@ -102,7 +102,7 @@ export function OverridesEditor({ overrides, onPut, onRemove, today, disabled = 
       : <ul className="ui-overrides-list">
         {upcoming.map((row) => <li key={row.date}>
           <span className="ui-overrides-date">{new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${row.date}T00:00:00Z`))}</span>
-          <span className="ui-overrides-hours">{row.ranges === null ? <><CalendarOff aria-hidden="true" />Unavailable</> : row.ranges.map((item) => `${item.from}–${item.to}`).join(", ")}</span>
+          <span className="ui-overrides-hours">{row.ranges === null ? <><CalendarOff aria-hidden="true" />Unavailable</> : overrideRanges(row.ranges).map((item) => `${item.from}–${item.to}`).join(", ")}</span>
           {row.note && <span className="ui-overrides-note">{row.note}</span>}
           <button type="button" className="icon-button" disabled={disabled} aria-label={`Remove the override on ${row.date}`} onClick={() => void onRemove(row.date)}><Trash2 /></button>
         </li>)}

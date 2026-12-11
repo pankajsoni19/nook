@@ -233,4 +233,11 @@ describe("the date override editor (D1761)", () => {
     expect(endFromInput("23:59")).toBe("24:00");
     expect(endFromInput("23:55")).toBe("23:55");
   });
+
+  test("an override stored with a 23:59 end is listed as running to midnight (24:00), as a 24:00 one is (D1763)", async () => {
+    const view = await render(<OverridesEditor overrides={[{ date: "2030-01-05", ranges: [{ from: "18:00", to: "23:59" }], note: "" }, { date: "2030-01-06", ranges: [{ from: "18:00", to: "23:58" }], note: "" }]}
+      today="2030-01-01" onPut={() => undefined} onRemove={() => undefined} />);
+    const hours = [...view.container.querySelectorAll(".ui-overrides-hours")].map((node) => node.textContent);
+    expect(hours).toEqual(["18:00–24:00", "18:00–23:58"]);
+  });
 });

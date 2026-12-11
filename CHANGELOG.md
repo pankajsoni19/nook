@@ -2,6 +2,12 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+**Bookings**
+
+- **Older date overrides that end at 23:59 now run to midnight.** Before v0.58.0 the date override form saved "to midnight" as 23:59, so those evenings lost their last times and could never continue past midnight. A date override ending at exactly 23:59 now means the end of the day everywhere (the public page, your own views, rescheduling, the MCP tools) and is shown as 24:00; nothing needs saving again. This also applies to an override sent through the API with an end of 23:59.
+
 ## v0.58.0 — 2026-12-11
 
 A booking can now run past midnight, the end of a late call shows its own date, and files in Messages show an icon for their type.

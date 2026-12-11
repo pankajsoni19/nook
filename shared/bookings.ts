@@ -113,18 +113,28 @@ const localDate = (ms: number, tz: string) => utcToZoned(ms, tz).slice(0, 10);
 /** Monday of the local date's week. */
 export const weekOf = (date: string) => addDays(date, -weekdayIndex(dateToDay(date)));
 
+/**
+ * A stored date override's ranges as every reader sees them (D1763): an end of exactly 23:59 means the
+ * end of the day (24:00). Before v0.58.0 the override form saved the end-of-day "23:59" literally (the
+ * only way it could say "to midnight"), so a stored 23:59 is read as 24:00 for slots, for display and
+ * for editing, and a re-save stores 24:00. Weekly hours are not read this way (their editor always saved 24:00).
+ */
+export function overrideRanges<T extends TimeRange[] | null>(ranges: T): T {
+  if (ranges === null || !ranges.some((range) => range?.to === "23:59")) return ranges;
+  return ranges.map((range) => range?.to === "23:59" ? { ...range, to: "24:00" } : range) as T;
+}
+
+/** One local date's ranges: its override if any (null = closed; read through `overrideRanges`), else its weekday's. */
+const rangesOn = (schedule: ScheduleInput, date: string): TimeRange[] =>
+  Object.hasOwn(schedule.overrides, date) ? overrideRanges(schedule.overrides[date] ?? null) ?? [] : schedule.weekly[WEEKDAY_KEYS[weekdayIndex(dateToDay(date))]!] ?? [];
+
 /** The open intervals of one local date: its override if any (null = closed), else its weekday's ranges. */
 export function dayIntervals(schedule: ScheduleInput, date: string): Interval[] {
-  const ranges = Object.hasOwn(schedule.overrides, date) ? schedule.overrides[date] ?? [] : schedule.weekly[WEEKDAY_KEYS[weekdayIndex(dateToDay(date))]!] ?? [];
-  return ranges.map((range) => ({
+  return rangesOn(schedule, date).map((range) => ({
     start: zonedToUtc(`${date}T${range.from}`, schedule.tz),
     end: range.to === "24:00" ? zonedToUtc(`${addDays(date, 1)}T00:00`, schedule.tz) : zonedToUtc(`${date}T${range.to}`, schedule.tz)
   })).filter((interval) => interval.end > interval.start);
 }
-
-/** One local date's ranges: its override if any (null = closed), else its weekday's. */
-const rangesOn = (schedule: ScheduleInput, date: string): TimeRange[] =>
-  Object.hasOwn(schedule.overrides, date) ? schedule.overrides[date] ?? [] : schedule.weekly[WEEKDAY_KEYS[weekdayIndex(dateToDay(date))]!] ?? [];
 
 /**
  * Where a range ending at 24:00 on `date` really ends once joined across midnight (D1753, D1754):

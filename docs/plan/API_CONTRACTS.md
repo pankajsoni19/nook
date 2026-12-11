@@ -3112,7 +3112,7 @@ Module routes (session; guests 404). Errors `{ error, code }`; unreadable is `NO
 | `POST /api/bookings/profile/:userId/reset-handle` | — | admins only |
 | `GET/POST /api/bookings/feeds`, `POST /api/bookings/feeds/:id/refresh`, `DELETE /api/bookings/feeds/:id` | `{ label, url }` | `{ feed: { id, label, hint, status, error, busyCount, lastFetchedAt } }` (never the URL) |
 | `GET/POST /api/bookings/schedules`, `PUT/DELETE /api/bookings/schedules/:id` | `{ name, tz, weekly: { mon: [{ from, to }] … }, isDefault? }` | `{ schedule(s) }` |
-| `PUT /api/bookings/schedules/:id/overrides`, `DELETE …/overrides/:date` | `{ date, ranges: [...] \| null, note? }` | `{ schedule }` |
+| `PUT /api/bookings/schedules/:id/overrides`, `DELETE …/overrides/:date` | `{ date, ranges: [...] \| null, note? }`; a range `to` may be `24:00`, and a stored `to` of exactly `23:59` is read as `24:00` (end of day, D1763) | `{ schedule }` |
 | `GET/POST /api/bookings/types`, `GET/PATCH/DELETE /api/bookings/types/:ref` | type fields (D1022), `expectedRevision` | `{ type }`; 409 `TYPE_CHANGED`; DELETE → Bin |
 | `GET/PUT /api/bookings/types/:ref/questions` | `{ set, publish? }` | draft and published sets |
 | `GET /api/bookings/types/:ref/slots` | `from, to, tz, duration` (≤ 62 days) | `{ tz, duration, days: { date: [iso] } }` |
