@@ -52,11 +52,11 @@ describe("FileKindIcon (D1611)", () => {
   test("each kind is named; an unknown kind draws the generic file, read as File", async () => {
     const view = await render(<div>{[...FILE_KINDS, "made-up"].map((kind) => <FileKindIcon key={kind} kind={kind} />)}</div>);
     const svgs = [...view.container.querySelectorAll("svg")];
-    expect(svgs.map((svg) => svg.getAttribute("aria-label"))).toEqual(["PDF", "Document", "Spreadsheet", "Presentation", "Archive", "Audio", "Video", "Code", "Image", "File", "File"]);
+    expect(svgs.map((svg) => svg.getAttribute("aria-label"))).toEqual(["PDF", "Document", "Text", "Spreadsheet", "Presentation", "Archive", "Audio", "Video", "Code", "Image", "File", "File"]);
     expect(svgs.every((svg) => svg.getAttribute("role") === "img" && svg.getAttribute("aria-hidden") !== "true")).toBe(true);
     expect(svgs.at(-1)!.getAttribute("data-file-kind")).toBe("other");
     // One icon per kind (other and the unknown share the generic one).
-    expect(new Set(svgs.slice(0, 10).map((svg) => svg.getAttribute("class"))).size).toBe(10);
+    expect(new Set(svgs.slice(0, 11).map((svg) => svg.getAttribute("class"))).size).toBe(11);
     expect(svgs.at(-1)!.getAttribute("class")).toBe(svgs.at(-2)!.getAttribute("class"));
   });
 });

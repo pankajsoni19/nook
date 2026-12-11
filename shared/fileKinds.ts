@@ -1,5 +1,5 @@
 /**
- * A file's kind for its icon (D1610, D1611): pure, client and server alike.
+ * A file's kind for its icon (D1610, D1611, D1614: plain text is "text", word-processor files "document"): pure, client and server alike.
  *
  * T814: the kind is a LABEL ONLY. It picks an icon and its accessible name; it never decides how a file
  * is served, opened or previewed (downloads keep their stored content type and disposition, and which
@@ -14,13 +14,13 @@
  * a friendlier-looking extension (`application/x-msdownload` named `report.pdf` is `other`).
  */
 
-export type FileKind = "pdf" | "document" | "spreadsheet" | "presentation" | "archive" | "audio" | "video" | "code" | "image" | "other";
+export type FileKind = "pdf" | "document" | "text" | "spreadsheet" | "presentation" | "archive" | "audio" | "video" | "code" | "image" | "other";
 
-export const FILE_KINDS: readonly FileKind[] = ["pdf", "document", "spreadsheet", "presentation", "archive", "audio", "video", "code", "image", "other"];
+export const FILE_KINDS: readonly FileKind[] = ["pdf", "document", "text", "spreadsheet", "presentation", "archive", "audio", "video", "code", "image", "other"];
 
 /** The accessible name of each kind (read before the file name). */
 export const FILE_KIND_LABELS: Record<FileKind, string> = {
-  pdf: "PDF", document: "Document", spreadsheet: "Spreadsheet", presentation: "Presentation", archive: "Archive",
+  pdf: "PDF", document: "Document", text: "Text", spreadsheet: "Spreadsheet", presentation: "Presentation", archive: "Archive",
   audio: "Audio", video: "Video", code: "Code", image: "Image", other: "File"
 };
 
@@ -32,7 +32,9 @@ const byExtension = (groups: Partial<Record<FileKind, string>>) => {
 
 const EXTENSIONS = byExtension({
   pdf: "pdf",
-  document: "doc docx docm dot dotx odt ott rtf txt text md markdown mdown pages log tex",
+  // D1614: word-processor files are documents; plain and lightly marked-up text is its own kind.
+  document: "doc docx docm dot dotx odt ott pages",
+  text: "txt text md markdown mdown rtf log tex",
   spreadsheet: "xlsx xlsm xls xlt xltx ods ots csv tsv numbers",
   presentation: "pptx pptm ppt pps ppsx pot potx odp otp key",
   archive: "zip tar gz tgz bz2 tbz tbz2 xz txz 7z rar zst",
@@ -44,7 +46,7 @@ const EXTENSIONS = byExtension({
 
 const TYPES = new Map<string, FileKind>([
   ["application/pdf", "pdf"],
-  ["application/msword", "document"], ["application/rtf", "document"], ["text/rtf", "document"], ["text/markdown", "document"], ["text/x-markdown", "document"],
+  ["application/msword", "document"], ["application/rtf", "text"], ["text/rtf", "text"], ["text/markdown", "text"], ["text/x-markdown", "text"],
   ["application/vnd.oasis.opendocument.text", "document"], ["application/vnd.apple.pages", "document"],
   ["text/csv", "spreadsheet"], ["text/x-csv", "spreadsheet"], ["application/csv", "spreadsheet"], ["text/tab-separated-values", "spreadsheet"],
   ["application/vnd.ms-excel", "spreadsheet"], ["application/vnd.oasis.opendocument.spreadsheet", "spreadsheet"], ["application/vnd.apple.numbers", "spreadsheet"],
@@ -65,7 +67,7 @@ const OOXML: Array<[string, FileKind]> = [["wordprocessingml", "document"], ["sp
  */
 type Ambiguous = { kind: FileKind; extensionMay: ReadonlySet<FileKind>; onlyExtensions?: ReadonlySet<string> };
 const AMBIGUOUS = new Map<string, Ambiguous>([
-  ["text/plain", { kind: "document", extensionMay: new Set<FileKind>(["document", "spreadsheet", "code"]) }],
+  ["text/plain", { kind: "text", extensionMay: new Set<FileKind>(["text", "spreadsheet", "code"]) }],
   ["application/zip", { kind: "archive", extensionMay: new Set<FileKind>(["archive", "document", "spreadsheet", "presentation"]) }],
   ["application/x-zip-compressed", { kind: "archive", extensionMay: new Set<FileKind>(["archive", "document", "spreadsheet", "presentation"]) }],
   ["application/xml", { kind: "code", extensionMay: new Set<FileKind>(["code", "document", "spreadsheet", "presentation"]) }],
@@ -75,8 +77,8 @@ const AMBIGUOUS = new Map<string, Ambiguous>([
 ]);
 /** Any other `text/*` with no mapping of its own (`text/vnd.trolltech.linguist`, `text/richtext`…): plain text in effect. */
 const TEXT_OTHER: Ambiguous = AMBIGUOUS.get("text/plain")!;
-/** `text/x-…` (text/x-python, text/x-c…): code unless the extension says a document or a spreadsheet. */
-const TEXT_X: Ambiguous = { kind: "code", extensionMay: new Set<FileKind>(["code", "document", "spreadsheet"]) };
+/** `text/x-…` (text/x-python, text/x-log…): code unless the extension says text or a spreadsheet. */
+const TEXT_X: Ambiguous = { kind: "code", extensionMay: new Set<FileKind>(["code", "text", "spreadsheet"]) };
 
 /** Microsoft's macro-enabled and template variants (`application/vnd.ms-excel.sheet.macroenabled.12`…). */
 const MS_VENDOR: Array<[string, FileKind]> = [["application/vnd.ms-excel.", "spreadsheet"], ["application/vnd.ms-word.", "document"], ["application/vnd.ms-powerpoint.", "presentation"]];

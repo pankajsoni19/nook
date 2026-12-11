@@ -1,9 +1,12 @@
-import { File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileType, FileVideo, Presentation, type LucideIcon } from "lucide-react";
+import { File, FileArchive, FileAudio, FileCode, FileImage, FilePenLine, FileSpreadsheet, FileText, FileType, FileVideo, Presentation, type LucideIcon } from "lucide-react";
 import { FILE_KIND_LABELS, type FileKind } from "../../shared/fileKinds";
 
-/** The icon of each kind (D1611): the app's own lucide set, one colour (the caller's box sets it). PDF keeps Files' PDF icon. */
+/**
+ * The icon of each kind (D1611): the app's own lucide set, one colour (the caller's box sets it). PDF keeps Files' PDF icon.
+ * D1614: plain text keeps the lines-on-a-page icon; a word-processor document is the page with a pen.
+ */
 export const FILE_KIND_ICONS: Record<FileKind, LucideIcon> = {
-  pdf: FileType, document: FileText, spreadsheet: FileSpreadsheet, presentation: Presentation, archive: FileArchive,
+  pdf: FileType, document: FilePenLine, text: FileText, spreadsheet: FileSpreadsheet, presentation: Presentation, archive: FileArchive,
   audio: FileAudio, video: FileVideo, code: FileCode, image: FileImage, other: File
 };
 
