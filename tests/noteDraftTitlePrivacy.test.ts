@@ -243,6 +243,22 @@ describe("a never-published note in a shared folder", () => {
     expect(readableNote(hiddenId, viewer.userId)).toBeNull();
   });
 
+  test("My access does not count a never-published note shared with everyone", async () => {
+    const audienceCount = async () => ((await api(viewer, "GET", "/me/access")).body.kinds as Json[]).find((kind) => kind.kind === "note")!.audience as number;
+    const before = await audienceCount();
+    const id = (await api(owner, "POST", "/notes", {})).body.note.id as string;
+    await save(owner, id, "# Everyone draft\n\nNot published.");
+    const sheet = await request(`/notes/${id}/access`, {}, owner);
+    expect((await request(`/notes/${id}/access`, { method: "PUT", headers: { "If-Match": sheet.headers.get("ETag")! }, body: JSON.stringify({ audience: "all_users", groups: [], people: [] }) }, owner)).status).toBe(200);
+    try {
+      expect(await audienceCount()).toBe(before);
+      expect((await listed(viewer)).map((item) => item.id)).not.toContain(id);
+    } finally {
+      // Other files in a shared run count everyone-shared items; this one goes back to private.
+      db.query("UPDATE notes SET visibility = 'private' WHERE id = ?").run(id);
+    }
+  });
+
   test("the owner and an editor see it and open its draft", async () => {
     for (const session of editors()) {
       expect((await listed(session, `?folderId=${folderId}`)).find((item) => item.id === hiddenId)?.title).toBe("Secret reorg");
