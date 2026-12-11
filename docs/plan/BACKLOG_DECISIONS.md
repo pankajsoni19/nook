@@ -804,3 +804,12 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** *map the pool error at each of the four tool call sites* (pro: no change to the shared mapper; con: four copies, and a fifth caller would get the generic CLICKHOUSE error); *leave the search inline* (pro: it is an admin-set catalogue, not member text; con: a catalogue of thousands of tables with prefix terms can still rank slowly, and it was the last unbounded one of the lane's).
 - **Fit:** T860, D1726 (planX/shapeX and the equality test), D1752 (SEARCH_BUSY reasons). Tests: `tests/searchPoolSurfaces.test.ts` "Reports' schema search…" (inline == executor for the function, the tool and the route; the ORDER BY ends with a unique key), `tests/reportsSchemaCatalog.test.ts` "a schema search stopped by its executor…".
 - **Status:** final.
+
+## D1767: the "?" shortcut sheet and Customize sidebar are history layers
+
+- **Date:** 2026-12-12. **Decided by:** lane director (the brief: "ordinary layers like the other sheets").
+- **Context:** the drawer and ⌘K became guarded layers (D1744, D1746); the frame's two sheets (D1296, D1294) pushed no entry, so Back with one open left the page underneath, at every width.
+- **Decision:** one `useHistoryDialogGuard(sheet !== null, closeSheet, { reopen })` in `AppFrame` for both: Back closes the sheet and stays on the page, Forward reopens the sheet that was open (the frame remembers which), × and Escape pop its entry, and a sheet opened as the palette or the account menu closes in the same tick takes over that layer's entry (the shared mechanism, D478). Focus goes back as when the sheet closes by ×.
+- **Alternatives:** *one guard per sheet* (pro: each its own key; con: switching from one to the other in a tick would release and re-push an entry for nothing); *leave them* (Back leaves the page: the parity rule says no).
+- **Fit:** D1744, D1746, D479. Tests: `tests/shellLayersHistory.test.tsx` "the "?" sheet is a layer…", "Customize sidebar is a layer…".
+- **Status:** final.
