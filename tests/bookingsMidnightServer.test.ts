@@ -50,7 +50,11 @@ beforeAll(async () => {
   typeId = created.body.type.id;
 });
 
-afterAll(() => setMailTransportForTests(null));
+afterAll(() => {
+  // This file's bookings queue mail; drop it so another file's mail dispatch never sends it to that file's transport.
+  db.query("DELETE FROM mail_outbox WHERE user_id = ? OR json_extract(payload, '$.bookingId') IN (SELECT id FROM bookings WHERE host_id = ?)").run(host.userId, host.userId);
+  setMailTransportForTests(null);
+});
 
 describe("offered and booked across midnight", () => {
   test("the public page lists 23:30 under the day it starts, in the host's zone and in New York", async () => {
