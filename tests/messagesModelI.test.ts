@@ -51,6 +51,10 @@ describe("a pasted @channel asks too (MSG-I 3, T811)", () => {
     expect(asksChannelMention(`\`${stored(HERE)}\``, BIG, HERE)).toBe(false);
     expect(asksChannelMention(`\`\`\`\n${stored(HERE)}\n\`\`\``, BIG, HERE)).toBe(false);
     expect(asksChannelMention(`[channel](channel:${HERE})`, BIG, HERE)).toBe(false);
+    // D1618: an @channel inside a link's text notifies nobody, so it asks nothing and shows no note.
+    expect(asksChannelMention("[@channel](https://example.test) hi", BIG, HERE)).toBe(false);
+    expect(channelNoteFor("see [@channel](https://example.test)", BIG, HERE)).toBeNull();
+    expect(asksChannelMention("[@channel](https://example.test) @channel", BIG, HERE)).toBe(true);
     expect(holdsStoredChannelMention(`${stored(HERE)}`, HERE)).toBe(true);
     expect(holdsStoredChannelMention(`${stored(OTHER)}`, HERE)).toBe(false);
   });

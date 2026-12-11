@@ -277,7 +277,7 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [x] MSG-G review fixes (D1609): the Messages main chunk is 58.93 KB gzip of 60 (58.61 before the fixes: a part's own Suspense and the @ list's failed state); the next feature needs room again (the picker's key holding must stay in the main chunk: it catches keys before the picker's code exists). Fixed in MSG-I: card rendering (Blocks, D1617) and an open menu's list load as parts; MessagesApp 58.98 → 55.66 KB gzip (after the narrow box), but the real first-load bytes fell only about 0.2 KB (a timelineModel chunk of 1.7 KB now loads beside it).
 - [ ] MSG-G (v0.57.1 known issue): at phone width the failed-part notice ("This part couldn't load." with Retry) floats over the timeline instead of sitting above the composer.
 - [ ] MSG-I (D1617): a file row's links in the screen reader's links list all read "Download" (the file name is the description); accepted to say the name once on the row.
-- [ ] MSG-I (D1617): `@channel` written inside a link's text in the box still counts for the confirm and the note under the box (the server does not notify: link text is not a mention).
+- [x] MSG-I (D1617): `@channel` written inside a link's text in the box still counts for the confirm and the note under the box (the server does not notify: link text is not a mention). Fixed in the MSG-I review (D1618): the box scans with `mentionScanText`.
 - [ ] MSG-I (D1617): Messages' first load is still about 74 KB gzip beyond the app entry; the main chunk's 55.7 KB leaves room, but the next real saving needs a larger part (the forward dialog's model, pins host).
 
 ## Leftovers (update notice, v0.49.0)

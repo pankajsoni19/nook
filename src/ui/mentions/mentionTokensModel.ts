@@ -240,10 +240,10 @@ export function channelMentionNote(text: string, rule: ChannelMentionRule): stri
   return null;
 }
 
-/** The text holds an `@channel` that counts (outside code, not inside a word). */
+/** The text holds an `@channel` that counts (outside code and link text, not inside a word; D1618). */
 function holdsChannelMention(text: string): boolean {
   if (!text.includes("@channel")) return false;
-  const blanked = blankCode(text);
+  const blanked = mentionScanText(text);
   for (let at = blanked.indexOf("@channel"); at >= 0; at = blanked.indexOf("@channel", at + 1)) if (opensMention(text, at) && closesMention(text, at + "@channel".length)) return true;
   return false;
 }
