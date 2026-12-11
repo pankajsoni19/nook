@@ -41,11 +41,11 @@ describe("search executors", () => {
     expect(state.pids[0]).not.toBe(process.pid);
     const [probe] = await probeSearchExecutorsForTests();
     expect(probe!.envKeys).toEqual([]);
-    // Read-only and query_only: a write fails in the executor, and nothing was written.
-    // (A WITH … INSERT passes the executor's SELECT-only check: the connection stops it.)
+    // A write never runs: a WITH … INSERT is refused by the executor's check (since the check names
+    // INSERT and the other write keywords), and behind it the connection is read-only and query_only.
     db.exec("CREATE TABLE IF NOT EXISTS executor_wrote (x)");
     const write = await codeOf(runSearch({ sql: "WITH v(x) AS (SELECT 1) INSERT INTO executor_wrote SELECT x FROM v", params: {} }, "a"));
-    expect(write).toMatch(/^error .*(readonly|read-only|query_only|attempt to write)/i);
+    expect(write).toMatch(/^error .*(A search runs only a SELECT|readonly|read-only|query_only|attempt to write)/i);
     expect(db.query("SELECT count(*) AS n FROM executor_wrote").get()).toEqual({ n: 0 });
   });
 

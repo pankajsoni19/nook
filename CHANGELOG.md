@@ -33,6 +33,11 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 - **Table search keeps to the search time limit.** Searching a data source's tables (the Schema browser, and the assistant while it writes or edits a report or answers in chat) now runs in the search helper processes like every other search. A search that runs too long is stopped with "This search took too long and was stopped. Try more specific words.", and the assistant is told the same instead of a generic failure. Results are unchanged; tables that rank exactly equal now always come back in the same order.
 
+**Search**
+
+- **Searching your chats keeps the newest ones.** When more than 500 of your chats matched a search, which 500 were kept was left to chance (in practice the oldest). The newest are now kept, pinned ones first, and chats in the Bin no longer take up room.
+- **Stricter checks on search queries.** The background search helpers now refuse any query that could change data before it reaches the database, which already only allowed reading.
+
 **Back and Forward**
 
 - **The keyboard shortcuts sheet and Customize sidebar close on Back.** With either open, the browser's Back (or a phone's back gesture) closes the sheet and keeps you on the page; Forward opens it again. Closing it with × or Escape leaves nothing extra in the history.

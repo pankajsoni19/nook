@@ -107,17 +107,24 @@ describe("inline and executor answers are identical", () => {
     expect(planChatSearch(me.userId, '"" ""')).toBeNull();
     const term = word("ch");
     const insert = db.query("INSERT INTO chat_fts (chat_id, owner_id, title, body) VALUES (?, ?, ?, ?)");
+    // The step reads live chats in the list's order (pinned, newest, id), so each indexed chat is a real one.
+    const chat = db.query("INSERT INTO chats (id, owner_id, title, created_at, updated_at) VALUES (?, ?, 'Chat', ?, ?)");
     const mine = Array.from({ length: 12 }, () => crypto.randomUUID());
     db.transaction(() => {
-      for (const [at, id] of mine.entries()) insert.run(id, me.userId, at % 2 ? `${term} title` : "", `${term} body ${at}`);
-      for (let at = 0; at < 5; at += 1) insert.run(crypto.randomUUID(), them.userId, "", `${term} theirs`);
+      for (const [at, id] of mine.entries()) {
+        const time = new Date(Date.UTC(2026, 0, 1, 0, at)).toISOString();
+        chat.run(id, me.userId, time, time);
+        insert.run(id, me.userId, at % 2 ? `${term} title` : "", `${term} body ${at}`);
+      }
+      for (let at = 0; at < 5; at += 1) { const id = crypto.randomUUID(); chat.run(id, them.userId, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"); insert.run(id, them.userId, "", `${term} theirs`); }
     })();
     for (const q of [term, `${term} ${term}`, `${term.slice(0, 5)} body`]) {
       const task = planChatSearch(me.userId, q)!;
       const { inline, executed, ranInExecutor } = await bothWays(() => pool.runSearch(task, me.userId));
       expect(ranInExecutor).toBe(true);
       expect(executed).toBe(inline);
-      expect(new Set((JSON.parse(executed) as { rows: Array<{ chat_id: string }> }).rows.map((row) => row.chat_id))).toEqual(new Set(mine));
+      // Newest first (the list's order): every one of mine, none of theirs.
+      expect((JSON.parse(executed) as { rows: Array<{ chat_id: string }> }).rows.map((row) => row.chat_id)).toEqual([...mine].reverse());
     }
   });
 

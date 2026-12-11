@@ -70,12 +70,15 @@ function bareSql(sql: string) {
 
 /**
  * Why a search executor refuses `sql`, or null: it must be one statement that starts with SELECT or
- * WITH and names none of PRAGMA, VACUUM, ATTACH, DETACH (outside quotes and comments).
+ * WITH and names none of PRAGMA, VACUUM, ATTACH, DETACH, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER,
+ * nor REPLACE other than the replace() function, nor a `pragma_…` table-valued function (outside
+ * quotes, quoted names and comments). The executor's connection is read-only too; this says no first.
  */
 export function refusedSearchSql(sql: string): string | null {
   const bare = bareSql(sql);
   if (!/^(SELECT|WITH)\b/i.test(bare)) return "A search runs only a SELECT";
-  if (/\b(PRAGMA|VACUUM|ATTACH|DETACH)\b/i.test(bare)) return "A search runs only a SELECT";
+  if (/\b(PRAGMA|VACUUM|ATTACH|DETACH|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER)\b/i.test(bare)) return "A search runs only a SELECT";
+  if (/\bREPLACE\b(?!\s*\()/i.test(bare) || /\bpragma_\w/i.test(bare)) return "A search runs only a SELECT";
   if (/;\s*\S/.test(bare)) return "A search runs only one statement";
   return null;
 }
