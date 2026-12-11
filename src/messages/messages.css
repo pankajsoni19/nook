@@ -853,6 +853,9 @@ span.msg-image { cursor: default; }
 .msg-menu-root { position: relative; }
 .msg-menu.msg-menu-above { top: auto; bottom: calc(100% + 6px); }
 .msg-menu-item { min-width: 0; padding: 0 12px; }
+/* MSG-J (D1620): the open menu while its list loads. */
+.msg-menu-loading:focus { outline: none; }
+.msg-menu-loading .ui-menu-item { color: #a1a1aa; cursor: default; }
 .msg-menu-label { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-menu-check { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--yellow); }
 .msg-menu-check svg { width: 15px; height: 15px; color: var(--yellow); }

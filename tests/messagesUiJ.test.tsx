@@ -286,3 +286,43 @@ describe("the first-paint hold for card code ends after about 1.5 s (MSG-J D1)",
     }
   });
 });
+
+// ---------------------------------------------------------------- D2: a menu opened by keyboard before its list arrived
+
+describe("a menu opened by keyboard while its list loads (MSG-J D2)", () => {
+  test("one Loading… row in the box aria-controls names; Escape closes it and focus returns; the list then takes focus on its first item", async () => {
+    const { render } = await import("./support/dom");
+    const { Menu, setMenuListImportForTests } = await import("../src/messages/Menu");
+    const { Paperclip } = await import("lucide-react");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    setMenuListImportForTests(() => gate.then(() => import("../src/messages/MenuList")));
+    resetLazyParts();
+    try {
+      const view = await render(<Menu label="Attach files" icon={Paperclip} items={[{ id: "a", label: "Upload", onSelect: () => undefined }, { id: "b", label: "From Files", onSelect: () => undefined }]} />);
+      const button = view.container.querySelector<HTMLButtonElement>("button[aria-label='Attach files']")!;
+      await act(async () => { button.focus(); });
+      await key(button, { key: "ArrowDown" });
+      const menu = await view.waitFor(() => view.container.querySelector<HTMLElement>("[role='menu']"));
+      expect(menu.id).toBe(button.getAttribute("aria-controls")!);
+      expect(menu.getAttribute("aria-busy")).toBe("true");
+      expect(menu.querySelectorAll("[role='menuitem']").length).toBe(1);
+      expect(menu.textContent).toBe("Loading…");
+      expect(document.activeElement).toBe(menu);
+      await key(menu, { key: "Escape" });
+      expect(view.container.querySelector("[role='menu']")).toBeNull();
+      expect(document.activeElement).toBe(button);
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+      // Open again; the list arrives: focus on its first item.
+      await key(button, { key: "ArrowDown" });
+      await view.waitFor(() => view.container.querySelector(".msg-menu-loading"));
+      await act(async () => { release(); await wait(20); });
+      const first = await view.waitFor(() => view.container.querySelector<HTMLElement>("[role='menu']:not(.msg-menu-loading) [role^='menuitem']"));
+      await view.waitFor(() => document.activeElement === first ? true : null);
+      expect(first.textContent).toContain("Upload");
+      await view.unmount();
+    } finally {
+      setMenuListImportForTests(null);
+    }
+  });
+});

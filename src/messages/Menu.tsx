@@ -18,8 +18,30 @@ export type MenuItem =
   | { id: string; label: string; icon?: LucideIcon; onSelect: () => void; danger?: boolean; disabled?: boolean; checked?: boolean; hint?: string; radio?: boolean; separator?: false }
   | { id: string; separator: true; label?: string };
 
-const MenuList = lazyPart("menulist", () => import("./MenuList").then((module) => module.MenuList));
+let menuListImport = () => import("./MenuList");
+/** Test hook: how the list is imported (null restores it). */
+export const setMenuListImportForTests = (load: typeof menuListImport | null) => { menuListImport = load ?? (() => import("./MenuList")); };
+type ListProps = Parameters<typeof import("./MenuList").MenuList>[0];
+// MSG-J (D1620): until the list's code is there, a menu-shaped box with one "Loading…" row stands in its place.
+const MenuList = lazyPart("menulist", () => menuListImport().then((module) => module.MenuList), false, (props: ListProps) => <MenuLoading {...props} />);
 warmLater(MenuList.preload);
+
+/**
+ * MSG-J (D1620): the open menu while its list loads: the same box (the id `aria-controls` names), one
+ * "Loading…" row, and the focus, so Escape closes it and gives focus back to the button; the list,
+ * when it arrives, puts focus on its first item.
+ */
+function MenuLoading({ id, label, placement, onClose, onLeave }: ListProps) {
+  const ref = useRef<HTMLUListElement>(null);
+  useEffect(() => { ref.current?.focus({ preventScroll: true }); }, []);
+  return <ul ref={ref} id={id} tabIndex={-1} className={`ui-menu msg-menu msg-menu-loading${placement === "above" ? " msg-menu-above" : ""}`} role="menu" aria-label={label} aria-busy="true"
+    onKeyDown={(event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
+      else if (event.key === "Tab") onLeave();
+    }}>
+    <li role="none"><span className="ui-menu-item msg-menu-item" role="menuitem" aria-disabled="true"><span className="msg-menu-label">Loading…</span></span></li>
+  </ul>;
+}
 
 export function Menu({ label, title, icon: Icon, items, className, buttonClassName = "msg-icon-button", placement = "below", children, open: forced, onOpenChange }: {
   label: string;
