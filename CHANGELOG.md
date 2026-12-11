@@ -2,6 +2,10 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+- **Messages: an icon for each file's type.** Files other than images now show an icon for their type (PDF, document, spreadsheet, presentation, archive, audio, video, code, or a plain file) in messages, threads, pins, search results and the chips in the message box; a screen reader says the type before the name. Images still show the image itself.
+
 ## v0.57.2 — 2026-12-10
 
 Search fixes on top of v0.57.1: search notices say what happened, a long search is no longer stopped for nothing by other people's quick searches, and backup jobs ignore stray settings files in the server's folder.

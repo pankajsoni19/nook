@@ -1315,6 +1315,15 @@ Server: `bun --no-env-file test tests/messagesHardeningF.test.ts tests/messagesM
 | `tests/messagesFixesB.test.tsx`, `tests/messagesUiB.test.tsx` (updated) | The thread read's body is `{ seq, activity }`. |
 | `tests/messagesFixesC.test.tsx`, `tests/messagesModelC.test.ts`, `tests/messagesModelFixesC.test.ts` (imports only) | The upload queue's functions are imported from `attachQueueModel` (moved out of `attachModel`). |
 
+### Messages wave MSG-H (D1610, D1611, T814)
+
+`bun --no-env-file test tests/fileKinds.test.ts tests/messagesUiH.test.tsx`
+
+| File | Covers |
+| --- | --- |
+| `tests/fileKinds.test.ts` (8 tests, new) | `fileKindOf`, table-driven: specific types (PDF, Word/ODF/RTF/Markdown, Excel/ODS/CSV/TSV, PowerPoint/ODP/Keynote, tar/gzip/7z/rar, audio, video, JSON/JS/HTML/CSS/sh/YAML/`+json`, images, other `text/*`); a generic type (`application/octet-stream`, empty, missing, `binary/…`) decided by the last extension, including no extension, a dot file, a trailing dot, an unknown extension, `invoice.pdf.exe` and `.tar.gz`; ambiguous types broken by the extension only among their honest kinds (`text/plain` with `.ts`/`.json`/`.csv`/`.tsv`/`.md`, but not `.pdf`/`.zip`/`.mp3`; a zip with `.docx`/`.xlsx`/`.pptx`/`.odt`, but not `.pdf`/`.exe`; XML; `text/x-…`); T814: a specific stored type is never overridden (`application/x-msdownload` named `report.pdf`, an image named `.txt`, audio named `.pdf`, an unknown specific type); case, spaces and `;` parameters; every kind's accessible name; `bareMime`, `extensionOf`; a search hit's preview kind standing for the stored type (`mimeOfPreviewKind`). |
+| `tests/messagesUiH.test.tsx` (5 tests, new) | `FileKindIcon`: each kind's name ("PDF" … "File"), `role="img"`, one distinct icon per kind, an unknown kind drawn and read as File. Through the Messages harness: a message with an image and ten other files keeps the image as an image and names PDF, Document, Spreadsheet (a `text/plain` CSV), Presentation, Archive, Audio, Video, Code, File (`invoice.pdf.exe`), File (no extension); the icon sits alone in its old box, the row reads kind then name once, Download unchanged; "File removed" and a forwarded "File not shared" keep their own hidden icon; a forwarded message's own file is named; composer chips while uploading show PDF, Spreadsheet, Presentation (no browser type), Archive, Video (a `.ts` the browser calls `video/mp2t`: the declared type wins) and the image chip keeps its hidden thumbnail; search hits' file lines name Spreadsheet, PDF and File. |
+
 ### Backlog lane: Files search snippets (D1701, D1708, D1714–D1716, T860)
 
 `bun --no-env-file test tests/documentSearch.test.ts`

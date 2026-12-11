@@ -164,7 +164,9 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [x] MSG-C server (LOW): `has:pin` alone on a large instance pages through many empty windows: fixed in MSG-F (a `has:pin` search starts from the pins table; same hits, no empty pages).
 - [ ] MSG-C server (LOW): an archived channel's stream frames still reach its members (harmless: it is read-only), not filtered.
 - [ ] MSG-C server (LOW): a blocked user's access to message files is checked in code, not covered by an HTTP-level test.
-- [ ] MSG-C server (LOW): no thumbnail route: image previews load the full original (up to the upload limit). Operator decided 2026-12-10 (closes D1599's question): no generated thumbnails and no image package on the server; see the build item under "Decided by the operator, to build".
+- [x] MSG-C server (LOW): no thumbnail route: image previews load the full original (up to the upload limit). Closed: decided, D1610: type icons, no thumbnails (built in MSG-H, D1611).
+- [ ] MSG-H (LOW): Threads cards and the Mentions view show no files at all (their message summaries never did), so they show no type icons either; a one-line file summary like the search hit's would need room in the card.
+- [ ] MSG-H (LOW): link previews of Files documents (MSG-E cards, kind "document") keep the generic file icon: the preview carries no stored type, and its chunk shares no code with the main one by design (D1587).
 - [x] MSG-C client: the formatting row and its shortcuts are in the message box and the thread box, not in the inline edit (its buttons sit under the text and a row there crowded it); add them to the edit if people ask. Fixed in MSG-F: the inline edit has the row (its own line above Save and Cancel) and the shortcuts.
 - [ ] MSG-C client: a group conversation has no search operator (`in:` takes a channel name or `@person` for a 1:1 DM), so the search page's Conversation picker lists channels and 1:1 DMs only; old `channel=` links still filter.
 - [ ] MSG-C client: on a cold page load the Starred section appears with the list (after the skeleton), nudging the Channels heading down once (layout shift 0.003, the list column; the timeline stays at 0). The pin count appearing in the header moves the header tools a few pixels once (0.00001).
@@ -280,8 +282,6 @@ Only open work lives here. Remove an item once it is done. Shipped work is in [C
 - [ ] **Litestream restore environment (D1750)** — asked 2026-12-10 where to verify (org VM or another host with the binary); no answer yet.
 
 ## Waiting on the operator
-
-- [x] **Server thumbnails for Messages images (lane MESSAGES, D1599)** — decided by the operator 2026-12-10: neither option; images keep showing the image itself, every other file shows an icon for its type.
 
 - [ ] **Real-model check of chat agents on data sources** (lane AGENTSQL, D592): only the scripted provider has called the data tools. On a host with a working model, give an agent a data source (Settings → Report data sources → Chat agents may use this data source) and check that it searches before it queries, aggregates in SQL rather than paging raw rows, and summarizes instead of repeating the table.
 
