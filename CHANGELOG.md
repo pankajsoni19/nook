@@ -15,6 +15,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 **Back and Forward**
 
 - **The keyboard shortcuts sheet and Customize sidebar close on Back.** With either open, the browser's Back (or a phone's back gesture) closes the sheet and keeps you on the page; Forward opens it again. Closing it with × or Escape leaves nothing extra in the history.
+- **Back closes the emoji, mention and / lists while you write.** In a note, a card description or a comment, Back with the `:` emoji list, the @ list or the / menu open now closes just the list and keeps you on the page with what you typed; the next Back leaves the page as before. After picking from a list, one Back leaves the page.
 
 ## v0.58.0 — 2026-12-11
 

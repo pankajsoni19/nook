@@ -805,6 +805,16 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Fit:** T860, D1726 (planX/shapeX and the equality test), D1752 (SEARCH_BUSY reasons). Tests: `tests/searchPoolSurfaces.test.ts` "Reports' schema search…" (inline == executor for the function, the tool and the route; the ORDER BY ends with a unique key), `tests/reportsSchemaCatalog.test.ts` "a schema search stopped by its executor…".
 - **Status:** final.
 
+## D1766: the editor's `:`, @ and `/` lists are history layers that Back closes and Forward never reopens
+
+- **Date:** 2026-12-12. **Decided by:** lane director (recommended option), shipped by the worker after the checks below.
+- **Context:** in the note editor (and every TipTap editor built from the same extensions: card descriptions and comments) Back with the `:` emoji list, the @ mention list or the `/` menu open closed the list and also left the page (TODO, seen in bl3's walk at 390, 1280 and 1585). These are transient popups tied to typed text, not sheets.
+- **Decision:** while a list shows it holds a history layer through the shared mechanism: `holdTransientLayer(close)` in `src/ui/useHistoryDialogGuard.ts` (the same sentinel and `createDialogGuard` as `useHistoryDialogGuard`, outside React, with `reopen` null) and `listHistoryLayer(editor, key)` in `src/editor/suggestionAria.ts`, taken in each renderer's `onStart` and released in its `onExit`. Back pops the list's entry, closes the list as Escape does (`exitSuggestion`) and stays on the note with the typed text; Forward onto that entry finds no reopen and steps back off it (no dead entry, no reopened list: a list cannot be reopened without its trigger). A list closed any other way (a pick, Escape, typing on, blur, `pagehide`) releases its entry, popped a tick later, so Back after a pick leaves the note in one step. The emoji list takes the layer only when its chunk drew a list.
+- **Cost, checked:** an entry is pushed when a list opens, not per keystroke (TipTap calls `onStart` once per trigger; `onUpdate` per key); the push drops the browser's Forward entries, the trade-off accepted for ⌘K (D1746). IME: the emoji list never opens while composing (its `allow`); a push or pop does not touch the editable element, its selection or focus. The collaborative editor: `exitSuggestion` dispatches a meta-only transaction, no document change. URL: the sentinel keeps the same address, so the address bar does not change. Browser walks at 390 (touch emulation, no on-screen keyboard), 1280 and 1585 in `backlog/bl6/walks.txt`.
+- **Alternatives:** *only at phone and touch widths* (pro: desktop Forward entries are never dropped by typing `:`; con: the same Back leaves the note on a laptop, two rules for one list); *leave it* (pro: no history churn; con: Back loses the page while the person only meant to dismiss a list, the parity rule says no); *a reopen on Forward* (rejected: the list's query is gone once closed and reopening it would need a synthetic trigger).
+- **Fit:** D18, D478, D479 (sentinels), D1744/D1746 (frame layers), D1704/D1712 (the lists' ARIA, unchanged). Tests: `tests/editorListHistory.test.tsx`.
+- **Status:** final.
+
 ## D1767: the "?" shortcut sheet and Customize sidebar are history layers
 
 - **Date:** 2026-12-12. **Decided by:** lane director (the brief: "ordinary layers like the other sheets").
