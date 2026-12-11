@@ -115,6 +115,10 @@ describe("public booking page across midnight", () => {
       await view.waitFor(() => view.container.textContent?.includes("You're booked"));
       expect(posts).toBe(1);
       expect(api.calls.filter((call) => call.method === "POST")).toHaveLength(0);
+      // Mail was sent: the entry keeps no manage link (its token); the restored page points to the email (D1762).
+      expect(JSON.stringify(window.history.state)).not.toContain("TOKEN");
+      expect(view.container.querySelector("a[href*='TOKEN']")).toBeNull();
+      expect(view.container.textContent).toContain("Use the links in that email");
     } finally {
       globalThis.fetch = original;
     }
@@ -165,6 +169,8 @@ describe("Back after a reload on the confirmation", () => {
       await first.unmount();
       const view = await render(<BookingPublicPage path="/p/book/priya/late-call" search="" />);
       await view.waitFor(() => view.container.textContent?.includes("You're booked"));
+      // No mail: the page is the visitor's only copy of the manage link, so the entry keeps it (D1762).
+      expect(view.container.querySelector("a[href='/p/book/manage/TOKEN']")).not.toBeNull();
       await go("back");
       await view.waitFor(() => view.container.querySelector(".bk-slots-day.selected"));
       expect(view.container.querySelector(".bk-slots-day.selected")!.getAttribute("data-date")).toBe(`${month}-28`);

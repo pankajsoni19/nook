@@ -155,7 +155,9 @@ function TypePageView({ base }: { base: string }) {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  const finish = (result: Confirmation) => { setDone(result); setStep("done"); window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "done", done: result }, ""); };
+  // The entry keeps the manage link (its token) only when no email carries it (D1762): without mail the page
+  // itself is the visitor's only copy, so losing it on Back, Forward or reload would strand them.
+  const finish = (result: Confirmation) => { setDone(result); setStep("done"); window.history.replaceState({ ...(window.history.state ?? {}), bkStep: "done", done: result.mailQueued ? { ...result, manageUrl: "" } : result }, ""); };
   if (error) return <PublicNotFound appName={appName()} />;
   if (!data) return <Loading />;
   const minutes = duration ?? data.type.durations[0]!;
@@ -265,6 +267,8 @@ function Verify({ base, id, onDone }: { base: string; id: string; onDone: (resul
 
 function Confirmed({ done, mail }: { done: Confirmation; mail: boolean }) {
   const token = done.manageUrl.split("/").pop() ?? "";
+  // Restored from history after mail was sent: the links are in that email, not kept in the tab's history (D1762).
+  const linked = Boolean(done.manageUrl);
   const pending = done.status === "pending";
   return <PublicDone title={pending ? "Request sent" : "You're booked"}>
     <div className="bk-pub-done">
@@ -274,11 +278,11 @@ function Confirmed({ done, mail }: { done: Confirmation; mail: boolean }) {
       {done.booking.location && <p>{done.booking.location}</p>}
       {pending && <p>The host will confirm it. You'll get an email when they do.</p>}
       <p>{done.mailQueued ? "A confirmation is on its way to your inbox." : mail ? "We could not email you this time; keep this page's link." : "No email will be sent: save the link below to change or cancel."}</p>
-      <div className="bk-pub-actions">
+      {linked ? <div className="bk-pub-actions">
         {/* A request is added to a calendar once the host confirms it (D1122). */}
         {!pending && <a className="bk-pub-button" href={`/api/public/bookings/manage/${encodeURIComponent(token)}/ics`} rel="noreferrer" download="booking.ics"><CalendarPlus aria-hidden="true" />Add to calendar</a>}
         <a className="bk-pub-link" href={done.manageUrl} rel="noreferrer">Reschedule or cancel</a>
-      </div>
+      </div> : <p>Use the links in that email to add it to your calendar, reschedule or cancel.</p>}
     </div>
   </PublicDone>;
 }

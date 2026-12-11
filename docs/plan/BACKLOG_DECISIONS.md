@@ -777,3 +777,12 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** *read a stored 23:59 as 24:00 when computing slots* (silently changes existing availability and differs from weekly hours); *a migration rewriting 23:59 ends* (the same, permanently); *convert 23:59 on the server* (weekly hours do not; one rule for both).
 - **Fit:** D1753 (a 24:00 end joins a 00:00 start), D1000 overrides. Tests: `tests/bookingsMidnightClient.test.tsx` "the date override editor", `tests/bookingsMidnightServer.test.ts` "a date override that runs to midnight", `tests/bookingsMidnight.test.ts` "an override 18:00–24:00 followed by a day from 00:00…".
 - **Status:** final.
+
+## D1762: the confirmation kept in history holds the manage link only when no email carries it
+
+- **Date:** 2026-12-11. **Decided by:** director (BACKLOG), from the review.
+- **Context:** D1759 keeps the public confirmation in its history entry (`history.state`), including the manage link, whose token can reschedule or cancel the booking.
+- **Decision:** keep the link when no email was sent (mail off, or the send failed): the page itself tells the visitor to save that link, so losing it on Back, Forward or reload would strand them. It stays in this tab's session history only (never storage), and the same token is in the address bar history anyway once the manage page is opened. When the confirmation email was queued, the entry is stored without the link; the confirmation restored from it shows "Use the links in that email…" instead of "Add to calendar" and "Reschedule or cancel" (the page shown right after booking still has both).
+- **Alternatives:** *always store without the link and say "see your mail"* (rejected: strands the visitor when mail is off); *store nothing and show the time picker on Back/Forward* (D1759's problem again).
+- **Fit:** D1759, D1122. Test: `tests/bookingsMidnightClient.test.tsx` (the flow test: mail sent, no token in the entry, the restored page points to the email; "Back after a reload…": no mail, the link is restored).
+- **Status:** final.
