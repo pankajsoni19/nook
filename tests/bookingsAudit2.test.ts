@@ -114,12 +114,10 @@ describe("minor fixes", () => {
   test("the booker cannot cancel a booking under way; the host can", async () => {
     const type = await newType(host, { title: "Started call", durations: [60], slotInterval: 30 });
     const nowMs = Date.now();
-    // The half hour under way, as a slot of the all-day schedule: a slot fits inside one day's
-    // 00:00–24:00 range, so a 60-minute call from 23:30 UTC is no slot (the test failed from 23:40 to
-    // 00:10 UTC). From 23:30 the call starts at 23:00 instead; either way it is under way at nowMs.
+    // The half hour under way, as a slot of the all-day schedule. A 60-minute call from 23:30 UTC is a
+    // slot now that all-day ranges join across midnight (D1753; D1703 had to step back to 23:00).
     const half = 30 * 60_000;
     const start = new Date(Math.floor(nowMs / half) * half);
-    if (start.getUTCHours() === 23 && start.getUTCMinutes() === 30) start.setTime(start.getTime() - half);
     const created = createBooking({ type, start: start.toISOString(), durationMin: 60, booker: booker("started@example.org"), source: "public", actorId: null, nowMs: start.getTime() - 60 * 60_000 });
     expect(() => cancelBooking(created.booking, "booker", null, null, nowMs)).toThrow("already started");
     const response = await json(await fetch(`${origin}/api/public/bookings/manage/${created.manageToken}`));
