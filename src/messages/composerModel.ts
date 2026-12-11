@@ -1,6 +1,6 @@
-import { agentMentionMarkdown, blankCode, channelMentionMarkdown, MESSAGE_LIMITS } from "../../shared/messages";
+import { agentMentionMarkdown, blankCode, channelMentionMarkdown, extractMentions, MESSAGE_LIMITS } from "../../shared/messages";
 import { mentionMarkdown } from "../../shared/itemActivity";
-import { liveTokens, storedMentions, type MentionToken } from "../ui/mentions/mentionTokensModel";
+import { channelMentionAsks, channelMentionNote, liveTokens, storedMentions, type ChannelMentionRule, type MentionToken } from "../ui/mentions/mentionTokensModel";
 
 /**
  * The composer's keys and drafts (docs/plan/MESSAGES.md §5.6 "Composer"). Pure.
@@ -179,3 +179,26 @@ export function storedStanding(text: string, tokens: readonly MentionToken[], op
   }
   return storedMentions(out + text.slice(last), rest, options);
 }
+
+/**
+ * MSG-I (T811): the stored syntax `@[channel](channel:<id>)` pasted or typed into a box, where the server
+ * would record it as this conversation's `@channel` (the same reading as `extractMentions`: outside code,
+ * this conversation's id). A link to another conversation's id is plain text on the server too.
+ */
+export function holdsStoredChannelMention(text: string, channelId: string): boolean {
+  return text.includes("(channel:") && extractMentions(text).channelIds.includes(channelId.toLowerCase());
+}
+
+/**
+ * MSG-I (T811, D1597): whether sending (or saving an edit) asks first: a typed or picked `@channel`, as
+ * before, or the stored syntax for this conversation. An edit asks only when it adds one (`before`).
+ */
+export function asksChannelMention(text: string, rule: ChannelMentionRule, channelId: string, before: string | null = null): boolean {
+  if (channelMentionAsks(text, rule, before)) return true;
+  if (!channelMentionAsks("@channel", rule) || !holdsStoredChannelMention(text, channelId)) return false;
+  return before === null || !(channelMentionAsks(before, rule) || holdsStoredChannelMention(before, channelId));
+}
+
+/** MSG-I: the line under the box says the same for the stored syntax as for a typed `@channel`. */
+export const channelNoteFor = (text: string, rule: ChannelMentionRule, channelId: string) =>
+  channelMentionNote(text, rule) ?? (holdsStoredChannelMention(text, channelId) ? channelMentionNote("@channel", rule) : null);

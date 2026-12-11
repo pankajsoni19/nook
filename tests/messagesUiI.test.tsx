@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { installDom } from "./support/dom";
-import { emulate, fakeServer, mountMessages, useMessagesHarnessCleanup, type FakeData } from "./support/messagesHarness";
+import { emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
 import { CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import type { ChannelYou, MessageFile, MessageView } from "../shared/messages";
 
@@ -76,5 +76,55 @@ describe("Text and Document look different (MSG-I 2, D1614)", () => {
     expect(new Set(svgs.slice(0, 4).map((svg) => svg.getAttribute("class"))).size).toBe(1);
     expect(svgs[0]!.getAttribute("class")).not.toBe(svgs[4]!.getAttribute("class"));
     expect(svgs[4]!.getAttribute("class")).toBe(svgs[5]!.getAttribute("class"));
+  });
+});
+
+describe("a pasted @channel asks too (MSG-I 3, T811)", () => {
+  const big = (messages: MessageView[] = []) => {
+    const fake = data(messages);
+    fake.views[0] = { ...fake.views[0]!, memberCount: 36, you: { ...fake.views[0]!.you, canMentionChannel: true } };
+    return fake;
+  };
+  const composer = () => q(`${ACTIVE} .msg-composer-input`) as HTMLTextAreaElement;
+  const posts = (server: ReturnType<typeof fakeServer>) => server.callsTo("POST", /\/messages\/channels\/[^/]+\/messages$/);
+  const dialog = () => q(".app-confirm-layer [role='dialog']");
+
+  test("the stored syntax of this conversation asks before sending (and the note says so); Send in the dialog sends it", async () => {
+    const { view, server } = await open(big());
+    const box = composer();
+    await typeInto(box, `@[channel](channel:${CHANNEL_ID}) the build is green`);
+    await view.waitFor(() => q(`${ACTIVE} .msg-composer`)?.textContent?.includes("@channel will notify the 35 other people here.") ? true : null);
+    await key(box, { key: "Enter" });
+    const asked = await view.waitFor(() => dialog());
+    expect(asked.querySelector("h2")?.textContent).toBe("Notify all 35 people in #engineering?");
+    expect(posts(server).length).toBe(0);
+    await view.click([...asked.querySelectorAll("button")].find((button) => button.textContent === "Send")!);
+    await view.waitFor(() => posts(server).length === 1 ? true : null);
+    expect(String(posts(server)[0]!.body.markdown)).toBe(`@[channel](channel:${CHANNEL_ID}) the build is green`);
+  });
+
+  test("another conversation's id or the syntax inside code sends without a question", async () => {
+    const { view, server } = await open(big());
+    const box = composer();
+    await typeInto(box, "@[channel](channel:0c0c0c0c-0000-4000-8000-000000000002) and `@[channel](channel:" + CHANNEL_ID + ")`");
+    await key(box, { key: "Enter" });
+    await view.waitFor(() => posts(server).length === 1 ? true : null);
+    expect(dialog()).toBeNull();
+  });
+
+  test("an edit that pastes the stored syntax asks", async () => {
+    const fake = big([message(2, { author: ME, markdown: "plain words" })]);
+    const { view, server } = await open(fake);
+    const patches = () => server.callsTo("PATCH", /\/messages\/messages\//);
+    const row = await view.waitFor(() => rowWith("plain words"));
+    await view.click(row.querySelector<HTMLElement>("button[aria-label='Edit message']") ?? [...row.querySelectorAll<HTMLElement>("button")].find((button) => button.textContent === "Edit")!);
+    const edit = await view.waitFor(() => q(".msg-edit-input") as HTMLTextAreaElement | null);
+    await typeInto(edit, `plain words @[channel](channel:${CHANNEL_ID})`);
+    await wait(300);
+    await view.click(q(".msg-edit button[type=submit]")!);
+    const asked = await view.waitFor(() => dialog());
+    await view.click([...asked.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!);
+    await view.waitFor(() => dialog() ? null : true);
+    expect(patches().length).toBe(0);
   });
 });
