@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createUser, db, origin, request, type Session } from "./support/harness";
 import { api, userWithRole } from "./support/attachments";
 import { addRow, call, newCollection, shareCollection } from "./support/collections";
@@ -7,7 +7,10 @@ const { createApiKey } = await import("../server/apiKeys");
 const { resetMcpLimits } = await import("../server/mcpRateLimit");
 const { resetSearchRateLimit } = await import("../server/searchRoutes");
 const { resetTodayRateLimit } = await import("../server/today/rateLimit");
-const { callerNoteTitleSql, callerNoteUpdatedAtSql, editableNote, editableNotePredicate, readableNote } = await import("../server/access");
+const { callerNoteTitleSql, callerNoteUpdatedAtSql, editableNote, editableNotePredicate, hiddenUnpublishedNoteSql, readableNote } = await import("../server/access");
+const { presentItem } = await import("../server/access/effective");
+const { presentItems } = await import("../server/access/batchItems");
+const { getGroup } = await import("../server/team/groups");
 const { sharedItem } = await import("../server/mail/resolve");
 const { workKindAdapter } = await import("../server/links/adapters");
 const { HOSTS } = await import("../server/attachments/hosts");
@@ -29,6 +32,7 @@ let commenter: Session;
 let viewer: Session;
 let stranger: Session;
 let viewerRole: Session;
+let admin: Session;
 let token: string;
 let noteId: string;
 let otherId: string;
@@ -80,6 +84,8 @@ beforeAll(async () => {
   stranger = await createUser("Dt stranger");
   // A read-only Team role holding an `edit` share is still a reader (the role is a ceiling).
   viewerRole = await userWithRole("Dt read-only role", "viewer");
+  // An admin who holds no share on any of the owner's notes.
+  admin = await userWithRole("Dt admin", "admin");
   const people = [{ id: editor.userId, level: "edit" }, { id: commenter.userId, level: "comment" }, { id: viewer.userId, level: "view" }, { id: viewerRole.userId, level: "edit" }];
 
   // Two published notes; `otherId` is published later, so it is newer until a draft moves `noteId`.
@@ -280,6 +286,114 @@ describe("a never-published note in a shared folder", () => {
   });
 });
 
+// Groups made by the tests below, removed at the end (other files in a shared run list groups).
+const groups: string[] = [];
+afterAll(() => {
+  for (const id of groups) {
+    db.query("DELETE FROM group_grants WHERE group_id = ?").run(id);
+    db.query("DELETE FROM group_members WHERE group_id = ?").run(id);
+    db.query("DELETE FROM user_groups WHERE id = ?").run(id);
+  }
+});
+
+function group(members: string[]) {
+  const id = crypto.randomUUID();
+  const stamp = new Date().toISOString();
+  db.query("INSERT INTO user_groups (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)").run(id, `Dt group ${id.slice(0, 8)}`, stamp, stamp);
+  for (const userId of members) db.query("INSERT INTO group_members (group_id, user_id, added_at) VALUES (?, ?, ?)").run(id, userId, stamp);
+  groups.push(id);
+  return id;
+}
+const grantGroup = (groupId: string, noteId: string, level: string) =>
+  db.query("INSERT INTO group_grants (resource_kind, resource_id, group_id, level, created_at) VALUES ('note', ?, ?, ?, ?)").run(noteId, groupId, level, new Date().toISOString());
+
+/** Fix round after an independent review: the access listings (My access, member and group pages, activity, notices). */
+describe("access listings name a note as the viewer may see it", () => {
+  const myNotes = async (session: Session) => (await api(session, "GET", "/me/access?kind=note")).body.items as Json[];
+
+  test("My access names a shared note by its published title for a reader, the draft's for an editor", async () => {
+    for (const session of readers()) {
+      const item = (await myNotes(session)).find((entry) => entry.id === noteId);
+      expect(item?.title).toBe(PUBLISHED);
+    }
+    expect((await myNotes(editor)).find((entry) => entry.id === noteId)?.title).toBe(DRAFT);
+    expect(JSON.stringify(await myNotes(viewer))).not.toContain("layoffs");
+  });
+
+  test("presentItem and presentItems (notices, activity, the group page) give each viewer the title they may see", () => {
+    for (const session of readers()) {
+      expect(presentItem("note", noteId, session.userId)?.title).toBe(PUBLISHED);
+      expect(presentItems([{ kind: "note", id: noteId }], session.userId).get(`note:${noteId}`)?.title).toBe(PUBLISHED);
+    }
+    for (const session of editors()) {
+      expect(presentItem("note", noteId, session.userId)?.title).toBe(DRAFT);
+      expect(presentItems([{ kind: "note", id: noteId }], session.userId).get(`note:${noteId}`)?.title).toBe(DRAFT);
+    }
+    expect(presentItem("note", noteId, stranger.userId)).toMatchObject({ titleHidden: true, title: "Note owned by Dt owner" });
+    expect(presentItems([{ kind: "note", id: noteId }], stranger.userId).get(`note:${noteId}`)).toMatchObject({ titleHidden: true, title: "Note owned by Dt owner" });
+  });
+
+  test("the group items page names the note by the viewing person's title", () => {
+    const id = group([viewer.userId]);
+    grantGroup(id, noteId, "view");
+    const titleFor = (session: Session) => (getGroup(session.userId, id).group.items as Json[]).find((item) => item.id === noteId)?.title;
+    expect(titleFor(viewer)).toBe(PUBLISHED);
+    expect(titleFor(owner)).toBe(DRAFT);
+  });
+});
+
+describe("access listings leave out a never-published note shared with a reader", () => {
+  const summary = async (session: Session, path = "/me/access") => (await api(session, "GET", path)).body as Json;
+  const noteCounts = (body: Json) => (body.kinds as Json[]).find((kind) => kind.kind === "note")!;
+  const items = async (session: Session, path = "/me/access") => (await api(session, "GET", `${path}?kind=note`)).body.items as Json[];
+  const adminPath = (session: Session) => `/team/members/${session.userId}/access`;
+
+  test("by name: the reader's My access and the admin's page about them do not count or list it; an editor's do", async () => {
+    const before = { mine: await summary(viewer), mineItems: (await items(viewer)).length, admin: await summary(admin, adminPath(viewer)), adminItems: (await items(admin, adminPath(viewer))).length,
+      editor: noteCounts(await summary(editor)).items as number };
+    const id = (await api(owner, "POST", "/notes", {})).body.note.id as string;
+    await save(owner, id, "# Unpublished plan\n\nNever published.");
+    await share("notes", id, [{ id: viewer.userId, level: "view" }, { id: editor.userId, level: "edit" }]);
+
+    const mine = await summary(viewer);
+    expect(noteCounts(mine)).toEqual(noteCounts(before.mine));
+    expect(mine.resetCounts.directShares).toBe(before.mine.resetCounts.directShares);
+    expect((await items(viewer)).length).toBe(before.mineItems);
+    expect(noteCounts(await summary(admin, adminPath(viewer)))).toEqual(noteCounts(before.admin));
+    expect((await items(admin, adminPath(viewer))).length).toBe(before.adminItems);
+    // Reset access still removes the share row, so the admin's confirm counts it.
+    expect((await summary(admin, adminPath(viewer))).resetCounts.directShares).toBe(before.admin.resetCounts.directShares + 1);
+
+    // The editor reaches it: counted and listed under the draft's title.
+    expect(noteCounts(await summary(editor)).items).toBe(before.editor + 1);
+    expect((await items(editor)).find((item) => item.id === id)?.title).toBe("Unpublished plan");
+    expect((await items(admin, adminPath(editor))).some((item) => item.titleHidden && item.owner.id === owner.userId && item.sources.some((source: Json) => source.level === "edit"))).toBe(true);
+
+    // Once published, the reader sees it under its published title.
+    await publish(owner, id, "# Unpublished plan\n\nPublished now.");
+    expect((await items(viewer)).find((item) => item.id === id)?.title).toBe("Unpublished plan");
+    expect(noteCounts(await summary(viewer)).items).toBe(noteCounts(before.mine).items + 1);
+  });
+
+  test("through a group: a view grant is left out for the reader and on the group page; an edit grant is listed", async () => {
+    const id = (await api(owner, "POST", "/notes", {})).body.note.id as string;
+    await save(owner, id, "# Group draft\n\nNever published.");
+    // Shared with selected people and groups, as the Access sheet stores a group share.
+    db.query("UPDATE notes SET sharing_override = 1, visibility = 'selected' WHERE id = ?").run(id);
+    const before = noteCounts(await summary(viewerRole));
+    const viewers = group([viewerRole.userId]);
+    grantGroup(viewers, id, "view");
+    expect(noteCounts(await summary(viewerRole))).toEqual(before);
+    expect(getGroup(admin.userId, viewers).group.items as Json[]).toHaveLength(0);
+    expect(getGroup(owner.userId, viewers).group.items as Json[]).toHaveLength(1);
+
+    const editors = group([editor.userId]);
+    grantGroup(editors, id, "edit");
+    expect((await items(editor)).find((item) => item.id === id)?.title).toBe("Group draft");
+    expect(getGroup(admin.userId, editors).group.items as Json[]).toHaveLength(1);
+  });
+});
+
 describe("the SQL helpers agree with the edit check PUT /draft makes", () => {
   test("editableNotePredicate equals editableNote, and the caller title and time follow it, for every actor", () => {
     const ask = db.query(`SELECT ${editableNotePredicate} AS edits, ${callerNoteTitleSql} AS title, ${callerNoteUpdatedAtSql} AS updated_at FROM notes n WHERE n.id = $noteId`);
@@ -291,6 +405,35 @@ describe("the SQL helpers agree with the edit check PUT /draft makes", () => {
         if (!edits && id === noteId) expect([got.title, got.updated_at]).toEqual([PUBLISHED, publishedAt]);
         if (edits) expect(got.title).toBe((db.query("SELECT title FROM notes WHERE id = ?").get(id) as { title: string }).title);
       }
+    }
+  });
+
+  test("with a group grant at edit and an all-users note, the predicates still agree with editableNote and readableNote", async () => {
+    // A member (writes content) and a read-only role in one group holding `edit` on a never-published note.
+    const groupNote = (await api(owner, "POST", "/notes", {})).body.note.id as string;
+    await save(owner, groupNote, "# Group edit draft\n\nNever published.");
+    db.query("UPDATE notes SET sharing_override = 1, visibility = 'selected' WHERE id = ?").run(groupNote);
+    grantGroup(group([commenter.userId, viewerRole.userId]), groupNote, "edit");
+    // Shared with everyone signed in, never published: an audience never edits.
+    const allNote = (await api(owner, "POST", "/notes", {})).body.note.id as string;
+    await save(owner, allNote, "# Everyone edit draft\n\nNever published.");
+    db.query("UPDATE notes SET sharing_override = 1, visibility = 'all_users' WHERE id = ?").run(allNote);
+    const ask = db.query(`SELECT ${editableNotePredicate} AS edits, ${hiddenUnpublishedNoteSql("$noteId")} AS hidden, ${callerNoteTitleSql} AS title FROM notes n WHERE n.id = $noteId`);
+    try {
+      for (const id of [groupNote, allNote]) {
+        for (const session of [owner, editor, commenter, viewer, viewerRole, stranger]) {
+          const got = ask.get({ noteId: id, userId: session.userId }) as { edits: number; hidden: number; title: string };
+          const edits = editableNote(id, session.userId) !== null;
+          expect({ id, who: session.email, edits: got.edits === 1, hidden: got.hidden === 1 }).toEqual({ id, who: session.email, edits, hidden: !edits });
+          // Never published: whoever may not edit it cannot read it either.
+          expect({ id, who: session.email, reads: readableNote(id, session.userId) !== null }).toEqual({ id, who: session.email, reads: edits });
+        }
+      }
+      // The member in the edit group edits; the read-only role in the same group does not.
+      expect(editableNote(groupNote, commenter.userId)).not.toBeNull();
+      expect(editableNote(groupNote, viewerRole.userId)).toBeNull();
+    } finally {
+      db.query("UPDATE notes SET visibility = 'private' WHERE id = ?").run(allNote);
     }
   });
 });

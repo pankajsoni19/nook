@@ -5,7 +5,8 @@ import { audit, changedRows, db, now } from "../db";
 import { recordAccessEvent } from "../access/events";
 import { notifyAccess } from "../access/notices";
 import { presentItems } from "../access/batchItems";
-import { isLevel, type AccessKind } from "../access/levels";
+import { isLevel, levelListSql, levelsFrom, type AccessKind } from "../access/levels";
+import { hiddenUnpublishedNoteSql } from "../access";
 import { parseJson, uuid } from "../validation";
 import { can, type Role } from "./roles";
 import { readPolicies } from "./policies";
@@ -126,11 +127,15 @@ function groupHistory(groupId: string): GroupHistoryRow[] {
 
 /**
  * The items shared with a group (§C.6), redacted for the viewing admin (D269, T204): a title only
- * when the admin can read the item, otherwise "Board owned by Carol" and no id.
+ * when the admin can read the item, otherwise "Board owned by Carol" and no id. A note never
+ * published is left out unless the grant lets the group edit it or the admin may edit it (D1764: it
+ * does not exist for a reader).
  */
 function groupItems(groupId: string, viewerId: string) {
-  const grants = db.query("SELECT resource_kind, resource_id, level FROM group_grants WHERE group_id = ? AND resource_kind <> 'vault' ORDER BY created_at, resource_id LIMIT ?")
-    .all(groupId, ITEMS_LIMIT + 1) as Array<{ resource_kind: AccessKind; resource_id: string; level: string }>;
+  const grants = db.query(`SELECT resource_kind, resource_id, level FROM group_grants WHERE group_id = $groupId AND resource_kind <> 'vault'
+      AND NOT (resource_kind = 'note' AND level NOT IN (${levelListSql(levelsFrom("edit"))}) AND ${hiddenUnpublishedNoteSql("group_grants.resource_id")})
+    ORDER BY created_at, resource_id LIMIT $limit`)
+    .all({ groupId, userId: viewerId, limit: ITEMS_LIMIT + 1 }) as Array<{ resource_kind: AccessKind; resource_id: string; level: string }>;
   const page = grants.slice(0, ITEMS_LIMIT);
   // Titles and readability for the whole page in a few queries per kind, not per grant (C10b).
   const presented = presentItems(page.map((grant) => ({ kind: grant.resource_kind, id: grant.resource_id })), viewerId);

@@ -103,17 +103,20 @@ export const ITEM_TABLES: Record<AccessKind, { table: string; title: string; lab
 
 /**
  * An item as `viewerId` may see it: its title only when they can read it, otherwise the owner's name
- * and the kind ("Board owned by Carol"). Null when the item no longer exists.
+ * and the kind ("Board owned by Carol"). Null when the item no longer exists. A note's title is the one
+ * `viewerId` may see (D1764): the draft's for an editor, the published version's for a reader.
  */
 export function presentItem(kind: AccessKind, id: string, viewerId: string, readableKnown?: (kind: AccessKind, id: string) => boolean) {
   const { table, title, label } = ITEM_TABLES[kind];
   const row = db.query(`SELECT t.${title} AS title, t.owner_id, u.display_name AS owner_name FROM ${table} t JOIN users u ON u.id = t.owner_id WHERE t.id = ?`)
     .get(id) as { title: string; owner_id: string; owner_name: string } | null;
   if (!row) return null;
-  const readable = readableKnown ? readableKnown(kind, id) : canReadItem(kind, id, viewerId);
+  // D1764: a note is named as the viewer may see it (a reader gets the published title, never the draft's).
+  const note = kind === "note" ? readableNote(id, viewerId) : null;
+  const readable = kind === "note" ? note !== null : readableKnown ? readableKnown(kind, id) : canReadItem(kind, id, viewerId);
   return {
     kind,
-    title: readable ? row.title : `${label} owned by ${row.owner_name}`,
+    title: readable ? (note ? note.title : row.title) : `${label} owned by ${row.owner_name}`,
     titleHidden: !readable,
     owner: { id: row.owner_id, displayName: row.owner_name },
     ...(readable ? { id } : {})

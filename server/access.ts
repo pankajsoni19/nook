@@ -26,6 +26,14 @@ export const editableNotePredicate = `(
   ))
 )`;
 
+/**
+ * D1764: whether note `idSql` was never published and `$userId` may not edit it, so it does not exist
+ * for them. Grant listings and counts about `$userId` (My access, the member and group pages) leave
+ * such a note out, as `readableNotePredicate` does.
+ */
+export const hiddenUnpublishedNoteSql = (idSql: string) =>
+  `EXISTS (SELECT 1 FROM notes n WHERE n.id = ${idSql} AND n.current_version = 0 AND NOT ${editableNotePredicate})`;
+
 /** The published version's `column` of note `n` (UNIQUE(note_id, version_number) makes it one index probe). */
 const publishedVersionColumn = (column: "title" | "created_at") =>
   `(SELECT pv.${column} FROM note_versions pv WHERE pv.note_id = n.id AND pv.version_number = n.current_version)`;
