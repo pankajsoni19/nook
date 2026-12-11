@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { installDom } from "./support/dom";
 import { browser, emulate, fakeServer, key, mountMessages, typeInto, useMessagesHarnessCleanup, wait, type FakeData } from "./support/messagesHarness";
-import { BOT, CHANNEL_ID, channelView, ME, message, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
+import { BOT, CHANNEL_ID, channelView, ME, message, messageId, PRIYA, SHORT_ID, summary } from "./support/messagesFixtures";
 import type { ChannelYou, MessageFile, MessageView } from "../shared/messages";
 
 /**
@@ -126,6 +126,55 @@ describe("a pasted @channel asks too (MSG-I 3, T811)", () => {
     await view.click([...asked.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!);
     await view.waitFor(() => dialog() ? null : true);
     expect(patches().length).toBe(0);
+  });
+});
+
+describe("the quick reply on a Threads card asks before @channel (MSG-I review, D1618)", () => {
+  const ROOT = messageId(1);
+  const brief = { id: CHANNEL_ID, shortId: SHORT_ID, kind: "public", name: "engineering", title: "engineering", people: [], href: `/messages/${SEGMENT}` } as never;
+  const threadsData = (memberCount: number) => {
+    const root = message(1, { markdown: "Root question", following: true, threadUnread: 1, replyCount: 1 });
+    const replies = [message(2, { threadRootId: ROOT, markdown: "First answer" })];
+    const fake = data([root], { b: { mentionable: [{ ...PRIYA, member: true }], threads: [{ root, latestReplies: replies, unread: 1, channel: brief }] } });
+    fake.threads[ROOT] = replies;
+    fake.views[0] = { ...fake.views[0]!, memberCount, you: { ...fake.views[0]!.you, canMentionChannel: true } };
+    return fake;
+  };
+  const posts = (server: ReturnType<typeof fakeServer>) => server.callsTo("POST", /\/messages\/channels\/[^/]+\/messages$/);
+  const dialog = () => q(".app-confirm-layer [role='dialog']");
+  const box = () => q(".msg-thread-card .msg-quick-reply-input") as HTMLTextAreaElement | null;
+  const stored = `@[channel](channel:${CHANNEL_ID}) heads up`;
+  const openThreads = async (fake: FakeData) => {
+    emulate({});
+    const server = fakeServer(fake);
+    const view = await mountMessages({ role: "admin", path: ["threads"] });
+    return { view, server, input: await view.waitFor(() => box()) };
+  };
+
+  test("in a large conversation it asks; Cancel keeps the text; Send sends it", async () => {
+    const { view, server, input } = await openThreads(threadsData(36));
+    await typeInto(input, stored);
+    await key(input, { key: "Enter" });
+    const asked = await view.waitFor(() => dialog());
+    expect(asked.querySelector("h2")?.textContent).toBe("Notify all 35 people in #engineering?");
+    expect(posts(server).length).toBe(0);
+    await view.click([...asked.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!);
+    await view.waitFor(() => dialog() ? null : true);
+    expect(posts(server).length).toBe(0);
+    expect(box()!.value).toBe(stored);
+    await key(box()!, { key: "Enter" });
+    const again = await view.waitFor(() => dialog());
+    await view.click([...again.querySelectorAll("button")].find((button) => button.textContent === "Send")!);
+    await view.waitFor(() => posts(server).length === 1 ? true : null);
+    expect(posts(server)[0]!.body).toMatchObject({ markdown: stored, threadRootId: ROOT });
+  });
+
+  test("in a small conversation it sends without a question", async () => {
+    const { view, server, input } = await openThreads(threadsData(5));
+    await typeInto(input, stored);
+    await key(input, { key: "Enter" });
+    await view.waitFor(() => posts(server).length === 1 ? true : null);
+    expect(dialog()).toBeNull();
   });
 });
 

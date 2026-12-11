@@ -61,6 +61,8 @@ export type QuickReplyHost = {
   prepare: (text: string, stored: (text: string) => string) => string | null;
   /** Sends a reply in the thread; its clientId. */
   send: (thread: FollowedThread, markdown: string) => string;
+  /** MSG-I review (D1618): whether to send (the composer's `@channel` question for the thread's conversation); `texts` as typed and as sent; `true` at once when there is nothing to ask. */
+  askChannel: (thread: FollowedThread, texts: string[], opener: HTMLElement | null) => true | Promise<boolean>;
   retry: (clientId: string) => void;
   discard: (clientId: string) => void;
   usePending: (rootId: string) => readonly PendingMessage[];
@@ -262,9 +264,17 @@ function QuickReply({ host, thread, shared, onSent }: { host: QuickReplyHost; th
     if (ref.current && opened.text) grow(ref.current);
     return () => save.current();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // MSG-I review (D1618): one question at a time; Cancel keeps the text in the box.
+  const asking = useRef(false);
   const send = () => {
     const text = host.prepare(value, emoji.stored);
-    if (text === null) return;
+    if (text === null || asking.current) return;
+    const answer = host.askChannel(thread, [value, text], ref.current);
+    if (answer === true) { sendNow(text); return; }
+    asking.current = true;
+    void answer.then((yes) => { asking.current = false; if (yes) sendNow(text); }, () => { asking.current = false; });
+  };
+  const sendNow = (text: string) => {
     onSent(host.send(thread, text));
     if (ref.current) { ref.current.value = ""; grow(ref.current); }
     setValue("");

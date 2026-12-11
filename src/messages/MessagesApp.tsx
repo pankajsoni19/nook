@@ -34,7 +34,7 @@ import { agentsHint } from "../ui/mentions/mentionTokensModel";
 import { mentionsRowCount, threadActivityMark, threadLiveKey, threadReadDue, threadsUnreadCount } from "./viewsModel";
 import type { ViewShared } from "./Views";
 import { firstUnreadSeq, repliesLabel, type PendingMessage } from "./timelineModel";
-import { channelKeysAllowed, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
+import { asksChannelMention, channelKeysAllowed, lastChannelKey, navigationKeyAction, readDraft, sendableText, writeDraft, type ComposerAction } from "./composerModel";
 import { useMessageStream, type StreamState } from "./useMessageStream";
 import { beginSwitch, endSwitch } from "./perf";
 import { cardBlockedReason } from "./cardActionsModel";
@@ -371,6 +371,17 @@ export default function MessagesApp(props: WorkspaceAppProps) {
       useSuggest: useComposerSuggest,
       prepare: (text, stored) => { const typed = sendableText(text); return typed === null ? null : sendableText(stored(typed)); },
       send: (thread, markdown) => store.replyFromCard(thread.channel.id, thread.root.id, markdown).clientId,
+      // MSG-I review (D1618): an `@channel` for the thread's own large conversation asks first, as in the composer.
+      askChannel: (thread, texts, opener) => {
+        if (!texts.some((text) => text.includes("@channel") || text.includes("(channel:"))) return true;
+        return (async () => {
+          const view = store.state.caches[thread.channel.id]?.view ?? await store.loadChannel(thread.channel.id).catch(() => null);
+          if (!view) return true;
+          const rule = channelMentionRule(view);
+          if (!texts.some((text) => asksChannelMention(text, rule, view.id))) return true;
+          return askChannelMention({ confirm: confirm.ask }, channelWhere(view, me.id))(rule.reach, opener);
+        })();
+      },
       retry: (clientId) => store.retry(clientId),
       discard: (clientId) => store.discard(clientId),
       usePending: (rootId) => useMessagesState(store, (state) => state.threads[rootId]?.pending ?? NO_PENDING),

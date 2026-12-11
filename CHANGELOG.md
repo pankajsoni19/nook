@@ -9,6 +9,8 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - **Text files have their own kind.** `.txt`, `.md`, `.rtf`, `.log` and similar files are now **Text**, with their own icon and filter; **Document** is for Word, OpenDocument and Pages files.
 - **The message box on phones.** When the box is narrow (a phone, the thread pane), attach, formatting and emoji sit on a row under the text with Send on the right, so the text gets the full width. Wide boxes are unchanged.
 - **Pasted `@channel` asks first.** Pasting a message that already holds the channel mention asks the same "Notify all N people?" question as picking `@channel` from the list.
+- **Quick replies ask before `@channel` too.** A reply typed on a Threads card that mentions `@channel` in a large conversation asks "Notify all N people?" first, as the message box does; Cancel keeps your text.
+- **Links can't hide mentions.** An `@` in front of a link no longer turns the link's text into a mention, and `@channel` inside a link's text no longer asks to notify everyone (it never notified anyone).
 - **A mention inside a link is not a mention.** An `@name` written inside a link's text stays part of the link: nobody is notified and no chip is drawn.
 - A thread address that is not a real thread id says **This thread is not available** at once.
 - An archived channel's intro no longer shows the `#` box or invites you to post.
