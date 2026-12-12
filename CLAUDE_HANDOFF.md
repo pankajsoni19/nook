@@ -1,3 +1,6 @@
+> **Superseded by [AGENTS.md](AGENTS.md) on 2026-12-12.** Kept for history only.
+> Its repository state and wave list are out of date; read AGENTS.md and TODO.md instead.
+
 # Nook Claude Code handoff
 
 Use this file as the entry point for continuing development in Claude Code. The detailed architecture, security invariants, API contracts, and acceptance tests are already tracked in:

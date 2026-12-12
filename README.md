@@ -174,6 +174,8 @@ Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [
 - [docs/USING.md](docs/USING.md): the user guide for every app and module, the sidebar, the Bin, Team, Chat, Messages (with its agent and webhook interfaces), and MCP keys.
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): configuration reference, storage, backup and restore, upgrades, and development setup.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the server, storage, and client fit together.
+- [docs/DESIGN.md](docs/DESIGN.md): the design system for the interface.
 - [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md), [docs/plan/](docs/plan/), and [TODO.md](TODO.md): plan, API contracts, threat model, and tracker.
+- [AGENTS.md](AGENTS.md): read first if you work on Nook: the team of agents, the standing rules and their reasons.
 
 Built by [Pankaj Soni](https://github.com/pankajsoni19).
