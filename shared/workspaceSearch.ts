@@ -38,6 +38,8 @@ export type SearchSection = {
   code?: string;
   /** With `SEARCH_BUSY`: `cooldown` (the caller's own pause after a too-slow search), `own_limit` or `server_busy`. */
   reason?: string;
+  /** With reason `cooldown`: the seconds left of the pause (as the 429's Retry-After says). */
+  retryAfter?: number;
 };
 
 export type AllSearchResponse = { sections: SearchSection[] };

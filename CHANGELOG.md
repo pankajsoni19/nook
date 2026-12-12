@@ -2,6 +2,10 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+- **The search pause counts down.** After a search of yours ran too long, the notice in the command palette, the Notes search page, Files and **Link to work** now counts the seconds left and then says "You can search again now." Screen readers hear it when it shows and when it ends, not every second.
+
 ## v0.60.0 — 2026-12-12
 
 Back and Forward in Messages return you to where you were in Threads, Mentions, Search and the pins, the formatting row fits a phone, note comment counts cover every thread, and a calendar event ending at midnight no longer shows "Until 00:00" on its last day.

@@ -147,6 +147,15 @@ test("D1752: a search stopped as too slow, or refused during the person's pause,
   expect(performance.now() - started).toBeLessThan(2_000);
   expect(api.calls.filter((call) => call.path === searchPath("paused"))).toHaveLength(1);
   expect(textOf()).not.toContain("Searching file text…");
+  // BL-8: the pause counts down (SearchPauseNotice): the live region says it once, never as an alert.
+  const notice = document.querySelector("#file-list .search-pause")!;
+  expect(notice.querySelector("[aria-hidden=\"true\"]")!.textContent).toBe(paused);
+  expect(notice.querySelector("[aria-live=\"polite\"]")!.textContent).toBe(paused);
+  expect([...document.querySelectorAll("[role=\"alert\"]")].some((node) => node.textContent?.includes("paused"))).toBe(false);
+  // A new answer replaces it.
+  await typeFilter(view, "slow");
+  await view.waitFor(() => textOf().includes(slow));
+  expect(document.querySelector(".search-pause")).toBeNull();
 });
 
 test("D2: \"No matches\" only once the text search has found nothing too, and its words say both were searched", async () => {

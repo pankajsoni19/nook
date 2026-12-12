@@ -15,6 +15,7 @@ import { SEARCH_MAX_CHARS, type NoteSearchHit } from "../search/searchApi";
 import type { useNoteSearch } from "../search/useNoteSearch";
 import { WhiteboardSearchResults, type useWhiteboardSearch } from "../search/WhiteboardSearchResults";
 import { FileSearchResults, type useFileSearch } from "../search/FileSearchResults";
+import { SearchPauseNotice, type SearchPause } from "../ui/SearchPauseNotice";
 import { mcpDraftBadge } from "../noteFinalization";
 import { ShellMenuButton, ShellSidebarPortal } from "../shell/shellContext";
 import { SidebarFolderTree } from "../shell/SidebarFolderTree";
@@ -130,9 +131,15 @@ export function NoteDeleteConfirm({ title, onConfirm, onCancel }: { title: strin
  * D1752: the search page's error lines: the notes search's and the open facet's (whiteboards, files),
  * each text once (both refused alike say it once). `null` for a facet that is not shown.
  */
-export function searchErrorTexts(searches: ReadonlyArray<{ status: string; error: string } | null>): string[] {
-  const texts = searches.flatMap((each) => each && each.status === "error" && each.error ? [each.error] : []);
+export function searchErrorTexts(searches: ReadonlyArray<{ status: string; error: string; pause?: SearchPause | null } | null>): string[] {
+  const texts = searches.flatMap((each) => each && each.status === "error" && each.error && !each.pause ? [each.error] : []);
   return [...new Set(texts)];
+}
+
+/** The person's own search pause, counted down once above the list (the latest answer's, when several say it). */
+export function searchPauseShown(searches: ReadonlyArray<{ status: string; pause?: SearchPause | null } | null>): SearchPause | null {
+  const pauses = searches.flatMap((each) => each && each.status === "error" && each.pause ? [each.pause] : []);
+  return pauses.reduce<SearchPause | null>((latest, pause) => !latest || pause.at > latest.at ? pause : latest, null);
 }
 
 /** D1752: the notes list's empty state ("No notes here"); never under a failed search, whose error shows alone. */
@@ -409,6 +416,7 @@ export function NotesApp(props: NotesAppProps) {
         <ReadOnlyBanner />
         <div className="note-list">
           {searchErrorTexts([search, showingBoards ? boardSearch : null, showingFiles ? fileSearch : null]).map((text) => <p key={text} className="search-error" role="alert">{text}</p>)}
+          {(() => { const pause = searchPauseShown([search, showingBoards ? boardSearch : null, showingFiles ? fileSearch : null]); return pause && <SearchPauseNotice key={pause.at} pause={pause} className="search-error" />; })()}
           {showingBoards && boardSearch.status === "loading" && <p className="search-status" role="status">Searching whiteboards…</p>}
           {showingBoards && boardSearch.status === "ready" && <WhiteboardSearchResults results={boardSearch.results} truncated={boardSearch.truncated} relativeTime={relativeTime} onOpen={(hit) => { void openContentPath(`/whiteboards/${hit.id}`); }} />}
           {showingBoards && boardSearch.status === "ready" && !boardSearch.results.length && <div className="empty-state"><div><PenTool /></div><h2>No whiteboards match</h2><p>Names and the text on boards you can open are searched.</p></div>}

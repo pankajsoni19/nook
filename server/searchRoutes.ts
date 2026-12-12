@@ -103,7 +103,9 @@ async function searchChatHits(userId: string, role: Role, q: string, limit: numb
  * D1341 adds cards, events, and the caller's own chats; D1342 collection names ahead of row hits.
  */
 /** A section of `scope=all` that failed: a search stopped or refused by the pool says why (its code), others the generic line. */
-function sectionError(error: unknown): { error: string; code?: string; reason?: string } {
+function sectionError(error: unknown): { error: string; code?: string; reason?: string; retryAfter?: number } {
+  // The person's own pause also says its seconds, so a client can count them down (BL-8).
+  if (error instanceof SearchPoolError && error.reason === "cooldown" && error.retryAfterSeconds !== undefined) return { error: error.message, code: error.code, reason: error.reason, retryAfter: error.retryAfterSeconds };
   if (error instanceof SearchPoolError) return error.reason === undefined ? { error: error.message, code: error.code } : { error: error.message, code: error.code, reason: error.reason };
   return { error: "This section could not be searched" };
 }

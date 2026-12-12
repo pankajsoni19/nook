@@ -47,7 +47,7 @@ export function sectionsNotice(sections: ReadonlyArray<Pick<SearchSection, "code
   return undefined;
 }
 
-export const searchWork = (q: string, signal?: AbortSignal) => api<{ sections: Array<{ scope: string; label: string; results: unknown[]; code?: SearchSection["code"]; reason?: SearchSection["reason"]; error?: string }> }>(`/search?${new URLSearchParams({ scope: "all", q: q.slice(0, 200) })}`, { signal });
+export const searchWork = (q: string, signal?: AbortSignal) => api<{ sections: Array<{ scope: string; label: string; results: unknown[]; code?: SearchSection["code"]; reason?: SearchSection["reason"]; error?: string; retryAfter?: number }> }>(`/search?${new URLSearchParams({ scope: "all", q: q.slice(0, 200) })}`, { signal });
 
 /** The ⌘K palette's search across apps (D1340): the All scope's sections. One stable function (the palette's effect depends on it). */
 export const searchAllSections = (q: string, signal: AbortSignal) => api<AllSearchResponse>(`/search?${new URLSearchParams({ scope: "all", q: q.slice(0, 200) })}`, { signal }).then((body) => body.sections);

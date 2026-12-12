@@ -118,6 +118,28 @@ test("a rate limit or an outage is a status line; the local entries still work",
   expect([...document.querySelectorAll(".palette-heading")].map((heading) => heading.textContent)).toContain("Apps");
 });
 
+test("BL-8: the person's own pause counts down in the status line (heard once), and the next answer replaces it", async () => {
+  const tree = buildNavTree({ disabledModules: [], features, role: "member", active: "tasks" });
+  const entries = paletteEntries({ tree, searchNotes: true });
+  const paused = "Your last search took too long, so search is paused for you for about 20 seconds. Try more specific words.";
+  let answer: SearchSection[] = [{ scope: "notes", label: "Notes", truncated: false, results: [], error: paused, code: "SEARCH_BUSY", reason: "cooldown", retryAfter: 20 }, ...sections.slice(1, 2)];
+  const run = () => Promise.resolve(answer);
+  await render(<CommandPalette entries={entries} searchNotes search={{ run, groups: (found) => resultGroups(found, paletteResultRenderers(), shownApps(tree)) }} onRun={() => undefined} onClose={() => undefined} initialQuery="launch" />);
+  await settle();
+  const notice = document.querySelector(".palette-status.search-pause")!;
+  expect(notice.querySelector("[aria-hidden=\"true\"]")!.textContent).toBe(paused);
+  expect(notice.querySelector("[aria-live=\"polite\"]")!.textContent).toBe(paused);
+  await act(async () => { await sleep(1100); });
+  expect(notice.querySelector("[aria-hidden=\"true\"]")!.textContent).toBe(paused.replace("20 seconds", "19 seconds"));
+  expect(notice.querySelector("[aria-live=\"polite\"]")!.textContent).toBe(paused);
+  // A stopped section comes first: no countdown then.
+  answer = [{ scope: "files", label: "Files", truncated: false, results: [], error: "This search took too long and was stopped. Try more specific words.", code: "SEARCH_TOO_SLOW" }, answer[0]!];
+  await type(document.querySelector<HTMLInputElement>("input")!, "launches");
+  await settle();
+  expect(document.querySelector(".search-pause")).toBeNull();
+  expect(document.querySelector(".palette-status")!.textContent).toBe("Some apps took too long to search and were stopped. Try more specific words.");
+});
+
 test("T860: a section stopped at the deadline or not run says so in the status line; the other apps' results still show", async () => {
   const tree = buildNavTree({ disabledModules: [], features, role: "member", active: "tasks" });
   const entries = paletteEntries({ tree, searchNotes: true });

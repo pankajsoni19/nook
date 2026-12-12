@@ -3,6 +3,7 @@ import { PenTool, Users } from "lucide-react";
 import { api } from "../api";
 import { isSearchable, searchErrorMessage, SEARCH_DEBOUNCE_MS, SEARCH_MAX_CHARS, type SearchSegment } from "./searchApi";
 import { Marked } from "./Marked";
+import { searchPauseOf, type SearchPause } from "../ui/SearchPauseNotice";
 import "./search.css";
 
 /**
@@ -12,7 +13,7 @@ import "./search.css";
  */
 
 export type WhiteboardSearchHit = { id: string; name: string; title: SearchSegment[]; snippet: SearchSegment[]; owner_name: string; is_owner: 0 | 1; updated_at: string };
-type State = { key: string; status: "ready" | "error"; results: WhiteboardSearchHit[]; truncated: boolean; error: string };
+type State = { key: string; status: "ready" | "error"; results: WhiteboardSearchHit[]; truncated: boolean; error: string; pause?: SearchPause | null };
 
 export const whiteboardSearchPath = (query: string, limit = 20) =>
   `/search?${new URLSearchParams({ q: query.slice(0, SEARCH_MAX_CHARS), scope: "whiteboards", limit: String(limit) })}`;
@@ -28,12 +29,12 @@ export function useWhiteboardSearch(query: string, enabled: boolean) {
     const timer = window.setTimeout(() => {
       api<{ results: WhiteboardSearchHit[]; truncated: boolean }>(whiteboardSearchPath(query), { signal: controller.signal })
         .then((response) => setLoaded({ key, status: "ready", results: response.results, truncated: response.truncated, error: "" }))
-        .catch((reason: unknown) => { if (!controller.signal.aborted) setLoaded({ key, status: "error", results: [], truncated: false, error: searchErrorMessage(reason) }); });
+        .catch((reason: unknown) => { if (!controller.signal.aborted) setLoaded({ key, status: "error", results: [], truncated: false, error: searchErrorMessage(reason), pause: searchPauseOf(reason) }); });
     }, SEARCH_DEBOUNCE_MS);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [active, key]);
   const current = loaded && loaded.key === key ? loaded : null;
-  return { active, status: !active ? "idle" as const : current?.status ?? "loading" as const, results: current?.results ?? [], truncated: current?.truncated ?? false, error: current?.error ?? "" };
+  return { active, status: !active ? "idle" as const : current?.status ?? "loading" as const, results: current?.results ?? [], truncated: current?.truncated ?? false, error: current?.error ?? "", pause: current?.pause ?? null };
 }
 
 export function WhiteboardSearchResults({ results, truncated, relativeTime, onOpen }: {

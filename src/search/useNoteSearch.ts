@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
+import { searchPauseOf, type SearchPause } from "../ui/SearchPauseNotice";
 import { isSearchable, searchErrorMessage, searchNotes, SEARCH_DEBOUNCE_MS, type NoteSearchHit } from "./searchApi";
 
-type Loaded = { key: string; status: "ready" | "error"; results: NoteSearchHit[]; truncated: boolean; error: string };
+type Loaded = { key: string; status: "ready" | "error"; results: NoteSearchHit[]; truncated: boolean; error: string; pause?: SearchPause | null };
 export type NoteSearchState = {
   active: boolean;
   status: "idle" | "loading" | "ready" | "error";
   results: NoteSearchHit[];
   truncated: boolean;
   error: string;
+  /** The person's own search pause (a 429 `cooldown`), counted down by SearchPauseNotice. */
+  pause: SearchPause | null;
 };
 
 // Full-text search once typing pauses. A newer query (or scope, or `refresh` key) aborts the
@@ -29,7 +32,7 @@ export function useNoteSearch(query: string, folder: string, refresh: string): N
         .then((response) => setLoaded({ key, status: "ready", results: response.results, truncated: response.truncated, error: "" }))
         .catch((reason: unknown) => {
           if (controller.signal.aborted) return;
-          setLoaded({ key, status: "error", results: [], truncated: false, error: searchErrorMessage(reason) });
+          setLoaded({ key, status: "error", results: [], truncated: false, error: searchErrorMessage(reason), pause: searchPauseOf(reason) });
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => {
@@ -45,6 +48,7 @@ export function useNoteSearch(query: string, folder: string, refresh: string): N
     status: !active ? "idle" : current?.status ?? "loading",
     results: current?.results ?? [],
     truncated: current?.truncated ?? false,
-    error: current?.error ?? ""
+    error: current?.error ?? "",
+    pause: current?.pause ?? null
   };
 }
