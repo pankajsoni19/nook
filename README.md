@@ -150,7 +150,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.58.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.59.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -162,11 +162,11 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.58.0):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.59.0; no migration and no new settings, so upgrading needs no steps):
 
-- **Bookings past midnight**: when a day's hours run to 24:00 and the next day's start at 00:00, a late call such as 60 minutes at 23:30 is offered and can be booked; its end shows its own date everywhere, and a date override can now end at midnight.
-- **Calendar and Messages**: a timed event crossing midnight shows "Until 00:30" on its second day in the month view; files other than images in Messages show an icon for their type (images still show the image).
-- No migration and no new settings; upgrading needs no steps. On 0.56.0 or earlier, read the v0.57.0 notes too.
+- **Drafts stay private**: people who can only view or comment on a note no longer see a draft's title or its last-saved time, only the published version's, and a note that was never published no longer appears to them at all.
+- **Messages on phones**: the message box gives your text the full width, with attach, formatting and emoji on a row beneath; files show on Threads cards and in Mentions; text files have their own icon.
+- **Bookings**: lengths up to 8 hours, a "+1" mark on times that end the next day, the chosen length survives a reload, and **Book another time** on the confirmation.
 
 ## Documentation
 

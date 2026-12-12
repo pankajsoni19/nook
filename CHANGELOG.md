@@ -2,7 +2,16 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.59.0 — 2026-12-12
+
+People who can only view or comment on a note no longer see its draft's title or a note that was never published, the message box on phones gives your text the full width, files show on Threads cards and in Mentions, and bookings offer lengths up to 8 hours.
+
+**Notes**
+
+- **Readers no longer see "Draft saved".** On a note shared with you to view or comment, the header showed "Draft saved" whenever the owner had unpublished changes, which told you a draft existed. It now shows the published version you are reading; only the owner and editors see that a draft is waiting.
+- **Readers see a note's published title and time, never the draft's.** When the owner or an editor was working on a draft, people who can only view or comment saw the draft's new title and its last-saved time in the notes list, on the note, in search, in collection links and in other places that name the note, while the text was still the published version. Everywhere now shows them the published title and the time it was published, and lists shared with them keep their order while someone edits a draft.
+- **A note that was never published is hidden from readers.** A note still in its first draft no longer appears in a shared folder's list, search, or counts for people who cannot edit it, and opening its link says "Note not found", the same as for a note you cannot see. It appears for them once it is published. The owner and editors see it as before.
+- **The @ list in note comments no longer covers the Comment button.** Typing @ in a note's comment or reply box opened the list of people over the box's Comment, Reply and attach buttons. The list now opens above the line you are typing on (or, with no room there, below the buttons), on phones and computers.
 
 **Messages**
 
@@ -23,22 +32,6 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - **When part of Messages can't load.** If the edit box's code fails, the edit stays in place with the notice inside it, Retry has the focus, Escape closes the edit, and a working Retry brings the box back with what you typed. The `@` list's notice sits directly above the message box instead of floating over the conversation.
 - If the code for cards is slow to arrive, the conversation shows after about 1.5 seconds and the card fills in; a menu opened from the keyboard before its list arrived shows "Loading…" and Escape closes it.
 - On a phone, the attach menu opens on the screen again (it opened off its left edge in the narrow message box).
-**Notes**
-
-- **Readers no longer see "Draft saved".** On a note shared with you to view or comment, the header showed "Draft saved" whenever the owner had unpublished changes, which told you a draft existed. It now shows the published version you are reading; only the owner and editors see that a draft is waiting.
-- **Readers see a note's published title and time, never the draft's.** When the owner or an editor was working on a draft, people who can only view or comment saw the draft's new title and its last-saved time in the notes list, on the note, in search, in collection links and in other places that name the note, while the text was still the published version. Everywhere now shows them the published title and the time it was published, and lists shared with them keep their order while someone edits a draft.
-- **A note that was never published is hidden from readers.** A note still in its first draft no longer appears in a shared folder's list, search, or counts for people who cannot edit it, and opening its link says "Note not found", the same as for a note you cannot see. It appears for them once it is published. The owner and editors see it as before.
-- **The @ list in note comments no longer covers the Comment button.** Typing @ in a note's comment or reply box opened the list of people over the box's Comment, Reply and attach buttons. The list now opens above the line you are typing on (or, with no room there, below the buttons), on phones and computers.
-
-**Sidebar**
-
-- **The ☰ dot on phones shows unread messages too.** The dot on the menu button lit only for the Inbox and Notifications; unread Messages showed only once you opened the menu, and were checked only while it was open. The unread count is now checked with the menu closed too (as often as before, and not while the tab is in the background), and the dot lights whenever an app in the menu shows a badge.
-
-- **Easier to tap: the timer's Stop button and the Bin's buttons.** On a phone the running timer's Stop and Pause buttons now take a full-size tap area while the timer looks the same, and the Bin's Restore and Delete forever buttons have the same side spacing as the app's other buttons.
-
-**Forms**
-
-- **Form search through an API key limited to some forms finds all of them.** The assistant's form search with a key that may see only chosen forms could return fewer of them than match, or none, when many other forms matched too. It now searches only the forms the key may see, so the limit counts those.
 
 **Bookings**
 
@@ -49,6 +42,18 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - **Booking notifications say when.** The notifications for a new, pending, rescheduled or cancelled booking now end with the start in your time zone, for example "New booking: Intro call with Ana Silva · Tue 3 Mar, 09:30", and the end too when it is on the next day.
 - **Reloading the booking form keeps the length you chose.** On a booking type with several lengths (for example 30 minutes or 1 hour), choosing 1 hour, picking a time and then reloading the page (or going Back and Forward after a reload) brought the form back with the first length, so it would have booked 30 minutes. The page now remembers the length with the time and the time zone. A damaged or unexpected saved page state now opens the time picker instead of failing.
 - **Older date overrides that end at 23:59 now run to midnight.** Before v0.58.0 the date override form saved "to midnight" as 23:59, so those evenings lost their last times and could never continue past midnight. A date override ending at exactly 23:59 now means the end of the day everywhere (the public page, your own views, rescheduling, the MCP tools) and is shown as 24:00; nothing needs saving again. This also applies to an override sent through the API with an end of 23:59.
+
+**Sidebar**
+
+- **The ☰ dot on phones shows unread messages too.** The dot on the menu button lit only for the Inbox and Notifications; unread Messages showed only once you opened the menu, and were checked only while it was open. The unread count is now checked with the menu closed too (as often as before, and not while the tab is in the background), and the dot lights whenever an app in the menu shows a badge.
+
+**Timer and Bin**
+
+- **Easier to tap: the timer's Stop button and the Bin's buttons.** On a phone the running timer's Stop and Pause buttons now take a full-size tap area while the timer looks the same, and the Bin's Restore and Delete forever buttons have the same side spacing as the app's other buttons.
+
+**Forms**
+
+- **Form search through an API key limited to some forms finds all of them.** The assistant's form search with a key that may see only chosen forms could return fewer of them than match, or none, when many other forms matched too. It now searches only the forms the key may see, so the limit counts those.
 
 **Reports**
 
@@ -63,6 +68,25 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 - **The keyboard shortcuts sheet and Customize sidebar close on Back.** With either open, the browser's Back (or a phone's back gesture) closes the sheet and keeps you on the page; Forward opens it again. Closing it with × or Escape leaves nothing extra in the history.
 - **Back closes the emoji, mention and / lists while you write.** In a note, a card description or a comment, Back with the `:` emoji list, the @ list or the / menu open now closes just the list and keeps you on the page with what you typed; the next Back leaves the page as before. After picking from a list, one Back leaves the page.
+
+**Behaviour changes**
+
+- A viewer or commenter invited to a note before its first publish gets no "shared with you" mail, either then or when the note is published.
+- The notes list breaks ties between notes with the same time by their id, so its order no longer changes between loads.
+- A mention written inside a link's text no longer notifies anyone.
+
+**Known issues**
+
+- The last fixes in this release (to how access to notes is listed, and three fixes in Messages after their review) are covered by tests but had no second review.
+- Not checked: whether a reader can fetch an attachment that is referenced only by a draft of a published note, and whether push notification payloads and the S3 storage mode can still carry a draft's title.
+- The phone changes were tried in Chrome's phone emulation only, not on real phones (on-screen keyboard, Android's back button).
+- Co-hosts in another time zone get the time in booking notifications in the main host's time zone.
+- The search residual from v0.57.2 still applies: under a deliberate attack by several accounts working together, some ordinary searches are refused as busy.
+- The Litestream restore process (restore drill and `restore --from litestream`) still receives the server's whole environment.
+
+**Upgrading**
+
+- No migration and no new settings; upgrading needs no steps beyond the usual. If you are on 0.56.0 or earlier, read *Upgrading to 0.57.0* first. Pull, rebuild with `APP_VERSION=0.59.0`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0590).
 
 ## v0.58.0 — 2026-12-11
 
