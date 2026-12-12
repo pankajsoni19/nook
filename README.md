@@ -150,7 +150,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.60.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.60.1 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -162,11 +162,11 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.60.0; no migration and no new settings):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.60.1; no migration and no new settings):
 
-- **Messages**: Back and Forward return you to where you were in Threads, Mentions, Search and the pins; the formatting row wraps to two lines on phones instead of scrolling sideways.
-- **Note comments**: the Open and Resolved counts cover every thread, and @mentions and Reply are 44 px taps on phones; the Access menu shows its hints in full.
-- **Calendar**: an event ending at midnight no longer shows "Until 00:00" on its last whole day.
+- **Messages**: Back to Threads, Mentions or Search returns you to your place even past the first page.
+- **Search**: the pause notice counts down the seconds in the command palette, the Notes search page, Files and "Link to work", then says you can search again.
+- **Docs site**: the "What's new" label matches the version again.
 
 ## Documentation
 

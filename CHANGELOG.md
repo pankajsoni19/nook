@@ -2,10 +2,36 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.60.1 — 2026-12-12
 
-- Messages: Back to Threads, Mentions or Search after scrolling far down now returns you to your place even past the first page (it loads the pages in between, and stops as soon as you scroll or tap yourself).
+Back to Threads, Mentions or Search in Messages now returns you to your place even past the first page, and the search pause counts down the seconds until you can search again.
+
+**Messages**
+
+- **Back finds your place past the first page.** Going Back to Threads, Mentions or Search after scrolling far down now returns you to your place even past the first page: it loads the pages in between, and stops as soon as you scroll or tap yourself.
+
+**Search**
+
 - **The search pause counts down.** After a search of yours ran too long, the notice in the command palette, the Notes search page, Files and **Link to work** now counts the seconds left and then says "You can search again now." Screen readers hear it when it shows and when it ends, not every second.
+- For API clients: in a search across all apps (`scope=all`), a section refused because of your own pause now also carries `retryAfter`, the seconds left to wait.
+
+**Fixed in the release itself**
+
+- The docs site's "What's new" label still said v0.59.0 in v0.60.0, which made one docs test fail on the v0.60.0 commit; corrected here.
+
+**Known issues**
+
+- The scroll restore fix and the search countdown had no independent review.
+- The countdown was checked in a browser with an intercepted response, not a real server pause; the Notes search page and **Link to work** notices are covered by unit tests only.
+- In the command palette, when the whole search request is refused, the notice still says "Searching too quickly…" with no countdown.
+- A draft's title is still saved as the note's stored title. Readers have been shown only the published title since v0.59.0; removing the draft title at the source needs a migration and is planned as its own change.
+- The changes were not tried on real phones.
+- The search residual from v0.57.2 still applies: under a deliberate attack by several accounts working together, some ordinary searches are refused as busy.
+- The Litestream restore process (restore drill and `restore --from litestream`) still receives the server's whole environment.
+
+**Upgrading**
+
+- No migration and no new settings; upgrading needs no steps beyond the usual. If you are on 0.56.0 or earlier, read *Upgrading to 0.57.0* first. Pull, rebuild with `APP_VERSION=0.60.1`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0601).
 
 ## v0.60.0 — 2026-12-12
 
