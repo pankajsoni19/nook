@@ -6,6 +6,8 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 
 - Calendar month view: an event that ends at midnight no longer shows "Until 00:00" on the whole day before.
 - Note comments: the Open and Resolved counts cover every thread of the note, not only the newest 500.
+- Note comments on phones: @mentions and Reply are easier to tap, and the note's ⋯ menu entries are full-size taps.
+- Menus with hints (such as the Access level menu) show the whole hint: a long one wraps to a second line instead of being cut.
 
 ## v0.59.0 — 2026-12-12
 

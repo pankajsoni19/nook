@@ -158,6 +158,10 @@ function DropdownPopup({ anchorRef, onClose, search, footer, children, minRoom }
       const style = popup.style;
       // Measure the natural size at the trigger's width, without the previous height cap.
       style.maxHeight = "";
+      // At the viewport's left edge, so a trigger near the right edge does not squeeze the natural width
+      // (the Access level hints were cut at 1280, BL-7); the placement then moves it back.
+      style.left = "0px";
+      style.maxWidth = `${Math.max(0, window.innerWidth - 16)}px`;
       style.minWidth = `${Math.min(rect.width, window.innerWidth - 16)}px`;
       const placement = placePopover(
         { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
