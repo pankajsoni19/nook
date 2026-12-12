@@ -185,6 +185,8 @@ describe("people and links", () => {
     await search("paused");
     await view.waitFor(() => text().includes("Your last search took too long, so search is paused for you for about 42 seconds. Try more specific words."));
     expect(text()).not.toContain("Too many searches");
+    // BL-8: it counts down (its seconds read from the words when the section gives no number).
+    expect(document.querySelector(".nook-picker-hint.search-pause [aria-live=\"polite\"]")!.textContent).toContain("about 42 seconds");
     await search("none");
     await view.waitFor(() => text().includes("Nothing found you can open."));
     expect(text()).not.toContain("Too many searches");

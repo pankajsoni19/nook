@@ -5,6 +5,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 ## Unreleased
 
 - Messages: Back to Threads, Mentions or Search after scrolling far down now returns you to your place even past the first page (it loads the pages in between, and stops as soon as you scroll or tap yourself).
+- **The search pause counts down.** After a search of yours ran too long, the notice in the command palette, the Notes search page, Files and **Link to work** now counts the seconds left and then says "You can search again now." Screen readers hear it when it shows and when it ends, not every second.
 
 ## v0.60.0 — 2026-12-12
 

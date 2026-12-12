@@ -14,6 +14,7 @@ import { canRenameFolder, InlineRenameField, useFolderRename } from "../shell/fo
 import { ReportOverflowMenu } from "../reports/reportCommands";
 import { countByFolder } from "../shell/folderTree";
 import { readFilesHistorySnapshot, type FilesNavigationSnapshot, type FilesPanel } from "../filesNavigation";
+import { SearchPauseNotice } from "../ui/SearchPauseNotice";
 import { FILE_SEARCH_WANT, FileSearchResults, FILES_TEXT_DEBOUNCE_MS, matchedText, useFileSearch, type FileSearchHit } from "../search/FileSearchResults";
 import { closedPreviewTarget, documentInFolder, filesRoute, resolveFilesPanel, resolveFilesRoute, type FilesRoute } from "../filesRoute";
 import { isMobileViewport } from "../mobileNavigation";
@@ -1059,7 +1060,8 @@ export function FilesApp({ userId, displayName, navigate, flash, onHome, onSetti
         </div>}
         {data && inFolder.length > 0 && textSearch.active && textSearch.status === "error" && <div role="listitem" className="file-text-hits file-text-status file-text-error">
           {/* D1752: a search stopped at the deadline or refused says so in the server's words (more specific words; when to try again). */}
-          <p className="file-text-hits-title" role="alert">{textSearch.code ? textSearch.error : "Couldn’t search file text."}</p>
+          {textSearch.pause ? <SearchPauseNotice key={textSearch.pause.at} pause={textSearch.pause} className="file-text-hits-title" />
+            : <p className="file-text-hits-title" role="alert">{textSearch.code ? textSearch.error : "Couldn’t search file text."}</p>}
           <button type="button" className="secondary-button" onClick={textSearch.retry}><RotateCcw aria-hidden="true" />Try again</button>
         </div>}
         {data && inFolder.length > 0 && !visible.length && !textHits.length && (textSearch.status === "idle" || textSearch.status === "ready") && <div className="empty-state"><div><Search /></div><h2>No matches</h2>

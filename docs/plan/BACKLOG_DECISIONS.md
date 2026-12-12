@@ -863,3 +863,12 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** *build it now without a column, reading the draft title from the FTS draft row* (pro: no migration; con: FTS rows are a search index, rebuilt and repaired on their own schedule, and every list would join it; a wrong source of truth); *build it with the column* (pro: removes the residual; con: a migration, outside this wave's rules).
 - **Fit:** D1764, T862, the D1764 follow-up line in TODO.md (kept, with this cost).
 - **Status:** deferred.
+
+## D1771: the search pause's seconds travel as a number in `scope=all` sections too
+
+- **Date:** 2026-12-12. **Decided by:** worker (BACKLOG, BL-8).
+- **Context:** the person's own search pause (`SEARCH_BUSY`, reason `cooldown`) showed the server's fixed words ("…paused for you for about N seconds…") on every surface, so the number never moved. A single search's 429 carries `Retry-After`; a `scope=all` section (⌘K, Link to work) carried only the words.
+- **Decision:** a refused section with reason `cooldown` also carries `retryAfter` (the same seconds as its words). One shared notice (`src/ui/SearchPauseNotice.tsx`) counts down from when the answer arrived, ticking on whole seconds, then says "You can search again now."; the ticking text is `aria-hidden` and a polite, atomic status region changes twice (shown, ended). It never searches by itself: Files' single silent retry for a Retry-After of at most 5 s is unchanged, and a pause (20 s or more) is never retried. Other reasons and `SEARCH_TOO_SLOW` keep their fixed words; in ⌘K and Link to work a stopped section's notice still comes first and shows no countdown.
+- **Alternatives:** *read the seconds from the words on the client* (pro: no contract change; con: couples the client to the server's English; kept only as a fallback for a section without the number); *put the countdown in each surface* (con: four copies of a timer).
+- **Fit:** T860, D1752, D1739.
+- **Status:** decided.

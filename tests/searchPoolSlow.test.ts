@@ -90,7 +90,11 @@ describe("a search that ranks too slowly", () => {
     const notes = sections.find((section) => section.scope === "notes")!;
     expect(notes.error).toBeUndefined();
     // After the stop, that person's later sections are refused while the cooldown lasts, and say so.
-    for (const section of sections.slice(sections.indexOf(files) + 1).filter((each) => each.code)) expect(section).toMatchObject({ code: "SEARCH_BUSY", reason: "cooldown", error: expect.stringMatching(/^Your last search took too long, so search is paused for you for about \d+ seconds\./) });
+    const refused = sections.slice(sections.indexOf(files) + 1).filter((each) => each.code) as Array<{ error: string; retryAfter?: number }>;
+    expect(refused.length).toBeGreaterThan(0);
+    // BL-8: the seconds also come as a number, the same as the words say, so the page can count them down.
+    for (const section of refused) expect(section.error.includes(`about ${section.retryAfter} seconds`) && typeof section.retryAfter === "number").toBe(true);
+    for (const section of refused) expect(section).toMatchObject({ code: "SEARCH_BUSY", reason: "cooldown", error: expect.stringMatching(/^Your last search took too long, so search is paused for you for about \d+ seconds\./) });
     expect(sections.filter((section) => section.code === undefined && section.error)).toEqual([]);
   }, 30_000);
 

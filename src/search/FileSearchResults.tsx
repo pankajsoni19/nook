@@ -3,6 +3,7 @@ import { FileText, Users } from "lucide-react";
 import { api, ApiError } from "../api";
 import { isSearchable, searchErrorMessage, searchPoolCode, SEARCH_DEBOUNCE_MS, SEARCH_MAX_CHARS, type SearchSegment } from "./searchApi";
 import { Marked } from "./Marked";
+import { searchPauseOf, type SearchPause } from "../ui/SearchPauseNotice";
 import "./search.css";
 
 /**
@@ -16,7 +17,7 @@ export type FileSearchHit = {
   id: string; name: string; title: SearchSegment[]; snippet: SearchSegment[]; folder_id: string | null; mime_type: string; size_bytes: number;
   owner_name: string; is_owner: 0 | 1; updated_at: string;
 };
-type State = { key: string; status: "ready" | "error"; results: FileSearchHit[]; truncated: boolean; capped: boolean; canMore: boolean; error: string; code?: ReturnType<typeof searchPoolCode> };
+type State = { key: string; status: "ready" | "error"; results: FileSearchHit[]; truncated: boolean; capped: boolean; canMore: boolean; error: string; code?: ReturnType<typeof searchPoolCode>; pause?: SearchPause | null };
 
 export const fileSearchPath = (query: string, limit = 20, offset = 0) =>
   `/search?${new URLSearchParams({ q: query.slice(0, SEARCH_MAX_CHARS), scope: "files", limit: String(limit), ...(offset ? { offset: String(offset) } : {}) })}`;
@@ -157,7 +158,7 @@ export function useFileSearch(query: string, enabled: boolean, count?: (hit: Fil
           return run();
         })
         .then((response) => { if (!signal.aborted) setLoaded({ key, status: "ready", ...response, error: "" }); })
-        .catch((reason: unknown) => { if (!signal.aborted) setLoaded({ key, status: "error", results: [], truncated: false, capped: false, canMore: false, error: searchErrorMessage(reason), code: searchPoolCode(reason) }); });
+        .catch((reason: unknown) => { if (!signal.aborted) setLoaded({ key, status: "error", results: [], truncated: false, capped: false, canMore: false, error: searchErrorMessage(reason), code: searchPoolCode(reason), pause: searchPauseOf(reason) }); });
     }, debounceMs);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [active, key, attempt]);
@@ -178,7 +179,7 @@ export function useFileSearch(query: string, enabled: boolean, count?: (hit: Fil
   }, [current, key, query, more]);
   useEffect(() => () => moreRef.current?.abort(), []);
   const moreStatus = more && more.key === key ? more.status : "idle" as const;
-  return { active, status: !active ? "idle" as const : current?.status ?? "loading" as const, results: current?.results ?? [], truncated: current?.truncated ?? false, capped: current?.capped ?? false, canMore: current?.canMore ?? false, moreStatus, loadMore, error: current?.error ?? "", code: current?.code ?? null, retry };
+  return { active, status: !active ? "idle" as const : current?.status ?? "loading" as const, results: current?.results ?? [], truncated: current?.truncated ?? false, capped: current?.capped ?? false, canMore: current?.canMore ?? false, moreStatus, loadMore, error: current?.error ?? "", code: current?.code ?? null, pause: current?.pause ?? null, retry };
 }
 
 /** Whether the text matched (a snippet with a highlighted word), not only the name. */

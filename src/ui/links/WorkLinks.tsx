@@ -9,6 +9,7 @@ import { useHistoryDialogGuard } from "../useHistoryDialogGuard";
 import { createLink, deleteLink, listLinks, resolveRef, searchWork, sectionsNotice } from "../workspaceApi";
 import { appIcon, workIcon } from "./workIcons";
 import { isWorkKind, LINK_RELATIONS, parseWorkRef, RELATION_WORDS, WORK_KIND_LABELS, type HiddenWorkSummary, type LinkRelation, type WorkLinkView, type WorkRef, type WorkSummary } from "../../../shared/workRefs";
+import { SearchPauseNotice, sectionsPauseOf, type SearchPause } from "../SearchPauseNotice";
 import "../pickerSheet.css";
 import "../workspace.css";
 
@@ -162,6 +163,7 @@ export function LinkPicker({ title, relations, onPick, onClose }: {
   const [error, setError] = useState<string | null>(null);
   // T860: some apps were not searched (stopped or refused): said as ⌘K says it, not as "nothing found".
   const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [pause, setPause] = useState<SearchPause | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   useHistoryDialogGuard(true, onClose, { blocked: busy });
@@ -169,6 +171,7 @@ export function LinkPicker({ title, relations, onPick, onClose }: {
   useEffect(() => {
     const text = query.trim();
     setNotice(undefined);
+    setPause(null);
     if (!text) { setResults(null); setSearching(false); return; }
     const controller = new AbortController();
     setSearching(true);
@@ -178,7 +181,12 @@ export function LinkPicker({ title, relations, onPick, onClose }: {
       const request = ref
         ? resolveRef(text, controller.signal).then((body) => [body.summary], () => [])
         : searchWork(text, controller.signal).then((body) => {
-          if (!controller.signal.aborted) setNotice(sectionsNotice(body.sections));
+          if (!controller.signal.aborted) {
+            const notice = sectionsNotice(body.sections);
+            setNotice(notice);
+            const paused = body.sections.find((section) => section.code === "SEARCH_BUSY" && section.reason === "cooldown");
+            setPause(paused && paused.error === notice ? sectionsPauseOf(body.sections) : null);
+          }
           return body.sections.flatMap((section) => section.results.map(candidateOf).filter((item): item is Candidate => item !== null)).slice(0, 30);
         });
       request.then((items) => { if (!controller.signal.aborted) { setResults(items); setSearching(false); } }, (reason) => {
@@ -210,7 +218,8 @@ export function LinkPicker({ title, relations, onPick, onClose }: {
       <Select label="How it relates" value={relation} onChange={setRelation} options={relations.map((value) => ({ value, label: `This ${RELATION_WORDS[value].outgoing} …` }))} />
     </div>}
     {error && <p className="nook-picker-hint ui-field-error" role="alert" style={{ margin: "0 16px 8px 20px" }}>{error}</p>}
-    {notice && !searching && <p className="nook-picker-hint" role="status" style={{ margin: "0 16px 8px 20px" }}>{notice}</p>}
+    {notice && !searching && (pause ? <SearchPauseNotice key={pause.at} pause={pause} className="nook-picker-hint" style={{ margin: "0 16px 8px 20px" }} />
+      : <p className="nook-picker-hint" role="status" style={{ margin: "0 16px 8px 20px" }}>{notice}</p>)}
     <div className="nook-picker-body">
       {results === null
         ? <p className="nook-picker-empty">Type to search cards, notes, goals, contacts, and more.</p>

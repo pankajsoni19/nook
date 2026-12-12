@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Loader2, Search } from "lucide-react";
 import { filterPalette, flatPalette, withResults, type PaletteEntry, type PaletteGroup } from "./paletteModel";
+import { SearchPauseNotice } from "../ui/SearchPauseNotice";
 import { usePaletteSearch, type PaletteSearchRun } from "./usePaletteSearch";
 import { Marked } from "../search/Marked";
 import type { SearchSection } from "../../shared/workspaceSearch";
@@ -113,7 +114,8 @@ export function CommandPalette({ entries, searchNotes, search, onRun, onClose, i
         {flat.length === 0 && !searching && !remote.message && <p className="palette-empty" role="presentation">Nothing matches “{query.trim()}”.</p>}
       </div>
       {/* Outside the listbox: "Searching…", the rate limit, or an outage; never an option. */}
-      <p className={`palette-status${status ? "" : " empty"}`} role="status" aria-live="polite">{status}</p>
+      {!searching && remote.pause ? <SearchPauseNotice key={remote.pause.at} pause={remote.pause} className="palette-status" />
+        : <p className={`palette-status${status ? "" : " empty"}`} role="status" aria-live="polite">{status}</p>}
       <p className="palette-foot" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> to move <kbd>Enter</kbd> to open <kbd>Esc</kbd> to close</p>
     </div>
   </div>;

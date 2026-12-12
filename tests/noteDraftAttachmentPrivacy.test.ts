@@ -65,6 +65,7 @@ describe("a note's draft-only files stay hidden from readers (T862)", () => {
     // The error bodies are the same as for an unknown id.
     const unknownBody = await (await request(`/files/${UNKNOWN}/content`, {}, viewer)).text();
     expect(await (await request(`/files/${secret}/content`, {}, viewer)).text()).toBe(unknownBody);
+    expect(await (await request(`/files/${secret}`, {}, viewer)).text()).toBe(await (await request(`/files/${UNKNOWN}`, {}, viewer)).text());
     // The reader cannot read the draft that names it, nor the file's "where used".
     expect(JSON.stringify((await api(viewer, "GET", `/notes/${noteId}`)).body)).not.toContain(secret);
     expect((await api(viewer, "GET", `/files/${secret}/usage`)).status).toBe(404);
@@ -88,5 +89,38 @@ describe("a note's draft-only files stay hidden from readers (T862)", () => {
     await draft(owner, noteId, `# Plan\n\n${image(picture)}`);
     expect(await reach(viewer, noteId, picture)).toEqual(hidden);
     expect((await listOn(viewer, "note", noteId)).status).toBe((await listOn(viewer, "note", UNKNOWN)).status);
+  }, 30_000);
+
+  test("a link row on a never-published note grants nothing: the note host's published-version check (BL-8)", async () => {
+    const owner = await createUser("BL8 link-row owner");
+    const viewer = await createUser("BL8 link-row viewer");
+    const editor = await createUser("BL8 link-row editor");
+    const noteId = (await api(owner, "POST", "/notes", {})).body.note.id as string;
+    expect((await api(owner, "PUT", `/notes/${noteId}/sharing`, { visibility: "selected", userIds: [viewer.userId, editor.userId] })).status).toBe(200);
+    db.query("UPDATE note_shares SET level = 'edit' WHERE note_id = ? AND user_id = ?").run(noteId, editor.userId);
+    const picture = (await upload(owner, "private.png", PNG)).id;
+    expect((db.query("SELECT current_version FROM notes WHERE id = ?").get(noteId) as { current_version: number }).current_version).toBe(0);
+    // Links are only written on publish (D408); this row stands in for one that got there any other way.
+    db.query("INSERT INTO attachment_links (host_kind, host_id, document_id, part_id, position, linked_by, created_at) VALUES ('note', ?, ?, NULL, 0, ?, ?)")
+      .run(noteId, picture, owner.userId, new Date().toISOString());
+
+    const bodies = async (session: Session, id: string) => ({
+      content: await (await request(`/files/${id}/content`, {}, session)).text(),
+      inline: await (await request(`/files/${id}/content?disposition=inline`, {}, session)).text(),
+      metadata: await (await request(`/files/${id}`, {}, session)).text(),
+    });
+    // A reader never sees an unpublished note at all; an editor does (readableNotePredicate), so for an
+    // editor only the host's `current_version >= 1` keeps the link from opening the owner's private file.
+    for (const person of [viewer, editor]) {
+      const status = { content: await contentStatus(person, picture), head: (await request(`/files/${picture}/content`, { method: "HEAD" }, person)).status, inline: (await request(`/files/${picture}/content?disposition=inline`, {}, person)).status, metadata: await metadataStatus(person, picture) };
+      expect(status).toEqual({ content: 404, head: 404, inline: 404, metadata: 404 });
+      const unknown = await bodies(person, UNKNOWN);
+      const known = await bodies(person, picture);
+      expect(known.content).toBe(unknown.content.replace(UNKNOWN, picture));
+      expect(known.inline).toBe(unknown.inline.replace(UNKNOWN, picture));
+      expect(known.metadata).toBe(unknown.metadata.replace(UNKNOWN, picture));
+    }
+    expect(await contentStatus(owner, picture)).toBe(200);
+    expect(await metadataStatus(owner, picture)).toBe(200);
   }, 30_000);
 });
