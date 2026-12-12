@@ -1294,3 +1294,12 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** keep the chunk as it was and only report (rejected: the fix is one moved line and frees 1.2 KB of the budget); a "More" menu for the rarer format buttons (more code, a menu to load, an extra tap); a module-level map of places as the timeline keeps (cannot tell a Back from a fresh visit to the same view); a per-entry id written by Messages (the shell's copy would carry it into newer entries too).
 - **Fit:** D1605 (chunk rules), D1606 (chunk room), D1604 (the UX review's items), D1616 (ranking), D1622 (the wave's limit).
 - **Status:** reversible.
+
+## D1624: MSG-L is review and repair only
+
+- **Date:** 2026-12-12. **Decided by:** root director (scope), feature director.
+- **Context:** MSG-K shipped in v0.60.0 without an independent review, to save usage; one Messages probe failed once in the release gate; two leftovers were reported but not written down.
+- **Alternatives:** (a) build the next ranked item: no usage left for it and it would add unreviewed code on unreviewed code; (b) skip the review until next week: scroll restore writes to history state and is the riskiest part of MSG-K; (c) review, fix MEDIUM and above, steady the probe, record the leftovers (chosen).
+- **Reasoning:** a wave is not done by this lane's own rule until someone else has read it.
+- **Fit:** the wave process (review before done); D1622, D1623.
+- **Status:** reversible.
