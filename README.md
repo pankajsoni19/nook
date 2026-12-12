@@ -150,7 +150,7 @@ You need Git, Docker Engine, and Docker Compose.
 git clone https://github.com/pankajsoni19/nook.git && cd nook
 cp .env.example .env            # set ALLOWED_EMAILS, TOTP_POLICY, APP_ORIGINS as needed
 sudo mkdir -p /srv/mynotes && sudo chown 1000:1000 /srv/mynotes   # or set MYNOTES_DATA_DIR
-APP_VERSION=0.59.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+APP_VERSION=0.60.0 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 curl http://localhost:2026/api/health   # then open http://localhost:2026 and create the first account (the admin)
 ```
 
@@ -162,11 +162,11 @@ Back up first (`./scripts/backup.sh --force`), pull, rebuild, and let migrations
 
 ## What's new
 
-Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.59.0; no migration and no new settings, so upgrading needs no steps):
+Release notes for every version are in [CHANGELOG.md](CHANGELOG.md) and on the [docs site](https://pankajsoni19.github.io/nook/releases.html). Latest (v0.60.0; no migration and no new settings):
 
-- **Drafts stay private**: people who can only view or comment on a note no longer see a draft's title or its last-saved time, only the published version's, and a note that was never published no longer appears to them at all.
-- **Messages on phones**: the message box gives your text the full width, with attach, formatting and emoji on a row beneath; files show on Threads cards and in Mentions; text files have their own icon.
-- **Bookings**: lengths up to 8 hours, a "+1" mark on times that end the next day, the chosen length survives a reload, and **Book another time** on the confirmation.
+- **Messages**: Back and Forward return you to where you were in Threads, Mentions, Search and the pins; the formatting row wraps to two lines on phones instead of scrolling sideways.
+- **Note comments**: the Open and Resolved counts cover every thread, and @mentions and Reply are 44 px taps on phones; the Access menu shows its hints in full.
+- **Calendar**: an event ending at midnight no longer shows "Until 00:00" on its last whole day.
 
 ## Documentation
 

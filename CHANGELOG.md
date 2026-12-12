@@ -2,16 +2,39 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
-## Unreleased
+## v0.60.0 — 2026-12-12
 
-- Calendar month view: an event that ends at midnight no longer shows "Until 00:00" on the whole day before.
-- Note comments: the Open and Resolved counts cover every thread of the note, not only the newest 500.
-- Note comments on phones: @mentions and Reply are easier to tap, and the note's ⋯ menu entries are full-size taps.
-- Menus with hints (such as the Access level menu) show the whole hint: a long one wraps to a second line instead of being cut.
+Back and Forward in Messages return you to where you were in Threads, Mentions, Search and the pins, the formatting row fits a phone, note comment counts cover every thread, and a calendar event ending at midnight no longer shows "Until 00:00" on its last day.
+
 **Messages**
 
-- **The formatting row fits a phone.** In a narrow message box (on a phone, in the thread pane, or editing a message there) the **Aa** row is two lines of five buttons instead of one row that scrolled sideways, so bold, italic, strikethrough, code, link, both lists, quote and code block are all in view.
 - **Back finds your place in Threads, Mentions, Search and the pins.** Going Back (or Forward) to one of these lists brings it back where you left it, instead of at the top; opening one afresh still starts at the top.
+- **The formatting row fits a phone.** In a narrow message box (on a phone, in the thread pane, or editing a message there) the **Aa** row is two lines of five buttons instead of one row that scrolled sideways, so bold, italic, strikethrough, code, link, both lists, quote and code block are all in view.
+
+**Notes**
+
+- **Comment counts cover every thread.** The Open and Resolved counts in a note's comments cover every thread of the note, not only the newest 500.
+- **Easier taps in note comments on phones.** @mentions and Reply are easier to tap, and the note's ⋯ menu entries are full-size taps.
+- **Menus show their whole hint.** Menus with hints, such as the Access level menu, show each hint in full: a long one wraps to a second line instead of being cut.
+- A file referenced only by a note's draft cannot be fetched by a reader. This was checked for this release and needed no change; a test now covers it.
+
+**Calendar**
+
+- **No "Until 00:00" on a whole day.** In the month view, an event that runs over several days and ends at midnight no longer shows "Until 00:00" on its last day, which it covers whole.
+
+**Known issues**
+
+- The Messages changes in this release had no second review.
+- Returning to your place in a list was followed in a browser for Threads and Search only, and it returns you to a place within the list's first page only.
+- The calendar fix is covered by tests but was not checked in a browser.
+- The phone changes were tried in Chrome's phone emulation only, not on real phones.
+- A draft's title is still saved as the note's stored title. Readers have been shown only the published title since v0.59.0; removing the draft title at the source needs a migration and is planned as its own change.
+- The search residual from v0.57.2 still applies: under a deliberate attack by several accounts working together, some ordinary searches are refused as busy.
+- The Litestream restore process (restore drill and `restore --from litestream`) still receives the server's whole environment.
+
+**Upgrading**
+
+- No migration and no new settings; upgrading needs no steps beyond the usual. If you are on 0.56.0 or earlier, read *Upgrading to 0.57.0* first. Pull, rebuild with `APP_VERSION=0.60.0`, and restart. Details are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrading-to-0600).
 
 ## v0.59.0 — 2026-12-12
 
