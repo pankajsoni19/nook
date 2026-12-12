@@ -137,6 +137,29 @@ describe("review H1: a busy note", () => {
     expect(listed.body.truncated).toBe(true);
   });
 
+  test("BL-7: the list's totals count every shown thread, open and resolved, past the list's cap, for every reader", async () => {
+    const noteId = await publishedNote(owner, "# Counted\n\nText.");
+    await share(owner, noteId, people());
+    const seeded = seedComments(noteId, owner.userId, NOTE_THREADS_MAX + 3);
+    // Two resolved (one past the cap), one deleted root without replies (not shown, not counted).
+    for (const id of [seeded[0]!, seeded[10]!]) expect((await api(owner, "PATCH", `/notes/${noteId}/comment-threads/${id}`, { resolved: true })).status).toBe(200);
+    db.query("UPDATE item_comments SET deleted_at = ? WHERE id = ?").run(new Date().toISOString(), seeded[1]!);
+    // Another note's threads never count here.
+    seedComments(await publishedNote(owner, "# Other\n\nText."), owner.userId, 4);
+    const expected = { open: NOTE_THREADS_MAX + 3 - 1 - 2, resolved: 2 };
+    for (const session of [owner, editor, commenter, viewer]) {
+      const listed = await threads(session, noteId);
+      expect(listed.body.truncated).toBe(true);
+      expect(listed.body.threads.length).toBeLessThanOrEqual(NOTE_THREADS_MAX);
+      expect(listed.body.totals).toEqual(expected);
+    }
+    // The badge's open count agrees.
+    expect((await api(viewer, "GET", `/notes/${noteId}/comment-threads/summary`)).body.open).toBe(expected.open);
+    // Someone who may not read the note gets no totals at all.
+    const stranger = await createUser("Ncr stranger");
+    expect((await threads(stranger, noteId)).status).toBe(404);
+  });
+
   test("review H1: a list under the caps is not truncated", async () => {
     const noteId = await publishedNote(owner, "# Quiet\n\nText.");
     expect((await start(owner, noteId, { body: "One" })).status).toBe(201);

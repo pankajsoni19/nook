@@ -87,6 +87,10 @@ button.note-comment-quote:focus-visible { outline: 2px solid var(--yellow); outl
   .note-comment-thread .ui-comment-attach, .note-comments-footer .ui-comment-attach { width: 44px; height: 44px; }
   button.note-comment-quote { min-height: 44px; align-content: center; }
   .note-comment-selection-button { min-height: 44px; padding: 0 14px; }
+  /* BL-7: an @mention chip and Reply in a thread keep their look; an invisible 44 px hit area around
+     each (at least 44 px wide, centred) takes the tap. */
+  .note-comment-thread :is(button.mention-chip, .ui-comment > .ui-text-button) { position: relative; }
+  .note-comment-thread :is(button.mention-chip, .ui-comment > .ui-text-button)::after { content: ""; position: absolute; inset: calc(50% - 22px) min(0px, calc(50% - 22px)); }
   /* The toolbar keeps the Comments icon on a phone while there are open threads (D1444). */
   .toolbar-actions .note-comments-button.has-threads { display: grid; width: 44px; height: 44px; }
 }

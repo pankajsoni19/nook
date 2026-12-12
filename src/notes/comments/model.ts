@@ -20,6 +20,19 @@ export function threadCounts(threads: readonly Pick<NoteCommentThread, "resolved
   return { open: threads.length - resolved, resolved };
 }
 
+type Counts = { open: number; resolved: number };
+
+/**
+ * The panel's Open and Resolved counts (BL-7): the server's totals for the whole note (the list holds at
+ * most NOTE_THREADS_MAX threads), moved by what changed in the loaded threads since they came (a thread
+ * started, resolved or reopened here). Without totals (an older server), the loaded threads' counts.
+ */
+export function shownThreadCounts(threads: readonly Pick<NoteCommentThread, "resolved">[], totals: Counts | undefined, atLoad: Counts) {
+  const now = threadCounts(threads);
+  if (!totals) return now;
+  return { open: Math.max(0, totals.open + now.open - atLoad.open), resolved: Math.max(0, totals.resolved + now.resolved - atLoad.resolved) };
+}
+
 const byStart = (a: NoteCommentThread, b: NoteCommentThread) => a.root.createdAt < b.root.createdAt ? -1 : a.root.createdAt > b.root.createdAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
 /** The threads one filter shows, oldest first (D1445). */

@@ -37,6 +37,8 @@
 .ui-option-copy { min-width: 0; flex: 1; display: grid; gap: 1px; }
 .ui-option-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-option-copy small { overflow: hidden; color: #8d8d94; font-size: .74rem; text-overflow: ellipsis; white-space: nowrap; }
+/* A long hint wraps to a second line where the list is narrow (a phone sheet, BL-7), never cut mid-word. */
+.ui-option-copy small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 .ui-option-check { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
 .ui-option-check svg { width: 15px; height: 15px; }
 .ui-option-check.multiple { border: 1px solid #45454b; border-radius: 4px; }

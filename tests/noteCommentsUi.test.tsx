@@ -236,6 +236,31 @@ describe("who sees what (§4)", () => {
     expect([...document.querySelectorAll(".note-comments-filter button")].map((item) => item.textContent)).toEqual(["Open0", "Resolved1"]);
   });
 
+  test("BL-7: the counts are the server's totals for the whole note, moved by a resolve here", async () => {
+    const open = thread({ canResolve: true });
+    const data = { threads: [open], canComment: true, canResolveAny: true, lastReadAt: null, truncated: true, totals: { open: 612, resolved: 40 } };
+    api(data, {
+      [`PATCH /notes/n1/comment-threads/${open.id}`]: () => {
+        data.threads = [{ ...open, resolved: true, resolvedAt: "2026-12-05T00:00:00.000Z", resolvedByName: "Ed" }];
+        data.totals = { open: 611, resolved: 41 };
+        return { thread: data.threads[0] };
+      }
+    }, { open: 612, unread: 0 });
+    const view = await render(<Harness canComment />);
+    await openPanel(view);
+    const counts = () => [...document.querySelectorAll(".note-comments-filter button")].map((item) => item.textContent);
+    expect(counts()).toEqual(["Open612", "Resolved40"]);
+    expect(button(view).getAttribute("aria-label")).toBe("Comments, 612 open");
+    await view.click(document.querySelector<HTMLButtonElement>(".note-comment-thread-menu button")!);
+    await view.click([...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === "Resolve")!);
+    await view.waitFor(() => counts()[0] === "Open611");
+    expect(counts()).toEqual(["Open611", "Resolved41"]);
+    // Before the list is read again, the change made here already moves the totals.
+    const { shownThreadCounts } = await import("../src/notes/comments/model");
+    expect(shownThreadCounts([{ resolved: true }], { open: 612, resolved: 40 }, { open: 1, resolved: 0 })).toEqual({ open: 611, resolved: 41 });
+    expect(shownThreadCounts([{ resolved: true }], undefined, { open: 1, resolved: 0 })).toEqual({ open: 0, resolved: 1 });
+  });
+
   test("the owner deletes another's comment (no Edit) with the Undo toast", async () => {
     const others = thread({ rootOver: { authorId: "u-ann", canEdit: true, body: "Someone else's" } });
     const toasts = captureToasts();
@@ -460,6 +485,12 @@ describe("the note's highlights and the selection (D1433, D1446)", () => {
 
 describe("QA regressions in the styles", () => {
   const css = readFileSync(new URL("../src/notes/comments/comments.css", import.meta.url), "utf8");
+  test("BL-7: at phone widths a thread's @mention chips and Reply take a 44 px hit area, and the note's ⋯ menu entries are 44 px", () => {
+    const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
+    expect(phone).toContain(".note-comment-thread :is(button.mention-chip, .ui-comment > .ui-text-button)::after { content: \"\"; position: absolute; inset: calc(50% - 22px) min(0px, calc(50% - 22px)); }");
+    const styles = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+    expect(styles).toMatch(/\.mobile-actions-menu button \{[^}]*min-height: 44px;/);
+  });
   test("the panel is never narrower than its header needs (1280 px squeezed it), and docks beside the note", () => {
     expect(css).toContain(".editor-pane.has-comments-panel .document-shell { margin-right: clamp(344px, 46%, 400px);");
     expect(css).toMatch(/\.note-comments-panel \{[^}]*width: clamp\(344px, 46%, 400px\)/);

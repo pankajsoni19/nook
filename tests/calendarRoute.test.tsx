@@ -147,6 +147,24 @@ test("a timed event across midnight: the month chip says Until on the day it con
   expect(chipTimeLabel({ allDay: true, start: "2026-12-14", end: "2026-12-15" } as Occurrence, zone, "2026-12-14")).toBeNull();
 });
 
+test("a chip shows no time on a whole day that an event ends at local midnight after (BL-7)", () => {
+  for (const [zone, offsetHours] of [["UTC", 0], ["Asia/Kolkata", 5.5], ["America/New_York", -5]] as const) {
+    const at = (day: string, hour: number) => new Date(Date.parse(`${day}T00:00:00.000Z`) + (hour - offsetHours) * 3_600_000).toISOString();
+    // 22:00 on day 1 to 00:00 on day 3: day 2 is covered whole, so no "Until 00:00" there.
+    const twoNights = { allDay: false, start: at("2026-12-14", 22), end: at("2026-12-16", 0) } as Occurrence;
+    expect(chipTimeLabel(twoNights, zone, "2026-12-14", "en-GB")).toBe("22:00");
+    expect(chipTimeLabel(twoNights, zone, "2026-12-15", "en-GB")).toBeNull();
+    expect(chipTimeLabel(twoNights, zone, "2026-12-15", "en-US")).toBeNull();
+    expect(chipTimeLabel(twoNights, zone, "2026-12-16", "en-GB")).toBeNull();
+    // A single 23:00–00:00 event: its start on its day, nothing on the next.
+    const lateHour = { allDay: false, start: at("2026-12-14", 23), end: at("2026-12-15", 0) } as Occurrence;
+    expect(chipTimeLabel(lateHour, zone, "2026-12-14", "en-GB")).toBe("23:00");
+    expect(chipTimeLabel(lateHour, zone, "2026-12-15", "en-GB")).toBeNull();
+    // Ending at 00:30 still says where it ends.
+    expect(chipTimeLabel({ ...twoNights, end: at("2026-12-16", 0.5) } as Occurrence, zone, "2026-12-16", "en-GB")).toBe("Until 00:30");
+  }
+});
+
 test("a forced dialog pop closes everything, or restores the URL when the dialog is kept", () => {
   const state = (depth: number) => withHistoryDepth({}, depth);
   let restored = 0;

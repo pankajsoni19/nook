@@ -83,7 +83,10 @@ export function chipTimeLabel(occurrence: Occurrence, timeZone: string, day: str
   const h23 = numeric.resolvedOptions().hourCycle === "h23" || numeric.resolvedOptions().hourCycle === "h24";
   const time = h23 ? new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }) : numeric;
   if (zonedParts(occurrence.start, timeZone).date === day) return time.format(new Date(occurrence.start));
-  return zonedParts(new Date(occurrence.end).getTime() - 1, timeZone).date === day ? `Until ${time.format(new Date(occurrence.end))}` : null;
+  if (zonedParts(new Date(occurrence.end).getTime() - 1, timeZone).date !== day) return null;
+  // Ending at local midnight after `day`, which it began before: `day` is covered whole, so no time (BL-7).
+  if (zonedParts(occurrence.end, timeZone).date !== day) return null;
+  return `Until ${time.format(new Date(occurrence.end))}`;
 }
 
 export function dayHeading(day: string, today: string) {

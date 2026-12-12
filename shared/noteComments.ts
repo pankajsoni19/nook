@@ -46,6 +46,8 @@ export type NoteCommentThreadsResponse = {
   canResolveAny: boolean;
   /** When the viewer last marked the note's comments read, or null. */
   lastReadAt: string | null;
+  /** Every shown thread of the note, open and resolved, not only the ones in `threads` (BL-7). Absent from older servers. */
+  totals?: { open: number; resolved: number };
 };
 
 export type NoteCommentSummary = {
