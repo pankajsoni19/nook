@@ -1349,6 +1349,23 @@ Server: `bun --no-env-file test tests/messagesHardeningF.test.ts tests/messagesM
 
 Browser pass (QA instance, `pptr/msgj.ts`): shots 01–06 at 1585/1280/390, first keystrokes, a 390 Back/Forward trace and layout shift on opening Threads and Mentions (0 within Messages).
 
+### Messages wave MSG-K (D1622, D1623)
+
+`bun --no-env-file test tests/messagesStreamWake.test.ts tests/messagesBlockedFiles.test.ts tests/messagesKnowledgeBound.test.ts tests/messagesAuditSweep.test.ts tests/messagesEditLeftMention.test.ts tests/messagesUiK.test.tsx tests/messagesViewScroll.test.ts tests/messagesModelJ.test.ts`
+
+| File | Covers |
+| --- | --- |
+| `tests/messagesStreamWake.test.ts` (2 tests, new) | A write landing inside the stream's `: ping` write (hono's SSE `write` intercepted) and one landing mid-read of the log (the query probe) are both sent within 300 ms, not at the next 700 ms tick (the first fails with the post-ping re-check removed). |
+| `tests/messagesBlockedFiles.test.ts` (3 tests, new) | A blocked member's session reads no file on a message over HTTP (metadata, bytes, range, the `message` host's attachment list), each answer equal to a file and message that never existed; the uploader still reads; unblocked, the same session reads again. |
+| `tests/messagesKnowledgeBound.test.ts` (1 test, new) | A knowledge run whose fake model asks for the tool on every call stops at `agentRunSteps` (3) calls, tools on all but the last; `step_limit` with the plain note and no failure; `agent_runs` steps, tool calls and prompt tokens exact; the day's ledger grows by one run and the same tokens; the finish audit row. (`INJECT searchever:` added to `tests/support/obedientModel.ts`.) |
+| `tests/messagesAuditSweep.test.ts` (1 test, new) | The retention sweep removes a finished Messages run past the retention and keeps one inside it, one still running, and a `via = 'chat'` row without the `messages` label. |
+| `tests/messagesEditLeftMention.test.ts` (1 test, new) | Editing a message whose mentioned people left (the conversation; the workspace): 200, text as written, no new bell rows, Bo offered as not in the conversation, mention rows follow who it reaches now, the chip map leaves Bo out (stored label) and names Cy. |
+| `tests/messagesUiK.test.tsx` (5 tests, new) | The narrow format row's CSS (two lines of five in the message box and the edit box, the placeholder's two-line heights, wide row and 44 px targets unchanged); its nine buttons in DOM and Tab order; the view scroll hook (restored once on content, not again; another view's key ignored; written into the entry on a press). |
+| `tests/messagesViewScroll.test.ts` (4 tests, new) | The history-entry place: written with the entry's depth, other keys kept; a copy carried into a newer entry ignored; no state, top or nonsense ignored; clamped to the content. |
+| `tests/messagesModelJ.test.ts` (+1 test) | The forward dialog takes `mayHoldStoredChannelMention` from shared code, not composerModel (the chunk boundary). |
+
+Browser pass (QA instance, `pptr/msgk.ts`, `pptr/msgk-scroll.ts`): the format row at 1585 and 1280 (one line), the 1280 thread box and 390 main and edit boxes (two lines), `scrollWidth <= clientWidth` at each; Bold and Code block pressed at 390; a 390 Back/Forward trace for Threads (900 → 900, fresh visit 0) and Search (600 → 600).
+
 ### Backlog lane: Files search snippets (D1701, D1708, D1714–D1716, T860)
 
 `bun --no-env-file test tests/documentSearch.test.ts`

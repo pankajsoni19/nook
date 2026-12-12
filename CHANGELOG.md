@@ -2,6 +2,13 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+**Messages**
+
+- **The formatting row fits a phone.** In a narrow message box (on a phone, in the thread pane, or editing a message there) the **Aa** row is two lines of five buttons instead of one row that scrolled sideways, so bold, italic, strikethrough, code, link, both lists, quote and code block are all in view.
+- **Back finds your place in Threads, Mentions, Search and the pins.** Going Back (or Forward) to one of these lists brings it back where you left it, instead of at the top; opening one afresh still starts at the top.
+
 ## v0.59.0 — 2026-12-12
 
 People who can only view or comment on a note no longer see its draft's title or a note that was never published, the message box on phones gives your text the full width, files show on Threads cards and in Mentions, and bookings offer lengths up to 8 hours.
