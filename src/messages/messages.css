@@ -234,7 +234,7 @@
 .msg-edit { display: grid; gap: 6px; margin: 2px 0 4px; }
 .msg-edit-input { width: 100%; min-height: 44px; border: 1px solid #6b582f; border-radius: 10px; padding: 9px 12px; background: #0b0b0d; color: #ededee; font: inherit; font-size: .93rem; line-height: 1.5; resize: none; outline: 0; box-shadow: var(--field-ring); }
 .msg-edit-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-/* MSG-F: the formatting row in the inline edit, on its own line above Save and Cancel (it scrolls sideways at 390). */
+/* MSG-F: the formatting row in the inline edit, on its own line above Save and Cancel (two lines in a narrow edit box, MSG-K). */
 .msg-edit .msg-format-wrap { border: 0; padding: 0; }
 .msg-edit .msg-link-prompt { padding: 0; }
 .msg-edit-hint { margin-right: auto; color: #77777e; font-size: .74rem; }
@@ -1184,4 +1184,24 @@ span.msg-image { cursor: default; }
   .msg-composer-tools > .msg-send { margin-left: auto; }
   /* MSG-J: attach sits on the left here, so its menu opens from its left edge (it went off the screen). */
   .msg-attach-menu > .ui-menu { right: auto; left: 0; }
+}
+
+/*
+ * MSG-K (D1623): in a narrow box (the message box above, the inline edit below) the formatting row is two
+ * fixed lines of five, never a sideways scroll: bold, italic, strike, code, link; then the lists, quote and
+ * code block. The DOM (and Tab) order is unchanged. Its placeholder while the row's code loads is the same
+ * two lines high, so opening Aa grows the box once, by its final height. Wide boxes keep the one row.
+ */
+.msg-edit { container: msg-edit / inline-size; }
+@container msg-composer (max-width: 479px) {
+  .msg-format-bar { display: grid; grid-template-columns: repeat(5, max-content); gap: 2px; overflow: visible; }
+  .msg-format-button:nth-child(6) { margin-left: 0; }
+  .msg-format-loading .msg-format-bar { height: 62px; }
+  @media (max-width: 760px) { .msg-format-loading .msg-format-bar { height: 90px; } }
+}
+@container msg-edit (max-width: 479px) {
+  .msg-format-bar { display: grid; grid-template-columns: repeat(5, max-content); gap: 2px; overflow: visible; }
+  .msg-format-button:nth-child(6) { margin-left: 0; }
+  .msg-format-loading .msg-format-bar { height: 62px; }
+  @media (max-width: 760px) { .msg-format-loading .msg-format-bar { height: 90px; } }
 }
