@@ -14,6 +14,7 @@ import { fullTimeLabel, hasKnownBlock } from "./timelineModel";
 import { BlockCard, useCardHost, type CardConfirm } from "./cardHost";
 import { cardBlockedReason } from "./cardActionsModel";
 import { pinClamp, whenLabel } from "./viewsPageModel";
+import { useViewScroll } from "./viewScroll";
 
 /**
  * The Pins panel (docs/plan/MESSAGES.md §8.3, D1555): a conversation's pinned messages, newest pin
@@ -57,13 +58,15 @@ export function PinsPane({ store, pins, channel, me, context, active, onClose, o
     return () => window.removeEventListener("keydown", onKey);
   });
   const where = channel.kind === "dm" || channel.kind === "group_dm" ? "this conversation" : `#${channel.name}`;
+  // MSG-K (D1623): Back or Forward to the pins finds them where they were left.
+  const scroll = useViewScroll<HTMLDivElement>(`pins:${channel.id}`, pins !== null || Boolean(error));
   return <aside className="msg-thread-pane msg-pins-pane" aria-label="Pinned messages">
     <header className="msg-thread-header">
       <button type="button" className="msg-icon-button msg-back msg-thread-back" aria-label={`Back to ${where}`} onClick={onClose}><ChevronLeft /></button>
       <div className="msg-thread-title"><h2>Pinned</h2><span>{pins ? `${pins.length} in ${where}` : where}</span></div>
       <button type="button" className="msg-icon-button msg-thread-close" aria-label="Close pinned messages" title="Close (Escape)" onClick={onClose}><X /></button>
     </header>
-    <div className="msg-pins-scroll">
+    <div className="msg-pins-scroll" {...scroll}>
       {error && !pins ? <div className="msg-state msg-thread-state"><EmptyState compact icon={CircleAlert} title="Pinned messages could not load" action={{ label: "Retry", onClick: () => setAttempt((value) => value + 1) }}>{error}</EmptyState></div>
         : !pins ? <p className="msg-muted msg-pins-loading" role="status">Loading…</p>
           : !pins.length ? <div className="msg-state msg-thread-state"><EmptyState compact icon={Pin} title="No pinned messages yet">

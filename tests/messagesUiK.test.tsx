@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { createRef } from "react";
+import { act, createRef } from "react";
 import { installDom, render } from "./support/dom";
 import { FormatBar } from "../src/messages/FormatBar";
+import { savedTop, useViewScroll, withSavedTop } from "../src/messages/viewScroll";
 
 /**
  * MSG-K (D1623): the formatting row in a narrow box. Under 480 px of box (the phone's message box, the
@@ -38,6 +39,54 @@ describe("the format row in a narrow box (CSS)", () => {
     expect(css).toContain(".msg-format-bar { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }");
     expect(css).toContain(".msg-format-button { width: 44px; height: 44px; }");
     expect(css).toContain(".msg-format-loading .msg-format-bar { height: 30px; }");
+  });
+});
+
+function Scrolled({ viewKey, ready }: { viewKey: string; ready: boolean }) {
+  const scroll = useViewScroll<HTMLDivElement>(viewKey, ready);
+  return <div className="msg-view-scroll" data-testid="scroller" {...scroll}><p>rows</p></div>;
+}
+/** Gives the scroller a laid-out size (happy-dom has no layout). */
+const sized = (element: HTMLElement, scrollHeight: number, clientHeight: number) => {
+  Object.defineProperty(element, "scrollHeight", { configurable: true, get: () => scrollHeight });
+  Object.defineProperty(element, "clientHeight", { configurable: true, get: () => clientHeight });
+};
+
+describe("MSG-K scroll restore for the views (D1623)", () => {
+  test("Back to an entry with a place: applied once the content is in, then never again; a fresh entry starts at the top", async () => {
+    const restore = history.state;
+    try {
+      history.replaceState(withSavedTop({ "mynotes.depth": 2 }, "threads", 640), "", "/messages/threads");
+      const view = await render(<Scrolled viewKey="threads" ready={false} />);
+      const scroller = view.container.querySelector<HTMLDivElement>("[data-testid=scroller]")!;
+      sized(scroller, 3000, 700);
+      expect(scroller.scrollTop).toBe(0);
+      await view.rerender(<Scrolled viewKey="threads" ready />);
+      expect(scroller.scrollTop).toBe(640);
+      // New content later (a re-render with more rows) does not move it back.
+      scroller.scrollTop = 100;
+      await view.rerender(<Scrolled viewKey="threads" ready />);
+      expect(scroller.scrollTop).toBe(100);
+      // Another view's key in the same entry: nothing to restore.
+      const other = await render(<Scrolled viewKey="mentions" ready />);
+      expect(other.container.querySelector<HTMLDivElement>("[data-testid=scroller]")!.scrollTop).toBe(0);
+    } finally { history.replaceState(restore, "", "/messages"); }
+  });
+
+  test("a scroll is written into the entry it happened in when a press follows (before the press navigates)", async () => {
+    const restore = history.state;
+    try {
+      history.replaceState({ "mynotes.depth": 1 }, "", "/messages/mentions");
+      const view = await render(<Scrolled viewKey="mentions" ready />);
+      const scroller = view.container.querySelector<HTMLDivElement>("[data-testid=scroller]")!;
+      sized(scroller, 3000, 700);
+      scroller.scrollTop = 420;
+      await act(async () => { scroller.dispatchEvent(new Event("scroll", { bubbles: false })); });
+      expect(savedTop(history.state, "mentions")).toBeNull();
+      await act(async () => { scroller.querySelector("p")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+      expect(savedTop(history.state, "mentions")).toBe(420);
+      expect((history.state as Record<string, unknown>)["mynotes.depth"]).toBe(1);
+    } finally { history.replaceState(restore, "", "/messages"); }
   });
 });
 
