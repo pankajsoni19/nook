@@ -88,10 +88,13 @@ export function MonthView(props: MonthViewProps) {
       const items = byDay.get(cell) ?? [];
       const due = dueByDay.get(cell)?.length ?? 0;
       return <>
-        {items.slice(0, CHIPS_PER_DAY).map((item) => <button key={`${item.eventId}:${item.date}`} className={`calendar-chip color-${item.color}`} onClick={() => onOpen(item)} title={item.title}>
-          {chipTimeLabel(item, zone, cell) !== null && <span>{chipTimeLabel(item, zone, cell)}</span>}
-          {item.title}
-        </button>)}
+        {items.slice(0, CHIPS_PER_DAY).map((item) => {
+          const label = chipTimeLabel(item, zone, cell);
+          return <button key={`${item.eventId}:${item.date}`} className={`calendar-chip color-${item.color}`} onClick={() => onOpen(item)} title={item.title}>
+            {label !== null && <span>{label}</span>}
+            {item.title}
+          </button>;
+        })}
         {items.length > CHIPS_PER_DAY && <button className="calendar-more" onClick={() => onSelectDay(cell)}>+{items.length - CHIPS_PER_DAY} more</button>}
         {due > 0 && <button className="calendar-more calendar-due" onClick={() => onSelectDay(cell)}>{due === 1 ? "1 task due" : `${due} tasks due`}</button>}
       </>;

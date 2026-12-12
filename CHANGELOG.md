@@ -2,6 +2,10 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+- Calendar month view: an event that ends at midnight no longer shows "Until 00:00" on the whole day before.
+
 ## v0.59.0 — 2026-12-12
 
 People who can only view or comment on a note no longer see its draft's title or a note that was never published, the message box on phones gives your text the full width, files show on Threads cards and in Mentions, and bookings offer lengths up to 8 hours.
