@@ -174,7 +174,7 @@ Gates **G2.1** and **G2.2** are blocking: Wave 2 cannot be released until each h
 1. Record the outcome of every item above in `TODO.md` (G2.1 and G2.2 must say fixed or operator-accepted). Commit any review fixes (`fix: …`).
 2. Bump to `0.2.3` in every version location listed in §1 (`chore: bump version to 0.2.3`).
 3. Run all gates (§12).
-4. With operator approval, push `main`.
+4. Push `main` after the gates (pre-authorised since 2026-10-14).
 5. Deploy with `APP_VERSION=0.2.3 GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build`.
 6. Smoke test: login, Home, Notes, Back/Forward on a mobile viewport, `/api/about` version and SHA.
 7. Update `TODO.md`.
@@ -731,13 +731,13 @@ All high and critical findings must be fixed. Medium findings are either fixed o
 
 1. version bump commit (every location in §1)
 2. backup when migrations are included
-3. operator approval to push and deploy
+3. push to `main` after the gates (pre-authorised since 2026-10-14); deploying to the operator's own deployment stays with the operator
 4. `APP_VERSION=<x.y.z> GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build`
 5. `docker ps` shows the container healthy
 6. smoke test
 7. update the TODO wave status with the released SHA
 
-Tags are optional and only with operator approval.
+Every release is tagged (`vX.Y.Z`) and published as a GitHub release; releases at milestones are pre-authorised (see AGENTS.md).
 
 ---
 

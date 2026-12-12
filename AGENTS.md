@@ -22,7 +22,7 @@ Product principles already stated in the repo:
 - `CHANGELOG.md`: full release notes, newest first. Release notes go here, never into the README.
 - `TODO.md`: the single list of open work: every operator request, the ranked shortlist, agents' leftovers, and "Standing rules for agent briefs". Shipped items are removed; their record is CHANGELOG and `git log`.
 - `docs/ARCHITECTURE.md`: how the server, storage and client fit together. Update it when a wave changes them.
-- `docs/DESIGN.md`: the design system (being written now). UI work follows it once it lands.
+- `docs/DESIGN.md`: the design system as built: tokens, layout, components, the test that enforces each rule, and the decisions still open. UI work follows it; a new UI rule lands there, in a decision and in a test together.
 - `docs/OPERATIONS.md`: configuration, storage, backups, upgrades and development setup.
 - `docs/USING.md`: the user guide for every app and module.
 - `docs/plan/THREAT_MODEL.md`: every threat (T…) with its defence, status and the test that proves it. Security-sensitive work is reviewed against it.
