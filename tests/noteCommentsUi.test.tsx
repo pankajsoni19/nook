@@ -485,6 +485,12 @@ describe("the note's highlights and the selection (D1433, D1446)", () => {
 
 describe("QA regressions in the styles", () => {
   const css = readFileSync(new URL("../src/notes/comments/comments.css", import.meta.url), "utf8");
+  test("BL-7: at phone widths a thread's @mention chips and Reply take a 44 px hit area, and the note's ⋯ menu entries are 44 px", () => {
+    const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
+    expect(phone).toContain(".note-comment-thread :is(button.mention-chip, .ui-comment > .ui-text-button)::after { content: \"\"; position: absolute; inset: calc(50% - 22px) min(0px, calc(50% - 22px)); }");
+    const styles = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+    expect(styles).toMatch(/\.mobile-actions-menu button \{[^}]*min-height: 44px;/);
+  });
   test("the panel is never narrower than its header needs (1280 px squeezed it), and docks beside the note", () => {
     expect(css).toContain(".editor-pane.has-comments-panel .document-shell { margin-right: clamp(344px, 46%, 400px);");
     expect(css).toMatch(/\.note-comments-panel \{[^}]*width: clamp\(344px, 46%, 400px\)/);
