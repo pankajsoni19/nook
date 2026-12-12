@@ -5,6 +5,7 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 ## Unreleased
 
 - Calendar month view: an event that ends at midnight no longer shows "Until 00:00" on the whole day before.
+- Note comments: the Open and Resolved counts cover every thread of the note, not only the newest 500.
 
 ## v0.59.0 — 2026-12-12
 

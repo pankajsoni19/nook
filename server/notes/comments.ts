@@ -118,7 +118,19 @@ function newestRootIds(noteId: string): { ids: string[]; truncated: boolean } {
 export async function listNoteThreads(noteId: string, userId: string, options: ThreadViewOptions = {}): Promise<NoteCommentThreadsResponse> {
   const access = noteCommentAccess(noteId, userId);
   const { ids, truncated } = newestRootIds(noteId);
-  return { threads: await threadsFor(noteId, userId, access, ids, options), truncated, canComment: access.canComment, canResolveAny: access.canResolveAny, lastReadAt: readAt(noteId, userId) };
+  return { threads: await threadsFor(noteId, userId, access, ids, options), truncated, canComment: access.canComment, canResolveAny: access.canResolveAny, lastReadAt: readAt(noteId, userId), totals: threadTotals(noteId) };
+}
+
+/**
+ * The note's shown threads (a live root, or a deleted one with live replies), open and resolved, however
+ * many the list holds. Everyone who may read the comments sees the same threads, so the counts are theirs.
+ */
+function threadTotals(noteId: string) {
+  const row = db.query(`SELECT COUNT(*) AS total, COUNT(t.resolved_at) AS resolved FROM item_comments r
+    LEFT JOIN note_comment_threads t ON t.comment_id = r.id
+    WHERE r.item_kind = 'note' AND r.item_id = ? AND r.parent_id IS NULL
+      AND (r.deleted_at IS NULL OR EXISTS (SELECT 1 FROM item_comments c WHERE c.parent_id = r.id AND c.deleted_at IS NULL))`).get(noteId) as { total: number; resolved: number };
+  return { open: row.total - row.resolved, resolved: row.resolved };
 }
 
 /** One thread, built from its own rows (never from the capped list, review H1). */
@@ -217,10 +229,7 @@ export function markNoteCommentsRead(noteId: string, userId: string, upTo?: stri
  */
 export function noteCommentSummary(noteId: string, userId: string): NoteCommentSummary {
   noteCommentAccess(noteId, userId);
-  const open = (db.query(`SELECT COUNT(*) AS count FROM item_comments r
-    LEFT JOIN note_comment_threads t ON t.comment_id = r.id
-    WHERE r.item_kind = 'note' AND r.item_id = ? AND r.parent_id IS NULL AND t.resolved_at IS NULL
-      AND (r.deleted_at IS NULL OR EXISTS (SELECT 1 FROM item_comments c WHERE c.parent_id = r.id AND c.deleted_at IS NULL))`).get(noteId) as { count: number }).count;
+  const { open } = threadTotals(noteId);
   const since = readAt(noteId, userId);
   const unread = (db.query(`SELECT COUNT(*) AS count FROM item_comments
     WHERE item_kind = 'note' AND item_id = ? AND deleted_at IS NULL AND (author_id IS NULL OR author_id != ?) AND (? IS NULL OR created_at > ?)`)

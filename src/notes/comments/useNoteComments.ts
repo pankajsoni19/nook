@@ -14,7 +14,7 @@ import type { NoteAnchor } from "../../../shared/noteAnchors";
 import { noteThreadHref, type NoteCommentThread, type NoteCommentThreadsResponse } from "../../../shared/noteComments";
 import type { ReactionAggregate } from "../../../shared/reactions";
 import { getNoteThread, listNoteThreads, markNoteCommentsRead, noteThreadSummary, replyToNoteThread, setNoteThreadResolved, startNoteThread } from "./commentsApi";
-import { docRangeToText, newestCommentAt, sameIds, selectionAnchor, threadCounts, threadFilterOf, upsertThread, type ThreadFilter } from "./model";
+import { docRangeToText, newestCommentAt, sameIds, selectionAnchor, shownThreadCounts, threadCounts, threadFilterOf, upsertThread, type ThreadFilter } from "./model";
 
 /**
  * The comments controller for the open note (docs/plan/NOTE_COMMENTS.md §8): the button's counts, the
@@ -32,7 +32,8 @@ export type CommentsNote = { id: string; canComment?: boolean; isOwner: boolean;
  */
 export type SelectionPrompt = { from: number; to: number; top: number; left: number; above: boolean };
 
-type Loaded = NoteCommentThreadsResponse & { noteId: string };
+/** `atLoad`: the loaded threads' own counts when they came, so local changes move the server's totals. */
+type Loaded = NoteCommentThreadsResponse & { noteId: string; atLoad: { open: number; resolved: number } };
 
 const FLASH_MS = 1400;
 
@@ -94,8 +95,9 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
     try {
       const body = await listNoteThreads(id);
       if (noteIdRef.current !== id || seq !== loadSeq.current) return null;
-      setLoaded({ ...body, noteId: id });
-      const counts = threadCounts(body.threads);
+      const atLoad = threadCounts(body.threads);
+      setLoaded({ ...body, noteId: id, atLoad });
+      const counts = body.totals ?? atLoad;
       if (markReadWanted.current === id) {
         markReadWanted.current = null;
         setReadMarker(body.lastReadAt);
@@ -307,7 +309,13 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
       try {
         thread = (await getNoteThread(id, threadId)).thread;
         if (noteIdRef.current !== id) return;
-        setLoaded((current) => current && current.noteId === id ? { ...current, threads: upsertThread(current.threads, thread!) } : current);
+        // A thread from past the list's cap is already in the server's totals: count it as loaded (BL-7).
+        setLoaded((current) => {
+          if (!current || current.noteId !== id) return current;
+          const known = current.threads.some((item) => item.id === thread!.id);
+          const atLoad = known ? current.atLoad : { open: current.atLoad.open + (thread!.resolved ? 0 : 1), resolved: current.atLoad.resolved + (thread!.resolved ? 1 : 0) };
+          return { ...current, atLoad, threads: upsertThread(current.threads, thread!) };
+        });
       } catch (reason) {
         if (noteIdRef.current === id) notify.warning(reason instanceof ApiError && reason.status === 404 ? "That comment is no longer here" : errorText(reason, "Could not open the comment"));
         return;
@@ -401,7 +409,7 @@ export function useNoteComments({ note, viewerId, open, setOpen }: { note: Comme
   // and the reaction picker are layers of their own, opened later, so they close first.
   useHistoryDialogGuard(open && noteId !== null, closePanel, { reopen: openPanel });
 
-  const counts = threads ? threadCounts(threads) : null;
+  const counts = threads && loaded ? shownThreadCounts(threads, loaded.totals, loaded.atLoad) : null;
   const openCount = counts?.open ?? (summary?.noteId === noteId ? summary.open : 0);
   const unread = summary?.noteId === noteId ? summary.unread : 0;
 
