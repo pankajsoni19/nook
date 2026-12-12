@@ -1272,3 +1272,12 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** skipping a target whose view fails (the original bug); refusing the forward when a view fails (blocks a send the person may want; the question lets them choose); asking for any `@channel` text whatever its case or id (over-asks); truncating the joined string from the middle (still one bidi run).
 - **Fit:** D1597, D1618, D1620; T811, T815.
 - **Status:** reversible; no migration, no access rule changed, no MCP tool added.
+
+## D1622: MSG-K takes only small items from the ranked list
+
+- **Date:** 2026-12-12. **Decided by:** root director (order and limit), feature director (cut).
+- **Context:** v0.59.0 released MSG-I and MSG-J; weekly usage is near its limit, with room for about two hours of work.
+- **Alternatives:** (a) scroll restore for the four views first: the most wanted of what is left (D1616) but wave-sized, and a cut-off would leave it half-built; (b) stop for the week: leaves cheap safety tests unwritten; (c) small items in order: the unexplained chunk growth, the guard tests ranked "now" in D1616, the phone format row, and scroll restore only if time clearly allows (chosen).
+- **Reasoning:** each item can be committed green on its own, so a usage limit costs nothing already done.
+- **Fit:** D1616 (ranking), D1606 (chunk room).
+- **Status:** reversible.
