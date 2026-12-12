@@ -61,6 +61,8 @@ Questions for the operator are in "Waiting on the operator" below.
 
 ## Leftovers (lane BACKLOG; decisions in docs/plan/BACKLOG_DECISIONS.md)
 
+- [ ] BL-7 item 5 not started (time): the search pause notice ("paused for you for about N seconds", server/searchPool.ts `searchCooldownMessage`) should count down on the client from Retry-After to "You can search again now" (one shared hook in src/ui; surfaces: `sectionsNotice` in src/ui/workspaceApi.ts, Files' In file text in src/search/FileSearchResults.tsx, the ⌘K notice, `searchErrorTexts` in src/notes/NotesApp.tsx), retry once at zero where the surface already retries, aria-live announcing once; tests with fake timers.
+- [ ] BL-7: `scripts/buttonMetrics.ts lint` was not run on the comments panel and the Access sheet (targets were measured in the page instead: chip 81×44, Reply 44×44 at 390).
 - [ ] D1764 follow-up (possible; D1770 measured it: over twenty owner/editor read sites, needs a `draft_title` column, i.e. a migration, an M/L wave): stop writing the draft's title into `notes.title` (`writeDraftLocked`, server/noteDrafts.ts:60-63) so the row holds only published facts; then readers need no per-caller title/time expression. Bigger: the owner's and editors' lists, sorting, the draft search row and every reader of `notes.title` change. Until then any new surface must name notes through `readableNote` or `callerNoteTitleSql`/`callerNoteUpdatedAtSql` (server/access.ts).
 - [ ] D1764: a reader invited to a note before its first publish (shared by name or through a group while it is still a draft) gets no "shared with you" mail then (the note does not exist for them) or at publish (publish does not send share mail); they only find it in their lists. Decide whether publish should send the pending "shared with you" notices.
 - [ ] D1766: the editor lists were walked in a browser in a note only; card descriptions and comments use the same extensions (unit tests cover the mechanism, not those screens). The card → Move to… layer was not re-walked in BL-6 (no seeded board on the BACKLOG QA server); drawer and ⌘K were.
@@ -156,10 +158,7 @@ Questions for the operator are in "Waiting on the operator" below.
 ## Leftovers (lane NCOMMENTS)
 
 - [ ] Undo of a deleted note comment after its note was purged re-inserts generic `item_comments` rows (review L1; pre-existing generic behaviour).
-- [ ] The comments panel's Open count counts the loaded threads (at most 500), while the toolbar badge counts all of them.
 - [ ] The fail-closed draft check can hide a published quote that spans numbered-list items, tables, or HTML entities.
-- [ ] At 390 px the @mention chip and Reply targets are under 44 px, and the phone ⋯ menu's entries are 42 px (shared menu).
-- [ ] The Access level menu cuts the longer hints at 1280 and 1585 px ("Write the draft and publish; …" for Can edit; older than the lane, shared menu). The Can comment hint fits.
 - [ ] The phone layout with the on-screen keyboard up, and long-press selection, were not checked on a real device.
 - [ ] Not built: comment search, a per-note Follow switch, live updates.
 - [ ] The note column is about 340 px wide at 1280 px with the comments panel docked.
