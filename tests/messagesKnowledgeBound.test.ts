@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { db, type Session } from "./support/harness";
 import { api, newChannel, person, uniqueName } from "./support/messagesKit";
 import { retireUsersAfterFile } from "./support/retireUsers";
@@ -6,6 +6,7 @@ import { settleAgentRunsAfterEach } from "./support/agentRuns";
 import { startObedientModel } from "./support/obedientModel";
 
 const { MESSAGE_LIMITS, agentMentionMarkdown } = await import("../shared/messages");
+const { deleteProvider } = await import("../server/agents/providers");
 
 /**
  * MSG-K (D1623, MSG-E review E): an agent answering in a conversation with its knowledge tool on is bounded
@@ -21,6 +22,7 @@ const model = startObedientModel();
 let admin: Session;
 let asha: Session;
 let scholarId = "";
+let providerId = "";
 let channelId = "";
 
 type Turn = { role: string; content: string };
@@ -32,9 +34,10 @@ beforeAll(async () => {
   asha = await person("Kb Asha");
   const provider = await api(admin, "POST", "/agents/admin/providers", { name: uniqueName("Obedient"), baseUrl: model.baseUrl, apiKey: "sk-test-obedient-000000000002", defaultModel: "obedient-1" });
   expect(provider.status).toBe(201);
+  providerId = provider.body.provider.id;
   const kb = await api(asha, "POST", "/knowledge", { name: uniqueName("FAQ"), keywordOnly: true });
   expect(kb.status).toBe(201);
-  const scholar = await api(asha, "POST", "/agents", { name: uniqueName("Scholar"), providerId: provider.body.provider.id, tools: [{ source: "knowledge", kbId: kb.body.knowledgeBase.id }], maxSteps: 10 });
+  const scholar = await api(asha, "POST", "/agents", { name: uniqueName("Scholar"), providerId, tools: [{ source: "knowledge", kbId: kb.body.knowledgeBase.id }], maxSteps: 10 });
   expect(scholar.status).toBe(201);
   scholarId = scholar.body.agent.id;
   const on = await api(asha, "PATCH", `/agents/${scholarId}`, { messagesKnowledge: true, expectedRevision: scholar.body.agent.revision });
@@ -42,6 +45,12 @@ beforeAll(async () => {
   const settings = await api(admin, "GET", "/workspace/settings");
   expect((await api(admin, "PUT", "/workspace/settings", { settings: { messagesAgents: true }, revision: settings.body.revision })).status).toBe(200);
   channelId = (await newChannel(asha)).id;
+});
+afterAll(() => {
+  // Directly (the file's accounts may already be retired): the switch off and the provider gone, as other files expect.
+  db.query("DELETE FROM team_settings WHERE key = 'messages_agents'").run();
+  deleteProvider(admin.userId, providerId);
+  model.stop();
 });
 
 describe("a knowledge run at its step bound", () => {
