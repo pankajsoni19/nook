@@ -1366,6 +1366,16 @@ Browser pass (QA instance, `pptr/msgj.ts`): shots 01–06 at 1585/1280/390, firs
 
 Browser pass (QA instance, `pptr/msgk.ts`, `pptr/msgk-scroll.ts`): the format row at 1585 and 1280 (one line), the 1280 thread box and 390 main and edit boxes (two lines), `scrollWidth <= clientWidth` at each; Bold and Code block pressed at 390; a 390 Back/Forward trace for Threads (900 → 900, fresh visit 0) and Search (600 → 600).
 
+### Messages wave MSG-L (D1625)
+
+`bun --no-env-file test tests/messagesViewScroll.test.ts tests/messagesUiL.test.tsx tests/messagesReviewE.test.ts`
+
+| File | Covers |
+| --- | --- |
+| `tests/messagesViewScroll.test.ts` (+3 tests, 7) | `restoreStep`: a place beyond what is loaded is kept and the next page asked for; kept without asking while a page loads; re-applied further down as pages arrive and dropped once reached; dropped with no next page, no paging, or after `RESTORE_PAGES` (5). |
+| `tests/messagesUiL.test.tsx` (4 tests, new) | The hook over a paged view: lands on a place three pages down, every applied top larger than the last, nothing more loaded after; at most five pages for an unreachable place; a wheel or a key press stops the reaching; the timed write skips a dialog sentinel's entry (same href, one deeper) and still writes in the view's own entry. |
+| `tests/messagesReviewE.test.ts` (+1 test, 19) | Probe P3 with the cap clock pinned mid-minute (all its assertions kept); two asks 100 ms either side of a minute boundary leave the person's row at `count` 1 + `previous_count` 1 and the third ask is refused `YOUR_LIMIT` (the cause of P3's one failure, shown on purpose). Run 3 times: 19/19 each. |
+
 ### Backlog lane: Files search snippets (D1701, D1708, D1714–D1716, T860)
 
 `bun --no-env-file test tests/documentSearch.test.ts`

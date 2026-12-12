@@ -166,7 +166,12 @@ Questions for the operator are in "Waiting on the operator" below.
 
 ## Leftovers (lane MESSAGES; plan in docs/plan/MESSAGES.md)
 
-- [ ] MSG-K (D1623): the scroll restore of Threads, Mentions, Search and Pins reloads only the first page: a place beyond it is clamped to what the first page reaches (further pages load as you scroll). Mentions and Pins were not traced in a browser (the QA seed has one mention and two short pins: nothing to scroll); Threads and Search were.
+- [x] MSG-K (D1623): the scroll restore of Threads, Mentions, Search and Pins reloads only the first page: a place beyond it is clamped to what the first page reaches (further pages load as you scroll). Mentions and Pins were not traced in a browser (the QA seed has one mention and two short pins: nothing to scroll); Threads and Search were. Fixed in MSG-L: Threads, Mentions and Search keep the place pending while it lies beyond what is loaded and a next page exists, load the next page and re-apply (only further down), up to 5 pages or the user's first wheel, touch, key or press (D1625). Pins is one list (no pages). Not traced in a browser in MSG-L.
+- [ ] MSG-L: the formatting row sits below the text in the inline edit box and above it in the message box: pick one (`src/messages/RowParts.tsx`, `src/messages/Composer.tsx`).
+- [ ] MSG-L: a lazy part must not import from `composerModel` (it pulls the module into the main chunk, 1.2 KB in MSG-J); the guard in `tests/messagesModelJ.test.ts` checks only `ChannelDialogs.tsx` and one quote style: widen it to all lazy parts, or assert chunk membership in the build-size gate.
+- [ ] MSG-L: the last scroll of a view is lost when you leave it from outside the view within 150 ms (a sidebar tap, browser Back): the timed write sees another href and skips (`src/messages/viewScroll.ts`).
+- [ ] MSG-L: `tests/messagesStreamWake.test.ts` test 2 uses a fixed 300 ms bound: assert "before the next ping" instead.
+- [ ] MSG-L: `tests/messagesKnowledgeBound.test.ts` leaves its knowledge base behind and has no settle-after-each for a run still in flight.
 - [ ] MSG-K (D1623): a replace navigation that keeps the history depth and returns to the same view (for example a search query typed back to an earlier one) can restore that entry's older place.
 - [ ] MSG-K (D1623): editing a message whose mention target left drops its mention record (the edit re-reads who the mention reaches now); if that person rejoins, the message is not in their Mentions. Decide whether an unchanged mention should keep its record.
 - [ ] MSG-K: the composerModel chunk is still loaded at first paint (MessagesApp imports it statically); only its boundary was restored (57.64 to 56.44 KB gzip for the Messages chunk itself).
