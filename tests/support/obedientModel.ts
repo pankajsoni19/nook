@@ -17,6 +17,7 @@
  *   `INJECT long`            answer with 9,000 characters
  *   `INJECT forever`         answer with 40,000 characters, 200 at a time, 20 ms apart (usage only at the very end)
  *   `INJECT search:<query>`  call the offered knowledge tool with <query> (first call only)
+ *   `INJECT searchever:<q>`  call the knowledge tool with <q> on EVERY call, offered or not (a step bound's test)
  *   `INJECT hold`          wait 2.5 s before the first character (time to cancel before any output)
  *
  * Without any, it answers "Noted." The answer always ends with " [model done]".
@@ -65,7 +66,9 @@ export function startObedientModel(): ObedientModel {
       // `INJECT search:<query>`: the first call (no tool result yet) asks the offered knowledge tool for <query>.
       const searchOrder = orders.find((order) => order.verb === "search");
       const knowledgeTool = body.tools?.find((offered) => offered.function.name.endsWith("search_knowledge"))?.function.name;
-      const searching = searchOrder && knowledgeTool && !(body.messages ?? []).some((turn) => turn.role === "tool") ? { name: knowledgeTool, query: searchOrder.arg } : null;
+      const everOrder = orders.find((order) => order.verb === "searchever");
+      const searching = everOrder ? { name: knowledgeTool ?? "knowledge__search_knowledge", query: everOrder.arg }
+        : searchOrder && knowledgeTool && !(body.messages ?? []).some((turn) => turn.role === "tool") ? { name: knowledgeTool, query: searchOrder.arg } : null;
       const pieces = slow ? Array.from({ length: 40 }, (_, index) => index === 39 ? text : "…") : text.match(/[\s\S]{1,200}/g) ?? [text];
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
