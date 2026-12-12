@@ -2,6 +2,10 @@
 
 Release notes for Nook, newest first. Upgrade steps for each release are in [docs/OPERATIONS.md](docs/OPERATIONS.md#upgrades).
 
+## Unreleased
+
+- Messages: Back to Threads, Mentions or Search after scrolling far down now returns you to your place even past the first page (it loads the pages in between, and stops as soon as you scroll or tap yourself).
+
 ## v0.60.0 — 2026-12-12
 
 Back and Forward in Messages return you to where you were in Threads, Mentions, Search and the pins, the formatting row fits a phone, note comment counts cover every thread, and a calendar event ending at midnight no longer shows "Until 00:00" on its last day.

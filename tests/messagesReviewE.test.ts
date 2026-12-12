@@ -86,6 +86,10 @@ afterAll(() => {
 
 describe("finding 1 (T800): one member cannot shut agents out of a conversation", () => {
   test("probe P3: mention + delete at once costs the member their own share (YOUR_LIMIT), never the room's; the owner can still ask", async () => {
+    // MSG-L (D1625): the cap's clock is pinned mid-minute, so the asks never straddle a minute (the
+    // sliding window's row would roll and `count` alone read 1; see the boundary test below). The refund
+    // is keyed by the charge's own pinned time, so it agrees.
+    agentCapClock.now = () => Date.UTC(2031, 0, 3, 9, 0, 30);
     const room = await newChannel(asha);
     expect((await api(asha, "POST", `/messages/channels/${room.id}/members`, { userIds: [bo.userId] })).status).toBe(200);
     const runs: string[] = [];
@@ -114,6 +118,27 @@ describe("finding 1 (T800): one member cannot shut agents out of a conversation"
     expect(agentRefusalText("YOUR_LIMIT", "minute", 45)).toBe("You've just asked agents here twice. Try again in about a minute.");
     expect(agentRefusalText("YOUR_LIMIT", "hour")).toBe("You've asked agents here 8 times in the last hour. Try again later.");
     expect(AGENT_REFUSAL_TEXT.YOUR_LIMIT).toBe("You've asked agents here 8 times in the last hour. Try again later.");
+  });
+
+  test("MSG-L (D1625): two asks across a minute boundary still fill the person's minute (count + previous_count), the third is refused", async () => {
+    const room = await newChannel(asha);
+    expect((await api(asha, "POST", `/messages/channels/${room.id}/members`, { userIds: [bo.userId] })).status).toBe(200);
+    const boundary = Date.UTC(2031, 0, 3, 10, 1, 0);
+    const bucketName = `msg_agents_person_min:${room.id}:${bo.userId}`;
+    agentCapClock.now = () => boundary - 100;
+    const first = await mentionAgent(bo, room.id, `${helperMention()} before the minute`);
+    expect(first.body.agent.started).toBe(true);
+    await waitDone(first.body.agent.messageId);
+    agentCapClock.now = () => boundary + 100;
+    const second = await mentionAgent(bo, room.id, `${helperMention()} after the minute`);
+    expect(second.body.agent.started).toBe(true);
+    await waitDone(second.body.agent.messageId);
+    // The cause of P3's flake: the row rolled, so `count` alone reads 1; the window still holds both.
+    const row = db.query("SELECT window_start, count, previous_count FROM agent_rate_limits WHERE bucket = ?").get(bucketName) as { window_start: number; count: number; previous_count: number };
+    expect(row).toEqual({ window_start: boundary, count: 1, previous_count: 1 });
+    expect(row.count + row.previous_count).toBe(MESSAGE_LIMITS.agentRunsPerPersonPerMinute);
+    agentCapClock.now = () => boundary + 200;
+    expect((await mentionAgent(bo, room.id, `${helperMention()} third`)).body.agent).toEqual({ refused: "YOUR_LIMIT", window: "minute", retryAfterS: expect.any(Number) });
   });
 
   test("a person's hour: 8 runs in one conversation, then YOUR_LIMIT; other people and other conversations are not affected", async () => {

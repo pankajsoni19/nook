@@ -1294,3 +1294,24 @@ Fields: **Decision** · **Date** · **Decided by** · **Context** · **Alternati
 - **Alternatives:** keep the chunk as it was and only report (rejected: the fix is one moved line and frees 1.2 KB of the budget); a "More" menu for the rarer format buttons (more code, a menu to load, an extra tap); a module-level map of places as the timeline keeps (cannot tell a Back from a fresh visit to the same view); a per-entry id written by Messages (the shell's copy would carry it into newer entries too).
 - **Fit:** D1605 (chunk rules), D1606 (chunk room), D1604 (the UX review's items), D1616 (ranking), D1622 (the wave's limit).
 - **Status:** reversible.
+
+## D1624: MSG-L is review and repair only
+
+- **Date:** 2026-12-12. **Decided by:** root director (scope), feature director.
+- **Context:** MSG-K shipped in v0.60.0 without an independent review, to save usage; one Messages probe failed once in the release gate; two leftovers were reported but not written down.
+- **Alternatives:** (a) build the next ranked item: no usage left for it and it would add unreviewed code on unreviewed code; (b) skip the review until next week: scroll restore writes to history state and is the riskiest part of MSG-K; (c) review, fix MEDIUM and above, steady the probe, record the leftovers (chosen).
+- **Reasoning:** a wave is not done by this lane's own rule until someone else has read it.
+- **Fit:** the wave process (review before done); D1622, D1623.
+- **Status:** reversible.
+
+## D1625: review fixes for MSG-K (wave MSG-L)
+
+- **Date:** 2026-12-12. **Decided by:** feature director after independent review.
+- **Context:** the independent review of MSG-K (D1624) found one MEDIUM: Back to Threads, Mentions or Search after scrolling into page 2 or later remounts the view with page 1 only; the restore clamped to the end of page 1 and dropped the place, so the user landed at the page seam. It also found a LOW in the same file: the 150 ms write checks only the href, and a dialog's sentinel entry keeps the href, so a place could be written into the sentinel. Probe P3 (T800) failed once in a full run with the person's per-minute bucket reading 1; the limiter in `server/messages/agentRuns.ts` is a sliding window with one row per bucket (`window_start`, `count`, `previous_count`), and when the probe's first two asks straddle a wall-clock minute the row rolls: `count` 1, `previous_count` 1.
+- **Decision:**
+  - *Pending place across pages.* `restoreStep` (pure, in `src/messages/viewScroll.ts`) decides each apply: the top (clamped as before), whether the place stays pending (short of it and the view has a next page) and whether to ask for the next page now (not while one is loading). The views pass their paging (`hasNext`, `loading`, `loadMore`; Search only while a query is shown without a failure); after each page arrives the place is re-applied, and the view only ever moves further down (an apply never lowers `scrollTop`). The reaching ends at the place, at no next page, after `RESTORE_PAGES` (5) pages asked for, or at the user's first own input inside the view (wheel, touch start, key, pointer down). Pins is one list and passes no paging.
+  - *Depth check on the timed write.* The scroll captures the entry's depth (`readHistoryDepth`) as well as the href; the write is skipped when either differs (a dialog sentinel is one deeper). The header comment now says only the dialog sentinel copies state; the shell's own pushes build fresh state.
+  - *The probe.* P3 pins the cap clock mid-minute (`Date.UTC(2031, 0, 3, 9, 0, 30)`; `beforeEach` resets it to real time, and the refund is keyed by the charge's own pinned time, so it agrees); every assertion is kept. A second test shows the cause on purpose: asks 100 ms either side of a minute boundary leave `count` 1 + `previous_count` 1 = 2, and the third ask is still refused `YOUR_LIMIT`, so the product rule holds across the boundary. No server change.
+- **Alternatives:** load pages until the place without a bound (could load without end on a long list, and fight a user who scrolls meanwhile); keep the number of pages in the history entry and load them all before the first paint (slower first paint, a second state shape); read `count + previous_count` in the probe instead of pinning (hides the weighting the limiter actually applies); relax the probe's expectation (would hide a real regression).
+- **Fit:** D1623 (the scroll restore), D1624 (MSG-L's scope), T800 (one member cannot shut agents out of a conversation).
+- **Status:** reversible.

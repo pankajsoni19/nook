@@ -456,3 +456,11 @@ The last small wave of the week, small items only, in the root director's order 
 2. Cheap guard tests: a wake lost after a ping on the stream; a blocked user's file access over HTTP; a knowledge run stopping at its step bound; the audit sweep keeping Messages runs; an inline edit whose mention target has left the conversation (fix only if it breaks).
 3. The format row at 390 no longer scrolls sideways.
 4. Only if time clearly allows: scroll restore for Threads, Mentions, Search and Pins.
+
+## 17. MSG-L design: the review MSG-K did not get (2026-12-12)
+
+The week's last wave, in the root director's scope (D1624). Decisions from D1624, threats from T816, no migration.
+
+1. An independent read-only review of MSG-K, above all the phone format row and scroll restore for the views; findings at MEDIUM or above are fixed with tests, the rest go to TODO.md.
+2. `tests/messagesReviewE.test.ts` probe P3 (T800) failed once in a full run (a per-minute bucket read 1, expected 2): if the probe can cross a minute boundary between its asks and its read, it is made robust without weakening what it proves.
+3. Two leftovers are recorded in TODO.md: the format row sits below the text in the edit box and above it in the message box; a lazy part must not import from `composerModel` (it pulls the module into the main chunk).

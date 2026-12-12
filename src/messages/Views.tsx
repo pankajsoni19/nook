@@ -80,6 +80,9 @@ const noThreadLive = (): MessageView[] => [];
 
 /** MSG-K (D1623): whether a paged view's first content is in, so its saved place can be applied. */
 const pagedReady = (paged: { status: string; step: string }) => paged.status !== "loading" && paged.step !== "next";
+/** MSG-L (D1625): the view's next page, so a saved place beyond the first page can be reached. */
+const restorePaging = (paged: { nextCursor: string | null; error: string | null; more: boolean; loadMore: () => void }, shown = true) =>
+  ({ hasNext: shown && !!paged.nextCursor && !paged.error, loading: paged.more, loadMore: paged.loadMore });
 
 function ViewPane({ title, icon: Icon, shared, active, children, label, toolbar, scroll }: { title: string; icon: typeof Hash; shared: ViewShared; active: boolean; children: ReactNode; label: string; toolbar?: ReactNode; scroll: ReturnType<typeof useViewScroll<HTMLDivElement>> }) {
   return <section className="msg-channel-pane msg-view-pane" aria-label={label} data-active={active ? "true" : "false"}>
@@ -205,7 +208,7 @@ export function ThreadsView({ shared, active }: { shared: ViewShared; active: bo
   const paged = usePaged(load, (thread: FollowedThread) => thread.root.id, visit, active);
   const late = useLate(paged.status === "loading");
   const openThread = (thread: FollowedThread) => shared.go([channelSegment(thread.channel), "t", thread.root.id]);
-  const scroll = useViewScroll<HTMLDivElement>("threads", pagedReady(paged));
+  const scroll = useViewScroll<HTMLDivElement>("threads", pagedReady(paged), restorePaging(paged));
   return <ViewPane title="Threads" icon={MessagesSquare} shared={shared} active={active} label="Threads" scroll={scroll}>
     {paged.status === "loading" || paged.step === "next" ? (late || paged.step === "next" ? <SkeletonRows /> : null)
       : paged.status === "error" ? <div className="msg-state"><EmptyState icon={CircleAlert} title="Threads could not load" action={{ label: "Retry", onClick: () => setVisit((value) => value + 1) }}>{paged.error}</EmptyState></div>
@@ -340,7 +343,7 @@ export function MentionsView({ shared, active }: { shared: ViewShared; active: b
   const load = useCallback((cursor: string | null) => loadMentions(cursor).then((page) => ({ items: page.mentions, nextCursor: page.nextCursor })), []);
   const paged = usePaged(load, (hit: MentionHit) => hit.message.id, visit, active);
   const late = useLate(paged.status === "loading");
-  const scroll = useViewScroll<HTMLDivElement>("mentions", pagedReady(paged));
+  const scroll = useViewScroll<HTMLDivElement>("mentions", pagedReady(paged), restorePaging(paged));
   return <ViewPane title="Mentions" icon={AtSign} shared={shared} active={active} label="Mentions" scroll={scroll}>
     {paged.status === "loading" || paged.step === "next" ? (late || paged.step === "next" ? <SkeletonRows /> : null)
       : paged.status === "error" ? <div className="msg-state"><EmptyState icon={CircleAlert} title="Mentions could not load" action={{ label: "Retry", onClick: () => setVisit((value) => value + 1) }}>{paged.error}</EmptyState></div>
@@ -543,7 +546,7 @@ export function SearchView({ shared, active, query }: { shared: ViewShared; acti
   const onlyOperators = operatorsOnly(query.q);
   const problems = operatorProblems(query.q);
   const named = nameFilters(query.q);
-  const scroll = useViewScroll<HTMLDivElement>(`search:${formatSearchQuery(query)}`, !query.q.trim() || pagedReady(paged));
+  const scroll = useViewScroll<HTMLDivElement>(`search:${formatSearchQuery(query)}`, !query.q.trim() || pagedReady(paged), restorePaging(paged, !!query.q.trim() && failure === null));
   return <ViewPane title="Search" icon={Search} shared={shared} active={active} label="Search messages" toolbar={toolbar} scroll={scroll}>
     {problems.length > 0 && <p className="msg-muted msg-search-note" role="note">{problems.join(" ")}</p>}
     {!query.q.trim() ? <div className="msg-state"><EmptyState icon={Search} title="Search your conversations">Find messages in the channels and direct messages you can read. Narrow it down with the filters, or type operators such as in:#general, from:me or has:file (the ? lists them all).</EmptyState></div>
