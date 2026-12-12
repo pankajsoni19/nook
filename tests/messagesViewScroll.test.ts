@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { restoreTop, savedTop, VIEW_SCROLL_STATE, withSavedTop } from "../src/messages/viewScroll";
+import { RESTORE_PAGES, restoreStep, restoreTop, savedTop, VIEW_SCROLL_STATE, withSavedTop } from "../src/messages/viewScroll";
 
 /**
  * MSG-K (D1623): the Threads, Mentions, Search and Pins places kept in the history entry. Only the entry
@@ -42,5 +42,24 @@ describe("the view's place in the history entry", () => {
     expect(restoreTop(500, { scrollHeight: 2000, clientHeight: 700 })).toBe(500);
     expect(restoreTop(1800, { scrollHeight: 2000, clientHeight: 700 })).toBe(1300);
     expect(restoreTop(300, { scrollHeight: 500, clientHeight: 700 })).toBe(0);
+  });
+});
+
+describe("MSG-L (D1625): a place beyond the loaded pages", () => {
+  const page1 = { scrollHeight: 1500, clientHeight: 700 };
+  test("kept and the next page asked for while short of it and a next page exists", () => {
+    expect(restoreStep(2400, page1, { hasNext: true, loading: false }, 0)).toEqual({ top: 800, keep: true, loadNext: true });
+    // A page is loading: kept, nothing more asked.
+    expect(restoreStep(2400, page1, { hasNext: true, loading: true }, 1)).toEqual({ top: 800, keep: true, loadNext: false });
+  });
+  test("re-applied further down as pages arrive, dropped once reached", () => {
+    expect(restoreStep(2400, { scrollHeight: 2300, clientHeight: 700 }, { hasNext: true, loading: false }, 1)).toEqual({ top: 1600, keep: true, loadNext: true });
+    expect(restoreStep(2400, { scrollHeight: 3800, clientHeight: 700 }, { hasNext: true, loading: false }, 2)).toEqual({ top: 2400, keep: false, loadNext: false });
+  });
+  test("dropped with no next page, no paging, or after the page bound", () => {
+    expect(restoreStep(2400, page1, { hasNext: false, loading: false }, 0)).toEqual({ top: 800, keep: false, loadNext: false });
+    expect(restoreStep(2400, page1, null, 0)).toEqual({ top: 800, keep: false, loadNext: false });
+    expect(RESTORE_PAGES).toBe(5);
+    expect(restoreStep(2400, page1, { hasNext: true, loading: false }, RESTORE_PAGES)).toEqual({ top: 800, keep: false, loadNext: false });
   });
 });
