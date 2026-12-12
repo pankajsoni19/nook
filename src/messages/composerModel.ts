@@ -1,4 +1,4 @@
-import { agentMentionMarkdown, blankCode, channelMentionMarkdown, extractMentions, MESSAGE_LIMITS } from "../../shared/messages";
+import { agentMentionMarkdown, blankCode, channelMentionMarkdown, extractMentions, mayHoldStoredChannelMention, MESSAGE_LIMITS } from "../../shared/messages";
 import { mentionMarkdown } from "../../shared/itemActivity";
 import { channelMentionAsks, channelMentionNote, liveTokens, storedMentions, type ChannelMentionRule, type MentionToken } from "../ui/mentions/mentionTokensModel";
 
@@ -189,11 +189,8 @@ export function holdsStoredChannelMention(text: string, channelId: string): bool
   return mayHoldStoredChannelMention(text) && extractMentions(text).channelIds.includes(channelId.toLowerCase());
 }
 
-/**
- * MSG-J review (D1621): the cheap pre-check before the full reading; case-insensitive, as the server's
- * `CHANNEL_MENTION_PATTERN` is (`@[channel](Channel:<ID>)` is the same mention there).
- */
-export const mayHoldStoredChannelMention = (text: string) => /\(channel:/i.test(text);
+/** MSG-J review (D1621): the cheap pre-check, defined in shared/messages (D1623: chunk boundary). */
+export { mayHoldStoredChannelMention };
 
 /** Any rule that asks: `channelMentionAsks` with it reads only whether the text holds a typed `@channel`. */
 const ANY_REACH: ChannelMentionRule = { allowed: true, blocked: null, reach: MESSAGE_LIMITS.channelMentionOpenMax };

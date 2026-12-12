@@ -447,3 +447,12 @@ A small wave on top of MSG-I, in the root director's order (D1619). Decisions fr
 3. Files on Threads cards and in Mentions: a message that is only a file showed as an empty row; cards and mention rows get the compact file line search hits have (kind icon, first name, "+N"). T815: the line is built from the same per-viewer message view as the row; "File not shared" and removed files show as in the timeline; an unreadable file's name never appears.
 4. When the edit box's code cannot load, focus goes to its Retry and Escape closes the edit; the failed-`@`-list notice at 390 sits directly above the box.
 5. If time remains: the first-paint hold for card code ends after about 1.5 s; a menu opened by keyboard shows a loading row until its list arrives, and Escape closes it.
+
+## 16. MSG-K design: small items from the ranked list (2026-12-12)
+
+The last small wave of the week, small items only, in the root director's order (D1622). Decisions from D1622, threats from T816, no migration expected (181 is next).
+
+1. Trace the 1.2 KB the Messages chunk grew after MSG-I's review (55.78 → 57.63 KB gzip) and take back what is cheap, under the D1605 rules.
+2. Cheap guard tests: a wake lost after a ping on the stream; a blocked user's file access over HTTP; a knowledge run stopping at its step bound; the audit sweep keeping Messages runs; an inline edit whose mention target has left the conversation (fix only if it breaks).
+3. The format row at 390 no longer scrolls sideways.
+4. Only if time clearly allows: scroll restore for Threads, Mentions, Search and Pins.

@@ -162,6 +162,13 @@ export const messagePath = (name: string | null, shortId: string, messageId: str
 /** `@channel` as stored: `@[channel](channel:<this conversation's id>)`. */
 export const CHANNEL_MENTION_PATTERN = /@\[([^\[\]\n]{1,120})\]\(channel:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
 export const channelMentionMarkdown = (channelId: string) => `@[channel](channel:${channelId})`;
+/**
+ * MSG-J review (D1621): the cheap pre-check before the full reading; case-insensitive, as
+ * `CHANNEL_MENTION_PATTERN` is (`@[channel](Channel:<ID>)` is the same mention). Here, not in the
+ * client's composerModel, so the forward dialog's import keeps composerModel out of the Messages
+ * chunk (D1623).
+ */
+export const mayHoldStoredChannelMention = (text: string) => /\(channel:/i.test(text);
 
 /**
  * The Markdown with fenced code blocks and inline code spans blanked out (same length, spaces), so

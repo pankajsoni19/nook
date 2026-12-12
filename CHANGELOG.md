@@ -8,6 +8,10 @@ Release notes for Nook, newest first. Upgrade steps for each release are in [doc
 - Note comments: the Open and Resolved counts cover every thread of the note, not only the newest 500.
 - Note comments on phones: @mentions and Reply are easier to tap, and the note's ⋯ menu entries are full-size taps.
 - Menus with hints (such as the Access level menu) show the whole hint: a long one wraps to a second line instead of being cut.
+**Messages**
+
+- **The formatting row fits a phone.** In a narrow message box (on a phone, in the thread pane, or editing a message there) the **Aa** row is two lines of five buttons instead of one row that scrolled sideways, so bold, italic, strikethrough, code, link, both lists, quote and code block are all in view.
+- **Back finds your place in Threads, Mentions, Search and the pins.** Going Back (or Forward) to one of these lists brings it back where you left it, instead of at the top; opening one afresh still starts at the top.
 
 ## v0.59.0 — 2026-12-12
 

@@ -7,8 +7,9 @@ import { isMac } from "./formatKeys";
  * The formatting row (docs/plan/MESSAGES.md §8.6, D1561): bold, italic, strikethrough, code, link,
  * bulleted and numbered lists, quote, code block. Each writes Markdown into the UNCONTROLLED textarea
  * through formatModel (the selection kept, focus kept, the draft updated by `write`); the link asks for
- * its address inline and refuses anything but http(s) and mailto. At 390 the row scrolls sideways
- * inside the composer, with 44 px targets.
+ * its address inline and refuses anything but http(s) and mailto. In a narrow box (under 480 px: the
+ * phone's, the Threads pane's) the row is two lines of five, never a sideways scroll; 44 px targets on
+ * phones (MSG-K, D1623).
  */
 
 const ICONS: Record<FormatKind, LucideIcon> = { bold: Bold, italic: Italic, strike: Strikethrough, code: Code, link: Link, bullet: List, number: ListOrdered, quote: Quote, codeblock: SquareCode };

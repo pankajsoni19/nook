@@ -76,3 +76,11 @@ describe("briefFiles (item B, T815)", () => {
     expect(moreFilesText(5)).toBe("+4 more");
   });
 });
+
+describe("MSG-K chunk boundary (D1623)", () => {
+  test("the forward dialog takes the pre-check from shared code, so composerModel stays a chunk of its own", async () => {
+    const source = await Bun.file(new URL("../src/messages/ChannelDialogs.tsx", import.meta.url)).text();
+    expect(source).not.toContain('from "./composerModel"');
+    expect(source).toContain("mayHoldStoredChannelMention");
+  });
+});
